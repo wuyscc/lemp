@@ -491,14 +491,12 @@ func TestS3TLSRequiredUnlessInsecure(t *testing.T) {
 // ---- SFTP against an in-process SSH/SFTP server on loopback ----
 
 type sftpSrv struct {
-	addr  string
-	host  string
-	port  int
-	fp    string
-	ln    net.Listener
-	user  string
-	pass  string
-	clKey ssh.PublicKey
+	addr string
+	host string
+	port int
+	fp   string
+	user string
+	pass string
 }
 
 func newSFTPSrv(t *testing.T, user, pass string, clientKey ssh.PublicKey) *sftpSrv {

@@ -57,13 +57,6 @@ func (f *fakeHelper) Call(ctx context.Context, action string, args, out any) err
 	return nil
 }
 
-type nopExec struct{}
-
-func (nopExec) Run(context.Context, string, ...string) ([]byte, error) { return nil, nil }
-func (nopExec) RunInput(context.Context, []byte, string, ...string) ([]byte, error) {
-	return nil, nil
-}
-
 type siteEnv struct {
 	app            *fiber.App
 	h              *fakeHelper

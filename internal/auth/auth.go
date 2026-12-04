@@ -1,0 +1,223 @@
+// Package auth implements users, argon2id password hashing, sessions and login lockout.
+package auth
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/argon2"
+
+	"meow/internal/seal"
+)
+
+const (
+	SessionTTL  = 12 * time.Hour
+	maxFailures = 5
+	lockFor     = 15 * time.Minute
+
+	argonTime, argonMem, argonThreads, argonKeyLen, saltLen = 1, 64 * 1024, 4, 32, 16
+)
+
+var (
+	ErrInvalidCredentials = errors.New("invalid credentials")
+	ErrLocked             = errors.New("too many failed attempts")
+	ErrUnauthenticated    = errors.New("unauthenticated")
+	ErrMFARequired        = errors.New("second factor required")
+	ErrInvalidCode        = errors.New("invalid code")
+	ErrInvalidMFAToken    = errors.New("invalid or expired mfa token")
+	ErrNotFound           = errors.New("not found")
+	ErrConflict           = errors.New("conflict")
+)
+
+type User struct {
+	ID         int64  `json:"id"`
+	Username   string `json:"username"`
+	MustChange bool   `json:"must_change"`
+	TOTP       bool   `json:"totp_enabled"`
+}
+
+type Service struct {
+	db     *sql.DB
+	now    func() time.Time
+	sealer *seal.Sealer
+}
+
+// UseSealer sets the sealer for TOTP secrets.
+func (s *Service) UseSealer(x *seal.Sealer) { s.sealer = x }
+
+func New(db *sql.DB) *Service { return &Service{db: db, now: time.Now} }
+
+func HashPassword(pw string) (string, error) {
+	salt := make([]byte, saltLen)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	k := argon2.IDKey([]byte(pw), salt, argonTime, argonMem, argonThreads, argonKeyLen)
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMem, argonTime, argonThreads,
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(k)), nil
+}
+
+func VerifyPassword(hash, pw string) bool {
+	p := strings.Split(hash, "$") // "", argon2id, v=, m=,t=,p=, salt, key
+	if len(p) != 6 || p[1] != "argon2id" {
+		return false
+	}
+	var m, t uint32
+	var th uint8
+	if _, err := fmt.Sscanf(p[3], "m=%d,t=%d,p=%d", &m, &t, &th); err != nil {
+		return false
+	}
+	salt, err1 := base64.RawStdEncoding.DecodeString(p[4])
+	want, err2 := base64.RawStdEncoding.DecodeString(p[5])
+	if err1 != nil || err2 != nil || len(want) == 0 {
+		return false
+	}
+	got := argon2.IDKey([]byte(pw), salt, t, m, th, uint32(len(want)))
+	return subtle.ConstantTimeCompare(got, want) == 1
+}
+
+func randToken(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func tokenHash(tok string) string {
+	h := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(h[:])
+}
+
+// EnsureAdmin creates the first admin (must_change set) when no users exist and prints the
+// generated password once to w. It does nothing if any user exists.
+func (s *Service) EnsureAdmin(w io.Writer) error {
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil || n > 0 {
+		return err
+	}
+	pw, err := randToken(12)
+	if err != nil {
+		return err
+	}
+	h, err := HashPassword(pw)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`INSERT INTO users (username, hash, must_change, created_at) VALUES ('admin', ?, 1, ?)`, h, s.now().Unix()); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "first-run admin created: username admin password %s\n", pw)
+	return err
+}
+
+// locked reports whether key is locked out.
+func (s *Service) locked(key string, now int64) bool {
+	var locked int64
+	s.db.QueryRow(`SELECT locked_until FROM login_failures WHERE key = ?`, key).Scan(&locked)
+	return locked > now
+}
+
+// fail counts a failed attempt for key and locks it after maxFailures.
+// A lock that has expired restarts the count.
+func (s *Service) fail(key string, now int64) error {
+	_, err := s.db.Exec(`INSERT INTO login_failures (key, count, locked_until) VALUES (?, 1, 0)
+		ON CONFLICT(key) DO UPDATE SET
+			count = CASE WHEN locked_until > 0 THEN 1 ELSE count + 1 END,
+			locked_until = CASE WHEN locked_until = 0 AND count + 1 >= ? THEN ? ELSE 0 END`,
+		key, maxFailures, now+int64(lockFor/time.Second))
+	return err
+}
+
+func (s *Service) newSession(userID int64, ip string, now int64) (string, error) {
+	tok, err := randToken(32)
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.db.Exec(`INSERT INTO sessions (token_hash, user_id, expires_at, created_at, ip) VALUES (?, ?, ?, ?, ?)`,
+		tokenHash(tok), userID, now+int64(SessionTTL/time.Second), now, ip); err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
+// Login verifies credentials and returns a new session token. Lockout is tracked per ip+username.
+// If the user has 2FA enabled it returns the user and ErrMFARequired instead (no session, and the
+// failure counter is kept so code guesses still count towards the lockout; see CompleteMFA).
+func (s *Service) Login(username, ip, pw string) (string, *User, error) {
+	key := ip + "|" + username
+	now := s.now().Unix()
+	if s.locked(key, now) {
+		return "", nil, ErrLocked
+	}
+	var u User
+	var hash string
+	err := s.db.QueryRow(`SELECT id, username, hash, must_change, totp_enabled FROM users WHERE username = ?`, username).
+		Scan(&u.ID, &u.Username, &hash, &u.MustChange, &u.TOTP)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", nil, err
+	}
+	if err != nil || !VerifyPassword(hash, pw) {
+		if err := s.fail(key, now); err != nil {
+			return "", nil, err
+		}
+		return "", nil, ErrInvalidCredentials
+	}
+	if u.TOTP {
+		return "", &u, ErrMFARequired
+	}
+	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
+	tok, err := s.newSession(u.ID, ip, now)
+	if err != nil {
+		return "", nil, err
+	}
+	return tok, &u, nil
+}
+
+// Session returns the user for a live session token, or ErrUnauthenticated.
+func (s *Service) Session(tok string) (*User, error) {
+	now := s.now().Unix()
+	s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, now)
+	var u User
+	err := s.db.QueryRow(`SELECT u.id, u.username, u.must_change, u.totp_enabled FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash(tok), now).Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrUnauthenticated
+	}
+	return &u, err
+}
+
+func (s *Service) Logout(tok string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, tokenHash(tok))
+	return err
+}
+
+// ChangePassword sets a new password after checking the current one, clears must_change and
+// revokes the user's other sessions (keepToken stays valid).
+func (s *Service) ChangePassword(userID int64, keepToken, current, next string) error {
+	var hash string
+	if err := s.db.QueryRow(`SELECT hash FROM users WHERE id = ?`, userID).Scan(&hash); err != nil {
+		return err
+	}
+	if !VerifyPassword(hash, current) {
+		return ErrInvalidCredentials
+	}
+	h, err := HashPassword(next)
+	if err != nil {
+		return err
+	}
+	if _, err = s.db.Exec(`UPDATE users SET hash = ?, must_change = 0 WHERE id = ?`, h, userID); err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, tokenHash(keepToken))
+	return err
+}

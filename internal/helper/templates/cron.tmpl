@@ -1,0 +1,7 @@
+# Managed by the meow-lemp panel for {{.Domain}}; manual changes are overwritten.
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+
+{{range .Entries}}{{if not .Enabled}}#{{end}}{{.Schedule}} {{$.User}} {{.Command}} >/dev/null 2>&1
+{{end}}

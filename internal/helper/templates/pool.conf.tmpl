@@ -1,0 +1,25 @@
+; Managed by lemp-panel; manual edits are overwritten.
+[{{.Domain}}]
+user = {{.User}}
+group = {{.User}}
+listen = {{.Sock}}
+listen.owner = {{.User}}
+listen.group = {{.User}}
+listen.mode = 0660
+
+pm = {{.PM}}
+pm.max_children = {{.MaxChildren}}
+{{- if eq .PM "dynamic"}}
+pm.start_servers = {{.Start}}
+pm.min_spare_servers = 1
+pm.max_spare_servers = {{.MaxSpare}}
+{{- else if eq .PM "ondemand"}}
+pm.process_idle_timeout = 10s
+{{- end}}
+pm.max_requests = 500
+
+php_admin_value[open_basedir] = {{.SiteDir}}/:/tmp/:{{.SessionDir}}/
+php_admin_value[session.save_path] = {{.SessionDir}}
+{{- range .Ini}}
+php_value[{{.Key}}] = {{.Value}}
+{{- end}}

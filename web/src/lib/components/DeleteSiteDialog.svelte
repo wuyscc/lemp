@@ -1,0 +1,52 @@
+<script lang="ts">
+	import { Trash2 } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import Modal from './Modal.svelte';
+	import { api, ApiError } from '#lib/api.js';
+	import type { Site } from '#lib/sites.js';
+
+	let { site = $bindable(), ondone }: { site: Site | null; ondone: () => void | Promise<void> } = $props();
+	let open = $state(false);
+	let busy = $state(false);
+	let error = $state('');
+	$effect(() => {
+		open = site !== null;
+		error = '';
+	});
+	$effect(() => {
+		if (!open) site = null;
+	});
+
+	async function remove() {
+		if (!site) return;
+		busy = true;
+		error = '';
+		try {
+			await api('DELETE', `sites/${site.id}`);
+		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
+			error = e.message;
+			busy = false;
+			return;
+		}
+		busy = false;
+		open = false;
+		await ondone();
+	}
+</script>
+
+<Modal bind:open title="Delete site">
+	<div class="grid gap-4">
+		<p class="text-sm">
+			Delete <strong>{site?.domain}</strong>? Its nginx vhost and PHP pool are removed. The site files under
+			<code>{site?.doc_root}</code> are <strong>not</strong> deleted.
+		</p>
+		{#if error}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{error}</p>{/if}
+		<div class="flex justify-end gap-2">
+			<Button variant="outline" onclick={() => (open = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
+			<Button disabled={busy} onclick={remove} class="bg-destructive text-background text-[11px] tracking-[0.14em] uppercase hover:bg-destructive/80">
+				<Trash2 />Delete site
+			</Button>
+		</div>
+	</div>
+</Modal>

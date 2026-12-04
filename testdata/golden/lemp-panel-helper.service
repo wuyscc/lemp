@@ -1,0 +1,16 @@
+[Unit]
+Description=meow-lemp panel root helper
+After=network.target
+
+[Service]
+ExecStart=/opt/meow-lemp/panel/lemp-panel helper
+RuntimeDirectory=lemp
+RuntimeDirectoryMode=0755
+Restart=on-failure
+PrivateTmp=yes
+# No ProtectHome: Tools jobs run `meow` (HOME=/root), which keeps its credentials in /root/.meow-lemp.
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

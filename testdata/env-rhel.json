@@ -1,0 +1,2 @@
+{"family":"rhel","os":"rocky 9.4","nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","web_user":"nginx",
+ "php":[{"ver":"8.3","fpm_service":"php83-php-fpm"},{"ver":"8.2","fpm_service":"php82-php-fpm"}],"db":{"engine":"mysql","service":"mysqld"}}

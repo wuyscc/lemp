@@ -1,0 +1,156 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"log"
+	"os"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	"meow/internal/auth"
+	"meow/internal/env"
+	"meow/internal/helper"
+	"meow/internal/server"
+	"meow/internal/store"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	switch os.Args[1] {
+	case "serve":
+		serve()
+	case "helper":
+		runHelper()
+	default:
+		usage()
+	}
+}
+
+func usage() {
+	log.Fatal("usage: lemp-panel serve [-listen addr] [-data dir] [-env file] [-helper-socket path]\n" +
+		"       lemp-panel helper [-socket path] [-env file] [-group name] [-panel-user name]")
+}
+
+func serve() {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	listen := fs.String("listen", "127.0.0.1:8443", "listen address")
+	data := fs.String("data", "/var/lib/lemp-panel", "data directory")
+	envPath := fs.String("env", "/etc/lemp/env.json", "path to env.json")
+	helperSock := fs.String("helper-socket", "/run/lemp/helper.sock", "root helper unix socket")
+	fs.Parse(os.Args[2:])
+
+	e, err := env.Load(*envPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := os.MkdirAll(*data, 0o750); err != nil {
+		log.Fatal(err)
+	}
+	db, err := store.Open(filepath.Join(*data, "panel.db"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	a := auth.New(db)
+	if err := a.EnsureAdmin(os.Stdout); err != nil {
+		log.Fatal(err)
+	}
+	h := &helper.Client{Socket: *helperSock}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go server.RunRenewer(ctx, h, 24*time.Hour, server.RenewWindow, time.Now)
+	bk := server.NewBackups(db, h, filepath.Join(*data, "backup.key"), time.Now)
+	go bk.RunScheduler(ctx, time.Minute)
+	mon := server.NewMonitor(db, h, e, bk.Sealer(), time.Now)
+	go mon.RunScheduler(ctx, 10*time.Second)
+	go server.RunAuditPruner(ctx, db, 24*time.Hour, time.Now)
+	log.Fatal(server.New(a, e, db, h, server.WithBackups(bk), server.WithMonitor(mon)).Listen(*listen))
+}
+
+// runHelper runs the root helper daemon. Only root and the panel user may
+// connect; the socket is group-owned by -group with mode 0660.
+func runHelper() {
+	fs := flag.NewFlagSet("helper", flag.ExitOnError)
+	sock := fs.String("socket", "/run/lemp/helper.sock", "unix socket path")
+	envPath := fs.String("env", "/etc/lemp/env.json", "path to env.json")
+	group := fs.String("group", "lemp-panel", "socket group")
+	panelUser := fs.String("panel-user", "lemp-panel", "user the panel runs as")
+	meowBin := fs.String("meow-bin", helper.MeowBin, "installer script the Tools page runs ('' disables tools)")
+	fs.Parse(os.Args[2:])
+
+	e, err := env.Load(*envPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	u, err := user.Lookup(*panelUser)
+	if err != nil {
+		log.Fatal(err)
+	}
+	uid, err := strconv.ParseUint(u.Uid, 10, 32)
+	if err != nil {
+		log.Fatal(err)
+	}
+	g, err := user.LookupGroup(*group)
+	if err != nil {
+		log.Fatal(err)
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg := helper.ConfigFor(e)
+	cfg.MeowBin = *meowBin
+	// Vhosts are written to <nginx_conf_dir>/conf.d, which the installer's nginx.conf includes.
+	// /var/lib/lemp holds the sessions dir and the DB ownership file (root-owned, 0755).
+	for _, d := range []string{filepath.Dir(cfg.SessionDir), filepath.Dir(cfg.OwnedFile)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			log.Fatal(err)
+		}
+	}
+	// The backup dir itself (root-only, 0700) is created by the helper on first use.
+	if err := os.MkdirAll(filepath.Dir(cfg.BackupDir), 0o755); err != nil {
+		log.Fatal(err)
+	}
+	for _, d := range []string{cfg.NginxDir, cfg.HtpasswdDir, cfg.SessionDir, cfg.CertDir} {
+		if err := helper.EnsureDir(d, 0, 0); err != nil {
+			log.Fatal(err)
+		}
+	}
+	web, err := user.Lookup(e.WebUser)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if cfg.WebUID, err = strconv.Atoi(web.Uid); err != nil {
+		log.Fatal(err)
+	}
+	if cfg.WebGID, err = strconv.Atoi(web.Gid); err != nil {
+		log.Fatal(err)
+	}
+	cfg.AllowedUIDs = []uint32{0, uint32(uid)}
+	cfg.Exec = helper.OSExecutor{}
+	s, err := helper.New(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	l, err := helper.Listen(*sock, gid)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("helper listening on %s", *sock)
+	// On SIGTERM/SIGINT stop a running tools job (killing meow's process group) before exiting.
+	go func() {
+		c := make(chan os.Signal, 1)
+		signal.Notify(c, syscall.SIGTERM, syscall.SIGINT)
+		<-c
+		s.Close()
+		os.Exit(0)
+	}()
+	log.Fatal(s.Serve(l))
+}

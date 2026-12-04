@@ -1,0 +1,81 @@
+export type TotpStatus = { enabled: boolean; recovery_remaining: number };
+
+export type SessionInfo = { id: number; created_at: string; expires_at: string; ip: string; current: boolean };
+
+export type ApiToken = {
+	id: number;
+	name: string;
+	prefix: string;
+	scope: 'read' | 'write';
+	created_at: string;
+	last_used_at: string | null;
+	expires_at: string | null;
+	revoked: boolean;
+	expired: boolean;
+};
+/** Returned once by POST security/tokens; `token` is never available again. */
+export type CreatedToken = ApiToken & { token: string };
+
+export type AuditEntry = {
+	id: number;
+	ts: string;
+	user_id: number | null;
+	username: string;
+	token_id: number | null;
+	method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+	path: string;
+	status: number;
+	ip: string;
+	request_id: string;
+	action: string;
+	detail: string;
+};
+
+export type Jail = {
+	name: string;
+	currently_failed: number;
+	total_failed: number;
+	currently_banned: number;
+	total_banned: number;
+	banned_ips: string[];
+	ips_truncated: boolean;
+};
+export type Fail2ban = { installed: boolean; running: boolean; jails: Jail[]; truncated: boolean };
+
+export type FirewallBackend = {
+	name: 'ufw' | 'firewalld' | 'nftables';
+	installed: boolean;
+	active: boolean;
+	ports: string[];
+	services: string[];
+	rules: number;
+	truncated: boolean;
+};
+export type Firewall = { backends: FirewallBackend[] };
+
+export const PER_PAGE = 20;
+
+export const SCOPE_LABEL: Record<ApiToken['scope'], string> = { read: 'Read only', write: 'Read and write' };
+export const EXPIRY_CHOICES: [number, string][] = [
+	[0, 'Never'],
+	[7, '7 days'],
+	[30, '30 days'],
+	[90, '90 days'],
+	[365, '1 year']
+];
+
+export function tokenState(t: ApiToken): 'revoked' | 'expired' | 'active' {
+	return t.revoked ? 'revoked' : t.expired ? 'expired' : 'active';
+}
+
+export const statusDot = (status: number) => (status >= 500 ? 'bg-destructive' : status >= 400 ? 'bg-primary' : 'bg-ok');
+
+/** Copies text; resolves false when the clipboard is unavailable. */
+export async function copyText(text: string): Promise<boolean> {
+	try {
+		await navigator.clipboard.writeText(text);
+		return true;
+	} catch {
+		return false;
+	}
+}

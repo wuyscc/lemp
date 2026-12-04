@@ -1,0 +1,412 @@
+package helper
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"meow/internal/env"
+)
+
+type call []string
+
+type fakeExec struct {
+	calls []call
+	stdin []string          // per call; "" for Run
+	out   map[string][]byte // keyed by joined argv
+	fail  map[string]error
+	fn    func(stdin string) ([]byte, error) // if set, answers RunInput instead of out/fail
+	// on, if set, answers a call first; handled=false falls through to fn/out/fail.
+	on func(c call) (out []byte, err error, handled bool)
+}
+
+func (f *fakeExec) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return f.RunInput(ctx, nil, name, args...)
+}
+
+func (f *fakeExec) RunInput(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	c := append(call{name}, args...)
+	f.calls = append(f.calls, c)
+	f.stdin = append(f.stdin, string(stdin))
+	if f.on != nil {
+		if out, err, ok := f.on(c); ok {
+			return out, err
+		}
+	}
+	if f.fn != nil {
+		return f.fn(string(stdin))
+	}
+	k := strings.Join(c, " ")
+	return f.out[k], f.fail[k]
+}
+
+func newTestServer(t *testing.T, roots ...string) (*Server, *fakeExec) {
+	t.Helper()
+	fx := &fakeExec{out: map[string][]byte{}, fail: map[string]error{}}
+	s, err := New(Config{
+		AllowedUIDs: []uint32{uint32(os.Getuid())},
+		Units:       []string{"nginx", "php8.3-fpm", "mariadb"},
+		Roots:       roots,
+		Exec:        fx,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, fx
+}
+
+func do(s *Server, action string, args any) Response {
+	raw, _ := json.Marshal(args)
+	return s.Handle(context.Background(), Request{Action: action, Args: raw})
+}
+
+func wantCode(t *testing.T, r Response, code string) {
+	t.Helper()
+	if code == "" {
+		if !r.OK || r.Error != nil {
+			t.Fatalf("want ok, got %+v", r.Error)
+		}
+		return
+	}
+	if r.OK || r.Error == nil || r.Error.Code != code {
+		t.Fatalf("want error %q, got ok=%v err=%+v", code, r.OK, r.Error)
+	}
+}
+
+func TestUnitsFromEnv(t *testing.T) {
+	e := &env.Env{PHP: []env.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}, {Ver: "8.2", FPMService: "php-fpm"}}, DB: env.DB{Service: "mariadb"}}
+	got := Units(e)
+	want := []string{"nginx", "php8.3-fpm", "php-fpm", "mariadb"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestNewRejectsBadConfig(t *testing.T) {
+	for _, c := range []Config{
+		{Units: []string{"nginx; rm -rf /"}, Exec: &fakeExec{}},
+		{Units: []string{"-nginx"}, Exec: &fakeExec{}},
+		{Roots: []string{"relative/dir"}, Exec: &fakeExec{}},
+		{Roots: []string{"/"}, Exec: &fakeExec{}},
+		{Roots: []string{"/var/www/"}, Exec: &fakeExec{}},
+		{},
+	} {
+		if _, err := New(c); err == nil {
+			t.Errorf("accepted %+v", c)
+		}
+	}
+}
+
+func TestUnknownAction(t *testing.T) {
+	s, fx := newTestServer(t)
+	wantCode(t, do(s, "shell.exec", map[string]string{"cmd": "id"}), CodeUnknownAction)
+	wantCode(t, do(s, "", nil), CodeUnknownAction)
+	if len(fx.calls) != 0 {
+		t.Fatal(fx.calls)
+	}
+}
+
+func TestSvcControl(t *testing.T) {
+	s, fx := newTestServer(t)
+	wantCode(t, do(s, ActionSvcControl, SvcControlArgs{Unit: "php8.3-fpm", Op: "restart"}), "")
+	if want := (call{"systemctl", "restart", "--", "php8.3-fpm"}); !reflect.DeepEqual(fx.calls, []call{want}) {
+		t.Fatalf("calls %v", fx.calls)
+	}
+
+	fx.calls = nil
+	fx.out["systemctl show --property=ActiveState --value -- mariadb"] = []byte("active\n")
+	r := do(s, ActionSvcControl, SvcControlArgs{Unit: "mariadb", Op: "status"})
+	wantCode(t, r, "")
+	var res SvcControlResult
+	json.Unmarshal(r.Data, &res)
+	if res.State != "active" {
+		t.Fatalf("state %q", res.State)
+	}
+}
+
+func TestSvcControlValidation(t *testing.T) {
+	s, fx := newTestServer(t)
+	for _, a := range []any{
+		SvcControlArgs{Unit: "sshd", Op: "stop"},
+		SvcControlArgs{Unit: "nginx; reboot", Op: "stop"},
+		SvcControlArgs{Unit: "--help", Op: "stop"},
+		SvcControlArgs{Unit: "nginx", Op: "enable"},
+		SvcControlArgs{Unit: "nginx", Op: ""},
+		map[string]string{"unit": "nginx", "op": "stop", "extra": "x"},
+		"not an object",
+	} {
+		wantCode(t, do(s, ActionSvcControl, a), CodeInvalidArgs)
+	}
+	r := s.Handle(context.Background(), Request{Action: ActionSvcControl, Args: json.RawMessage(`{"unit":"nginx","op":"stop"}{"unit":"x"}`)})
+	wantCode(t, r, CodeInvalidArgs)
+	if len(fx.calls) != 0 {
+		t.Fatal(fx.calls)
+	}
+}
+
+func TestSvcControlExecErrors(t *testing.T) {
+	s, fx := newTestServer(t)
+	fx.fail["systemctl stop -- nginx"] = errors.New("exit status 1")
+	wantCode(t, do(s, ActionSvcControl, SvcControlArgs{Unit: "nginx", Op: "stop"}), CodeExecFailed)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fx.fail["systemctl start -- nginx"] = context.Canceled
+	raw, _ := json.Marshal(SvcControlArgs{Unit: "nginx", Op: "start"})
+	wantCode(t, s.Handle(ctx, Request{Action: ActionSvcControl, Args: raw}), CodeTimeout)
+}
+
+func TestNginxTestReload(t *testing.T) {
+	s, fx := newTestServer(t)
+	wantCode(t, do(s, ActionNginxTestReload, nil), "")
+	want := []call{{"nginx", "-t"}, {"systemctl", "reload", "--", "nginx"}}
+	if !reflect.DeepEqual(fx.calls, want) {
+		t.Fatalf("calls %v", fx.calls)
+	}
+
+	fx.calls = nil
+	fx.out["nginx -t"] = []byte("nginx: [emerg] unexpected \"}\"")
+	fx.fail["nginx -t"] = errors.New("exit status 1")
+	r := do(s, ActionNginxTestReload, nil)
+	wantCode(t, r, CodeNginxTestFailed)
+	if !strings.Contains(r.Error.Message, "emerg") {
+		t.Fatalf("message %q", r.Error.Message)
+	}
+	if len(fx.calls) != 1 {
+		t.Fatalf("reloaded after failed test: %v", fx.calls)
+	}
+
+	wantCode(t, do(s, ActionNginxTestReload, map[string]string{"x": "y"}), CodeInvalidArgs)
+}
+
+// --- fs.write_atomic ---
+
+func jailFixture(t *testing.T) (s *Server, root, outside string) {
+	t.Helper()
+	base := t.TempDir()
+	root = filepath.Join(base, "www")
+	outside = filepath.Join(base, "outside")
+	for _, d := range []string{root, outside, filepath.Join(root, "site", "conf")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ = newTestServer(t, root)
+	return s, root, outside
+}
+
+func TestWriteAtomicNewAndReplace(t *testing.T) {
+	s, root, _ := jailFixture(t)
+	p := filepath.Join(root, "site", "conf", "a.conf")
+
+	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "one"}), "")
+	assertFile(t, p, "one", 0o644)
+
+	os.Chmod(p, 0o640)
+	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "two"}), "")
+	assertFile(t, p, "two", 0o640) // existing mode preserved
+
+	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "three", Mode: 0o600}), "")
+	assertFile(t, p, "three", 0o600)
+
+	ents, _ := os.ReadDir(filepath.Dir(p))
+	if len(ents) != 1 {
+		t.Fatalf("temp file left behind: %v", ents)
+	}
+}
+
+func TestWriteAtomicSymlinkInsideRootAllowed(t *testing.T) {
+	s, root, _ := jailFixture(t)
+	os.Symlink("site", filepath.Join(root, "alias"))
+	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: filepath.Join(root, "alias", "b.conf"), Content: "x"}), "")
+	assertFile(t, filepath.Join(root, "site", "b.conf"), "x", 0o644)
+
+	// os.Root treats absolute symlinks as escapes even when they point inside.
+	os.Symlink(filepath.Join(root, "site"), filepath.Join(root, "abs"))
+	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: filepath.Join(root, "abs", "c.conf"), Content: "x"}), CodePathEscape)
+}
+
+func TestWriteAtomicJailEscapes(t *testing.T) {
+	s, root, outside := jailFixture(t)
+	victim := filepath.Join(outside, "victim")
+	os.WriteFile(victim, []byte("orig"), 0o644)
+	os.Symlink(outside, filepath.Join(root, "evil"))                    // symlinked parent dir
+	os.Symlink(victim, filepath.Join(root, "site", "link.conf"))        // symlinked final component
+	os.Symlink(filepath.Join(root, "evil"), filepath.Join(root, "hop")) // chained symlink
+
+	cases := map[string]string{
+		filepath.Join(outside, "x"):              CodePathEscape,
+		root:                                     CodePathEscape,
+		root + "x/a":                             CodePathEscape, // sibling sharing prefix
+		"/etc/passwd":                            CodePathEscape,
+		filepath.Join(root, "evil", "victim"):    CodePathEscape,
+		filepath.Join(root, "evil", "new"):       CodePathEscape,
+		filepath.Join(root, "hop", "victim"):     CodePathEscape,
+		filepath.Join(root, "site", "link.conf"): CodePathEscape,
+		filepath.Join(root, "site"):              CodePathEscape, // directory target
+		root + "/site/../../outside/victim":      CodeInvalidArgs,
+		root + "/site/./a":                       CodeInvalidArgs,
+		root + "//site/a":                        CodeInvalidArgs,
+		root + "/site/a/":                        CodeInvalidArgs,
+		"site/a":                                 CodeInvalidArgs,
+		"":                                       CodeInvalidArgs,
+		root + "/site/a\x00b":                    CodeInvalidArgs,
+		filepath.Join(root, "missing", "dir", "a"): CodeInvalidArgs,
+	}
+	for p, code := range cases {
+		t.Run(p, func(t *testing.T) {
+			wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "pwned"}), code)
+		})
+	}
+	assertFile(t, victim, "orig", 0o644)
+	if _, err := os.Stat(filepath.Join(outside, "new")); err == nil {
+		t.Fatal("file created outside jail")
+	}
+	if ents, _ := os.ReadDir(outside); len(ents) != 1 {
+		t.Fatalf("outside dir modified: %v", ents)
+	}
+}
+
+func TestWriteAtomicValidation(t *testing.T) {
+	s, root, _ := jailFixture(t)
+	p := filepath.Join(root, "site", "a")
+	for _, a := range []any{
+		WriteAtomicArgs{Path: p, Content: "x", Mode: 0o777},
+		WriteAtomicArgs{Path: p, Content: "x", Mode: 0o4755},
+		WriteAtomicArgs{Path: p, Content: "x", Mode: 0o666},
+		WriteAtomicArgs{Path: p, Content: strings.Repeat("a", MaxContentBytes+1)},
+		map[string]any{"path": p, "content": "x", "owner": "root"},
+	} {
+		wantCode(t, do(s, ActionFSWriteAtomic, a), CodeInvalidArgs)
+	}
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("file written despite invalid args")
+	}
+}
+
+func assertFile(t *testing.T, p, content string, mode os.FileMode) {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Lstat(p)
+	if string(b) != content || fi.Mode() != mode {
+		t.Fatalf("%s: got %q %v, want %q %v", p, b, fi.Mode(), content, mode)
+	}
+}
+
+// --- nginx managed dir ---
+
+func nginxFixture(t *testing.T) (s *Server, nginxConf, sites string) {
+	t.Helper()
+	base := t.TempDir()
+	nginxConf = filepath.Join(base, "nginx")
+	sites = filepath.Join(base, "www")
+	for _, d := range []string{
+		filepath.Join(nginxConf, "lemp-sites", "sub"),
+		filepath.Join(nginxConf, "modules-enabled"),
+		filepath.Join(nginxConf, "conf.d"),
+		sites,
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := New(Config{
+		Roots:    []string{sites},
+		NginxDir: filepath.Join(nginxConf, "lemp-sites"),
+		Exec:     &fakeExec{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, nginxConf, sites
+}
+
+// Raw writes can no longer reach the nginx config at all: vhosts are only
+// written by nginx.write_vhost from typed fields.
+func TestWriteAtomicNginxDirRefused(t *testing.T) {
+	s, nc, sites := nginxFixture(t)
+	ls := filepath.Join(nc, "lemp-sites")
+	for _, p := range []string{
+		filepath.Join(ls, "example.com.conf"),
+		filepath.Join(nc, "nginx.conf"),
+		filepath.Join(nc, "modules-enabled", "x.conf"),
+		filepath.Join(nc, "conf.d", "x.conf"),
+		filepath.Join(ls, "sub", "x.conf"),
+	} {
+		t.Run(p, func(t *testing.T) {
+			wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "load_module /x.so;"}), CodePathEscape)
+		})
+	}
+	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: sites + "/x/../lemp-sites.conf", Content: "x"}), CodeInvalidArgs)
+	if ents, _ := os.ReadDir(ls); len(ents) != 1 { // only "sub"
+		t.Fatalf("nginx dir modified: %v", ents)
+	}
+}
+
+func TestWriteAtomicSitesRootCannotReachNginxDir(t *testing.T) {
+	s, nc, sites := nginxFixture(t)
+	os.Symlink(filepath.Join(nc, "lemp-sites"), filepath.Join(sites, "abs"))
+	rel, _ := filepath.Rel(sites, filepath.Join(nc, "lemp-sites"))
+	os.Symlink(rel, filepath.Join(sites, "rel"))
+	for _, p := range []string{filepath.Join(sites, "abs", "evil.conf"), filepath.Join(sites, "rel", "evil.conf")} {
+		wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "x"}), CodePathEscape)
+	}
+	if ents, _ := os.ReadDir(filepath.Join(nc, "lemp-sites")); len(ents) != 1 { // only "sub"
+		t.Fatalf("nginx dir modified: %v", ents)
+	}
+}
+
+func TestNewRejectsOverlappingManagedDirs(t *testing.T) {
+	for _, c := range []Config{
+		{Roots: []string{"/etc/nginx"}, NginxDir: "/etc/nginx/lemp-sites"},
+		{Roots: []string{"/var/www/nginx/lemp-sites/x"}, NginxDir: "/var/www/nginx/lemp-sites"},
+		{Roots: []string{"/etc/nginx/lemp-sites"}, NginxDir: "/etc/nginx/lemp-sites"},
+		{NginxDir: "relative"},
+		{Roots: []string{"/etc/php"}, PHP: []env.PHP{{Ver: "8.3", PoolDir: "/etc/php/8.3/fpm/pool.d"}}},
+		{Roots: []string{"/etc/opt/remi/php83/php.d"}, PHP: []env.PHP{{Ver: "8.3", IniDir: "/etc/opt/remi/php83/php.d"}}},
+		{Roots: []string{"/etc/nginx"}, HtpasswdDir: "/etc/nginx/lemp-htpasswd"},
+		{WebUser: "www-data\nuser = root"},
+		{SitesRoot: "/var/w w w"},
+		{Roots: []string{"/var/lib/lemp"}, SessionDir: "/var/lib/lemp/sessions"},
+		{Roots: []string{"/etc/letsencrypt/live"}, LEDir: "/etc/letsencrypt"},
+		{LEDir: "relative"},
+	} {
+		c.Exec = &fakeExec{}
+		if _, err := New(c); err == nil {
+			t.Errorf("accepted %+v", c)
+		}
+	}
+}
+
+func TestEnsureDir(t *testing.T) {
+	base := t.TempDir()
+	d := filepath.Join(base, "lemp-sites")
+	if err := EnsureDir(d, os.Getuid(), os.Getgid()); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(d)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o755 {
+		t.Fatalf("%v %v", fi, err)
+	}
+	if err := EnsureDir(d, os.Getuid(), os.Getgid()); err != nil { // idempotent
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	os.Symlink(base, link)
+	if err := EnsureDir(link, os.Getuid(), os.Getgid()); err == nil {
+		t.Fatal("accepted symlink as managed dir")
+	}
+	f := filepath.Join(base, "file")
+	os.WriteFile(f, nil, 0o644)
+	if err := EnsureDir(f, os.Getuid(), os.Getgid()); err == nil {
+		t.Fatal("accepted regular file as managed dir")
+	}
+}

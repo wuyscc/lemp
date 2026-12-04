@@ -1,0 +1,132 @@
+@import "tailwindcss";
+
+@font-face {
+	font-family: "IBM Plex Mono";
+	font-weight: 400;
+	font-display: swap;
+	src: url("/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+	font-family: "IBM Plex Mono";
+	font-weight: 500;
+	font-display: swap;
+	src: url("/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+	font-family: "IBM Plex Mono";
+	font-weight: 600;
+	font-display: swap;
+	src: url("/fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+}
+
+@custom-variant dark (&:is(.dark *));
+
+/* Light: warm paper. Accent pairs are chosen so --accent-fg on --accent is >= 4.5:1. */
+:root {
+	--background: #f6f6f4;
+	--foreground: #151517;
+	--card: #fbfbfa;
+	--card-foreground: #151517;
+	--popover: #fbfbfa;
+	--popover-foreground: #151517;
+	--secondary: #ebebe8;
+	--secondary-foreground: #151517;
+	--muted: #ebebe8;
+	--muted-foreground: #5c5c63;
+	--accent: #e4e4e0;
+	--accent-foreground: #151517;
+	--destructive: #b91c1c;
+	--border: #cfcfca;
+	--input: #cfcfca;
+	--accent-c: #a85a18;
+	--accent-fg: #ffffff;
+	--ok: #047857;
+	--bad: #b91c1c;
+	color-scheme: light;
+}
+.dark {
+	--background: #1c1c1c;
+	--foreground: #ececec;
+	--card: #242424;
+	--card-foreground: #e8e8ea;
+	--popover: #242424;
+	--popover-foreground: #e8e8ea;
+	--secondary: #2c2c2c;
+	--secondary-foreground: #e8e8ea;
+	--muted: #2c2c2c;
+	--muted-foreground: #9a9a9a;
+	--accent: #2f2f2f;
+	--accent-foreground: #e8e8ea;
+	--destructive: #f87171;
+	--border: #363636;
+	--input: #444444;
+	--accent-c: #d4833f;
+	--accent-fg: #1a1208;
+	--ok: #34d399;
+	--bad: #f87171;
+	color-scheme: dark;
+}
+[data-scheme="indigo"] { --accent-c: #4f46e5; --accent-fg: #fff; }
+.dark[data-scheme="indigo"] { --accent-c: #5b5ef0; --accent-fg: #fff; }
+[data-scheme="emerald"] { --accent-c: #047857; --accent-fg: #fff; }
+[data-scheme="amber"] { --accent-c: #b45309; --accent-fg: #fff; }
+[data-scheme="rose"] { --accent-c: #e11d48; --accent-fg: #fff; }
+[data-scheme="slate"] { --accent-c: #475569; --accent-fg: #fff; }
+.dark[data-scheme="emerald"] { --accent-c: #10b981; --accent-fg: #04130d; }
+.dark[data-scheme="amber"] { --accent-c: #f59e0b; --accent-fg: #1a1204; }
+.dark[data-scheme="rose"] { --accent-c: #e11d48; --accent-fg: #fff; }
+.dark[data-scheme="slate"] { --accent-c: #94a3b8; --accent-fg: #0b1220; }
+
+:root, .dark {
+	--primary: var(--accent-c);
+	--primary-foreground: var(--accent-fg);
+	--ring: var(--accent-c);
+}
+
+@theme inline {
+	--font-sans: "IBM Plex Mono", ui-monospace, monospace;
+	--font-mono: "IBM Plex Mono", ui-monospace, monospace;
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-ring: var(--ring);
+	--color-ok: var(--ok);
+	/* sharp corners: 0-2px everywhere */
+	--radius-xs: 0px;
+	--radius-sm: 0px;
+	--radius-md: 1px;
+	--radius-lg: 2px;
+	--radius-xl: 2px;
+	--radius-2xl: 2px;
+	--radius-3xl: 2px;
+	--radius-4xl: 2px;
+}
+
+@layer base {
+	* { @apply border-border outline-ring/50; }
+	body { @apply bg-background text-foreground font-sans text-[13px] antialiased; }
+	:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*, ::before, ::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+		scroll-behavior: auto !important;
+	}
+}

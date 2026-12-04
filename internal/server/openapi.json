@@ -1,0 +1,8308 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "meow-lemp panel API",
+  "version": "1.0.0",
+  "description": "JSON API of the meow-lemp panel, mounted at /api/v1.\n\nAuthentication: a session cookie (`lemp_session`, set by POST /auth/login) or an API token (`Authorization: Bearer <token>`, created under Security). Every route except GET /health, POST /auth/login and POST /auth/login/2fa requires one of them. This document itself is served behind authentication.\n\nCSRF: with cookie auth every non-GET request must send `X-Requested-With: lemp-panel`. Bearer-token requests do not need it, except the two login routes. Read-scope tokens can only use GET; routes marked session-only reject tokens.\n\nAll responses use the Envelope shape. Lists accept page, per_page (max 100), q, sort and filter[...] query parameters and return meta."
+ },
+ "servers": [
+  {
+   "url": "/api/v1"
+  }
+ ],
+ "security": [
+  {
+   "cookieAuth": []
+  },
+  {
+   "bearerAuth": []
+  }
+ ],
+ "tags": [
+  {
+   "name": "auth"
+  },
+  {
+   "name": "security"
+  },
+  {
+   "name": "system"
+  },
+  {
+   "name": "sites"
+  },
+  {
+   "name": "files"
+  },
+  {
+   "name": "cron"
+  },
+  {
+   "name": "php"
+  },
+  {
+   "name": "databases"
+  },
+  {
+   "name": "certificates"
+  },
+  {
+   "name": "services"
+  },
+  {
+   "name": "logs"
+  },
+  {
+   "name": "backups"
+  },
+  {
+   "name": "tools"
+  },
+  {
+   "name": "monitoring"
+  }
+ ],
+ "paths": {
+  "/health": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Liveness check",
+    "responses": {
+     "200": {
+      "description": "Service is up",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "status": {
+               "type": "string",
+               "enum": [
+                "ok"
+               ]
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    },
+    "security": []
+   }
+  },
+  "/openapi.json": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "This OpenAPI document",
+    "responses": {
+     "200": {
+      "description": "The OpenAPI 3.1 document (raw JSON, not wrapped in the envelope)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/auth/login": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Log in with username and password",
+    "description": "Always needs the X-Requested-With header, even when called with a bearer token. Five failed attempts lock the IP+user pair for 15 minutes (429 `locked`).",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LoginRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "A session cookie is set (login done), or a second factor is required (mfa_required)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/LoginResult"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    },
+    "security": []
+   }
+  },
+  "/auth/login/2fa": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Complete a login that needs a second factor",
+    "description": "Send exactly one of code (TOTP) or recovery_code. 401 codes: invalid_mfa_token (login expired, start over), invalid_code.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Login2faRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Logged in, session cookie set",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/User"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    },
+    "security": []
+   }
+  },
+  "/auth/me": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Current user",
+    "description": "Also callable while must_change is set.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/User"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/auth/logout": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Log out (ends the session cookie)",
+    "description": "Session only.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/auth/password": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Change the password",
+    "description": "Session only. Required first when must_change is true; every other route answers 403 password_change_required until then. Invalid `current` is a 422 on field `current`.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PasswordRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/auth/2fa": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "2FA status",
+    "description": "Session only.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/TOTPStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/auth/2fa/setup": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Start 2FA enrolment (new secret)",
+    "description": "Session only. 409 already_enabled if 2FA is on; 503 encryption_unavailable if the panel has no key file.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/TOTPSetup"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "503": {
+      "$ref": "#/components/responses/ServiceUnavailable"
+     }
+    }
+   }
+  },
+  "/auth/2fa/enable": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Confirm a TOTP code and enable 2FA",
+    "description": "Session only. Recovery codes are shown once.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CodeRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/RecoveryCodes"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "503": {
+      "$ref": "#/components/responses/ServiceUnavailable"
+     }
+    }
+   }
+  },
+  "/auth/2fa/disable": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Disable 2FA",
+    "description": "Session only. Needs the password and a current code or recovery code.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Disable2faRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     }
+    }
+   }
+  },
+  "/auth/2fa/recovery/regenerate": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Replace the recovery codes",
+    "description": "Session only.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CodeRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/RecoveryCodes"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     }
+    }
+   }
+  },
+  "/security/audit": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Audit log of mutating requests",
+    "description": "`q` matches the request path. Entries older than 180 days are pruned.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Page"
+     },
+     {
+      "$ref": "#/components/parameters/PerPage"
+     },
+     {
+      "$ref": "#/components/parameters/Q"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Field to sort by; prefix with - for descending. Default: -ts.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "ts",
+        "status",
+        "method",
+        "username",
+        "path",
+        "action",
+        "-ts",
+        "-status",
+        "-method",
+        "-username",
+        "-path",
+        "-action"
+       ]
+      }
+     },
+     {
+      "name": "filter[user]",
+      "in": "query",
+      "description": "Exact username",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[method]",
+      "in": "query",
+      "description": "POST, PUT, PATCH or DELETE",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[status]",
+      "in": "query",
+      "description": "Status code (200) or class (2xx)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[from]",
+      "in": "query",
+      "description": "Date (2026-03-01) or RFC 3339 time, inclusive",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[to]",
+      "in": "query",
+      "description": "Date or RFC 3339 time; a date means the whole day",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/AuditEntry"
+             }
+            },
+            "meta": {
+             "$ref": "#/components/schemas/Meta"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/security/fail2ban": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "fail2ban status (read-only)",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Fail2ban"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/security/firewall": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Firewall status (read-only)",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Firewall"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/security/tokens": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "List the caller's API tokens",
+    "description": "Session only.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/APIToken"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Create an API token",
+    "description": "Session only. Send the token as `Authorization: Bearer <token>`. A read-scope token can only use GET.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateTokenRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created; `token` is shown once",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/CreatedAPIToken"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/security/tokens/{id}": {
+   "delete": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Revoke an API token",
+    "description": "Session only.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/security/sessions": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "List the caller's sessions",
+    "description": "Session only.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Session"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/security/sessions/{id}": {
+   "delete": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Revoke a session",
+    "description": "Session only.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/system/env": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Installer environment summary",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/SystemEnv"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/search": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Search sites, databases, database users and backup jobs",
+    "description": "Registry only (no helper calls). Up to 5 results per type, 20 in total. Certificates are not searched because listing them needs the helper.",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": true,
+      "description": "Substring to match, 2-64 characters.",
+      "schema": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 64
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "properties": {
+               "type": {
+                "type": "string",
+                "enum": [
+                 "site",
+                 "database",
+                 "db_user",
+                 "backup_job"
+                ]
+               },
+               "id": {
+                "type": "integer"
+               },
+               "title": {
+                "type": "string"
+               },
+               "subtitle": {
+                "type": "string"
+               },
+               "href": {
+                "type": "string"
+               }
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/system/metrics": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "CPU, memory, swap, disk, load, uptime",
+    "description": "Fields are null when unavailable on the host.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Metrics"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/sites": {
+   "get": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "List sites",
+    "description": "`q` is a substring match on the domain.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Page"
+     },
+     {
+      "$ref": "#/components/parameters/PerPage"
+     },
+     {
+      "$ref": "#/components/parameters/Q"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Field to sort by; prefix with - for descending. Default: domain.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "domain",
+        "status",
+        "php_version",
+        "created_at",
+        "updated_at",
+        "-domain",
+        "-status",
+        "-php_version",
+        "-created_at",
+        "-updated_at"
+       ]
+      }
+     },
+     {
+      "name": "filter[status]",
+      "in": "query",
+      "description": "active or disabled",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[php]",
+      "in": "query",
+      "description": "PHP version, or `none`",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Site"
+             }
+            },
+            "meta": {
+             "$ref": "#/components/schemas/Meta"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "Create a site (vhost and PHP-FPM pool)",
+    "description": "422 nginx_test_failed / php_test_failed mean the change was rolled back.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SiteRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Site"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/importable": {
+   "get": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "List installer sites that can be imported",
+    "description": "Read-only scan of the installer's vhosts (`<nginx>/conf.d/DOMAIN.conf` with a `# meow-lemp:` header) that are not panel sites yet. `importable` is false with a `reason` when the panel cannot manage the site (site directory outside sites_root, PHP version not installed, document root outside the site directory). 502 when the helper is unavailable.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/ImportableSite"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/import": {
+   "post": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "Import installer sites",
+    "description": "Adopts installer vhosts as panel sites with the parsed settings (domain, PHP version, document root, HTTPS). The vhost is NOT rewritten: the site is `imported` until its first save (PUT), which re-renders the vhost in the panel's format and replaces custom nginx directives, redirects and basic auth that the installer's vhost had. All domains must be importable; otherwise 422 names the offending `domains[i]`.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ImportRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Site"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}": {
+   "get": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "Get a site",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Site"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "Replace a site's settings",
+    "description": "Full replacement; the domain cannot change. An empty basic_auth.password keeps the stored one.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SiteRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Site"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "Delete a site's vhost and pool (files stay)",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/files": {
+   "get": {
+    "tags": [
+     "files"
+    ],
+    "summary": "List a folder",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "path",
+      "in": "query",
+      "description": "Folder relative to the site directory; empty = site root",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/FileListing"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Delete a file or folder",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "path",
+      "in": "query",
+      "required": true,
+      "description": "Relative path (the site root cannot be deleted)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "recursive",
+      "in": "query",
+      "description": "true also deletes a non-empty folder",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/files/content": {
+   "get": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Read a text file",
+    "description": "415 binary for non-text files; 413 too_large above the edit limit.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "path",
+      "in": "query",
+      "required": true,
+      "description": "Relative file path",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/FileContent"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "413": {
+      "$ref": "#/components/responses/PayloadTooLarge"
+     },
+     "415": {
+      "$ref": "#/components/responses/UnsupportedMedia"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Write a text file",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WriteFileRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "413": {
+      "$ref": "#/components/responses/PayloadTooLarge"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/files/dir": {
+   "post": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Create a folder",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PathRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/files/rename": {
+   "post": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Rename or move a file or folder",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RenameRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/files/upload": {
+   "post": {
+    "tags": [
+     "files"
+    ],
+    "summary": "Upload one file",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "multipart/form-data": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "file": {
+          "type": "string",
+          "contentEncoding": "base64",
+          "contentMediaType": "application/octet-stream",
+          "description": "The file (multipart part)"
+         },
+         "path": {
+          "type": "string",
+          "description": "Target folder, empty = site root"
+         },
+         "overwrite": {
+          "type": "string",
+          "enum": [
+           "true"
+          ],
+          "description": "true replaces an existing file"
+         }
+        },
+        "required": [
+         "file"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "path": {
+               "type": "string"
+              },
+              "size": {
+               "type": "integer"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "413": {
+      "$ref": "#/components/responses/PayloadTooLarge"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/cron": {
+   "get": {
+    "tags": [
+     "cron"
+    ],
+    "summary": "List a site's cron entries",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/CronEntry"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "cron"
+    ],
+    "summary": "Add a cron entry",
+    "description": "422 too_many above the per-site limit.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CronRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/CronEntry"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/cron/{cid}": {
+   "put": {
+    "tags": [
+     "cron"
+    ],
+    "summary": "Replace a cron entry",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "description": "Cron entry id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CronRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/CronEntry"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "cron"
+    ],
+    "summary": "Delete a cron entry",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "cid",
+      "in": "path",
+      "required": true,
+      "description": "Cron entry id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/php": {
+   "get": {
+    "tags": [
+     "php"
+    ],
+    "summary": "Installed PHP versions, ini overrides and limits",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PHPInfo"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/php/{version}/ini": {
+   "put": {
+    "tags": [
+     "php"
+    ],
+    "summary": "Replace a version's php.ini overrides",
+    "description": "An empty map removes the overrides. Keys and ranges are in `ini_limits` of GET /php.",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "description": "Installed PHP version, e.g. 8.3",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/IniRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PHPVersion"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/db-server": {
+   "get": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Database server capabilities",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/DBServerInfo"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/databases": {
+   "get": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "List databases",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Page"
+     },
+     {
+      "$ref": "#/components/parameters/PerPage"
+     },
+     {
+      "$ref": "#/components/parameters/Q"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Field to sort by; prefix with - for descending. Default: name.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "name",
+        "charset",
+        "created_at",
+        "-name",
+        "-charset",
+        "-created_at"
+       ]
+      }
+     },
+     {
+      "name": "filter[charset]",
+      "in": "query",
+      "description": "utf8mb4 or latin1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[user_id]",
+      "in": "query",
+      "description": "Only databases granted to this db-user id",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Database"
+             }
+            },
+            "meta": {
+             "$ref": "#/components/schemas/Meta"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Create a database",
+    "description": "409 db_not_installed when no database server exists.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DatabaseRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Database"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/databases/{id}": {
+   "get": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Get a database",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Database"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Drop a database",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "confirm",
+      "in": "query",
+      "required": true,
+      "description": "Must equal the database name",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/db-users": {
+   "get": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "List database users",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Page"
+     },
+     {
+      "$ref": "#/components/parameters/PerPage"
+     },
+     {
+      "$ref": "#/components/parameters/Q"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Field to sort by; prefix with - for descending. Default: name.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "name",
+        "host",
+        "created_at",
+        "updated_at",
+        "-name",
+        "-host",
+        "-created_at",
+        "-updated_at"
+       ]
+      }
+     },
+     {
+      "name": "filter[host]",
+      "in": "query",
+      "description": "localhost or 127.0.0.1",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[database_id]",
+      "in": "query",
+      "description": "Only users granted on this database id",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/DBUser"
+             }
+            },
+            "meta": {
+             "$ref": "#/components/schemas/Meta"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Create a database user",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DBUserRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created; `password` is present only when generate_password was used",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/DBUser"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/db-users/{id}": {
+   "get": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Get a database user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/DBUser"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Drop a database user",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/db-users/{id}/password": {
+   "post": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Set or generate a password",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/DBPasswordRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "`password` is present only when generate_password was used",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/DBUser"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/db-users/{id}/grants": {
+   "put": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Replace the user's grants",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/GrantsRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/DBUser"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/certificates": {
+   "get": {
+    "tags": [
+     "certificates"
+    ],
+    "summary": "List certificates",
+    "description": "`q` is a substring match on the domain. Sorted and paginated in the panel.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Page"
+     },
+     {
+      "$ref": "#/components/parameters/PerPage"
+     },
+     {
+      "$ref": "#/components/parameters/Q"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Field to sort by; prefix with - for descending. Default: not_after.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "domain",
+        "not_after",
+        "source",
+        "status",
+        "-domain",
+        "-not_after",
+        "-source",
+        "-status"
+       ]
+      }
+     },
+     {
+      "name": "filter[source]",
+      "in": "query",
+      "description": "acme or custom",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[status]",
+      "in": "query",
+      "description": "valid, expiring or expired",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Certificate"
+             }
+            },
+            "meta": {
+             "$ref": "#/components/schemas/Meta"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "certificates"
+    ],
+    "summary": "Issue a Let's Encrypt certificate (HTTP-01)",
+    "description": "The domain needs a site (panel or installer vhost). Runs `certbot certonly --webroot` through the helper, so certbot stays the only ACME client and renews the certificate (its timer; the panel's scheduler also calls `certbot renew`). The certificate is attached to a site by saving it with `ssl: true`. 422 certbot_missing when certbot is not installed (run `meow ssl DOMAIN` once), custom_exists when an uploaded certificate exists for the domain. Runs synchronously and can take a while.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/IssueCertRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Certificate"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     },
+     "504": {
+      "$ref": "#/components/responses/GatewayTimeout"
+     }
+    }
+   }
+  },
+  "/certificates/upload": {
+   "post": {
+    "tags": [
+     "certificates"
+    ],
+    "summary": "Upload a custom certificate and key (PEM)",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UploadCertRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Certificate"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/certificates/{domain}/renew": {
+   "post": {
+    "tags": [
+     "certificates"
+    ],
+    "summary": "Renew an ACME certificate now",
+    "description": "422 not_acme for custom certificates. Runs `certbot renew --cert-name`, which only renews certificates within 30 days of expiry.",
+    "parameters": [
+     {
+      "name": "domain",
+      "in": "path",
+      "required": true,
+      "description": "Certificate domain",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Certificate"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     },
+     "504": {
+      "$ref": "#/components/responses/GatewayTimeout"
+     }
+    }
+   }
+  },
+  "/certificates/{domain}": {
+   "delete": {
+    "tags": [
+     "certificates"
+    ],
+    "summary": "Remove a certificate",
+    "description": "422 in_use while SSL is enabled for the site.",
+    "parameters": [
+     {
+      "name": "domain",
+      "in": "path",
+      "required": true,
+      "description": "Certificate domain",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/services": {
+   "get": {
+    "tags": [
+     "services"
+    ],
+    "summary": "Allowlisted services with their state",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Service"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/services/{unit}/{action}": {
+   "post": {
+    "tags": [
+     "services"
+    ],
+    "summary": "Start, stop, restart or reload a service",
+    "parameters": [
+     {
+      "name": "unit",
+      "in": "path",
+      "required": true,
+      "description": "Unit name from GET /services",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "action",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "start",
+        "stop",
+        "restart",
+        "reload"
+       ]
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Service"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/logs": {
+   "get": {
+    "tags": [
+     "logs"
+    ],
+    "summary": "Allowlisted log files",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/LogFile"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/logs/{id}": {
+   "get": {
+    "tags": [
+     "logs"
+    ],
+    "summary": "Tail a log",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Opaque log id from GET /logs",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "lines",
+      "in": "query",
+      "description": "Number of lines (default 200, capped by the server)",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "description": "Case-insensitive substring filter",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "lines": {
+               "type": "array",
+               "items": {
+                "type": "string"
+               }
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/logs/{id}/stream": {
+   "get": {
+    "tags": [
+     "logs"
+    ],
+    "summary": "Follow a log (Server-Sent Events)",
+    "description": "Errors before the stream starts use the normal envelope.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Opaque log id from GET /logs",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "description": "Case-insensitive substring filter",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "text/event-stream. Events: `ready` ({}), `lines` (JSON array of strings), `end` ({}; the client should reconnect), `fail` ({message}). A `: ping` comment is sent as heartbeat. Cookie auth works with EventSource; scripts can use a bearer token.",
+      "content": {
+       "text/event-stream": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/backups/jobs": {
+   "get": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "List backup jobs",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Page"
+     },
+     {
+      "$ref": "#/components/parameters/PerPage"
+     },
+     {
+      "$ref": "#/components/parameters/Q"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Field to sort by; prefix with - for descending. Default: domain.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "domain",
+        "schedule",
+        "enabled",
+        "created_at",
+        "-domain",
+        "-schedule",
+        "-enabled",
+        "-created_at"
+       ]
+      }
+     },
+     {
+      "name": "filter[site]",
+      "in": "query",
+      "description": "Site id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[enabled]",
+      "in": "query",
+      "description": "1 or 0",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/BackupJob"
+             }
+            },
+            "meta": {
+             "$ref": "#/components/schemas/Meta"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Create a backup job",
+    "description": "503 no_key when encryption is requested but the panel has no key file.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BackupJobRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/BackupJob"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "503": {
+      "$ref": "#/components/responses/ServiceUnavailable"
+     }
+    }
+   }
+  },
+  "/backups/jobs/{id}": {
+   "put": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Replace a backup job",
+    "description": "An empty passphrase keeps the stored one.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BackupJobRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/BackupJob"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "503": {
+      "$ref": "#/components/responses/ServiceUnavailable"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Delete a backup job",
+    "description": "Existing runs and archives are kept.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     }
+    }
+   }
+  },
+  "/backups/jobs/{id}/run": {
+   "post": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Run a job now (in the background)",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "The run was started; poll GET /backups/runs",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/BackupRun"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     }
+    }
+   }
+  },
+  "/backups/runs": {
+   "get": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "List backup runs",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Page"
+     },
+     {
+      "$ref": "#/components/parameters/PerPage"
+     },
+     {
+      "$ref": "#/components/parameters/Q"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Field to sort by; prefix with - for descending. Default: -started_at.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "started_at",
+        "domain",
+        "status",
+        "size",
+        "-started_at",
+        "-domain",
+        "-status",
+        "-size"
+       ]
+      }
+     },
+     {
+      "name": "filter[site]",
+      "in": "query",
+      "description": "Site id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[job]",
+      "in": "query",
+      "description": "Job id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[status]",
+      "in": "query",
+      "description": "running, ok or failed",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter[source]",
+      "in": "query",
+      "description": "manual or schedule",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/BackupRun"
+             }
+            },
+            "meta": {
+             "$ref": "#/components/schemas/Meta"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/backups/runs/{id}/restore": {
+   "post": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Restore a run's files and/or database (in the background)",
+    "description": "422 no_archive when the run has no restorable archive.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RestoreRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/BackupRun"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     }
+    }
+   }
+  },
+  "/backups/runs/{id}": {
+   "delete": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Delete a run and its archive copies",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/backup-targets": {
+   "get": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "List S3/SFTP targets",
+    "description": "Secrets are never returned; secret_set tells whether one is stored.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Page"
+     },
+     {
+      "$ref": "#/components/parameters/PerPage"
+     },
+     {
+      "$ref": "#/components/parameters/Q"
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Field to sort by; prefix with - for descending. Default: name.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "name",
+        "type",
+        "created_at",
+        "-name",
+        "-type",
+        "-created_at"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/BackupTarget"
+             }
+            },
+            "meta": {
+             "$ref": "#/components/schemas/Meta"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Create a target",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BackupTargetRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/BackupTarget"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "503": {
+      "$ref": "#/components/responses/ServiceUnavailable"
+     }
+    }
+   }
+  },
+  "/backup-targets/test": {
+   "post": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Test a target's connectivity and write access",
+    "description": "With `id`, empty secrets are taken from the stored target.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TargetTestRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Always 200; failures are reported in the body",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/TargetTest"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/backup-targets/{id}": {
+   "put": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Replace a target",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/BackupTargetRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/BackupTarget"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "503": {
+      "$ref": "#/components/responses/ServiceUnavailable"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "backups"
+    ],
+    "summary": "Delete a target",
+    "description": "409 in_use while jobs or remote copies reference it.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     }
+    }
+   }
+  },
+  "/tools": {
+   "get": {
+    "tags": [
+     "tools"
+    ],
+    "summary": "List the tools (the installer commands the panel can run) with the arguments each takes",
+    "description": "Session only.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Tool"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/tools/{tool}/run": {
+   "post": {
+    "tags": [
+     "tools"
+    ],
+    "summary": "Run a tool as a background job",
+    "description": "Session only. Runs a fixed `meow` subcommand as root through the helper; one job at a time. 202 with the job id; follow it with GET /tools/jobs/{id}. 409 busy while another job runs, 409 site_exists when wp_install/laravel_new target a domain that already has a site, 422 no_site when pma_attach targets a domain without one, 503 tools_unavailable when the helper has no installer configured.",
+    "parameters": [
+     {
+      "name": "tool",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "wp_install",
+        "laravel_new",
+        "pma_install",
+        "pma_remove",
+        "pma_attach",
+        "composer_install",
+        "php_set",
+        "php_show",
+        "tune_show",
+        "status",
+        "verify",
+        "versions"
+       ]
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ToolRunRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Started",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "job": {
+               "type": "string"
+              },
+              "tool": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/tools/jobs": {
+   "get": {
+    "tags": [
+     "tools"
+    ],
+    "summary": "Recent jobs (newest first, at most 20; forgotten when the helper restarts)",
+    "description": "Session only.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/ToolJob"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/tools/jobs/{id}": {
+   "get": {
+    "tags": [
+     "tools"
+    ],
+    "summary": "A job's state and its output from an offset",
+    "description": "Session only. Poll with the previous `next_offset` while `state` is `running`. Generated credentials are returned once, on the first call after the job succeeded.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{16}$"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ToolJobStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/monitoring/status": {
+   "get": {
+    "tags": [
+     "monitoring"
+    ],
+    "summary": "Current checks, open incidents and the last 20 closed ones",
+    "description": "Checks: helper reachability, allowlisted services, sites_root disk usage, certificate expiry and opt-in per-site HTTP probes. A check is `unknown` while it cannot be determined (for example the helper is unreachable) and never alerts on its own.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/MonitoringStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/monitoring/settings": {
+   "get": {
+    "tags": [
+     "monitoring"
+    ],
+    "summary": "Thresholds and timing",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/MonitorSettings"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "monitoring"
+    ],
+    "summary": "Replace the thresholds and timing",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MonitorSettings"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/MonitorSettings"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/monitoring/channels": {
+   "get": {
+    "tags": [
+     "monitoring"
+    ],
+    "summary": "Notification channels (secrets are never returned)",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/Channel"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "monitoring"
+    ],
+    "summary": "Create a channel",
+    "description": "Session only. Secrets are sealed with the key file in the data dir; 503 no_key when none is configured.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChannelRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Channel"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "503": {
+      "$ref": "#/components/responses/ServiceUnavailable"
+     }
+    }
+   }
+  },
+  "/monitoring/channels/{id}": {
+   "put": {
+    "tags": [
+     "monitoring"
+    ],
+    "summary": "Replace a channel",
+    "description": "Session only. Secrets left empty keep their stored value (when the type is unchanged).",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChannelRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Channel"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "503": {
+      "$ref": "#/components/responses/ServiceUnavailable"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "monitoring"
+    ],
+    "summary": "Delete a channel",
+    "description": "Session only.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   }
+  },
+  "/monitoring/channels/{id}/test": {
+   "post": {
+    "tags": [
+     "monitoring"
+    ],
+    "summary": "Send a test notification through a channel",
+    "description": "Session only. A delivery failure is reported as `ok: false` with a fixed error token, not as an HTTP error.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ChannelTest"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "cookieAuth": {
+    "type": "apiKey",
+    "in": "cookie",
+    "name": "lemp_session",
+    "description": "HttpOnly session cookie from POST /auth/login. Non-GET requests also need X-Requested-With: lemp-panel."
+   },
+   "bearerAuth": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "API token from Security > Tokens."
+   }
+  },
+  "parameters": {
+   "Page": {
+    "name": "page",
+    "in": "query",
+    "description": "1-based page (default 1)",
+    "schema": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "PerPage": {
+    "name": "per_page",
+    "in": "query",
+    "description": "Page size (default 20, max 100)",
+    "schema": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    }
+   },
+   "Q": {
+    "name": "q",
+    "in": "query",
+    "description": "Search text (what it matches is per endpoint)",
+    "schema": {
+     "type": "string"
+    }
+   },
+   "CsrfHeader": {
+    "name": "X-Requested-With",
+    "in": "header",
+    "required": false,
+    "description": "Must be `lemp-panel` with cookie auth; not needed with a bearer token.",
+    "schema": {
+     "type": "string",
+     "const": "lemp-panel"
+    }
+   },
+   "CsrfHeaderRequired": {
+    "name": "X-Requested-With",
+    "in": "header",
+    "required": true,
+    "description": "Must be `lemp-panel` (also with a bearer token).",
+    "schema": {
+     "type": "string",
+     "const": "lemp-panel"
+    }
+   }
+  },
+  "responses": {
+   "Unauthorized": {
+    "description": "Not logged in, bad or expired credentials (codes: unauthenticated, invalid_credentials, invalid_code, invalid_mfa_token)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "Forbidden": {
+    "description": "CSRF header missing (csrf), read-only token (insufficient_scope), session-only route (session_required), or password change pending (password_change_required)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "NotFound": {
+    "description": "Resource not found (not_found)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "Conflict": {
+    "description": "State conflict (conflict, busy, in_use, exists, not_empty, already_enabled, not_enabled, db_not_installed)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "Unprocessable": {
+    "description": "Validation failed (validation_failed or invalid_query); `error.fields` lists the fields, also helper_rejected, nginx_test_failed, php_test_failed and similar",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "TooMany": {
+    "description": "Rate limited (locked, acme_failed)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "BadGateway": {
+    "description": "The root helper or an upstream service failed (helper_failed, helper_unavailable, db_failed, service_failed, acme_failed)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "ServiceUnavailable": {
+    "description": "Encryption unavailable (no_key, encryption_unavailable)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "PayloadTooLarge": {
+    "description": "Too large (too_large)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "UnsupportedMedia": {
+    "description": "Not a text file (binary)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   },
+   "GatewayTimeout": {
+    "description": "The operation timed out (timeout)",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/ErrorEnvelope"
+      }
+     }
+    }
+   }
+  },
+  "schemas": {
+   "Meta": {
+    "type": "object",
+    "properties": {
+     "page": {
+      "type": "integer"
+     },
+     "per_page": {
+      "type": "integer"
+     },
+     "total": {
+      "type": "integer"
+     },
+     "total_pages": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "page",
+     "per_page",
+     "total",
+     "total_pages"
+    ]
+   },
+   "FieldError": {
+    "type": "object",
+    "properties": {
+     "field": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "field",
+     "message"
+    ]
+   },
+   "Error": {
+    "type": "object",
+    "properties": {
+     "code": {
+      "type": "string",
+      "description": "Stable machine-readable code"
+     },
+     "message": {
+      "type": "string"
+     },
+     "fields": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/FieldError"
+      }
+     }
+    },
+    "required": [
+     "code",
+     "message"
+    ]
+   },
+   "Envelope": {
+    "type": "object",
+    "properties": {
+     "data": {
+      "description": "Payload; null on error"
+     },
+     "meta": {
+      "$ref": "#/components/schemas/Meta"
+     },
+     "error": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/Error"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "data",
+     "error"
+    ],
+    "description": "Every JSON response uses this shape. Lists add meta."
+   },
+   "ErrorEnvelope": {
+    "type": "object",
+    "properties": {
+     "data": {
+      "type": "null"
+     },
+     "error": {
+      "$ref": "#/components/schemas/Error"
+     }
+    },
+    "required": [
+     "data",
+     "error"
+    ]
+   },
+   "User": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "username": {
+      "type": "string"
+     },
+     "must_change": {
+      "type": "boolean"
+     },
+     "totp_enabled": {
+      "type": "boolean"
+     }
+    }
+   },
+   "LoginRequest": {
+    "type": "object",
+    "properties": {
+     "username": {
+      "type": "string",
+      "maxLength": 64
+     },
+     "password": {
+      "type": "string",
+      "maxLength": 256
+     }
+    },
+    "required": [
+     "username",
+     "password"
+    ]
+   },
+   "LoginResult": {
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/User"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "mfa_required": {
+        "type": "boolean",
+        "const": true
+       },
+       "mfa_token": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "mfa_required",
+       "mfa_token"
+      ]
+     }
+    ]
+   },
+   "Login2faRequest": {
+    "type": "object",
+    "properties": {
+     "mfa_token": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string",
+      "maxLength": 16
+     },
+     "recovery_code": {
+      "type": "string",
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "mfa_token"
+    ]
+   },
+   "PasswordRequest": {
+    "type": "object",
+    "properties": {
+     "current": {
+      "type": "string"
+     },
+     "new": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 256
+     }
+    },
+    "required": [
+     "current",
+     "new"
+    ]
+   },
+   "TOTPStatus": {
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "recovery_remaining": {
+      "type": "integer"
+     }
+    }
+   },
+   "TOTPSetup": {
+    "type": "object",
+    "properties": {
+     "secret": {
+      "type": "string",
+      "description": "Base32 secret"
+     },
+     "uri": {
+      "type": "string",
+      "description": "otpauth:// URI for QR codes"
+     }
+    }
+   },
+   "RecoveryCodes": {
+    "type": "object",
+    "properties": {
+     "recovery_codes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "CodeRequest": {
+    "type": "object",
+    "properties": {
+     "code": {
+      "type": "string",
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "code"
+    ]
+   },
+   "Disable2faRequest": {
+    "type": "object",
+    "properties": {
+     "password": {
+      "type": "string"
+     },
+     "code": {
+      "type": "string",
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "password",
+     "code"
+    ]
+   },
+   "AuditEntry": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "ts": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "user_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "username": {
+      "type": "string"
+     },
+     "token_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "method": {
+      "type": "string"
+     },
+     "path": {
+      "type": "string"
+     },
+     "status": {
+      "type": "integer"
+     },
+     "ip": {
+      "type": "string"
+     },
+     "request_id": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string"
+     },
+     "detail": {
+      "type": "string"
+     }
+    }
+   },
+   "Jail": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "currently_failed": {
+      "type": "integer"
+     },
+     "total_failed": {
+      "type": "integer"
+     },
+     "currently_banned": {
+      "type": "integer"
+     },
+     "total_banned": {
+      "type": "integer"
+     },
+     "banned_ips": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ips_truncated": {
+      "type": "boolean"
+     }
+    }
+   },
+   "Fail2ban": {
+    "type": "object",
+    "properties": {
+     "installed": {
+      "type": "boolean"
+     },
+     "running": {
+      "type": "boolean"
+     },
+     "jails": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Jail"
+      }
+     },
+     "truncated": {
+      "type": "boolean"
+     }
+    }
+   },
+   "FirewallBackend": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "enum": [
+       "ufw",
+       "firewalld",
+       "nftables"
+      ]
+     },
+     "installed": {
+      "type": "boolean"
+     },
+     "active": {
+      "type": "boolean"
+     },
+     "ports": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "services": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "rules": {
+      "type": "integer"
+     },
+     "truncated": {
+      "type": "boolean"
+     }
+    }
+   },
+   "Firewall": {
+    "type": "object",
+    "properties": {
+     "backends": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/FirewallBackend"
+      }
+     }
+    }
+   },
+   "APIToken": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "prefix": {
+      "type": "string"
+     },
+     "scope": {
+      "type": "string",
+      "enum": [
+       "read",
+       "write"
+      ]
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "last_used_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "expires_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "revoked": {
+      "type": "boolean"
+     },
+     "expired": {
+      "type": "boolean"
+     }
+    }
+   },
+   "CreatedAPIToken": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/APIToken"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "token": {
+        "type": "string",
+        "description": "Plain token, returned only once"
+       }
+      }
+     }
+    ]
+   },
+   "CreateTokenRequest": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     },
+     "scope": {
+      "type": "string",
+      "enum": [
+       "read",
+       "write"
+      ]
+     },
+     "expires_in_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 365,
+      "description": "0 = never expires"
+     }
+    },
+    "required": [
+     "name",
+     "scope"
+    ]
+   },
+   "Session": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "ip": {
+      "type": "string"
+     },
+     "current": {
+      "type": "boolean"
+     }
+    }
+   },
+   "SystemEnv": {
+    "type": "object",
+    "properties": {
+     "os": {
+      "type": "string"
+     },
+     "family": {
+      "type": "string",
+      "enum": [
+       "debian",
+       "rhel"
+      ]
+     },
+     "db": {
+      "type": "object",
+      "properties": {
+       "engine": {
+        "type": "string",
+        "description": "mariadb, mysql or empty"
+       },
+       "service": {
+        "type": "string"
+       },
+       "socket": {
+        "type": "string"
+       },
+       "client": {
+        "type": "string"
+       },
+       "defaults_file": {
+        "type": "string"
+       }
+      }
+     },
+     "php": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Installed PHP versions"
+     }
+    }
+   },
+   "Metrics": {
+    "type": "object",
+    "properties": {
+     "cpu_percent": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "cores": {
+      "type": "integer"
+     },
+     "mem": {
+      "oneOf": [
+       {
+        "type": "object",
+        "properties": {
+         "total": {
+          "type": "integer"
+         },
+         "used": {
+          "type": "integer"
+         },
+         "available": {
+          "type": "integer"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Bytes"
+     },
+     "swap": {
+      "oneOf": [
+       {
+        "type": "object",
+        "properties": {
+         "total": {
+          "type": "integer"
+         },
+         "used": {
+          "type": "integer"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Bytes"
+     },
+     "disk": {
+      "oneOf": [
+       {
+        "type": "object",
+        "properties": {
+         "path": {
+          "type": "string"
+         },
+         "total": {
+          "type": "integer"
+         },
+         "used": {
+          "type": "integer"
+         },
+         "free": {
+          "type": "integer"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Bytes, for the sites root"
+     },
+     "load": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+     },
+     "uptime_seconds": {
+      "type": [
+       "number",
+       "null"
+      ]
+     }
+    }
+   },
+   "Redirect": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string",
+      "description": "Absolute path like /old"
+     },
+     "to": {
+      "type": "string",
+      "description": "Absolute path or http(s) URL"
+     },
+     "code": {
+      "type": "integer",
+      "enum": [
+       301,
+       302
+      ]
+     }
+    },
+    "required": [
+     "from",
+     "to",
+     "code"
+    ]
+   },
+   "Pool": {
+    "type": "object",
+    "properties": {
+     "pm": {
+      "type": "string",
+      "enum": [
+       "static",
+       "dynamic",
+       "ondemand"
+      ]
+     },
+     "max_children": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200
+     }
+    }
+   },
+   "IniMap": {
+    "type": "object",
+    "additionalProperties": {
+     "type": "integer"
+    },
+    "description": "php.ini overrides (integers; size keys are megabytes). Allowed keys and ranges: ini_limits of GET /php."
+   },
+   "Site": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "domain": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "disabled"
+      ]
+     },
+     "php_version": {
+      "type": "string",
+      "description": "Empty = static site"
+     },
+     "root": {
+      "type": "string",
+      "description": "Relative folder served, may be empty"
+     },
+     "doc_root": {
+      "type": "string",
+      "description": "Absolute document root"
+     },
+     "redirects": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Redirect"
+      }
+     },
+     "ssl": {
+      "type": "boolean",
+      "description": "Serve the domain's certificate over HTTPS"
+     },
+     "imported": {
+      "type": "boolean",
+      "description": "Adopted installer vhost, not yet re-rendered: the first save replaces its custom nginx config"
+     },
+     "basic_auth": {
+      "oneOf": [
+       {
+        "type": "object",
+        "properties": {
+         "user": {
+          "type": "string"
+         }
+        }
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "pool": {
+      "$ref": "#/components/schemas/Pool"
+     },
+     "ini": {
+      "$ref": "#/components/schemas/IniMap"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "monitor": {
+      "type": "boolean",
+      "description": "Uptime probe of the site's own domain is on"
+     },
+     "monitor_path": {
+      "type": "string",
+      "description": "Path (and query) the probe requests"
+     }
+    }
+   },
+   "SiteRequest": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string",
+      "description": "Lowercase domain name; cannot change on update"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "disabled"
+      ],
+      "description": "Default active"
+     },
+     "php_version": {
+      "type": "string",
+      "maxLength": 8,
+      "description": "Installed version or empty"
+     },
+     "root": {
+      "type": "string",
+      "description": "Relative path of letters, digits, '.', '_', '-' segments"
+     },
+     "redirects": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Redirect"
+      },
+      "maxItems": 50
+     },
+     "ssl": {
+      "type": "boolean",
+      "description": "Serve the domain's certificate over HTTPS; needs an installed certificate (422 no_certificate). Send the site's current value on update"
+     },
+     "basic_auth": {
+      "oneOf": [
+       {
+        "type": "object",
+        "properties": {
+         "user": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 72,
+          "description": "Empty keeps the stored password"
+         }
+        },
+        "required": [
+         "user"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "pool": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/Pool"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Default ondemand / 5"
+     },
+     "ini": {
+      "$ref": "#/components/schemas/IniMap"
+     },
+     "monitor": {
+      "type": "boolean",
+      "description": "Probe the site's own domain every interval (default off)"
+     },
+     "monitor_path": {
+      "type": "string",
+      "description": "Probe path, starts with / (at most 200 chars); empty means /"
+     }
+    },
+    "required": [
+     "domain"
+    ]
+   },
+   "FileEntry": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "file",
+       "dir",
+       "symlink",
+       "other"
+      ]
+     },
+     "size": {
+      "type": "integer"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "modified": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "FileListing": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "entries": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/FileEntry"
+      }
+     },
+     "truncated": {
+      "type": "boolean"
+     }
+    }
+   },
+   "FileContent": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "content": {
+      "type": "string"
+     },
+     "size": {
+      "type": "integer"
+     },
+     "mode": {
+      "type": "string"
+     },
+     "modified": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "PathRequest": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Relative path inside the site"
+     }
+    },
+    "required": [
+     "path"
+    ]
+   },
+   "WriteFileRequest": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "content": {
+      "type": "string",
+      "description": "UTF-8 text, size-limited"
+     }
+    },
+    "required": [
+     "path"
+    ]
+   },
+   "RenameRequest": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "from",
+     "to"
+    ]
+   },
+   "CronEntry": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "schedule": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "php",
+       "artisan"
+      ]
+     },
+     "script": {
+      "type": "string"
+     },
+     "enabled": {
+      "type": "boolean"
+     },
+     "command": {
+      "type": "string",
+      "description": "Read-only: what cron runs"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "CronRequest": {
+    "type": "object",
+    "properties": {
+     "schedule": {
+      "type": "string",
+      "description": "Five numeric cron fields, or @hourly, @daily, @weekly, @monthly, @yearly"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "php",
+       "artisan"
+      ]
+     },
+     "script": {
+      "type": "string",
+      "description": "php: required .php path inside the site; artisan: must be empty"
+     },
+     "enabled": {
+      "type": "boolean",
+      "description": "Default true"
+     }
+    },
+    "required": [
+     "schedule",
+     "kind"
+    ]
+   },
+   "IniLimit": {
+    "type": "object",
+    "properties": {
+     "min": {
+      "type": "integer"
+     },
+     "max": {
+      "type": "integer"
+     },
+     "unit": {
+      "type": "string"
+     }
+    }
+   },
+   "PHPVersion": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "string"
+     },
+     "fpm_service": {
+      "type": "string"
+     },
+     "ini": {
+      "$ref": "#/components/schemas/IniMap"
+     }
+    }
+   },
+   "PHPInfo": {
+    "type": "object",
+    "properties": {
+     "versions": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PHPVersion"
+      }
+     },
+     "ini_limits": {
+      "type": "object",
+      "additionalProperties": {
+       "$ref": "#/components/schemas/IniLimit"
+      }
+     },
+     "pool_limits": {
+      "type": "object",
+      "properties": {
+       "pm": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "max_children": {
+        "$ref": "#/components/schemas/IniLimit"
+       }
+      }
+     }
+    }
+   },
+   "IniRequest": {
+    "type": "object",
+    "properties": {
+     "ini": {
+      "$ref": "#/components/schemas/IniMap"
+     }
+    }
+   },
+   "DBServerInfo": {
+    "type": "object",
+    "properties": {
+     "engine": {
+      "type": "string"
+     },
+     "charsets": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "description": "Charset to its collations; the first is the default"
+     },
+     "hosts": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "privileges": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "reserved_names": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "reserved_db_prefix": {
+      "type": "string"
+     },
+     "password": {
+      "type": "object",
+      "properties": {
+       "min": {
+        "type": "integer"
+       },
+       "max": {
+        "type": "integer"
+       }
+      }
+     }
+    }
+   },
+   "Database": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "charset": {
+      "type": "string"
+     },
+     "collation": {
+      "type": "string"
+     },
+     "grants": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "user_id": {
+         "type": "integer"
+        },
+        "user": {
+         "type": "string"
+        },
+        "host": {
+         "type": "string"
+        },
+        "privileges": {
+         "type": "string",
+         "enum": [
+          "read_only",
+          "read_write",
+          "all"
+         ]
+        }
+       }
+      }
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "DatabaseRequest": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Lowercase letters, digits, _; starts with a letter; not reserved"
+     },
+     "charset": {
+      "type": "string",
+      "enum": [
+       "utf8mb4",
+       "latin1"
+      ],
+      "description": "Default utf8mb4"
+     },
+     "collation": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "Empty = charset default"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "Grant": {
+    "type": "object",
+    "properties": {
+     "database_id": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "privileges": {
+      "type": "string",
+      "enum": [
+       "read_only",
+       "read_write",
+       "all"
+      ]
+     }
+    },
+    "required": [
+     "database_id",
+     "privileges"
+    ]
+   },
+   "DBUser": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "host": {
+      "type": "string"
+     },
+     "grants": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "database_id": {
+         "type": "integer"
+        },
+        "database": {
+         "type": "string"
+        },
+        "privileges": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "password": {
+      "type": "string",
+      "description": "Only present in the response that generated it"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "DBUserRequest": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "host": {
+      "type": "string",
+      "enum": [
+       "localhost",
+       "127.0.0.1"
+      ],
+      "description": "Default localhost"
+     },
+     "password": {
+      "type": "string",
+      "description": "Omit when generate_password is true"
+     },
+     "generate_password": {
+      "type": "boolean"
+     },
+     "grants": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Grant"
+      },
+      "maxItems": 100
+     }
+    },
+    "required": [
+     "name"
+    ]
+   },
+   "DBPasswordRequest": {
+    "type": "object",
+    "properties": {
+     "password": {
+      "type": "string"
+     },
+     "generate_password": {
+      "type": "boolean"
+     }
+    }
+   },
+   "GrantsRequest": {
+    "type": "object",
+    "properties": {
+     "grants": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Grant"
+      },
+      "maxItems": 100
+     }
+    },
+    "required": [
+     "grants"
+    ]
+   },
+   "Certificate": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "acme",
+       "custom"
+      ],
+      "description": "acme = Let's Encrypt certificate in certbot's /etc/letsencrypt (issued by the panel or by `meow ssl`; certbot renews it), custom = uploaded to the panel"
+     },
+     "names": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "issuer": {
+      "type": "string"
+     },
+     "serial": {
+      "type": "string"
+     },
+     "fingerprint": {
+      "type": "string",
+      "description": "Hex SHA-256 of the leaf"
+     },
+     "not_before": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "not_after": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "days_left": {
+      "type": "integer",
+      "description": "Negative once expired"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "valid",
+       "expiring",
+       "expired"
+      ],
+      "description": "expiring = fewer than 14 days left"
+     }
+    }
+   },
+   "IssueCertRequest": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "email": {
+      "type": "string",
+      "format": "email"
+     }
+    },
+    "required": [
+     "domain",
+     "email"
+    ]
+   },
+   "UploadCertRequest": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "cert": {
+      "type": "string",
+      "maxLength": 32768,
+      "description": "PEM chain"
+     },
+     "key": {
+      "type": "string",
+      "maxLength": 16384,
+      "description": "PEM private key"
+     }
+    },
+    "required": [
+     "domain",
+     "cert",
+     "key"
+    ]
+   },
+   "Service": {
+    "type": "object",
+    "properties": {
+     "unit": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "nginx",
+       "php-fpm",
+       "database"
+      ]
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "inactive",
+       "failed",
+       "unknown"
+      ]
+     }
+    }
+   },
+   "LogFile": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Opaque id"
+     },
+     "label": {
+      "type": "string"
+     },
+     "group": {
+      "type": "string",
+      "enum": [
+       "nginx",
+       "sites",
+       "php-fpm",
+       "database"
+      ]
+     }
+    }
+   },
+   "BackupRun": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "job_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "site_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "domain": {
+      "type": "string"
+     },
+     "source": {
+      "type": "string",
+      "enum": [
+       "manual",
+       "schedule"
+      ]
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "running",
+       "ok",
+       "failed"
+      ]
+     },
+     "archive_id": {
+      "type": "string"
+     },
+     "size": {
+      "type": "integer"
+     },
+     "sha256": {
+      "type": "string"
+     },
+     "encrypted": {
+      "type": "boolean"
+     },
+     "databases": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "error": {
+      "type": "string",
+      "description": "Fixed error token"
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "finished_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "duration_ms": {
+      "type": "integer"
+     },
+     "restore_status": {
+      "type": "string",
+      "enum": [
+       "",
+       "running",
+       "ok",
+       "failed"
+      ]
+     },
+     "restore_error": {
+      "type": "string"
+     },
+     "restored_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "target_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "target_name": {
+      "type": "string"
+     },
+     "remote_status": {
+      "type": "string",
+      "enum": [
+       "",
+       "running",
+       "ok",
+       "failed"
+      ]
+     },
+     "remote_error": {
+      "type": "string"
+     },
+     "local_present": {
+      "type": "boolean"
+     }
+    }
+   },
+   "BackupJob": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "site_id": {
+      "type": "integer"
+     },
+     "domain": {
+      "type": "string"
+     },
+     "schedule": {
+      "type": "string"
+     },
+     "keep_last": {
+      "type": "integer"
+     },
+     "keep_days": {
+      "type": "integer"
+     },
+     "databases": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "encrypted": {
+      "type": "boolean"
+     },
+     "target_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "target_name": {
+      "type": "string"
+     },
+     "keep_local": {
+      "type": "boolean"
+     },
+     "enabled": {
+      "type": "boolean"
+     },
+     "next_run": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "last_run": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/BackupRun"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "BackupJobRequest": {
+    "type": "object",
+    "properties": {
+     "site_id": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "schedule": {
+      "type": "string"
+     },
+     "keep_last": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 365
+     },
+     "keep_days": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3650
+     },
+     "databases": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20,
+      "description": "Database names linked to the site"
+     },
+     "encrypted": {
+      "type": "boolean"
+     },
+     "passphrase": {
+      "type": "string",
+      "description": "12-128 characters; required when encryption is on and no passphrase is stored"
+     },
+     "target_id": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1
+     },
+     "keep_local": {
+      "type": "boolean",
+      "description": "Default true; false needs a target"
+     },
+     "enabled": {
+      "type": "boolean",
+      "description": "Default true"
+     }
+    },
+    "required": [
+     "site_id",
+     "schedule"
+    ]
+   },
+   "RestoreRequest": {
+    "type": "object",
+    "properties": {
+     "files": {
+      "type": "boolean"
+     },
+     "db": {
+      "type": "boolean"
+     },
+     "passphrase": {
+      "type": "string",
+      "description": "Required for encrypted archives"
+     }
+    },
+    "description": "At least one of files and db must be true."
+   },
+   "TargetConfig": {
+    "type": "object",
+    "description": "Remote target settings; which fields apply depends on type. Secrets are write-only (see `secrets`).",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "s3",
+       "sftp"
+      ]
+     },
+     "endpoint": {
+      "type": "string"
+     },
+     "region": {
+      "type": "string"
+     },
+     "bucket": {
+      "type": "string"
+     },
+     "prefix": {
+      "type": "string"
+     },
+     "access_key": {
+      "type": "string"
+     },
+     "path_style": {
+      "type": "boolean"
+     },
+     "insecure": {
+      "type": "boolean"
+     },
+     "host": {
+      "type": "string"
+     },
+     "port": {
+      "type": "integer"
+     },
+     "user": {
+      "type": "string"
+     },
+     "dir": {
+      "type": "string"
+     },
+     "host_key": {
+      "type": "string",
+      "description": "Pinned SHA256:<base64> host key fingerprint"
+     }
+    }
+   },
+   "TargetSecrets": {
+    "type": "object",
+    "properties": {
+     "secret_key": {
+      "type": "string",
+      "description": "s3"
+     },
+     "password": {
+      "type": "string",
+      "description": "sftp"
+     },
+     "private_key": {
+      "type": "string",
+      "description": "sftp"
+     }
+    },
+    "description": "Write-only. Empty values keep the stored secret on update."
+   },
+   "BackupTarget": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "s3",
+       "sftp"
+      ]
+     },
+     "config": {
+      "$ref": "#/components/schemas/TargetConfig"
+     },
+     "secret_set": {
+      "type": "boolean"
+     },
+     "jobs": {
+      "type": "integer"
+     },
+     "remote_copies": {
+      "type": "integer"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "BackupTargetRequest": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 64
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "s3",
+       "sftp"
+      ]
+     },
+     "config": {
+      "$ref": "#/components/schemas/TargetConfig"
+     },
+     "secrets": {
+      "$ref": "#/components/schemas/TargetSecrets"
+     }
+    },
+    "required": [
+     "name",
+     "type"
+    ]
+   },
+   "TargetTestRequest": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "s3",
+       "sftp"
+      ]
+     },
+     "config": {
+      "$ref": "#/components/schemas/TargetConfig"
+     },
+     "secrets": {
+      "$ref": "#/components/schemas/TargetSecrets"
+     }
+    },
+    "required": [
+     "type"
+    ]
+   },
+   "TargetTest": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "error": {
+      "type": "string",
+      "description": "Fixed error token"
+     },
+     "fingerprint": {
+      "type": "string",
+      "description": "sftp: host key the server presented"
+     },
+     "pinned": {
+      "type": "boolean",
+      "description": "sftp: matched the pinned key"
+     }
+    }
+   },
+   "ImportRequest": {
+    "type": "object",
+    "properties": {
+     "domains": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "minItems": 1,
+      "maxItems": 100
+     }
+    },
+    "required": [
+     "domains"
+    ]
+   },
+   "ImportableSite": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "php",
+       "static",
+       "wordpress",
+       "laravel"
+      ],
+      "description": "The installer's site type; kept in the vhost header when the panel re-renders it"
+     },
+     "php": {
+      "type": "string",
+      "description": "Empty = no PHP"
+     },
+     "root": {
+      "type": "string",
+      "description": "Document root relative to <sites_root>/<domain>"
+     },
+     "ssl": {
+      "type": "boolean"
+     },
+     "importable": {
+      "type": "boolean"
+     },
+     "reason": {
+      "type": "string",
+      "description": "Why it cannot be imported"
+     }
+    }
+   },
+   "ToolArg": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "enum": [
+       "domain",
+       "php",
+       "db",
+       "pma",
+       "admin",
+       "settings"
+      ],
+      "description": "The request field"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "domain",
+       "php",
+       "bool",
+       "wp_admin",
+       "php_settings"
+      ]
+     },
+     "label": {
+      "type": "string"
+     },
+     "help": {
+      "type": "string"
+     },
+     "required": {
+      "type": "boolean"
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "php: installed versions"
+     },
+     "fields": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "key": {
+         "type": "string"
+        },
+        "kind": {
+         "type": "string",
+         "enum": [
+          "size",
+          "int",
+          "onoff",
+          "timezone",
+          "errlevel"
+         ]
+        },
+        "example": {
+         "type": "string"
+        }
+       }
+      },
+      "description": "php_settings: the keys `meow php set` accepts"
+     }
+    },
+    "required": [
+     "name",
+     "type",
+     "label",
+     "required"
+    ]
+   },
+   "Tool": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "enum": [
+       "wp_install",
+       "laravel_new",
+       "pma_install",
+       "pma_remove",
+       "pma_attach",
+       "composer_install",
+       "php_set",
+       "php_show",
+       "tune_show",
+       "status",
+       "verify",
+       "versions"
+      ]
+     },
+     "label": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "group": {
+      "type": "string",
+      "enum": [
+       "apps",
+       "pma",
+       "php",
+       "maintenance"
+      ]
+     },
+     "site": {
+      "type": "string",
+      "enum": [
+       "",
+       "new",
+       "existing"
+      ],
+      "description": "new: the domain must not have a site (the installer creates it); existing: the domain must have one"
+     },
+     "confirm": {
+      "type": "boolean",
+      "description": "Destructive: ask before running"
+     },
+     "args": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ToolArg"
+      }
+     }
+    },
+    "required": [
+     "id",
+     "label",
+     "description",
+     "group",
+     "site",
+     "confirm",
+     "args"
+    ]
+   },
+   "ToolRunRequest": {
+    "type": "object",
+    "description": "Which fields a tool takes is in GET /tools; any other field is refused (422). The admin password is passed to the installer through its environment and is never logged, audited or returned.",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "php": {
+      "type": "string",
+      "description": "An installed PHP version"
+     },
+     "db": {
+      "type": "boolean"
+     },
+     "pma": {
+      "type": "boolean"
+     },
+     "admin": {
+      "type": "object",
+      "description": "wp_install: create the WordPress admin. An empty password is generated and returned once as a job secret.",
+      "properties": {
+       "user": {
+        "type": "string",
+        "maxLength": 60
+       },
+       "email": {
+        "type": "string"
+       },
+       "password": {
+        "type": "string",
+        "minLength": 8,
+        "maxLength": 128
+       },
+       "title": {
+        "type": "string",
+        "maxLength": 100
+       }
+      },
+      "required": [
+       "user"
+      ]
+     },
+     "settings": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "php_set: KEY to VALUE, keys from the tool's `settings` fields, e.g. {\"upload_max_filesize\":\"128M\"}"
+     }
+    }
+   },
+   "ToolJob": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+     },
+     "tool": {
+      "type": "string"
+     },
+     "domain": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "running",
+       "ok",
+       "failed",
+       "timeout"
+      ]
+     },
+     "exit_code": {
+      "type": "integer",
+      "description": "-1 until the job ends"
+     },
+     "started_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "finished_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "id",
+     "tool",
+     "state",
+     "exit_code",
+     "started_at",
+     "finished_at"
+    ]
+   },
+   "ToolJobStatus": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/ToolJob"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "output": {
+        "type": "string",
+        "description": "Captured output (ANSI stripped, secrets masked) from `offset`; at most the last ~256 KiB of the job are kept"
+       },
+       "offset": {
+        "type": "integer",
+        "description": "Where `output` starts (the requested offset, or later when earlier output was dropped)"
+       },
+       "next_offset": {
+        "type": "integer",
+        "description": "Pass as ?offset= on the next call"
+       },
+       "truncated": {
+        "type": "boolean",
+        "description": "The requested start was dropped"
+       },
+       "secrets": {
+        "type": "array",
+        "description": "Generated credentials (database or login passwords), present only on the first call after the job succeeded and never again",
+        "items": {
+         "type": "object",
+         "properties": {
+          "label": {
+           "type": "string"
+          },
+          "value": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      },
+      "required": [
+       "output",
+       "offset",
+       "next_offset",
+       "truncated"
+      ]
+     }
+    ]
+   },
+   "MonitorSettings": {
+    "type": "object",
+    "required": [
+     "enabled",
+     "interval_seconds",
+     "failures",
+     "disk_percent",
+     "cert_days",
+     "cooldown_minutes"
+    ],
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "interval_seconds": {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 3600,
+      "description": "Seconds between check passes"
+     },
+     "failures": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10,
+      "description": "Consecutive failed passes before an incident opens; one success closes it"
+     },
+     "disk_percent": {
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 99,
+      "description": "sites_root usage that fails the disk check"
+     },
+     "cert_days": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60,
+      "description": "Days before expiry that fail the certificate check"
+     },
+     "cooldown_minutes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1440,
+      "description": "Minimum gap between alerts of one check"
+     }
+    }
+   },
+   "CheckState": {
+    "type": "object",
+    "properties": {
+     "key": {
+      "type": "string",
+      "description": "helper, service:<unit>, disk, cert:<domain> or site:<domain>"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "helper",
+       "service",
+       "disk",
+       "cert",
+       "site"
+      ]
+     },
+     "name": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "failing",
+       "unknown"
+      ]
+     },
+     "since": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "last_checked": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "error": {
+      "type": "string",
+      "description": "Fixed token (for example inactive, failed, unreachable, high_usage, expiring, expired, timeout, tls_error, connect_failed, status_5xx, too_many_redirects); never helper or remote text"
+     }
+    }
+   },
+   "Incident": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "key": {
+      "type": "string"
+     },
+     "message": {
+      "type": "string",
+      "description": "Fixed template naming the check or domain only"
+     },
+     "opened_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "closed_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    }
+   },
+   "MonitoringStatus": {
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "last_run": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "channels": {
+      "type": "integer",
+      "description": "Enabled notification channels"
+     },
+     "checks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/CheckState"
+      }
+     },
+     "open_incidents": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Incident"
+      }
+     },
+     "recent_incidents": {
+      "type": "array",
+      "description": "Last 20 closed incidents",
+      "items": {
+       "$ref": "#/components/schemas/Incident"
+      }
+     }
+    }
+   },
+   "ChannelConfig": {
+    "type": "object",
+    "description": "Only the fields of the channel's type are kept",
+    "properties": {
+     "host": {
+      "type": "string",
+      "description": "email: SMTP host"
+     },
+     "port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "description": "email: SMTP port"
+     },
+     "security": {
+      "type": "string",
+      "enum": [
+       "starttls",
+       "tls"
+      ],
+      "description": "email: STARTTLS or implicit TLS; certificates are always verified"
+     },
+     "username": {
+      "type": "string",
+      "description": "email: SMTP login (optional)"
+     },
+     "from": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string",
+      "description": "email: recipient address"
+     },
+     "chat_id": {
+      "type": "string",
+      "description": "telegram: chat id or @channelname"
+     },
+     "allow_insecure": {
+      "type": "boolean",
+      "description": "webhook: allow http to localhost"
+     }
+    }
+   },
+   "ChannelSecrets": {
+    "type": "object",
+    "description": "Write-only; empty fields keep the stored value on update",
+    "properties": {
+     "password": {
+      "type": "string",
+      "description": "email: SMTP password"
+     },
+     "bot_token": {
+      "type": "string",
+      "description": "telegram: bot token"
+     },
+     "url": {
+      "type": "string",
+      "description": "webhook: https URL (can contain tokens)"
+     },
+     "signing_secret": {
+      "type": "string",
+      "description": "webhook: HMAC-SHA256 key for the X-Signature-256 header (optional)"
+     }
+    }
+   },
+   "Channel": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "email",
+       "telegram",
+       "webhook"
+      ]
+     },
+     "enabled": {
+      "type": "boolean"
+     },
+     "config": {
+      "$ref": "#/components/schemas/ChannelConfig"
+     },
+     "secrets_set": {
+      "type": "object",
+      "description": "Which secrets are stored (password, bot_token, url, signing_secret); the values are never returned",
+      "additionalProperties": {
+       "type": "boolean"
+      }
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "ChannelRequest": {
+    "type": "object",
+    "required": [
+     "name",
+     "type"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "maxLength": 64
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "email",
+       "telegram",
+       "webhook"
+      ]
+     },
+     "enabled": {
+      "type": "boolean",
+      "description": "Default true"
+     },
+     "config": {
+      "$ref": "#/components/schemas/ChannelConfig"
+     },
+     "secrets": {
+      "$ref": "#/components/schemas/ChannelSecrets"
+     }
+    }
+   },
+   "ChannelTest": {
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "error": {
+      "type": "string",
+      "description": "Fixed token (connect_failed, tls_failed, auth_failed, smtp_failed, request_failed, http_4xx, http_5xx, http_3xx, bad_url, no_key, ...); never remote text"
+     }
+    }
+   }
+  }
+ }
+}

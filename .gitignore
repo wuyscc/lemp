@@ -1,0 +1,14 @@
+init
+panel
+
+# ides
+.vscode
+.idea
+.zed
+.fleet
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+/lemp-panel
+/dist/
+/.dev/

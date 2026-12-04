@@ -1,0 +1,172 @@
+package server
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// installerVhost is what `meow site add` writes (header, then the nginx config).
+func installerVhost(se *siteEnv, domain, typ, php string, ssl bool) string {
+	listen := "    listen 80;\n"
+	if ssl {
+		listen += "    listen 443 ssl; # managed by Certbot\n"
+	}
+	return "# meow-lemp: type=" + typ + " php=" + php + "\n# root: " + se.www + "/" + domain + "\nserver {\n" + listen +
+		"    server_name " + domain + " www." + domain + ";\n    root " + se.www + "/" + domain + "/public;\n    # custom directive\n}\n"
+}
+
+func importFixture(t *testing.T) (*siteEnv, func(d string) string) {
+	se := newSiteEnv(t)
+	conf := func(d string) string { return filepath.Join(se.nginx, d+".conf") }
+	write := func(d, body string) {
+		os.MkdirAll(filepath.Join(se.www, d, "public"), 0o755)
+		os.WriteFile(conf(d), []byte(body), 0o644)
+	}
+	write("wp.example.com", installerVhost(se, "wp.example.com", "wordpress", "8.3", true))
+	write("static.example.com", installerVhost(se, "static.example.com", "static", "-", false))
+	write("old.example.com", installerVhost(se, "old.example.com", "php", "7.4", false))
+	os.WriteFile(conf("foreign.example.com"), []byte("server {}\n"), 0o644)
+	return se, conf
+}
+
+func TestImportableListsInstallerSites(t *testing.T) {
+	se, _ := importFixture(t)
+	code, out := se.req(t, "GET", "/api/v1/sites/importable", nil)
+	if code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	var got []string
+	for _, r := range rowsOf(out) {
+		got = append(got, r["domain"].(string)+"/"+r["type"].(string)+"/"+r["php"].(string)+"/"+r["root"].(string)+
+			map[bool]string{true: "/ssl", false: ""}[r["ssl"].(bool)]+map[bool]string{true: "", false: "/skip"}[r["importable"].(bool)])
+	}
+	want := "old.example.com/php/7.4//skip static.example.com/static//public wp.example.com/wordpress/8.3/public/ssl"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("got %v", got)
+	}
+	if res, _ := do(t, se.app, "GET", "/api/v1/sites/importable", "", "", true); res.StatusCode != 401 {
+		t.Fatalf("auth: %d", res.StatusCode)
+	}
+}
+
+func TestImportAdoptsWithoutRewritingThenFirstSaveRerenders(t *testing.T) {
+	se, conf := importFixture(t)
+	orig, _ := os.ReadFile(conf("wp.example.com"))
+
+	// non-importable, unknown, foreign and duplicate domains are refused as a whole
+	for _, d := range [][]string{{"old.example.com"}, {"nope.example.com"}, {"foreign.example.com"}, {"wp.example.com", "wp.example.com"}, {}} {
+		if code, out := se.req(t, "POST", "/api/v1/sites/import", map[string]any{"domains": d}); code != 422 {
+			t.Fatalf("%v: %d %v", d, code, out)
+		}
+	}
+	if code, _ := se.req(t, "GET", "/api/v1/sites?q=example", nil); code != 200 {
+		t.Fatal(code)
+	}
+
+	se.h.calls = nil
+	code, out := se.req(t, "POST", "/api/v1/sites/import", map[string]any{"domains": []string{"wp.example.com", "static.example.com"}})
+	if code != 201 {
+		t.Fatalf("%d %v", code, out)
+	}
+	rows := rowsOf(out)
+	wp := rows[0]
+	if len(rows) != 2 || wp["domain"] != "wp.example.com" || wp["imported"] != true || wp["ssl"] != true ||
+		wp["php_version"] != "8.3" || wp["root"] != "public" || wp["status"] != "active" {
+		t.Fatalf("%v", rows)
+	}
+	for _, c := range se.h.calls {
+		if c != "site.scan" {
+			t.Fatalf("import touched the system: %v", se.h.calls)
+		}
+	}
+	if now, _ := os.ReadFile(conf("wp.example.com")); string(now) != string(orig) {
+		t.Fatal("import rewrote the vhost")
+	}
+	if ents, _ := os.ReadDir(se.pool83); len(ents) != 0 {
+		t.Fatalf("pool written on import: %v", ents)
+	}
+	// adopted sites are no longer candidates; importing again is refused
+	_, out = se.req(t, "GET", "/api/v1/sites/importable", nil)
+	if r := rowsOf(out); len(r) != 1 || r[0]["domain"] != "old.example.com" {
+		t.Fatalf("%v", r)
+	}
+	if code, _ := se.req(t, "POST", "/api/v1/sites/import", map[string]any{"domains": []string{"wp.example.com"}}); code != 422 {
+		t.Fatalf("re-import %d", code)
+	}
+
+	// First save: HTTPS needs a certificate; the refused save leaves the installer's vhost and no pool behind.
+	id := wp["id"].(float64)
+	url := fmt.Sprintf("/api/v1/sites/%d", int64(id))
+	body := map[string]any{"domain": "wp.example.com", "php_version": "8.3", "root": "public", "ssl": true}
+	code, out = se.req(t, "PUT", url, body)
+	if ec, _, _ := errOf(out); code != 422 || ec != "no_certificate" {
+		t.Fatalf("%d %v", code, out)
+	}
+	if now, _ := os.ReadFile(conf("wp.example.com")); string(now) != string(orig) {
+		t.Fatal("refused save changed the vhost")
+	}
+	if ents, _ := os.ReadDir(se.pool83); len(ents) != 0 {
+		t.Fatalf("pool left behind: %v", ents)
+	}
+	_, out = se.req(t, "GET", url, nil)
+	if out["data"].(map[string]any)["imported"] != true {
+		t.Fatal("imported flag lost on a refused save")
+	}
+
+	// with the certificate certbot (or the panel) issued: the save succeeds and re-renders in the shared format
+	if code, out = se.req(t, "POST", "/api/v1/certificates", map[string]any{"domain": "wp.example.com", "email": "a@example.com"}); code != 201 {
+		t.Fatalf("issue %d %v", code, out)
+	}
+	if now, _ := os.ReadFile(conf("wp.example.com")); string(now) != string(orig) {
+		t.Fatal("issuing a certificate rewrote the vhost")
+	}
+	code, out = se.req(t, "PUT", url, body)
+	if code != 200 || out["data"].(map[string]any)["imported"] != false {
+		t.Fatalf("%d %v", code, out)
+	}
+	got, _ := os.ReadFile(conf("wp.example.com"))
+	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + se.www + "/wp.example.com\n# managed-by: meow-lemp-panel",
+		"server_name wp.example.com www.wp.example.com;", "listen 443 ssl;", "/letsencrypt/live/wp.example.com/fullchain.pem"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(string(got), "custom directive") {
+		t.Error("custom directives survive a re-render; the warning in the UI would be wrong")
+	}
+	if ents, _ := os.ReadDir(se.pool83); len(ents) != 1 {
+		t.Fatalf("pool not written on first save: %v", ents)
+	}
+
+	// removing an imported site that was never saved deletes the installer's vhost (like `meow site remove`)
+	sid := rows[1]["id"].(float64)
+	if code, out = se.req(t, "DELETE", fmt.Sprintf("/api/v1/sites/%d", int64(sid)), nil); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	if _, err := os.Stat(conf("static.example.com")); err == nil {
+		t.Fatal("vhost left behind")
+	}
+}
+
+// A panel site cannot take over a domain whose conf.d file the panel does not manage.
+func TestCreateSiteRefusesUnmanagedVhost(t *testing.T) {
+	se, conf := importFixture(t)
+	for _, d := range []string{"foreign.example.com", "static.example.com"} {
+		before, _ := os.ReadFile(conf(d))
+		s := site(d)
+		delete(s, "basic_auth")
+		code, out := se.req(t, "POST", "/api/v1/sites", s)
+		if ec, _, _ := errOf(out); code != 409 || ec != "vhost_conflict" {
+			t.Fatalf("%s: %d %v", d, code, out)
+		}
+		if now, _ := os.ReadFile(conf(d)); string(now) != string(before) {
+			t.Fatalf("%s clobbered", d)
+		}
+	}
+	if _, out := se.req(t, "GET", "/api/v1/sites", nil); len(rowsOf(out)) != 0 {
+		t.Fatalf("rows %v", out)
+	}
+}

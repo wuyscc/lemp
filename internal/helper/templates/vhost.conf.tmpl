@@ -1,0 +1,70 @@
+# meow-lemp: type={{.Type}} php={{if .PHP}}{{.PHP}}{{else}}-{{end}}
+# root: {{.Base}}
+# managed-by: meow-lemp-panel; saving the site in the panel overwrites this file
+server {
+    listen 80;
+    listen [::]:80;
+    server_name {{.Names}};
+
+    # HTTP-01 challenges (certbot --webroot uses the doc root): served on
+    # port 80 before any redirect or basic auth.
+    location ^~ /.well-known/acme-challenge/ {
+        root {{.DocRoot}};
+        auth_basic off;
+        default_type text/plain;
+    }
+{{- if .CertDir}}
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name {{.Names}};
+    ssl_certificate {{.CertDir}}/fullchain.pem;
+    ssl_certificate_key {{.CertDir}}/privkey.pem;
+{{- end}}
+
+    root {{.DocRoot}};
+    index {{if .Sock}}index.php {{end}}index.html;
+{{- if and .Sock .Snippet}}
+
+    include {{.Snippet}};   # upload size and PHP timeout: meow php set
+{{- end}}
+
+    access_log {{.LogDir}}/{{.Domain}}.access.log;
+    error_log {{.LogDir}}/{{.Domain}}.error.log;
+{{- if .BasicAuth}}
+
+    auth_basic "Restricted";
+    auth_basic_user_file {{.Htpasswd}};
+{{- end}}
+{{- range .Redirects}}
+
+    location = {{.From}} {
+        return {{.Code}} {{.To}};
+    }
+{{- end}}
+
+    location / {
+        try_files $uri $uri/ {{if .Sock}}/index.php?$query_string{{else}}=404{{end}};
+    }
+{{- if .Sock}}
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        fastcgi_split_path_info ^(.+\.php)(/.+)$;
+        fastcgi_pass unix:{{.Sock}};
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    }
+{{- end}}
+
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+}

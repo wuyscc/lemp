@@ -1,0 +1,154 @@
+package auth
+
+import (
+	"bytes"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"meow/internal/store"
+)
+
+func newSvc(t *testing.T) (*Service, *time.Time) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	now := time.Unix(1_700_000_000, 0)
+	s := New(db)
+	s.now = func() time.Time { return now }
+	return s, &now
+}
+
+func TestHashVerify(t *testing.T) {
+	h, err := HashPassword("correct horse")
+	if err != nil || !strings.HasPrefix(h, "$argon2id$") {
+		t.Fatal(h, err)
+	}
+	if !VerifyPassword(h, "correct horse") || VerifyPassword(h, "wrong") || VerifyPassword("garbage", "x") {
+		t.Error("verify mismatch")
+	}
+	h2, _ := HashPassword("correct horse")
+	if h == h2 {
+		t.Error("salt not random")
+	}
+}
+
+func TestEnsureAdminOnce(t *testing.T) {
+	s, _ := newSvc(t)
+	var out bytes.Buffer
+	if err := s.EnsureAdmin(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "admin") {
+		t.Fatalf("no credentials printed: %q", out.String())
+	}
+	pw := strings.TrimSpace(out.String()[strings.LastIndex(out.String(), " ")+1:])
+	_, u, err := s.Login("admin", "1.1.1.1", pw)
+	if err != nil || !u.MustChange {
+		t.Fatalf("login with printed password: %v %+v", err, u)
+	}
+	out.Reset()
+	s.EnsureAdmin(&out)
+	if out.Len() != 0 {
+		t.Error("second run printed credentials")
+	}
+}
+
+func seed(t *testing.T, s *Service) {
+	h, _ := HashPassword("secret-pass")
+	if _, err := s.db.Exec(`INSERT INTO users (username, hash, created_at) VALUES ('bob', ?, 0)`, h); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionExpiryAndLogout(t *testing.T) {
+	s, now := newSvc(t)
+	seed(t, s)
+	tok, _, err := s.Login("bob", "ip", "secret-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	s.db.QueryRow(`SELECT token_hash FROM sessions`).Scan(&stored)
+	if stored == tok || stored == "" {
+		t.Error("token not stored hashed")
+	}
+	*now = now.Add(12*time.Hour - time.Second)
+	if _, err := s.Session(tok); err != nil {
+		t.Errorf("session should be valid: %v", err)
+	}
+	*now = now.Add(2 * time.Second)
+	if _, err := s.Session(tok); err != ErrUnauthenticated {
+		t.Errorf("expired session: %v", err)
+	}
+	tok2, _, _ := s.Login("bob", "ip", "secret-pass")
+	s.Logout(tok2)
+	if _, err := s.Session(tok2); err != ErrUnauthenticated {
+		t.Errorf("after logout: %v", err)
+	}
+}
+
+func TestLockout(t *testing.T) {
+	s, now := newSvc(t)
+	seed(t, s)
+	for i := 0; i < 5; i++ {
+		if _, _, err := s.Login("bob", "ip", "bad"); err != ErrInvalidCredentials {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	if _, _, err := s.Login("bob", "ip", "secret-pass"); err != ErrLocked {
+		t.Errorf("correct password while locked: %v", err)
+	}
+	if _, _, err := s.Login("bob", "other-ip", "secret-pass"); err != nil {
+		t.Errorf("other ip must not be locked: %v", err)
+	}
+	*now = now.Add(15*time.Minute + time.Second)
+	if _, _, err := s.Login("bob", "ip", "secret-pass"); err != nil {
+		t.Errorf("after lock expiry: %v", err)
+	}
+	// success cleared the counter
+	for i := 0; i < 4; i++ {
+		s.Login("bob", "ip", "bad")
+	}
+	if _, _, err := s.Login("bob", "ip", "secret-pass"); err != nil {
+		t.Errorf("4 failures must not lock: %v", err)
+	}
+}
+
+func TestChangePassword(t *testing.T) {
+	s, _ := newSvc(t)
+	var out bytes.Buffer
+	s.EnsureAdmin(&out)
+	pw := strings.TrimSpace(out.String()[strings.LastIndex(out.String(), " ")+1:])
+	_, u, _ := s.Login("admin", "ip", pw)
+	if err := s.ChangePassword(u.ID, "", "nope", "new-password-1"); err != ErrInvalidCredentials {
+		t.Errorf("wrong current: %v", err)
+	}
+	if err := s.ChangePassword(u.ID, "", pw, "new-password-1"); err != nil {
+		t.Fatal(err)
+	}
+	_, u, err := s.Login("admin", "ip", "new-password-1")
+	if err != nil || u.MustChange {
+		t.Errorf("after change: %v %+v", err, u)
+	}
+}
+
+func TestChangePasswordRevokesOtherSessions(t *testing.T) {
+	s, _ := newSvc(t)
+	seed(t, s)
+	cur, u, _ := s.Login("bob", "ip", "secret-pass")
+	other, _, _ := s.Login("bob", "ip", "secret-pass")
+	if err := s.ChangePassword(u.ID, cur, "secret-pass", "new-password-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Session(other); err != ErrUnauthenticated {
+		t.Errorf("other session survived: %v", err)
+	}
+	if _, err := s.Session(cur); err != nil {
+		t.Errorf("current session revoked: %v", err)
+	}
+}

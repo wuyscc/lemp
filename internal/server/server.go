@@ -1,0 +1,174 @@
+// Package server builds the Fiber app and mounts versioned routes.
+package server
+
+import (
+	"database/sql"
+	"io/fs"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/recover"
+	"github.com/gofiber/fiber/v3/middleware/requestid"
+
+	"meow/internal/api"
+	"meow/internal/auth"
+	"meow/internal/env"
+	"meow/internal/sysinfo"
+	"meow/web"
+)
+
+// Option customises New.
+type Option func(*options)
+
+type options struct {
+	backups *Backups
+	monitor *Monitor
+}
+
+// WithBackups uses b (also run by the caller's scheduler) for /api/v1/backups.
+// Without it New builds one with no encryption key and the system clock.
+func WithBackups(b *Backups) Option { return func(o *options) { o.backups = b } }
+
+// WithMonitor uses m (also run by the caller's scheduler) for /api/v1/monitoring.
+// Without it New builds one on the system clock.
+func WithMonitor(m *Monitor) Option { return func(o *options) { o.monitor = m } }
+
+// New builds the app. db holds panel state (sites, database registry); h is the root helper client.
+func New(a *auth.Service, e *env.Env, db *sql.DB, h Helper, opts ...Option) *fiber.App {
+	var o options
+	for _, f := range opts {
+		f(&o)
+	}
+	if o.backups == nil {
+		o.backups = NewBackups(db, h, "", time.Now)
+	}
+	if o.monitor == nil {
+		o.monitor = NewMonitor(db, h, e, o.backups.sealer, time.Now)
+	}
+	a.UseSealer(o.backups.sealer)
+	sec := &security{a: a, h: h, now: time.Now}
+	app := fiber.New(fiber.Config{ErrorHandler: api.ErrorHandler, BodyLimit: 2 << 20, // 1 MiB uploads plus multipart framing; the files handler enforces the real caps
+		// nginx on loopback sets X-Real-IP; trust it only from loopback peers so clients cannot spoof their IP.
+		ProxyHeader: "X-Real-IP", TrustProxy: true, TrustProxyConfig: fiber.TrustProxyConfig{Loopback: true}})
+	app.Use(requestid.New(), recover.New())
+	app.Use(func(c fiber.Ctx) error {
+		c.Set("X-Content-Type-Options", "nosniff")
+		c.Set("X-Frame-Options", "DENY")
+		c.Set("Referrer-Policy", "same-origin")
+		c.Set("Cache-Control", "no-store")
+		return c.Next()
+	})
+	v1 := app.Group("/api/v1", auditLog(db, time.Now), csrfGuard)
+	v1.Get("/health", func(c fiber.Ctx) error { return api.OK(c, fiber.Map{"status": "ok"}) })
+	v1.Post("/auth/login", login(a))
+	v1.Post("/auth/login/2fa", login2fa(a))
+	// Default deny: everything registered below requires a session,
+	// including unknown /api/v1 paths (401 before 404).
+	v1.Use(requireAuth(a))
+	v1.Get("/auth/me", me)
+	v1.Get("/openapi.json", openapiJSON)
+	// Session-only: API tokens can never manage the login, 2FA, tokens or sessions.
+	v1.Post("/auth/logout", sessionOnly, logout(a))
+	v1.Post("/auth/password", sessionOnly, changePassword(a))
+	v1.Get("/auth/2fa", sessionOnly, sec.status)
+	v1.Post("/auth/2fa/setup", sessionOnly, sec.setup)
+	v1.Post("/auth/2fa/enable", sessionOnly, sec.enable)
+	v1.Post("/auth/2fa/disable", sessionOnly, sec.disable)
+	v1.Post("/auth/2fa/recovery/regenerate", sessionOnly, sec.regenerate)
+	v1.Get("/security/audit", listAudit(db))
+	v1.Get("/security/fail2ban", sec.fail2ban)
+	v1.Get("/security/firewall", sec.firewall)
+	v1.Get("/security/tokens", sessionOnly, sec.listTokens)
+	v1.Post("/security/tokens", sessionOnly, sec.createToken)
+	v1.Delete("/security/tokens/:id", sessionOnly, sec.revokeToken)
+	v1.Get("/security/sessions", sessionOnly, sec.listSessions)
+	v1.Delete("/security/sessions/:id", sessionOnly, sec.revokeSession)
+	v1.Get("/system/env", func(c fiber.Ctx) error {
+		vers := make([]string, 0, len(e.PHP))
+		for _, p := range e.PHP {
+			vers = append(vers, p.Ver)
+		}
+		return api.OK(c, fiber.Map{"os": e.OS, "family": e.Family, "db": e.DB, "php": vers})
+	})
+	st := &sites{db: db, env: e, h: h}
+	v1.Get("/sites", st.list)
+	v1.Get("/sites/importable", st.listImportable)
+	v1.Post("/sites/import", st.importSites)
+	v1.Post("/sites", st.create)
+	v1.Get("/sites/:id", st.show)
+	v1.Put("/sites/:id", st.update)
+	v1.Delete("/sites/:id", st.remove)
+	fm := &fileMgr{sites: st, h: h}
+	v1.Get("/sites/:id/files", fm.list)
+	v1.Delete("/sites/:id/files", fm.remove)
+	v1.Get("/sites/:id/files/content", fm.read)
+	v1.Put("/sites/:id/files/content", fm.write)
+	v1.Post("/sites/:id/files/dir", fm.mkdir)
+	v1.Post("/sites/:id/files/rename", fm.rename)
+	v1.Post("/sites/:id/files/upload", fm.upload)
+	cj := &cronJobs{sites: st, h: h}
+	v1.Get("/sites/:id/cron", cj.list)
+	v1.Post("/sites/:id/cron", cj.create)
+	v1.Put("/sites/:id/cron/:cid", cj.update)
+	v1.Delete("/sites/:id/cron/:cid", cj.remove)
+	bk := o.backups
+	v1.Get("/backups/jobs", bk.listJobs)
+	v1.Post("/backups/jobs", bk.createJob)
+	v1.Put("/backups/jobs/:id", bk.updateJob)
+	v1.Delete("/backups/jobs/:id", bk.deleteJob)
+	v1.Post("/backups/jobs/:id/run", bk.runJob)
+	v1.Get("/backups/runs", bk.listRuns)
+	v1.Post("/backups/runs/:id/restore", bk.restore)
+	v1.Delete("/backups/runs/:id", bk.deleteRun)
+	v1.Get("/backup-targets", bk.listTargets)
+	v1.Post("/backup-targets", bk.createTarget)
+	v1.Post("/backup-targets/test", bk.testTarget)
+	v1.Put("/backup-targets/:id", bk.updateTarget)
+	v1.Delete("/backup-targets/:id", bk.deleteTarget)
+	v1.Get("/php", st.phpInfo)
+	v1.Put("/php/:version/ini", st.putIni)
+	d := &dbs{db: db, env: e, h: h}
+	v1.Get("/db-server", d.info)
+	v1.Get("/databases", d.listDBs)
+	v1.Post("/databases", d.createDB)
+	v1.Get("/databases/:id", d.showDB)
+	v1.Delete("/databases/:id", d.removeDB)
+	v1.Get("/db-users", d.listUsers)
+	v1.Post("/db-users", d.createUser)
+	v1.Get("/db-users/:id", d.showUser)
+	v1.Post("/db-users/:id/password", d.setPassword)
+	v1.Put("/db-users/:id/grants", d.putGrants)
+	v1.Delete("/db-users/:id", d.removeUser)
+	ce := &certs{h: h, now: time.Now}
+	v1.Get("/certificates", ce.list)
+	v1.Post("/certificates", ce.issue)
+	v1.Post("/certificates/upload", ce.upload)
+	v1.Post("/certificates/:domain/renew", ce.renew)
+	v1.Delete("/certificates/:domain", ce.remove)
+	v1.Get("/search", search(db))
+	v1.Get("/system/metrics", metrics(sysinfo.New(e.SitesRoot)))
+	sv := &services{env: e, h: h}
+	v1.Get("/services", sv.list)
+	v1.Post("/services/:unit/:action", sv.act)
+	lg := newLogs(h)
+	v1.Get("/logs", lg.list)
+	v1.Get("/logs/:id", lg.tail)
+	v1.Get("/logs/:id/stream", lg.stream)
+	tl := newTools(e, h)
+	v1.Get("/tools", sessionOnly, tl.list)
+	v1.Post("/tools/:tool/run", sessionOnly, tl.run)
+	v1.Get("/tools/jobs", sessionOnly, tl.jobs)
+	v1.Get("/tools/jobs/:id", sessionOnly, tl.job)
+	mo := o.monitor
+	v1.Get("/monitoring/status", mo.status)
+	v1.Get("/monitoring/settings", mo.getSettings)
+	v1.Put("/monitoring/settings", mo.putSettings)
+	v1.Get("/monitoring/channels", mo.listChannels)
+	v1.Post("/monitoring/channels", sessionOnly, mo.createChannel)
+	v1.Put("/monitoring/channels/:id", sessionOnly, mo.updateChannel)
+	v1.Delete("/monitoring/channels/:id", sessionOnly, mo.deleteChannel)
+	v1.Post("/monitoring/channels/:id/test", sessionOnly, mo.testChannel)
+	build, _ := fs.Sub(web.Build, "build")
+	app.Use(spa(build))
+	return app
+}

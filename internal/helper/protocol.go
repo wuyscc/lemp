@@ -1,0 +1,618 @@
+// Package helper is the root helper daemon: a unix-socket server that runs a
+// fixed set of typed, validated actions on behalf of the unprivileged panel,
+// plus the client the panel uses to call it.
+//
+// Wire format: the client sends one JSON Request, the server answers with one
+// JSON Response and closes the connection.
+package helper
+
+import (
+	"encoding/json"
+	"time"
+)
+
+const (
+	ActionSvcControl      = "svc.control"
+	ActionNginxTestReload = "nginx.test_reload"
+	ActionFSWriteAtomic   = "fs.write_atomic"
+
+	ActionNginxWriteVhost  = "nginx.write_vhost"
+	ActionNginxDeleteVhost = "nginx.delete_vhost"
+	ActionSiteScan         = "site.scan"
+	ActionPHPWritePool     = "php.write_pool"
+	ActionPHPDeletePool    = "php.delete_pool"
+	ActionPHPWriteIni      = "php.write_ini"
+
+	ActionDBCreate          = "db.create"
+	ActionDBDrop            = "db.drop"
+	ActionDBUserCreate      = "dbuser.create"
+	ActionDBUserSetPassword = "dbuser.set_password"
+	ActionDBUserDrop        = "dbuser.drop"
+	ActionDBGrantSet        = "dbgrant.set"
+	ActionDBGrantRevoke     = "dbgrant.revoke"
+
+	ActionCertIssue  = "cert.issue"
+	ActionCertRenew  = "cert.renew"
+	ActionCertUpload = "cert.upload"
+	ActionCertRemove = "cert.remove"
+	ActionCertList   = "cert.list"
+
+	ActionLogList = "log.list"
+	ActionLogTail = "log.tail"
+
+	ActionFSList   = "fs.list"
+	ActionFSRead   = "fs.read"
+	ActionFSWrite  = "fs.write"
+	ActionFSMkdir  = "fs.mkdir"
+	ActionFSDelete = "fs.delete"
+	ActionFSRename = "fs.rename"
+	ActionFSUpload = "fs.upload"
+
+	ActionCronWrite = "cron.write"
+
+	ActionBackupRun     = "backup.run"
+	ActionBackupList    = "backup.list"
+	ActionBackupDelete  = "backup.delete"
+	ActionBackupRestore = "backup.restore"
+
+	ActionBackupPush         = "backup.push"
+	ActionBackupPull         = "backup.pull"
+	ActionBackupRemoteList   = "backup.remote_list"
+	ActionBackupRemoteDelete = "backup.remote_delete"
+	ActionBackupTargetTest   = "backup.target_test"
+
+	ActionSecurityFail2ban = "security.fail2ban"
+	ActionSecurityFirewall = "security.firewall"
+)
+
+// Error codes returned in Response.Error.Code.
+const (
+	CodeBadRequest      = "bad_request" // malformed, oversized or too-slow request
+	CodeForbidden       = "forbidden"   // peer uid not allowed
+	CodeUnknownAction   = "unknown_action"
+	CodeInvalidArgs     = "invalid_args"
+	CodePathEscape      = "path_escape" // path outside the allowed roots
+	CodeExecFailed      = "exec_failed"
+	CodeNginxTestFailed = "nginx_test_failed"
+	CodePHPTestFailed   = "php_test_failed" // php-fpm -t rejected the config; rolled back
+	CodeDBExists        = "db_exists"       // database or user already exists on the server
+	CodeDBFailed        = "db_failed"       // DB client failed; message is "ERROR <n> (<state>)" or the exit status only
+	CodeCertInvalid     = "cert_invalid"    // uploaded/issued cert or key rejected; message is "<cert|key>: <fixed reason>"
+	CodeACMEFailed      = "acme_failed"     // message is one of the ACMEReason* tokens
+	CodeBusy            = "busy"            // another long-running operation is still in flight
+	CodeConflict        = "conflict"        // nginx.*_vhost: conf.d/<domain>.conf exists and is not the panel's to change
+	CodeNotFound        = "not_found"
+	CodeExists          = "exists"         // fs.*: the target already exists
+	CodeNotEmpty        = "not_empty"      // fs.delete: directory is not empty and recursive was not set
+	CodeTooLarge        = "too_large"      // fs.*: file over the edit/upload cap
+	CodeBinary          = "binary"         // fs.read: not valid UTF-8 text
+	CodeBadPassphrase   = "bad_passphrase" // backup.restore: the archive is encrypted and the passphrase is missing or wrong
+	CodeBadArchive      = "bad_archive"    // backup.restore: corrupt archive or an entry the restore refuses
+	CodeNoSpace         = "no_space"       // backup.*: not enough free disk space
+	CodeTimeout         = "timeout"
+	CodeIO              = "io_error"
+	CodeInternal        = "internal"
+)
+
+const (
+	MaxRequestBytes = 2 << 20
+	MaxContentBytes = 1 << 20
+)
+
+type Request struct {
+	Action string          `json:"action"`
+	Args   json.RawMessage `json:"args,omitempty"`
+}
+
+type Response struct {
+	OK    bool            `json:"ok"`
+	Data  json.RawMessage `json:"data,omitempty"`
+	Error *Error          `json:"error,omitempty"`
+}
+
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func errf(code, msg string) *Error { return &Error{Code: code, Message: msg} }
+
+// SvcControlArgs: Unit must be one of the units allowlisted from env.json;
+// Op is start|stop|restart|reload|status.
+type SvcControlArgs struct {
+	Unit string `json:"unit"`
+	Op   string `json:"op"`
+}
+
+// SvcControlResult.State is the systemd ActiveState, set only for Op status.
+type SvcControlResult struct {
+	State string `json:"state,omitempty"`
+}
+
+// NginxTestReloadResult.Output is the output of `nginx -t`.
+type NginxTestReloadResult struct {
+	Output string `json:"output"`
+}
+
+// WriteAtomicArgs: Path must be absolute, clean and inside an allowed root;
+// its parent directory must exist. Mode 0 keeps the existing file's mode
+// (0644 for new files). Ownership is kept from the existing file, or taken
+// from the parent directory for new files.
+type WriteAtomicArgs struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Mode    uint32 `json:"mode,omitempty"`
+}
+
+// VhostArgs: the helper renders <nginx>/conf.d/<domain>.conf (the installer's
+// layout, see docs/INIT-CONTRACT.md) from these fields; raw nginx text is
+// never accepted. Root is the doc root relative to <sites_root>/<domain> ("" =
+// that dir); it is created if missing. PHP is an installed version ("" =
+// static site). SSL serves the domain's installed certificate over HTTPS. An existing conf.d/<domain>.conf that is not
+// panel-managed is refused with CodeConflict unless Adopt is set and the file
+// is an installer vhost (meow-lemp header): the caller has imported the site
+// and accepted that the file is re-rendered.
+type VhostArgs struct {
+	Domain    string     `json:"domain"`
+	PHP       string     `json:"php,omitempty"`
+	Root      string     `json:"root,omitempty"`
+	Redirects []Redirect `json:"redirects,omitempty"`
+	BasicAuth *BasicAuth `json:"basic_auth,omitempty"`
+	SSL       bool       `json:"ssl,omitempty"`
+	Adopt     bool       `json:"adopt,omitempty"`
+}
+
+// DeleteVhostArgs: Adopt as in VhostArgs (deleting an imported installer vhost).
+type DeleteVhostArgs struct {
+	Domain string `json:"domain"`
+	Adopt  bool   `json:"adopt,omitempty"`
+}
+
+// ScannedSite is an installer-made vhost in conf.d that the panel does not
+// manage (site.scan, read-only). Root is the doc root relative to
+// <sites_root>/<domain>. Importable false says why in Reason.
+type ScannedSite struct {
+	Domain     string `json:"domain"`
+	Type       string `json:"type"` // php | static | wordpress | laravel
+	PHP        string `json:"php"`  // "" = none
+	Root       string `json:"root"`
+	SSL        bool   `json:"ssl"`
+	Importable bool   `json:"importable"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+type SiteScanResult struct {
+	Sites []ScannedSite `json:"sites"`
+}
+
+// Redirect: exact-path match From (absolute path) to To (absolute path or
+// http(s) URL) with Code 301 or 302.
+type Redirect struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Code int    `json:"code"`
+}
+
+// BasicAuth: one htpasswd user with a bcrypt Hash (computed by the panel).
+type BasicAuth struct {
+	User string `json:"user"`
+	Hash string `json:"hash"`
+}
+
+type DomainArgs struct {
+	Domain string `json:"domain"`
+}
+
+// PoolArgs: the helper renders a per-site PHP-FPM pool running as web_user
+// with open_basedir <sites_root>/<domain>/:/tmp/. Ini keys: see IniLimits.
+type PoolArgs struct {
+	Domain      string         `json:"domain"`
+	PHP         string         `json:"php"`
+	PM          string         `json:"pm"`
+	MaxChildren int            `json:"max_children"`
+	Ini         map[string]int `json:"ini,omitempty"`
+}
+
+type DeletePoolArgs struct {
+	Domain string `json:"domain"`
+	PHP    string `json:"php"`
+}
+
+// IniArgs: per-version php.ini overrides (keys: see IniLimits); empty removes
+// the panel's drop-in.
+type IniArgs struct {
+	PHP string         `json:"php"`
+	Ini map[string]int `json:"ini"`
+}
+
+// DB actions: the helper builds every SQL statement itself from these typed,
+// allowlisted fields (see db.go); raw SQL is never accepted. Passwords are
+// never echoed in responses or errors.
+
+// DBCreateArgs: Charset and Collation must be a pair from Charsets.
+type DBCreateArgs struct {
+	Name      string `json:"name"`
+	Charset   string `json:"charset"`
+	Collation string `json:"collation"`
+}
+
+type DBNameArgs struct {
+	Name string `json:"name"`
+}
+
+// DBUserArgs creates a user or sets its password. Host is one of DBHosts.
+type DBUserArgs struct {
+	User     string `json:"user"`
+	Host     string `json:"host"`
+	Password string `json:"password"`
+}
+
+type DBUserRef struct {
+	User string `json:"user"`
+	Host string `json:"host"`
+}
+
+// DBGrantArgs replaces the user's privileges on one database with a preset
+// from Privileges (never global, never GRANT OPTION).
+type DBGrantArgs struct {
+	DB         string `json:"db"`
+	User       string `json:"user"`
+	Host       string `json:"host"`
+	Privileges string `json:"privileges"`
+}
+
+// DBGrantRef removes all of the user's privileges on one database.
+type DBGrantRef struct {
+	DB   string `json:"db"`
+	User string `json:"user"`
+	Host string `json:"host"`
+}
+
+// Certificates: Let's Encrypt certificates are certbot's (/etc/letsencrypt/live/<domain>/,
+// issued and renewed by certbot, the installer's ACME client); uploaded ones
+// are the panel's own, in <CertDir>/<domain>/{fullchain.pem,privkey.pem,source}.
+// Directories are derived from the validated domain only. At most one
+// certificate exists per domain. issue, renew and upload require a vhost
+// <NginxDir>/<domain>.conf. Private keys never leave the helper (only
+// cert.upload carries one, inbound).
+
+// CertIssueArgs: Email (optional) is the Let's Encrypt contact, used when
+// certbot has no account yet; it falls back to the installer's acme_email.
+type CertIssueArgs struct {
+	Domain string `json:"domain"`
+	Email  string `json:"email,omitempty"`
+}
+
+// CertUploadArgs: Cert is a PEM chain (leaf first), Key one unencrypted PEM key.
+type CertUploadArgs struct {
+	Domain string `json:"domain"`
+	Cert   string `json:"cert"`
+	Key    string `json:"key"`
+}
+
+// CertInfo is a certificate's public metadata, parsed from the files.
+type CertInfo struct {
+	Domain      string    `json:"domain"`
+	Source      string    `json:"source"` // acme (certbot) | custom (uploaded)
+	Names       []string  `json:"names"`
+	Issuer      string    `json:"issuer"`
+	Serial      string    `json:"serial"`
+	Fingerprint string    `json:"fingerprint"` // hex SHA-256 of the leaf DER
+	NotBefore   time.Time `json:"not_before"`
+	NotAfter    time.Time `json:"not_after"`
+}
+
+type CertListResult struct {
+	Certs []CertInfo `json:"certs"`
+}
+
+// File manager (fs.list/read/write/mkdir/delete/rename/upload). Every path is
+// a site Domain plus a Path relative to <sites_root>/<domain> ("" is the site
+// root where that makes sense); see ValidFilePath. All access goes through
+// os.OpenRoot, so symlinks and ".." cannot leave the site directory.
+//
+// Size caps follow the 2 MiB request frame (MaxRequestBytes): fs.read/fs.write
+// carry text as a JSON string, which can grow ~6x when every byte needs a
+// \uXXXX escape, so MaxEditBytes is 256 KiB. fs.upload carries bytes as base64
+// (4/3 growth), so MaxUploadBytes is 1 MiB. Larger transfers would need a
+// chunked protocol, which the one-request-per-connection wire format does not
+// have.
+const (
+	MaxEditBytes   = 256 << 10
+	MaxUploadBytes = 1 << 20
+	MaxListEntries = 2000
+	MaxPathLen     = 1024
+	MaxNameLen     = 200 // leaves room for the ".<name>.tmp-<hex>" temp file within NAME_MAX
+	MaxPathDepth   = 32
+)
+
+type FileArgs struct {
+	Domain string `json:"domain"`
+	Path   string `json:"path"`
+}
+
+type FSEntry struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"` // file | dir | symlink | other
+	Size  int64  `json:"size"`
+	Mode  string `json:"mode"` // octal permission bits, e.g. "0640"
+	MTime int64  `json:"mtime"`
+}
+
+type FSListResult struct {
+	Entries   []FSEntry `json:"entries"`
+	Truncated bool      `json:"truncated,omitempty"` // more than MaxListEntries
+}
+
+type FSReadResult struct {
+	Content string `json:"content"`
+	Size    int64  `json:"size"`
+	Mode    string `json:"mode"`
+	MTime   int64  `json:"mtime"`
+}
+
+// FSWriteArgs creates or atomically replaces a text file. An existing file
+// keeps its owner and mode.
+type FSWriteArgs struct {
+	Domain  string `json:"domain"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+// FSUploadArgs stores Data (base64, at most MaxUploadBytes decoded) at Path.
+// An existing file is replaced only with Overwrite.
+type FSUploadArgs struct {
+	Domain    string `json:"domain"`
+	Path      string `json:"path"`
+	Data      string `json:"data"`
+	Overwrite bool   `json:"overwrite,omitempty"`
+}
+
+// FSDeleteArgs removes a file, symlink or empty directory. A non-empty
+// directory needs Recursive. The site root itself is never deletable.
+type FSDeleteArgs struct {
+	Domain    string `json:"domain"`
+	Path      string `json:"path"`
+	Recursive bool   `json:"recursive,omitempty"`
+}
+
+// FSRenameArgs moves From to To within one site; To must not exist.
+type FSRenameArgs struct {
+	Domain string `json:"domain"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+}
+
+// Cron: the helper renders /etc/cron.d/lemp-<domain> (dots become '_', which
+// run-parts-style cron requires) from typed entries; users never supply a
+// command line.
+
+const (
+	CronPHP     = "php"     // php <site>/<Script>
+	CronArtisan = "artisan" // php <site>/artisan schedule:run
+)
+
+const MaxCronEntries = 20
+
+// CronEntry: Schedule is five numeric fields or @hourly|@daily|@weekly|
+// @monthly|@yearly. Script is a .php path relative to the site directory
+// (kind php only). Disabled entries are written commented out.
+type CronEntry struct {
+	Schedule string `json:"schedule"`
+	Kind     string `json:"kind"`
+	Script   string `json:"script,omitempty"`
+	Enabled  bool   `json:"enabled"`
+}
+
+// CronWriteArgs replaces the site's cron file; no entries removes it.
+type CronWriteArgs struct {
+	Domain  string      `json:"domain"`
+	Entries []CronEntry `json:"entries"`
+}
+
+// Backups (backup.run/list/delete/restore). The helper writes archives
+// <id>.tar.zst (or <id>.tar.zst.age when encrypted) into its fixed BackupDir
+// (root-only, never taken from requests); only metadata crosses the socket.
+// Ids are generated by the helper: <domain>_<UTC yyyymmddThhmmssZ>_<8 hex>.
+
+const MaxBackupDBs = 20
+
+// BackupRunArgs archives <sites_root>/<Domain> plus a dump of each of DBs
+// (databases the helper created). A non-empty Passphrase encrypts the archive
+// with age (scrypt); the passphrase is never logged or stored by the helper.
+type BackupRunArgs struct {
+	Domain     string   `json:"domain"`
+	DBs        []string `json:"dbs,omitempty"`
+	Passphrase string   `json:"passphrase,omitempty"`
+}
+
+// BackupInfo describes one archive. SHA256 (hex of the stored bytes) is only
+// set in the backup.run result; Skipped counts site entries left out
+// (symlinks, special files, names the file manager would refuse).
+type BackupInfo struct {
+	ID        string    `json:"id"`
+	Domain    string    `json:"domain"`
+	Created   time.Time `json:"created"`
+	Size      int64     `json:"size"`
+	Encrypted bool      `json:"encrypted"`
+	SHA256    string    `json:"sha256,omitempty"`
+	Skipped   int       `json:"skipped,omitempty"`
+}
+
+type BackupListResult struct {
+	Backups []BackupInfo `json:"backups"`
+}
+
+type BackupIDArgs struct {
+	ID string `json:"id"`
+}
+
+// BackupRestoreArgs restores the site files and/or the database dumps of an
+// archive. Files overwrite same-named files; nothing is deleted.
+type BackupRestoreArgs struct {
+	ID         string `json:"id"`
+	Files      bool   `json:"files"`
+	DB         bool   `json:"db"`
+	Passphrase string `json:"passphrase,omitempty"`
+}
+
+type BackupRestoreResult struct {
+	Files int      `json:"files"`
+	DBs   []string `json:"dbs"`
+}
+
+// Remote targets (backup.push/pull/remote_list/remote_delete/target_test).
+// Every call carries the full TargetSpec including credentials; errors are
+// the fixed Code* target tokens (see target.go), never remote text.
+
+// BackupPushArgs uploads the local archive ID. The result's SHA256 is that of
+// the bytes sent; the stored size on the target is verified by the helper.
+type BackupPushArgs struct {
+	ID     string     `json:"id"`
+	Target TargetSpec `json:"target"`
+}
+
+type BackupPushResult struct {
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
+// BackupPullArgs downloads archive ID into the local backup dir (no-op when
+// it is already there). A non-empty SHA256 (hex of the stored bytes) is verified.
+type BackupPullArgs struct {
+	ID     string     `json:"id"`
+	SHA256 string     `json:"sha256,omitempty"`
+	Target TargetSpec `json:"target"`
+}
+
+type BackupPullResult struct {
+	Size      int64 `json:"size"`
+	Encrypted bool  `json:"encrypted"`
+}
+
+type BackupRemoteListArgs struct {
+	Target TargetSpec `json:"target"`
+}
+
+type BackupRemoteDeleteArgs struct {
+	ID     string     `json:"id"`
+	Target TargetSpec `json:"target"`
+}
+
+type TargetTestArgs struct {
+	Target TargetSpec `json:"target"`
+}
+
+// TargetTestResult: for an sftp target without a pinned host key only
+// Fingerprint is set (nothing but the SSH key exchange happened; no
+// credentials were sent). Otherwise Writable reports that a temporary object
+// was stored and removed.
+type TargetTestResult struct {
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Pinned      bool   `json:"pinned"`
+	Writable    bool   `json:"writable"`
+}
+
+// Tools: a fixed allowlist of `meow` subcommands run as background jobs (see
+// tools.go and docs/INIT-CONTRACT.md). The helper builds argv itself from the
+// typed ToolRunArgs; nothing from a request is ever a shell string.
+const (
+	ActionToolsRun    = "tools.run"
+	ActionToolsStatus = "tools.status"
+	ActionToolsList   = "tools.list"
+)
+
+// Tool ids accepted by tools.run.
+const (
+	ToolWPInstall       = "wp_install"
+	ToolLaravelNew      = "laravel_new"
+	ToolPMAInstall      = "pma_install"
+	ToolPMARemove       = "pma_remove"
+	ToolPMAAttach       = "pma_attach"
+	ToolComposerInstall = "composer_install"
+	ToolPHPSet          = "php_set"
+	ToolPHPShow         = "php_show"
+	ToolTuneShow        = "tune_show"
+	ToolStatus          = "status"
+	ToolVerify          = "verify"
+	ToolVersions        = "versions"
+)
+
+// Job states.
+const (
+	ToolRunning = "running"
+	ToolOK      = "ok"
+	ToolFailed  = "failed"
+	ToolTimeout = "timeout"
+)
+
+// ToolRunArgs: which fields a tool accepts is fixed per tool (see toolSpecs);
+// a field the tool does not take is refused. Domain is a valid FQDN, PHP an
+// installed version, Settings keys come from meow's own allowlist
+// (PHPSettingKeys). Admin (wp_install only) is optional; its password goes to
+// meow through the environment, never argv, and is masked in job output.
+type ToolRunArgs struct {
+	Tool     string            `json:"tool"`
+	Domain   string            `json:"domain,omitempty"`
+	PHP      string            `json:"php,omitempty"`
+	DB       bool              `json:"db,omitempty"`  // laravel_new
+	PMA      bool              `json:"pma,omitempty"` // wp_install, laravel_new
+	Admin    *WPAdmin          `json:"admin,omitempty"`
+	Settings map[string]string `json:"settings,omitempty"` // php_set
+}
+
+// WPAdmin is the optional `wp core install` account. User is required when
+// Admin is given; an empty Password makes meow generate one (surfaced once).
+type WPAdmin struct {
+	User     string `json:"user"`
+	Email    string `json:"email,omitempty"`
+	Password string `json:"password,omitempty"`
+	Title    string `json:"title,omitempty"`
+}
+
+type ToolRunResult struct {
+	Job string `json:"job"`
+}
+
+type ToolStatusArgs struct {
+	Job    string `json:"job"`
+	Offset int64  `json:"offset,omitempty"`
+}
+
+// ToolJob is a job's summary. ExitCode is -1 until it ends (and when meow
+// could not be started or was killed).
+type ToolJob struct {
+	ID         string     `json:"id"`
+	Tool       string     `json:"tool"`
+	Domain     string     `json:"domain,omitempty"`
+	State      string     `json:"state"`
+	ExitCode   int        `json:"exit_code"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+}
+
+// ToolSecret is a value meow generated and saved in its credentials file,
+// handed over once with the first status call after the job succeeded.
+type ToolSecret struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+// ToolStatusResult: Output is the captured text from byte Offset (clamped to
+// what is still retained; Truncated says the start was dropped) up to
+// NextOffset, which is the Offset for the next call.
+type ToolStatusResult struct {
+	ToolJob
+	Output     string       `json:"output"`
+	Offset     int64        `json:"offset"`
+	NextOffset int64        `json:"next_offset"`
+	Truncated  bool         `json:"truncated"`
+	Secrets    []ToolSecret `json:"secrets,omitempty"`
+}
+
+type ToolListResult struct {
+	Jobs []ToolJob `json:"jobs"`
+}

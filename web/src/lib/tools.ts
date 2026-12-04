@@ -1,0 +1,61 @@
+export type ToolArg = {
+	name: 'domain' | 'php' | 'db' | 'pma' | 'admin' | 'settings';
+	type: 'domain' | 'php' | 'bool' | 'wp_admin' | 'php_settings';
+	label: string;
+	help?: string;
+	required: boolean;
+	options?: string[];
+	fields?: { key: string; kind: SettingKind; example: string }[];
+};
+
+export type SettingKind = 'size' | 'int' | 'onoff' | 'timezone' | 'errlevel';
+
+export type Tool = {
+	id: string;
+	label: string;
+	description: string;
+	group: 'apps' | 'pma' | 'php' | 'maintenance';
+	/** new: the installer creates the site (domain must be free); existing: the domain must have a site. */
+	site: '' | 'new' | 'existing';
+	confirm: boolean;
+	args: ToolArg[];
+};
+
+export const GROUPS: { id: Tool['group']; label: string }[] = [
+	{ id: 'apps', label: 'WordPress & Laravel' },
+	{ id: 'pma', label: 'phpMyAdmin' },
+	{ id: 'php', label: 'PHP settings' },
+	{ id: 'maintenance', label: 'Maintenance' }
+];
+
+export type JobState = 'running' | 'ok' | 'failed' | 'timeout';
+
+export type ToolJob = {
+	id: string;
+	tool: string;
+	domain?: string;
+	state: JobState;
+	exit_code: number;
+	started_at: string;
+	finished_at: string | null;
+};
+
+export type ToolSecret = { label: string; value: string };
+
+export type ToolJobStatus = ToolJob & {
+	output: string;
+	offset: number;
+	next_offset: number;
+	truncated: boolean;
+	secrets?: ToolSecret[];
+};
+
+export const STATE_LABEL: Record<JobState, string> = { running: 'Running', ok: 'Done', failed: 'Failed', timeout: 'Timed out' };
+
+export const toolLabel = (tools: Tool[], id: string) => tools.find((t) => t.id === id)?.label ?? id;
+
+/** Seconds between two ISO times (now when not finished), as "1m 05s". */
+export function duration(start: string, end: string | null): string {
+	const s = Math.max(0, Math.round(((end ? new Date(end) : new Date()).getTime() - new Date(start).getTime()) / 1000));
+	return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+}

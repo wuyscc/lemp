@@ -1,0 +1,725 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"meow/internal/api"
+	"meow/internal/env"
+	"meow/internal/helper"
+)
+
+func init() {
+	ident := fmt.Sprintf("must be 1-%d lowercase letters, digits or '_', start with a letter, and not be a reserved name", helper.MaxDBIdent)
+	api.Register("db_name", helper.ValidDBName, ident+" or start with '"+helper.ReservedDBPrefix+"'")
+	api.Register("db_user", helper.ValidDBUser, ident)
+	api.Register("db_password", helper.ValidDBPassword, fmt.Sprintf("must be %d-%d printable ASCII characters without spaces, quotes or backslashes",
+		helper.MinDBPassword, helper.MaxDBPassword))
+}
+
+// Database is a panel-managed database. Grants list the panel users with access.
+type Database struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Charset   string    `json:"charset"`
+	Collation string    `json:"collation"`
+	Grants    []dbGrant `json:"grants"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type dbGrant struct {
+	UserID     int64  `json:"user_id"`
+	User       string `json:"user"`
+	Host       string `json:"host"`
+	Privileges string `json:"privileges"`
+}
+
+// DBUser is a panel-managed database user. Password is set only in the
+// response that generated it; the panel never stores it.
+type DBUser struct {
+	ID        int64       `json:"id"`
+	Name      string      `json:"name"`
+	Host      string      `json:"host"`
+	Grants    []userGrant `json:"grants"`
+	Password  string      `json:"password,omitempty"`
+	CreatedAt time.Time   `json:"created_at"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+type userGrant struct {
+	DatabaseID int64  `json:"database_id"`
+	Database   string `json:"database"`
+	Privileges string `json:"privileges"`
+}
+
+type dbReq struct {
+	Name      string `json:"name" validate:"required,db_name"`
+	Charset   string `json:"charset" validate:"omitempty,oneof=utf8mb4 latin1"`
+	Collation string `json:"collation" validate:"max=64"` // "" = charset default
+}
+
+type grantReq struct {
+	DatabaseID int64  `json:"database_id" validate:"required,min=1"`
+	Privileges string `json:"privileges" validate:"oneof=read_only read_write all"`
+}
+
+type dbUserReq struct {
+	Name     string     `json:"name" validate:"required,db_user"`
+	Host     string     `json:"host" validate:"omitempty,oneof=localhost 127.0.0.1"` // default localhost
+	Password string     `json:"password" validate:"omitempty,db_password"`
+	Generate bool       `json:"generate_password"`
+	Grants   []grantReq `json:"grants" validate:"max=100,dive"`
+}
+
+type dbPasswordReq struct {
+	Password string `json:"password" validate:"omitempty,db_password"`
+	Generate bool   `json:"generate_password"`
+}
+
+type grantsReq struct {
+	Grants []grantReq `json:"grants" validate:"max=100,dive"`
+}
+
+type dbs struct {
+	db  *sql.DB
+	env *env.Env
+	h   Helper
+	mu  sync.Mutex // serialises mutations so registry and server stay in step
+}
+
+var (
+	dbSort     = []string{"name", "charset", "created_at"}
+	dbUserSort = []string{"name", "host", "created_at", "updated_at"}
+)
+
+func dbNotFound(what string) error {
+	return api.Err(fiber.StatusNotFound, "not_found", what+" not found")
+}
+
+func invalid(fields ...api.FieldError) error {
+	return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed", Fields: fields}
+}
+
+func conflict(field, msg string) error {
+	return &api.Error{Status: fiber.StatusConflict, Code: "conflict", Message: "the " + field + " already exists",
+		Fields: []api.FieldError{{Field: field, Message: msg}}}
+}
+
+// dbHelperErr maps "already exists on the server" to 409 on field; the
+// rest as helperErr.
+func dbHelperErr(err error, field string) error {
+	var he *helper.Error
+	if errors.As(err, &he) && he.Code == helper.CodeDBExists {
+		log.Printf("helper call failed: %v", err)
+		return conflict(field, "already exists on the database server")
+	}
+	return helperErr(err)
+}
+
+func (d *dbs) needEngine() error {
+	if d.env.DB.Engine == "" {
+		return api.Err(fiber.StatusConflict, "db_not_installed", "no database server is installed")
+	}
+	return nil
+}
+
+func ctxHelper() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), helperTimeout)
+}
+
+func likeArg(q string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+}
+
+func parseID(s string) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && n > 0
+}
+
+// --- server info ---
+
+func (d *dbs) info(c fiber.Ctx) error {
+	return api.OK(c, fiber.Map{"engine": d.env.DB.Engine, "charsets": helper.Charsets, "hosts": helper.DBHosts,
+		"privileges":     []string{"read_only", "read_write", "all"},
+		"reserved_names": helper.ReservedNames(), "reserved_db_prefix": helper.ReservedDBPrefix,
+		"password": fiber.Map{"min": helper.MinDBPassword, "max": helper.MaxDBPassword}})
+}
+
+// --- databases ---
+
+func (d *dbs) getDB(id string) (*Database, error) {
+	n, ok := parseID(id)
+	if !ok {
+		return nil, dbNotFound("database")
+	}
+	x := &Database{}
+	var created int64
+	err := d.db.QueryRow(`SELECT id, name, charset, collation, created_at FROM databases WHERE id = ?`, n).
+		Scan(&x.ID, &x.Name, &x.Charset, &x.Collation, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, dbNotFound("database")
+	}
+	if err != nil {
+		return nil, err
+	}
+	x.CreatedAt = time.Unix(created, 0).UTC()
+	return x, d.loadDBGrants(x)
+}
+
+func (d *dbs) loadDBGrants(x *Database) error {
+	rows, err := d.db.Query(`SELECT u.id, u.name, u.host, g.privileges FROM db_grants g JOIN db_users u ON u.id = g.user_id
+		WHERE g.database_id = ? ORDER BY u.name`, x.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	x.Grants = []dbGrant{}
+	for rows.Next() {
+		var g dbGrant
+		if err := rows.Scan(&g.UserID, &g.User, &g.Host, &g.Privileges); err != nil {
+			return err
+		}
+		x.Grants = append(x.Grants, g)
+	}
+	return rows.Err()
+}
+
+func (d *dbs) listDBs(c fiber.Ctx) error {
+	q, err := api.ParseList(c, dbSort, []string{"charset", "user_id"}, "name")
+	if err != nil {
+		return err
+	}
+	where, args := []string{"1=1"}, []any{}
+	if q.Q != "" {
+		where, args = append(where, `name LIKE ? ESCAPE '\'`), append(args, likeArg(q.Q))
+	}
+	if v, ok := q.Filter["charset"]; ok {
+		where, args = append(where, "charset = ?"), append(args, v)
+	}
+	if v, ok := q.Filter["user_id"]; ok {
+		where, args = append(where, "id IN (SELECT database_id FROM db_grants WHERE user_id = ?)"), append(args, v)
+	}
+	w := strings.Join(where, " AND ")
+	var total int
+	if err := d.db.QueryRow(`SELECT COUNT(*) FROM databases WHERE `+w, args...).Scan(&total); err != nil {
+		return err
+	}
+	order := q.Sort.Field // allowlisted by ParseList
+	if q.Sort.Desc {
+		order += " DESC"
+	}
+	rows, err := d.db.Query(`SELECT id, name, charset, collation, created_at FROM databases WHERE `+w+` ORDER BY `+order+`, id LIMIT ? OFFSET ?`,
+		append(args, q.PerPage, q.Offset())...)
+	if err != nil {
+		return err
+	}
+	out := []*Database{}
+	for rows.Next() {
+		x := &Database{}
+		var created int64
+		if err := rows.Scan(&x.ID, &x.Name, &x.Charset, &x.Collation, &created); err != nil {
+			rows.Close()
+			return err
+		}
+		x.CreatedAt = time.Unix(created, 0).UTC()
+		out = append(out, x)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, x := range out {
+		if err := d.loadDBGrants(x); err != nil {
+			return err
+		}
+	}
+	return api.List(c, out, q, total)
+}
+
+func (d *dbs) showDB(c fiber.Ctx) error {
+	x, err := d.getDB(c.Params("id"))
+	if err != nil {
+		return err
+	}
+	return api.OK(c, x)
+}
+
+func (d *dbs) createDB(c fiber.Ctx) error {
+	in, err := api.Bind[dbReq](c)
+	if err != nil {
+		return err
+	}
+	if in.Charset == "" {
+		in.Charset = "utf8mb4"
+	}
+	if in.Collation == "" {
+		in.Collation = helper.Charsets[in.Charset][0]
+	}
+	if !helper.ValidCollation(in.Charset, in.Collation) {
+		return invalid(api.FieldError{Field: "collation", Message: "is not supported for charset " + in.Charset})
+	}
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var n int
+	if err := d.db.QueryRow(`SELECT COUNT(*) FROM databases WHERE name = ?`, in.Name).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return conflict("name", "already exists")
+	}
+	ctx, cancel := ctxHelper()
+	defer cancel()
+	if err := d.h.Call(ctx, helper.ActionDBCreate, helper.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation}, nil); err != nil {
+		return dbHelperErr(err, "name")
+	}
+	res, err := d.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`,
+		in.Name, in.Charset, in.Collation, time.Now().Unix())
+	if err != nil {
+		d.compensate(ctx, helper.ActionDBDrop, helper.DBNameArgs{Name: in.Name})
+		return err
+	}
+	id, _ := res.LastInsertId()
+	x, err := d.getDB(strconv.FormatInt(id, 10))
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: x})
+}
+
+// removeDB drops a registered database. ?confirm= must equal its name.
+// Grants are revoked first: DROP DATABASE keeps them, and a later database
+// with the same name would inherit them.
+func (d *dbs) removeDB(c fiber.Ctx) error {
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	x, err := d.getDB(c.Params("id"))
+	if err != nil {
+		return err
+	}
+	if c.Query("confirm") != x.Name {
+		return invalid(api.FieldError{Field: "confirm", Message: "must equal the database name"})
+	}
+	ctx, cancel := ctxHelper()
+	defer cancel()
+	var revoked []dbGrant
+	undo := func() {
+		for _, g := range revoked {
+			d.compensate(ctx, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})
+		}
+	}
+	for _, g := range x.Grants {
+		revoked = append(revoked, g) // before the call: a part-way failure is restored too
+		if err := d.h.Call(ctx, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: x.Name, User: g.User, Host: g.Host}, nil); err != nil {
+			undo()
+			return helperErr(err)
+		}
+	}
+	if err := d.h.Call(ctx, helper.ActionDBDrop, helper.DBNameArgs{Name: x.Name}, nil); err != nil {
+		undo()
+		return helperErr(err)
+	}
+	if _, err := d.db.Exec(`DELETE FROM databases WHERE id = ?`, x.ID); err != nil {
+		log.Printf("databases: %s dropped on the server but registry delete failed: %v", x.Name, err)
+		return err
+	}
+	return api.OK(c, fiber.Map{})
+}
+
+// compensate runs a best-effort undo call; failures are only logged.
+func (d *dbs) compensate(ctx context.Context, action string, args any) {
+	if err := d.h.Call(ctx, action, args, nil); err != nil {
+		log.Printf("databases: compensating %s failed: %v", action, err)
+	}
+}
+
+// --- users ---
+
+func (d *dbs) getUser(id string) (*DBUser, error) {
+	n, ok := parseID(id)
+	if !ok {
+		return nil, dbNotFound("database user")
+	}
+	u := &DBUser{}
+	var created, updated int64
+	err := d.db.QueryRow(`SELECT id, name, host, created_at, updated_at FROM db_users WHERE id = ?`, n).
+		Scan(&u.ID, &u.Name, &u.Host, &created, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, dbNotFound("database user")
+	}
+	if err != nil {
+		return nil, err
+	}
+	u.CreatedAt, u.UpdatedAt = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
+	return u, d.loadUserGrants(u)
+}
+
+func (d *dbs) loadUserGrants(u *DBUser) error {
+	rows, err := d.db.Query(`SELECT x.id, x.name, g.privileges FROM db_grants g JOIN databases x ON x.id = g.database_id
+		WHERE g.user_id = ? ORDER BY x.name`, u.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	u.Grants = []userGrant{}
+	for rows.Next() {
+		var g userGrant
+		if err := rows.Scan(&g.DatabaseID, &g.Database, &g.Privileges); err != nil {
+			return err
+		}
+		u.Grants = append(u.Grants, g)
+	}
+	return rows.Err()
+}
+
+func (d *dbs) listUsers(c fiber.Ctx) error {
+	q, err := api.ParseList(c, dbUserSort, []string{"host", "database_id"}, "name")
+	if err != nil {
+		return err
+	}
+	where, args := []string{"1=1"}, []any{}
+	if q.Q != "" {
+		where, args = append(where, `name LIKE ? ESCAPE '\'`), append(args, likeArg(q.Q))
+	}
+	if v, ok := q.Filter["host"]; ok {
+		where, args = append(where, "host = ?"), append(args, v)
+	}
+	if v, ok := q.Filter["database_id"]; ok {
+		where, args = append(where, "id IN (SELECT user_id FROM db_grants WHERE database_id = ?)"), append(args, v)
+	}
+	w := strings.Join(where, " AND ")
+	var total int
+	if err := d.db.QueryRow(`SELECT COUNT(*) FROM db_users WHERE `+w, args...).Scan(&total); err != nil {
+		return err
+	}
+	order := q.Sort.Field // allowlisted by ParseList
+	if q.Sort.Desc {
+		order += " DESC"
+	}
+	rows, err := d.db.Query(`SELECT id, name, host, created_at, updated_at FROM db_users WHERE `+w+` ORDER BY `+order+`, id LIMIT ? OFFSET ?`,
+		append(args, q.PerPage, q.Offset())...)
+	if err != nil {
+		return err
+	}
+	out := []*DBUser{}
+	for rows.Next() {
+		u := &DBUser{}
+		var created, updated int64
+		if err := rows.Scan(&u.ID, &u.Name, &u.Host, &created, &updated); err != nil {
+			rows.Close()
+			return err
+		}
+		u.CreatedAt, u.UpdatedAt = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
+		out = append(out, u)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, u := range out {
+		if err := d.loadUserGrants(u); err != nil {
+			return err
+		}
+	}
+	return api.List(c, out, q, total)
+}
+
+func (d *dbs) showUser(c fiber.Ctx) error {
+	u, err := d.getUser(c.Params("id"))
+	if err != nil {
+		return err
+	}
+	return api.OK(c, u)
+}
+
+// password resolves the password/generate_password pair: exactly one is set.
+func password(pw string, generate bool) (string, error) {
+	switch {
+	case generate && pw != "":
+		return "", invalid(api.FieldError{Field: "password", Message: "must be empty when generate_password is true"})
+	case generate:
+		return rand.Text(), nil // 26 chars of base32, 130 bits
+	case pw == "":
+		return "", invalid(api.FieldError{Field: "password", Message: "is required unless generate_password is true"})
+	}
+	return pw, nil
+}
+
+// resolveGrants checks that every database exists and appears once; it
+// returns database names by id.
+func (d *dbs) resolveGrants(gs []grantReq) (map[int64]string, error) {
+	names := map[int64]string{}
+	var bad []api.FieldError
+	for i, g := range gs {
+		if _, dup := names[g.DatabaseID]; dup {
+			bad = append(bad, api.FieldError{Field: fmt.Sprintf("grants[%d].database_id", i), Message: "is duplicated"})
+			continue
+		}
+		var name string
+		err := d.db.QueryRow(`SELECT name FROM databases WHERE id = ?`, g.DatabaseID).Scan(&name)
+		if errors.Is(err, sql.ErrNoRows) {
+			bad = append(bad, api.FieldError{Field: fmt.Sprintf("grants[%d].database_id", i), Message: "does not exist"})
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		names[g.DatabaseID] = name
+	}
+	if len(bad) > 0 {
+		return nil, invalid(bad...)
+	}
+	return names, nil
+}
+
+func (d *dbs) createUser(c fiber.Ctx) error {
+	in, err := api.Bind[dbUserReq](c)
+	if err != nil {
+		return err
+	}
+	if in.Host == "" {
+		in.Host = "localhost"
+	}
+	pw, err := password(in.Password, in.Generate)
+	if err != nil {
+		return err
+	}
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	names, err := d.resolveGrants(in.Grants)
+	if err != nil {
+		return err
+	}
+	var n int
+	if err := d.db.QueryRow(`SELECT COUNT(*) FROM db_users WHERE name = ?`, in.Name).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return conflict("name", "already exists")
+	}
+	ctx, cancel := ctxHelper()
+	defer cancel()
+	if err := d.h.Call(ctx, helper.ActionDBUserCreate, helper.DBUserArgs{User: in.Name, Host: in.Host, Password: pw}, nil); err != nil {
+		return dbHelperErr(err, "name")
+	}
+	// Dropping the user also drops whatever grants were applied.
+	drop := func() { d.compensate(ctx, helper.ActionDBUserDrop, helper.DBUserRef{User: in.Name, Host: in.Host}) }
+	for _, g := range in.Grants {
+		if err := d.h.Call(ctx, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: names[g.DatabaseID], User: in.Name, Host: in.Host,
+			Privileges: g.Privileges}, nil); err != nil {
+			drop()
+			return helperErr(err)
+		}
+	}
+	id, err := d.insertUser(in)
+	if err != nil {
+		drop()
+		return err
+	}
+	u, err := d.getUser(strconv.FormatInt(id, 10))
+	if err != nil {
+		return err
+	}
+	if in.Generate {
+		u.Password = pw
+	}
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: u})
+}
+
+func (d *dbs) insertUser(in dbUserReq) (int64, error) {
+	tx, err := d.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	res, err := tx.Exec(`INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)`, in.Name, in.Host, now, now)
+	if err != nil {
+		return 0, err
+	}
+	id, _ := res.LastInsertId()
+	for _, g := range in.Grants {
+		if _, err := tx.Exec(`INSERT INTO db_grants (database_id, user_id, privileges) VALUES (?, ?, ?)`, g.DatabaseID, id, g.Privileges); err != nil {
+			return 0, err
+		}
+	}
+	return id, tx.Commit()
+}
+
+func (d *dbs) setPassword(c fiber.Ctx) error {
+	in, err := api.Bind[dbPasswordReq](c)
+	if err != nil {
+		return err
+	}
+	pw, err := password(in.Password, in.Generate)
+	if err != nil {
+		return err
+	}
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	u, err := d.getUser(c.Params("id"))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := ctxHelper()
+	defer cancel()
+	if err := d.h.Call(ctx, helper.ActionDBUserSetPassword, helper.DBUserArgs{User: u.Name, Host: u.Host, Password: pw}, nil); err != nil {
+		return helperErr(err)
+	}
+	if _, err := d.db.Exec(`UPDATE db_users SET updated_at = ? WHERE id = ?`, time.Now().Unix(), u.ID); err != nil {
+		return err
+	}
+	if u, err = d.getUser(c.Params("id")); err != nil {
+		return err
+	}
+	if in.Generate {
+		u.Password = pw
+	}
+	return api.OK(c, u)
+}
+
+// putGrants replaces the user's grants. On a helper failure the grants
+// already changed are restored (best effort) and the registry is unchanged.
+func (d *dbs) putGrants(c fiber.Ctx) error {
+	in, err := api.Bind[grantsReq](c)
+	if err != nil {
+		return err
+	}
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	u, err := d.getUser(c.Params("id"))
+	if err != nil {
+		return err
+	}
+	names, err := d.resolveGrants(in.Grants)
+	if err != nil {
+		return err
+	}
+	old := map[int64]userGrant{}
+	for _, g := range u.Grants {
+		old[g.DatabaseID] = g
+	}
+	want := map[int64]string{}
+	for _, g := range in.Grants {
+		want[g.DatabaseID] = g.Privileges
+	}
+	ctx, cancel := ctxHelper()
+	defer cancel()
+	// restore puts database id back to its old state.
+	restore := func(id int64, name string) {
+		if g, ok := old[id]; ok {
+			d.compensate(ctx, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges})
+		} else {
+			d.compensate(ctx, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: name, User: u.Name, Host: u.Host})
+		}
+	}
+	// Each change is recorded before its call, so a call that fails part-way
+	// is restored too.
+	type change struct {
+		id   int64
+		name string
+	}
+	var done []change
+	undo := func() {
+		for _, ch := range slices.Backward(done) {
+			restore(ch.id, ch.name)
+		}
+	}
+	for _, g := range in.Grants {
+		if old[g.DatabaseID].Privileges == g.Privileges {
+			continue
+		}
+		name := names[g.DatabaseID]
+		done = append(done, change{g.DatabaseID, name})
+		if err := d.h.Call(ctx, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges}, nil); err != nil {
+			undo()
+			return helperErr(err)
+		}
+	}
+	for _, g := range u.Grants {
+		if _, keep := want[g.DatabaseID]; keep {
+			continue
+		}
+		done = append(done, change{g.DatabaseID, g.Database})
+		if err := d.h.Call(ctx, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: g.Database, User: u.Name, Host: u.Host}, nil); err != nil {
+			undo()
+			return helperErr(err)
+		}
+	}
+	if err := d.replaceGrants(u.ID, in.Grants); err != nil {
+		undo()
+		return err
+	}
+	if u, err = d.getUser(c.Params("id")); err != nil {
+		return err
+	}
+	return api.OK(c, u)
+}
+
+func (d *dbs) replaceGrants(userID int64, gs []grantReq) error {
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM db_grants WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	for _, g := range gs {
+		if _, err := tx.Exec(`INSERT INTO db_grants (database_id, user_id, privileges) VALUES (?, ?, ?)`, g.DatabaseID, userID, g.Privileges); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE db_users SET updated_at = ? WHERE id = ?`, time.Now().Unix(), userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// removeUser drops a registered user (its grants go with it).
+func (d *dbs) removeUser(c fiber.Ctx) error {
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	u, err := d.getUser(c.Params("id"))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := ctxHelper()
+	defer cancel()
+	if err := d.h.Call(ctx, helper.ActionDBUserDrop, helper.DBUserRef{User: u.Name, Host: u.Host}, nil); err != nil {
+		return helperErr(err)
+	}
+	if _, err := d.db.Exec(`DELETE FROM db_users WHERE id = ?`, u.ID); err != nil {
+		log.Printf("databases: user %s dropped on the server but registry delete failed: %v", u.Name, err)
+		return err
+	}
+	return api.OK(c, fiber.Map{})
+}

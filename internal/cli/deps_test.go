@@ -22,6 +22,7 @@ type listedPkg struct {
 	ImportPath string
 	Dir        string
 	GoFiles    []string
+	CgoFiles   []string
 	Module     *struct{ Main bool }
 }
 
@@ -51,7 +52,12 @@ func listDeps(t *testing.T, pkg string) []string {
 		if p.Module == nil || !p.Module.Main {
 			continue
 		}
-		for _, f := range p.GoFiles {
+		// Reading the directory keys the cache on its listing, so a new
+		// file in an existing package is noticed.
+		if _, err := os.ReadDir(p.Dir); err != nil {
+			t.Fatalf("read dir %s: %v", p.Dir, err)
+		}
+		for _, f := range append(p.GoFiles, p.CgoFiles...) {
 			if _, err := os.ReadFile(filepath.Join(p.Dir, f)); err != nil {
 				t.Fatalf("read %s: %v", f, err)
 			}

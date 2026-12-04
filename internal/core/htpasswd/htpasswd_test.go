@@ -1,6 +1,7 @@
 package htpasswd
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -98,21 +99,32 @@ func TestBadUser(t *testing.T) {
 
 func TestSetErrorLeavesNoTemp(t *testing.T) {
 	dir := t.TempDir()
-	f := filepath.Join(dir, "target")
-	if err := os.Mkdir(f, 0o755); err != nil { // rename onto a directory fails
+	f := filepath.Join(dir, ".htpasswd")
+	if err := Set(f, "alice", "x"); err != nil {
 		t.Fatal(err)
 	}
-	if err := Set(f, "alice", "x"); err == nil {
+	// fail after the temp file has been created and written
+	old := rename
+	rename = func(string, string) error { return errors.New("boom") }
+	defer func() { rename = old }()
+	if err := Set(f, "bob", "y"); err == nil {
 		t.Fatal("expected error")
 	}
-	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
-		t.Errorf("temp left: %v", ents)
+	ents, _ := os.ReadDir(dir)
+	if len(ents) != 1 || ents[0].Name() != ".htpasswd" {
+		t.Errorf("temp left or file changed: %v", ents)
+	}
+	if hashOf(t, f, "bob") != "" {
+		t.Error("failed Set modified the file")
 	}
 }
 
 func TestApr1MatchesOpenSSL(t *testing.T) {
 	if _, err := exec.LookPath("openssl"); err != nil {
 		t.Skip("openssl not installed")
+	}
+	if out, err := exec.Command("openssl", "passwd", "-apr1", "-salt", "abcdefgh", "x").CombinedOutput(); err != nil {
+		t.Skipf("openssl lacks -apr1: %v: %s", err, out)
 	}
 	rng := rand.New(rand.NewSource(1))
 	const al = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -130,7 +142,7 @@ func TestApr1MatchesOpenSSL(t *testing.T) {
 		cmd.Stdin = strings.NewReader(string(pw))
 		out, err := cmd.Output()
 		if err != nil {
-			t.Skipf("openssl lacks -apr1: %v", err)
+			t.Fatalf("openssl failed: %v", err)
 		}
 		want := strings.TrimSpace(string(out))
 		if got := Apr1(string(pw), string(salt)); got != want {

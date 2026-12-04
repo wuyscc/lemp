@@ -80,9 +80,14 @@ func TestUnsetVariable(t *testing.T) {
 }
 
 func TestRenderLiteralValues(t *testing.T) {
-	// a value containing another placeholder-like token is still an error, as in the bash original
 	got, err := Render("@A@-@A@", map[string]string{"A": "x"})
 	if err != nil || got != "x-x" {
 		t.Fatalf("got %q, %v", got, err)
+	}
+	// Values are never rescanned. Bash substitutes sequentially and would expand
+	// @OTHER@ if OTHER came later; Go is stricter and deterministic: the
+	// leftover check rejects it.
+	if _, err := Render("@A@", map[string]string{"A": "@B@"}); err == nil {
+		t.Fatal("value containing a placeholder was accepted")
 	}
 }

@@ -10,6 +10,9 @@ import (
 	"strings"
 )
 
+// rename is a seam so tests can fail Set after the temp file exists.
+var rename = os.Rename
+
 var userRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // Set adds user or replaces its password (apr1/MD5) in the htpasswd file at
@@ -64,7 +67,7 @@ func Set(path, user, pass string) (err error) {
 	if err = tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	return rename(tmp.Name(), path)
 }
 
 func newSalt() (string, error) {

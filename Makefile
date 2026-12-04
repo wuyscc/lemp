@@ -1,6 +1,6 @@
 ARCHES := amd64 arm64
 
-.PHONY: release clean web dev dev-api dev-web
+.PHONY: release clean web dev dev-api dev-web depguard
 
 # dev: Go API (air, rebuilds on change) on :8443 + Vite (HMR) on :5173 proxying /api to it.
 dev:
@@ -30,3 +30,6 @@ release: web
 
 clean:
 	rm -rf dist .dev
+
+depguard:
+	go test -count=1 ./internal/cli -run TestNoPanelDeps

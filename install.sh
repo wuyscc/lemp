@@ -40,7 +40,9 @@ esac
 
 tmp=$(mktemp -d)
 cleanup() { rm -rf "$tmp"; for b in ${files:-}; do rm -f "$BIN/.$b.new.$$"; done; }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap "exit 130" INT
+trap "exit 143" TERM
 curl -fsSL "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
 curl -fsSL "$BASE/$name.tar.gz.sha256" -o "$tmp/sum" || die "checksum download failed"
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$name.tar.gz"); else got=$(shasum -a 256 "$tmp/$name.tar.gz"); fi
@@ -56,5 +58,5 @@ for b in $files; do
 done
 for b in $files; do mv -f "$BIN/.$b.new.$$" "$BIN/$b"; done
 echo "installed ${ed:-cli} edition to $BIN" >&2
-cleanup; trap - EXIT INT TERM
+cleanup; trap - EXIT
 exec "$BIN/meow" "$@"

@@ -106,5 +106,12 @@ swap_rel meowlemp-cli-linux-amd64 "$T/bad3"
 SEED=1; run MEOW_EDITION=cli "$SH" "$ROOT/install.sh" v
 check "l symlink meow rejected, old meow untouched" '[ $RC != 0 ] && contains "bad archive" && sentinel && [ "$(ls -A "$T/bin")" = meow ]'
 
+# SIGTERM mid-download: stub curl signals its parent (install.sh) then lingers.
+mkdir "$T/stubc"
+printf '#!/bin/sh\nkill -TERM "$PPID"\nsleep 1\n' >"$T/stubc/curl"
+chmod +x "$T/stubc/curl"
+SEED=1; run PATH="$T/stubc:$T/stub:$PATH" MEOW_EDITION=full "$SH" "$ROOT/install.sh" v
+check "m SIGTERM exits 143, cleans up, old meow untouched" '[ $RC = 143 ] && ! contains "checksum mismatch" && sentinel && [ "$(ls -A "$T/bin")" = meow ] && [ -z "$(ls -A "$T/tmp")" ]'
+
 [ $fails = 0 ] || { echo "$fails failed"; exit 1; }
 echo "all passed"

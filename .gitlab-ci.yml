@@ -94,8 +94,17 @@ dist:
   needs: [web, vet, staticcheck, test, depguard, shellcheck, scripts]
   script:
     # web/build comes from the web job, so skip make's own web prerequisite.
+    - test -f web/build/index.html
     - make -o web release VERSION=$CI_COMMIT_TAG
     - ls -l dist/
+    - |
+      set -eu
+      cd dist
+      sha256sum -c ./*.sha256
+      for a in amd64 arm64; do
+        [ "$(tar -tzf meowlemp-cli-linux-$a.tar.gz | sort)" = "meow" ]
+        [ "$(tar -tzf meowlemp-linux-$a.tar.gz | sort)" = "$(printf 'lemp-panel\nmeow')" ]
+      done
   artifacts:
     paths:
       - dist/*.tar.gz

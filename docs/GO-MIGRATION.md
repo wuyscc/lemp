@@ -29,7 +29,7 @@ Decisions made: full rewrite released once (milestones below are ordering, not r
 | Edition | Contents | Release assets (GitLab release, `.sha256` beside each) |
 |---|---|---|
 | `meowlemp-cli` | `meow` only (no web assets, no sqlite or fiber compiled in) | `meowlemp-cli-linux-{amd64,arm64}.tar.gz` |
-| `meowlemp` | `meow` + `lemp-panel` + systemd units; `meow install` offers the panel by default and installs it from the same tarball | `meowlemp-linux-{amd64,arm64}.tar.gz` |
+| `meowlemp` | `meow` + `lemp-panel` (the systemd units are not in the tarball; `meow` renders them from `templates/panel/`); `meow install` offers the panel by default and installs it from the same tarball | `meowlemp-linux-{amd64,arm64}.tar.gz` |
 
 - `cmd/meow` (CLI) and `cmd/lemp-panel` (server, helper) both import `internal/core/...`. The panel calls those packages directly instead of `exec meow ...` (today: the exec is `RunTool` in `internal/helper/exec.go`, called at `internal/helper/tools.go:480`; the tool catalog is `internal/server/tools.go`). The panel also re-implements meow's formats: vhost header and `parseVhost` in `internal/helper/vhostfile.go` plus `sites.go`, and `PHPSettings` (`internal/helper/tools.go:51`) mirrors `phpcfg.sh`; these go away in favour of the core packages.
 - In the CLI edition `meow panel install` downloads the full-edition panel asset, as today. Old bash servers fetch `lemp-panel-linux-{amd64,arm64}.tar.gz` (+ `.sha256`) from `https://gitlab.com/meow-lemp/panel/-/releases/permalink/latest/downloads` (`init/modules/panel.sh:16`); the bridge release must keep serving that URL and those names. `meow update` stays within the installed edition (it never downloads the other edition's binaries; see Migration for moving an existing panel binary).

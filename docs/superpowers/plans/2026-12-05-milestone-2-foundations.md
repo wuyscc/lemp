@@ -68,9 +68,10 @@ func (f *Fake) On(cmdline string, r Result, err error) // exact match on Cmd.Str
 func (f *Fake) Run(ctx context.Context, c Cmd) (Result, error) // records the call; unmatched commands succeed with empty output
 func (f *Fake) Calls() []Cmd
 func (f *Fake) Lines() []string          // Calls() mapped through String()
+func (f *Fake) Stdins() [][]byte         // Fake.Run drains each call's Stdin (nil = empty) so tests can assert what was piped, index-aligned with Calls()
 ```
 
-- [ ] **Step 1: Write failing tests** in `sys_test.go`: `TestExecRunsAndCaptures` (`Exec{}.Run` of `sh -c 'echo out; echo err >&2'` returns Stdout `out\n`, Stderr `err\n`, nil error), `TestExecExitError` (`sh -c 'exit 3'` returns `*ExitError` with Code 3 and Result.ExitCode 3), `TestExecStdinAndEnv` (`cat` echoes Stdin; `sh -c 'echo $X'` with `Env: []string{"X=1"}` prints `1`), `TestExecMissingBinary` (non-`*ExitError` error), `TestFakeRecordsAndMatches` (On/Run/Calls/Lines, unmatched succeeds, `On(..., ExitError)` propagates), `TestCmdStringHidesStdin` (a Cmd with Stdin and Env set prints only name and args).
+- [ ] **Step 1: Write failing tests** in `sys_test.go`: `TestExecRunsAndCaptures` (`Exec{}.Run` of `sh -c 'echo out; echo err >&2'` returns Stdout `out\n`, Stderr `err\n`, nil error), `TestExecExitError` (`sh -c 'exit 3'` returns `*ExitError` with Code 3 and Result.ExitCode 3), `TestExecStdinAndEnv` (`cat` echoes Stdin; `sh -c 'echo $X'` with `Env: []string{"X=1"}` prints `1`), `TestExecMissingBinary` (non-`*ExitError` error), `TestFakeRecordsAndMatches` (On/Run/Calls/Lines/Stdins, unmatched succeeds, `On(..., ExitError)` propagates), `TestCmdStringHidesStdin` (a Cmd with Stdin and Env set prints only name and args).
 - [ ] **Step 2:** Run `go test ./internal/core/sys/` and expect a compile failure.
 - [ ] **Step 3:** Implement per the Interfaces block. `Exec` uses `exec.CommandContext`; copy `c.Env` verbatim when non-nil.
 - [ ] **Step 4:** Run `go test ./internal/core/sys/ && go vet ./internal/core/sys/` and expect PASS.

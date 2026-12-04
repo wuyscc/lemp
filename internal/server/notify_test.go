@@ -218,15 +218,14 @@ func TestTelegramTest(t *testing.T) {
 // fakeSMTP is a minimal SMTP server. tlsMode "implicit" wraps accepted connections,
 // "starttls" offers and performs STARTTLS, "plain" offers nothing.
 type fakeSMTP struct {
-	ln      net.Listener
-	mode    string
-	cfg     *tls.Config
-	mu      sync.Mutex
-	auth    string
-	from    string
-	rcpt    string
-	data    string
-	started bool
+	ln   net.Listener
+	mode string
+	cfg  *tls.Config
+	mu   sync.Mutex
+	auth string
+	from string
+	rcpt string
+	data string
 }
 
 func newFakeSMTP(t *testing.T, mode string) (*fakeSMTP, *tls.Config) {

@@ -1,0 +1,184 @@
+stages:
+  - check
+  - build
+  - release
+
+default:
+  interruptible: true
+
+variables:
+  GOFLAGS: -mod=readonly
+  PACKAGE_REGISTRY_URL: ${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/meow/${CI_COMMIT_TAG}
+
+# Checks run on branches, merge requests and tags. Tag pipelines run them too
+# because nothing guarantees the tagged commit passed on its branch; `dist`
+# needs every check, so a failing check blocks the release.
+.check:
+  stage: check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+
+.go:
+  extends: .check
+  image: golang:1.27
+  cache:
+    key: go-mod-$CI_COMMIT_REF_SLUG
+    paths:
+      - .go-cache/
+  variables:
+    GOMODCACHE: $CI_PROJECT_DIR/.go-cache/mod
+    GOCACHE: $CI_PROJECT_DIR/.go-cache/build
+
+vet:
+  extends: .go
+  script:
+    - go vet ./...
+
+staticcheck:
+  extends: .go
+  script:
+    - go install honnef.co/go/tools/cmd/staticcheck@latest
+    - $(go env GOPATH)/bin/staticcheck ./...
+
+# web/build/.gitkeep is tracked, so //go:embed all:build compiles without
+# building the web UI; node is not needed here.
+test:
+  extends: .go
+  script:
+    - go test ./...
+
+depguard:
+  extends: .go
+  script:
+    - make depguard
+
+shellcheck:
+  extends: .check
+  image:
+    name: koalaman/shellcheck-alpine:stable
+    entrypoint: [""]
+  script:
+    - shellcheck install.sh tests/*.sh
+
+scripts:
+  extends: .go
+  script:
+    - sh tests/install_test.sh
+
+# ---- tags only ----
+
+web:
+  stage: build
+  image: node:22
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  script:
+    - npm install -g pnpm@10
+    - make web
+  artifacts:
+    paths:
+      - web/build/
+    expire_in: 1 day
+
+dist:
+  stage: build
+  image: golang:1.27
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  needs: [web, vet, staticcheck, test, depguard, shellcheck, scripts]
+  script:
+    # web/build comes from the web job, so skip make's own web prerequisite.
+    - test -f web/build/index.html
+    - make -o web release VERSION=$CI_COMMIT_TAG
+    - ls -l dist/
+    - |
+      set -eu
+      cd dist
+      sha256sum -c ./*.sha256
+      for a in amd64 arm64; do
+        [ "$(tar -tzf meowlemp-cli-linux-$a.tar.gz | sort)" = "meow" ]
+        [ "$(tar -tzf meowlemp-linux-$a.tar.gz | sort)" = "$(printf 'lemp-panel\nmeow')" ]
+      done
+  artifacts:
+    paths:
+      - dist/*.tar.gz
+      - dist/*.tar.gz.sha256
+    expire_in: 1 day
+
+upload:
+  stage: release
+  image:
+    name: curlimages/curl:8.11.1
+    entrypoint: [""]
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  needs: [dist]
+  script:
+    - |
+      set -eu
+      for f in dist/meowlemp-cli-linux-amd64.tar.gz dist/meowlemp-cli-linux-arm64.tar.gz \
+               dist/meowlemp-linux-amd64.tar.gz dist/meowlemp-linux-arm64.tar.gz; do
+        for g in "$f" "$f.sha256"; do
+          curl --fail --silent --show-error \
+            --header "JOB-TOKEN: $CI_JOB_TOKEN" \
+            --upload-file "$g" \
+            "${PACKAGE_REGISTRY_URL}/$(basename "$g")"
+        done
+      done
+
+# direct_asset_path makes /-/releases/permalink/latest/downloads/<file> resolve
+# to the package registry file of the same name.
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  needs: [upload]
+  script:
+    - echo "Releasing $CI_COMMIT_TAG"
+  release:
+    tag_name: $CI_COMMIT_TAG
+    name: $CI_COMMIT_TAG
+    description: "meow $CI_COMMIT_TAG"
+    assets:
+      links:
+        - name: meowlemp-cli-linux-amd64.tar.gz
+          url: ${PACKAGE_REGISTRY_URL}/meowlemp-cli-linux-amd64.tar.gz
+          link_type: package
+          direct_asset_path: /meowlemp-cli-linux-amd64.tar.gz
+        - name: meowlemp-cli-linux-amd64.tar.gz.sha256
+          url: ${PACKAGE_REGISTRY_URL}/meowlemp-cli-linux-amd64.tar.gz.sha256
+          link_type: other
+          direct_asset_path: /meowlemp-cli-linux-amd64.tar.gz.sha256
+        - name: meowlemp-cli-linux-arm64.tar.gz
+          url: ${PACKAGE_REGISTRY_URL}/meowlemp-cli-linux-arm64.tar.gz
+          link_type: package
+          direct_asset_path: /meowlemp-cli-linux-arm64.tar.gz
+        - name: meowlemp-cli-linux-arm64.tar.gz.sha256
+          url: ${PACKAGE_REGISTRY_URL}/meowlemp-cli-linux-arm64.tar.gz.sha256
+          link_type: other
+          direct_asset_path: /meowlemp-cli-linux-arm64.tar.gz.sha256
+        - name: meowlemp-linux-amd64.tar.gz
+          url: ${PACKAGE_REGISTRY_URL}/meowlemp-linux-amd64.tar.gz
+          link_type: package
+          direct_asset_path: /meowlemp-linux-amd64.tar.gz
+        - name: meowlemp-linux-amd64.tar.gz.sha256
+          url: ${PACKAGE_REGISTRY_URL}/meowlemp-linux-amd64.tar.gz.sha256
+          link_type: other
+          direct_asset_path: /meowlemp-linux-amd64.tar.gz.sha256
+        - name: meowlemp-linux-arm64.tar.gz
+          url: ${PACKAGE_REGISTRY_URL}/meowlemp-linux-arm64.tar.gz
+          link_type: package
+          direct_asset_path: /meowlemp-linux-arm64.tar.gz
+        - name: meowlemp-linux-arm64.tar.gz.sha256
+          url: ${PACKAGE_REGISTRY_URL}/meowlemp-linux-arm64.tar.gz.sha256
+          link_type: other
+          direct_asset_path: /meowlemp-linux-arm64.tar.gz.sha256

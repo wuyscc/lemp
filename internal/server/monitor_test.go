@@ -361,7 +361,7 @@ func TestSiteMonitorFields(t *testing.T) {
 	}
 	for _, p := range []string{"status", "//x y", "/a b", "/\n", "/" + strings.Repeat("a", 200)} {
 		body["monitor_path"] = p
-		if code, out = se.req(t, "PUT", "/api/v1/sites/"+id, body); code != 422 {
+		if code, _ = se.req(t, "PUT", "/api/v1/sites/"+id, body); code != 422 {
 			t.Errorf("%q accepted: %d", p, code)
 		}
 	}

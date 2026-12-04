@@ -125,7 +125,7 @@ func TestDBActionsNeedEngine(t *testing.T) {
 
 var hostileIdents = []string{
 	"", "a'b", "a`b", "a\"b", "a;b", "a b", "a\nb", "a\rb", "a\x00b", "a--b", "a/*b", "a\\b", "a.b", "a-b", "a%b", "a@b",
-	"x'; DROP DATABASE mysql; --", "db`; DROP USER root; --", "Shop", "1shop", "_shop", "shöp", "shop​", "ｓhop",
+	"x'; DROP DATABASE mysql; --", "db`; DROP USER root; --", "Shop", "1shop", "_shop", "shöp", "shop\u200b", "ｓhop",
 	strings.Repeat("a", 33), "mysql", "information_schema", "performance_schema", "sys", "root", "mariadb.sys", "debian-sys-maint",
 }
 

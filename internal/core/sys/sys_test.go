@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExecRunsAndCaptures(t *testing.T) {
@@ -18,13 +19,16 @@ func TestExecRunsAndCaptures(t *testing.T) {
 }
 
 func TestExecExitError(t *testing.T) {
-	r, err := Exec{}.Run(context.Background(), Cmd{Name: "sh", Args: []string{"-c", "exit 3"}})
+	r, err := Exec{}.Run(context.Background(), Cmd{Name: "sh", Args: []string{"-c", "echo o; echo e >&2; exit 3"}})
 	var ee *ExitError
 	if !errors.As(err, &ee) {
 		t.Fatalf("want *ExitError, got %v", err)
 	}
 	if ee.Code != 3 || r.ExitCode != 3 {
 		t.Fatalf("codes %d %d", ee.Code, r.ExitCode)
+	}
+	if string(r.Stdout) != "o\n" || string(r.Stderr) != "e\n" {
+		t.Fatalf("output %q %q", r.Stdout, r.Stderr)
 	}
 }
 
@@ -83,5 +87,31 @@ func TestCmdStringHidesStdin(t *testing.T) {
 	c := Cmd{Name: "n", Args: []string{"a", "b"}, Stdin: strings.NewReader("secret"), Env: []string{"K=secret"}}
 	if got := c.String(); got != "n a b" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestExecCancel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := Exec{}.Run(ctx, Cmd{Name: "sh", Args: []string{"-c", "sleep 5"}})
+	var ee *ExitError
+	if !errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ee) {
+		t.Fatalf("got %v", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatal("too slow")
+	}
+}
+
+func TestExecEnvVerbatim(t *testing.T) {
+	t.Setenv("PARENT_VAR", "yes")
+	r, _ := Exec{}.Run(context.Background(), Cmd{Name: "sh", Args: []string{"-c", "echo ${PARENT_VAR-unset}"}, Env: []string{"X=1"}})
+	if string(r.Stdout) != "unset\n" {
+		t.Fatalf("Env non-nil leaked parent: %q", r.Stdout)
+	}
+	r, _ = Exec{}.Run(context.Background(), Cmd{Name: "sh", Args: []string{"-c", "echo ${PARENT_VAR-unset}"}})
+	if string(r.Stdout) != "yes\n" {
+		t.Fatalf("Env nil did not inherit: %q", r.Stdout)
 	}
 }

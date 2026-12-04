@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // Cmd describes a command to run.
@@ -57,11 +58,16 @@ func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
 	if c.Env != nil {
 		cmd.Env = append([]string(nil), c.Env...)
 	}
+	cmd.WaitDelay = 2 * time.Second
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
 	res := Result{Stdout: out.Bytes(), Stderr: errb.Bytes()}
 	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			res.ExitCode = -1
+			return res, fmt.Errorf("%s: %w", c, cerr)
+		}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
 			res.ExitCode = ee.ExitCode()

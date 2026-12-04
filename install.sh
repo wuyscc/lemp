@@ -24,7 +24,7 @@ case $(uname -m) in
 esac
 
 ed=${MEOW_EDITION:-}
-if [ -z "$ed" ] && { : <"$TTY"; } 2>/dev/null; then
+if [ -z "$ed" ] && ( : <"$TTY" ) 2>/dev/null; then
   printf '%s\n' "Choose an edition:" \
     "  1) cli   - meow command-line tool only" \
     "  2) full  - meow plus the lemp-panel web UI" >&2
@@ -33,24 +33,28 @@ if [ -z "$ed" ] && { : <"$TTY"; } 2>/dev/null; then
   [ "$choice" = 2 ] && ed=full || ed=cli
 fi
 case ${ed:-cli} in
-  cli) name=meowlemp-cli-linux-$arch ;;
-  full) name=meowlemp-linux-$arch ;;
+  cli) name=meowlemp-cli-linux-$arch files=meow ;;
+  full) name=meowlemp-linux-$arch files="meow lemp-panel" ;;
   *) die "unknown edition '$ed' (use cli or full)" ;;
 esac
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+cleanup() { rm -rf "$tmp"; for b in ${files:-}; do rm -f "$BIN/.$b.new.$$"; done; }
+trap cleanup EXIT INT TERM
 curl -fsSL "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
 curl -fsSL "$BASE/$name.tar.gz.sha256" -o "$tmp/sum" || die "checksum download failed"
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$name.tar.gz"); else got=$(shasum -a 256 "$tmp/$name.tar.gz"); fi
 [ "${got%% *}" = "$(cut -d' ' -f1 "$tmp/sum")" ] || die "checksum mismatch"
 mkdir "$tmp/x" && tar -xzf "$tmp/$name.tar.gz" -C "$tmp/x"
 
-mkdir -p "$BIN"
-for f in "$tmp"/x/*; do
-  b=$(basename "$f")
-  install -m 0755 "$f" "$BIN/.$b.new.$$"
-  mv -f "$BIN/.$b.new.$$" "$BIN/$b"
+for b in $files; do
+  [ -f "$tmp/x/$b" ] && [ ! -L "$tmp/x/$b" ] || die "bad archive: $b missing or not a regular file"
 done
+mkdir -p "$BIN"
+for b in $files; do
+  install -m 0755 "$tmp/x/$b" "$BIN/.$b.new.$$"
+done
+for b in $files; do mv -f "$BIN/.$b.new.$$" "$BIN/$b"; done
 echo "installed ${ed:-cli} edition to $BIN" >&2
+cleanup; trap - EXIT INT TERM
 exec "$BIN/meow" "$@"

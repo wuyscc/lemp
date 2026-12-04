@@ -66,6 +66,12 @@ check "d tty 2 picks full" '[ $RC = 0 ] && has lemp-panel'
 echo 1 >"$T/tty"
 run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
 check "d tty 1 picks cli" '[ $RC = 0 ] && has meow && ! has lemp-panel'
+echo full >"$T/tty"
+run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
+check "d tty full picks full" '[ $RC = 0 ] && has lemp-panel'
+echo bogus >"$T/tty"
+run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
+check "d tty bogus fails" '[ $RC != 0 ] && contains "unknown choice" && [ -z "$(ls -A "$T/bin")" ]'
 
 cp "$T/rel/meowlemp-cli-linux-amd64.tar.gz.sha256" "$T/sha.bak"
 echo "0000000000000000000000000000000000000000000000000000000000000000  meowlemp-cli-linux-amd64.tar.gz" >"$T/rel/meowlemp-cli-linux-amd64.tar.gz.sha256"

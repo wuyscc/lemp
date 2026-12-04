@@ -30,7 +30,11 @@ if [ -z "$ed" ] && ( : <"$TTY" ) 2>/dev/null; then
     "  2) full  - meow plus the lemp-panel web UI" >&2
   printf 'Edition [1]: ' >&2
   read -r choice <"$TTY" || choice=
-  [ "$choice" = 2 ] && ed=full || ed=cli
+  case $choice in
+    2|full) ed=full ;;
+    ""|1|cli) ed=cli ;;
+    *) die "unknown choice '$choice'" ;;
+  esac
 fi
 case ${ed:-cli} in
   cli) name=meowlemp-cli-linux-$arch files=meow ;;

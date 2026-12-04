@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/seal"
+	"meow/internal/core/secrets"
 	"meow/internal/totp"
 )
 
@@ -15,7 +15,7 @@ import (
 func newUser(t *testing.T) (*Service, *time.Time, int64) {
 	t.Helper()
 	s, now := newSvc(t)
-	s.UseSealer(&seal.Sealer{Path: filepath.Join(t.TempDir(), "k")})
+	s.UseSealer(&secrets.Sealer{Path: filepath.Join(t.TempDir(), "k")})
 	h, _ := HashPassword("pw-pw-pw-pw")
 	res, err := s.db.Exec(`INSERT INTO users (username, hash, created_at) VALUES ('bob', ?, 0)`, h)
 	if err != nil {

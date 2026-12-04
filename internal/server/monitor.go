@@ -17,9 +17,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/api"
-	"meow/internal/env"
+	"meow/internal/core/secrets"
+	"meow/internal/core/state"
 	"meow/internal/helper"
-	"meow/internal/seal"
 	"meow/internal/sysinfo"
 )
 
@@ -93,20 +93,20 @@ type result struct {
 type Monitor struct {
 	db     *sql.DB
 	h      Helper
-	env    *env.Env
+	env    *state.Env
 	now    func() time.Time
 	notify *notifier
 
 	disk   func() (total, free uint64, err error) // sites_root filesystem
 	probe  *http.Client
-	sealer *seal.Sealer
+	sealer *secrets.Sealer
 
 	mu   sync.Mutex // one pass or channel change at a time
 	sent []time.Time
 }
 
 // NewMonitor builds the monitor. sealer protects channel secrets (shared with backups).
-func NewMonitor(db *sql.DB, h Helper, e *env.Env, sealer *seal.Sealer, now func() time.Time) *Monitor {
+func NewMonitor(db *sql.DB, h Helper, e *state.Env, sealer *secrets.Sealer, now func() time.Time) *Monitor {
 	m := &Monitor{db: db, h: h, env: e, now: now, sealer: sealer,
 		disk: func() (uint64, uint64, error) { return sysinfo.DiskUsage(e.SitesRoot) }}
 	m.probe = newProbeClient(nil)

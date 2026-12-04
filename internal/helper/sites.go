@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"text/template"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 )
 
 // LogDir is where vhost access/error logs go; never taken from input.
@@ -56,7 +56,7 @@ func render(name string, data any) (string, error) {
 
 // sockPath names the socket per version so two pools of one domain (during a
 // version switch) never share a socket.
-func sockPath(p *env.PHP, domain string) string {
+func sockPath(p *state.PHP, domain string) string {
 	return p.SockDir + "/lemp-" + domain + "-php" + strings.ReplaceAll(p.Ver, ".", "") + ".sock"
 }
 

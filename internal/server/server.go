@@ -12,7 +12,7 @@ import (
 
 	"meow/internal/api"
 	"meow/internal/auth"
-	"meow/internal/env"
+	"meow/internal/core/state"
 	"meow/internal/sysinfo"
 	"meow/web"
 )
@@ -34,7 +34,7 @@ func WithBackups(b *Backups) Option { return func(o *options) { o.backups = b } 
 func WithMonitor(m *Monitor) Option { return func(o *options) { o.monitor = m } }
 
 // New builds the app. db holds panel state (sites, database registry); h is the root helper client.
-func New(a *auth.Service, e *env.Env, db *sql.DB, h Helper, opts ...Option) *fiber.App {
+func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *fiber.App {
 	var o options
 	for _, f := range opts {
 		f(&o)

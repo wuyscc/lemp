@@ -11,8 +11,8 @@ import (
 
 	"meow/internal/api"
 	"meow/internal/auth"
+	"meow/internal/core/secrets"
 	"meow/internal/helper"
-	"meow/internal/seal"
 	"meow/internal/totp"
 )
 
@@ -36,7 +36,7 @@ func secondFactorErr(err error) error {
 		return queryErr("password", "is incorrect")
 	case errors.Is(err, auth.ErrLocked):
 		return api.Err(fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later")
-	case errors.Is(err, seal.ErrNoKey):
+	case errors.Is(err, secrets.ErrNoKey):
 		return api.Err(fiber.StatusServiceUnavailable, "encryption_unavailable", "the panel has no encryption key configured")
 	}
 	return err

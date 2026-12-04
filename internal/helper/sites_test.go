@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -22,7 +22,7 @@ const testHash = "$2a$10$abcdefghijklmnopqrstuuMTeyZ6dWPrwdlL.mMd0kIbQ4bQGW4m."
 
 func layoutServer(t *testing.T, envFile string) *Server {
 	t.Helper()
-	e, err := env.Load("../../testdata/" + envFile)
+	e, err := state.Load("../../testdata/" + envFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func newSiteFix(t *testing.T) *siteFix {
 		Roots:       []string{f.www},
 		NginxDir:    f.nginx, HtpasswdDir: f.htpasswd, CertDir: filepath.Join(base, "nginx", "lemp-certs"),
 		SitesRoot: f.www, SessionDir: f.sessions, WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(),
-		PHP:  []env.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: f.pool, IniDir: f.ini, SockDir: "/run/php"}},
+		PHP:  []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: f.pool, IniDir: f.ini, SockDir: "/run/php"}},
 		Exec: f.fx,
 	})
 	if err != nil {
@@ -542,7 +542,7 @@ func TestWriteAtomicRefusesManagedDirs(t *testing.T) {
 // --- sockets and sessions ---
 
 func TestSocketPerVersion(t *testing.T) {
-	s, err := New(Config{Exec: &fakeExec{}, SitesRoot: "/var/www", SessionDir: "/var/lib/lemp/sessions", WebUser: "nginx", PHP: []env.PHP{
+	s, err := New(Config{Exec: &fakeExec{}, SitesRoot: "/var/www", SessionDir: "/var/lib/lemp/sessions", WebUser: "nginx", PHP: []state.PHP{
 		{Ver: "8.3", SockDir: "/run/php"}, {Ver: "8.2", SockDir: "/run/php"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -566,24 +566,24 @@ func TestSocketPathLength(t *testing.T) {
 	if !ValidDomain(long) || ValidDomain("a"+long) {
 		t.Fatal("MaxDomainLen not enforced")
 	}
-	var phps []env.PHP
+	var phps []state.PHP
 	for _, f := range []string{"env.json", "env-rhel.json"} {
-		le, err := env.Load("../../testdata/" + f)
+		le, err := state.Load("../../testdata/" + f)
 		if err != nil {
 			t.Fatal(err)
 		}
 		phps = append(phps, le.PHP...)
 	}
 	// Worst defaults: Remi layout with a two-digit minor version.
-	rhel810, err := env.Load("../../testdata/env-rhel.json")
+	rhel810, err := state.Load("../../testdata/env-rhel.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	rhel810.PHP = []env.PHP{{Ver: "8.10", FPMService: "php810-php-fpm"}}
+	rhel810.PHP = []state.PHP{{Ver: "8.10", FPMService: "php810-php-fpm"}}
 	b, _ := json.Marshal(rhel810)
 	p := filepath.Join(t.TempDir(), "e.json")
 	os.WriteFile(p, b, 0o600)
-	if rhel810, err = env.Load(p); err != nil {
+	if rhel810, err = state.Load(p); err != nil {
 		t.Fatal(err)
 	}
 	for _, ph := range append(phps, rhel810.PHP...) {
@@ -595,7 +595,7 @@ func TestSocketPathLength(t *testing.T) {
 		t.Errorf("worst case is %d bytes, want exactly %d (MaxDomainLen should be tight)", n, maxSockPath)
 	}
 	// An overridden, too-long sock_dir is refused at startup.
-	_, err = New(Config{Exec: &fakeExec{}, PHP: []env.PHP{{Ver: "8.3", SockDir: "/" + strings.Repeat("s", 40)}}})
+	_, err = New(Config{Exec: &fakeExec{}, PHP: []state.PHP{{Ver: "8.3", SockDir: "/" + strings.Repeat("s", 40)}}})
 	if err == nil {
 		t.Fatal("accepted sock_dir that overflows the unix socket path")
 	}

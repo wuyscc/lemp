@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 )
 
 var unitRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$`)
@@ -39,8 +39,8 @@ type Config struct {
 	WebUser       string        // PHP-FPM pools run as this user
 	WebUID        int           // owner of created doc root dirs
 	WebGID        int           // group of doc root dirs and htpasswd files
-	PHP           []env.PHP     // installed PHP versions and their dirs
-	DB            env.DB        // database server; Engine "" disables db.* actions
+	PHP           []state.PHP   // installed PHP versions and their dirs
+	DB            state.DB      // database server; Engine "" disables db.* actions
 	CronDir       string        // per-site cron files lemp-<domain> (CronDir); "" disables cron.write
 	LogDir        string        // per-site nginx logs <domain>.{access,error}.log live here
 	Logs          []LogFile     // fixed allowlisted logs (see LogsFor); log.* reads only these and LogDir's site logs
@@ -61,7 +61,7 @@ type Config struct {
 
 // ConfigFor derives the directory layout and allowlists from env.json.
 // Callers fill AllowedUIDs, WebUID/WebGID and Exec.
-func ConfigFor(e *env.Env) Config {
+func ConfigFor(e *state.Env) Config {
 	return Config{
 		Units:       Units(e),
 		Roots:       []string{e.SitesRoot},
@@ -104,7 +104,7 @@ var safeRe = regexp.MustCompile(`^[A-Za-z0-9/._-]*$`)
 type Server struct {
 	cfg       Config
 	units     map[string]bool
-	php       map[string]*env.PHP
+	php       map[string]*state.PHP
 	owned     owned // guarded by mu
 	actions   map[string]func(context.Context, json.RawMessage) (any, error)
 	mu        sync.Mutex // actions run one at a time
@@ -116,7 +116,7 @@ type Server struct {
 }
 
 // Units returns the systemd units allowlisted by env.json.
-func Units(e *env.Env) []string {
+func Units(e *state.Env) []string {
 	u := []string{"nginx"}
 	for _, p := range e.PHP {
 		if p.FPMService != "" {
@@ -159,7 +159,7 @@ func New(cfg Config) (*Server, error) {
 		s.units[u] = true
 	}
 	managed := []string{cfg.NginxDir, cfg.HtpasswdDir, cfg.CertDir, cfg.SessionDir, cfg.OwnedFile, cfg.LEDir, cfg.CronDir, cfg.BackupDir}
-	s.php = map[string]*env.PHP{}
+	s.php = map[string]*state.PHP{}
 	for i := range cfg.PHP {
 		p := &cfg.PHP[i]
 		s.php[p.Ver] = p

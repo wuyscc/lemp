@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 )
 
 // toolExec fakes RunTool: it records argv and env, prints lines and can block.
@@ -61,7 +61,7 @@ func newToolFix(t *testing.T, mod func(*Config)) *toolFix {
 		nginx: filepath.Join(base, "conf.d"), creds: filepath.Join(base, "credentials")}
 	os.MkdirAll(f.nginx, 0o755)
 	cfg := Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, NginxDir: f.nginx, MeowBin: "/opt/meow-lemp/meow", CredsFile: f.creds,
-		PHP: []env.PHP{{Ver: "8.3"}, {Ver: "8.2"}}, DB: env.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"}, OwnedFile: filepath.Join(base, "owned.json"),
+		PHP: []state.PHP{{Ver: "8.3"}, {Ver: "8.2"}}, DB: state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"}, OwnedFile: filepath.Join(base, "owned.json"),
 		Exec: f.x, ToolTimeout: 5 * time.Second}
 	if mod != nil {
 		mod(&cfg)

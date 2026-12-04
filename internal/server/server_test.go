@@ -15,7 +15,7 @@ import (
 
 	"meow/internal/api"
 	"meow/internal/auth"
-	"meow/internal/env"
+	"meow/internal/core/state"
 	"meow/internal/store"
 )
 
@@ -29,7 +29,7 @@ func newApp(t *testing.T) *fiber.App {
 	a := auth.New(db)
 	h, _ := auth.HashPassword("secret-password")
 	db.Exec(`INSERT INTO users (username, hash, must_change, created_at) VALUES ('bob', ?, 1, 0)`, h)
-	e, err := env.Load("../../testdata/env.json")
+	e, err := state.Load("../../testdata/env.json")
 	if err != nil {
 		t.Fatal(err)
 	}

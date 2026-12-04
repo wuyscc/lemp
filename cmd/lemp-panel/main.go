@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"meow/internal/auth"
-	"meow/internal/env"
+	"meow/internal/core/state"
 	"meow/internal/helper"
 	"meow/internal/server"
 	"meow/internal/store"
@@ -46,7 +46,7 @@ func serve() {
 	helperSock := fs.String("helper-socket", "/run/lemp/helper.sock", "root helper unix socket")
 	fs.Parse(os.Args[2:])
 
-	e, err := env.Load(*envPath)
+	e, err := state.Load(*envPath)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func runHelper() {
 	meowBin := fs.String("meow-bin", helper.MeowBin, "installer script the Tools page runs ('' disables tools)")
 	fs.Parse(os.Args[2:])
 
-	e, err := env.Load(*envPath)
+	e, err := state.Load(*envPath)
 	if err != nil {
 		log.Fatal(err)
 	}

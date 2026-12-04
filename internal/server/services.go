@@ -9,7 +9,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/api"
-	"meow/internal/env"
+	"meow/internal/core/state"
 	"meow/internal/helper"
 )
 
@@ -24,7 +24,7 @@ type Service struct {
 var serviceActions = []string{"start", "stop", "restart", "reload"}
 
 type services struct {
-	env *env.Env
+	env *state.Env
 	h   Helper
 }
 

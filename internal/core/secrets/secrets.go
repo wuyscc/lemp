@@ -1,7 +1,7 @@
-// Package seal encrypts small secrets with AES-256-GCM under a random key kept
+// Package secrets encrypts small secrets with AES-256-GCM under a random key kept
 // in a 0600 file outside the database, so a copy of the database alone does
 // not reveal them.
-package seal
+package secrets
 
 import (
 	"crypto/aes"

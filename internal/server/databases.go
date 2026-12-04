@@ -16,7 +16,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/api"
-	"meow/internal/env"
+	"meow/internal/core/state"
 	"meow/internal/helper"
 )
 
@@ -93,7 +93,7 @@ type grantsReq struct {
 
 type dbs struct {
 	db  *sql.DB
-	env *env.Env
+	env *state.Env
 	h   Helper
 	mu  sync.Mutex // serialises mutations so registry and server stay in step
 }

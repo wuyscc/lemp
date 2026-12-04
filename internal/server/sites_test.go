@@ -16,7 +16,7 @@ import (
 
 	"meow/internal/auth"
 	"meow/internal/certtest"
-	"meow/internal/env"
+	"meow/internal/core/state"
 	"meow/internal/helper"
 	"meow/internal/store"
 )
@@ -63,7 +63,7 @@ type siteEnv struct {
 	tok            string
 	nginx, www     string
 	pool83, pool82 string
-	env            *env.Env
+	env            *state.Env
 	dbPath         string
 	acme           *certtest.FakeCertbot
 	logDir         string
@@ -83,12 +83,12 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	for _, d := range []string{se.nginx, ht, sess, filepath.Join(base, "certs"), filepath.Join(base, "letsencrypt"), se.www, se.pool83, se.pool82, filepath.Join(base, "83", "conf.d"), filepath.Join(base, "82", "conf.d")} {
 		os.MkdirAll(d, 0o755)
 	}
-	e, err := env.Load("../../testdata/env.json")
+	e, err := state.Load("../../testdata/env.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.SitesRoot = se.www
-	e.PHP = []env.PHP{
+	e.PHP = []state.PHP{
 		{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/x", PoolDir: se.pool83, IniDir: filepath.Join(base, "83", "conf.d"), SockDir: "/run/php"},
 		{Ver: "8.2", FPMService: "php8.2-fpm", FPMBin: "/x", PoolDir: se.pool82, IniDir: filepath.Join(base, "82", "conf.d"), SockDir: "/run/php"},
 	}

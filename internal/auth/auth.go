@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"meow/internal/seal"
+	"meow/internal/core/secrets"
 )
 
 const (
@@ -48,11 +48,11 @@ type User struct {
 type Service struct {
 	db     *sql.DB
 	now    func() time.Time
-	sealer *seal.Sealer
+	sealer *secrets.Sealer
 }
 
 // UseSealer sets the sealer for TOTP secrets.
-func (s *Service) UseSealer(x *seal.Sealer) { s.sealer = x }
+func (s *Service) UseSealer(x *secrets.Sealer) { s.sealer = x }
 
 func New(db *sql.DB) *Service { return &Service{db: db, now: time.Now} }
 

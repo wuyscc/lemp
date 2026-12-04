@@ -12,3 +12,5 @@ web/dist/*
 /lemp-panel
 /dist/
 /.dev/
+
+.superpowers/

@@ -1,0 +1,56 @@
+#!/bin/sh
+# meow installer:  curl -fsSL <url>/install.sh | sudo sh -s -- [meow args...]
+# Env: MEOW_EDITION=cli|full  skip the edition prompt (no TTY => cli)
+#      MEOW_REF=<tag>         release to install (default: latest)
+#      MEOW_BASE_URL=<url>    download base (default: GitLab release assets)
+#      MEOW_BIN_DIR, MEOW_TTY test-only: install dir, prompt device
+set -eu
+
+BIN=${MEOW_BIN_DIR:-/usr/local/bin}
+TTY=${MEOW_TTY:-/dev/tty}
+REF=${MEOW_REF:-latest}
+REL=https://gitlab.com/meow-lemp/meow/-/releases
+[ "$REF" = latest ] && REL=$REL/permalink/latest/downloads || REL=$REL/$REF/downloads
+BASE=${MEOW_BASE_URL:-$REL}
+
+die() { echo "install.sh: $*" >&2; exit 1; }
+[ -n "${MEOW_BIN_DIR:-}" ] || [ "$(id -u)" = 0 ] || die "run as root (use sudo)"
+command -v curl >/dev/null 2>&1 || die "curl is required"
+
+case $(uname -m) in
+  x86_64|amd64) arch=amd64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) die "unsupported architecture: $(uname -m)" ;;
+esac
+
+ed=${MEOW_EDITION:-}
+if [ -z "$ed" ] && { : <"$TTY"; } 2>/dev/null; then
+  printf '%s\n' "Choose an edition:" \
+    "  1) cli   - meow command-line tool only" \
+    "  2) full  - meow plus the lemp-panel web UI" >&2
+  printf 'Edition [1]: ' >&2
+  read -r choice <"$TTY" || choice=
+  [ "$choice" = 2 ] && ed=full || ed=cli
+fi
+case ${ed:-cli} in
+  cli) name=meowlemp-cli-linux-$arch ;;
+  full) name=meowlemp-linux-$arch ;;
+  *) die "unknown edition '$ed' (use cli or full)" ;;
+esac
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+curl -fsSL "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
+curl -fsSL "$BASE/$name.tar.gz.sha256" -o "$tmp/sum" || die "checksum download failed"
+if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$name.tar.gz"); else got=$(shasum -a 256 "$tmp/$name.tar.gz"); fi
+[ "${got%% *}" = "$(cut -d' ' -f1 "$tmp/sum")" ] || die "checksum mismatch"
+mkdir "$tmp/x" && tar -xzf "$tmp/$name.tar.gz" -C "$tmp/x"
+
+mkdir -p "$BIN"
+for f in "$tmp"/x/*; do
+  b=$(basename "$f")
+  install -m 0755 "$f" "$BIN/.$b.new.$$"
+  mv -f "$BIN/.$b.new.$$" "$BIN/$b"
+done
+echo "installed ${ed:-cli} edition to $BIN" >&2
+exec "$BIN/meow" "$@"

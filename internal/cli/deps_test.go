@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -14,13 +18,46 @@ var forbiddenPrefixes = []string{
 	"github.com/pkg/sftp",
 }
 
+type listedPkg struct {
+	ImportPath string
+	Dir        string
+	GoFiles    []string
+	Module     *struct{ Main bool }
+}
+
+// listDeps returns the import paths of pkg's dependencies. It also reads
+// go.mod, go.sum and every .go file of the module's own packages in the
+// graph from this process, so go test's result cache is keyed on them and a
+// new import cannot replay a stale PASS.
 func listDeps(t *testing.T, pkg string) []string {
 	t.Helper()
-	out, err := exec.Command("go", "list", "-deps", pkg).CombinedOutput()
+	out, err := exec.Command("go", "list", "-deps", "-json", pkg).Output()
 	if err != nil {
-		t.Fatalf("go list -deps %s: %v\n%s", pkg, err, out)
+		t.Fatalf("go list -deps %s: %v", pkg, err)
 	}
-	return strings.Fields(string(out))
+	for _, f := range []string{"../../go.mod", "../../go.sum"} {
+		if _, err := os.ReadFile(f); err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+	}
+	var paths []string
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for dec.More() {
+		var p listedPkg
+		if err := dec.Decode(&p); err != nil {
+			t.Fatalf("decode go list output: %v", err)
+		}
+		paths = append(paths, p.ImportPath)
+		if p.Module == nil || !p.Module.Main {
+			continue
+		}
+		for _, f := range p.GoFiles {
+			if _, err := os.ReadFile(filepath.Join(p.Dir, f)); err != nil {
+				t.Fatalf("read %s: %v", f, err)
+			}
+		}
+	}
+	return paths
 }
 
 func TestNoPanelDeps(t *testing.T) {

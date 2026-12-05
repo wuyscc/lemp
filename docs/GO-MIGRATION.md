@@ -121,7 +121,13 @@ Inputs: `meow help`, the dispatcher in `init/meow`, and `panel/docs/INIT-CONTRAC
    4. Copy `init/templates`, `init/tests/golden` and `init/tests/fixtures` into the new repo as test oracles (`templates/`, `testdata/golden/`, fixtures beside the tests that use them).
    5. `make web` and `go test ./...` green on the moved tree. Only then start milestone 1.
 1. **Scaffold:** module layout, `cmd/meow`, CI (`go vet`, `staticcheck`, `go test`), `make release` for both editions and both arches, `install.sh` bootstrap.
-2. **Foundations:** `ui`, `sys` (with fake runner), `txn`, `state`, `secrets` (including the Sealer extension above), `render`. Port `ui_test`, `txn_test`, `state_test`, `htpasswd_test`, `render_test`.
+2. **Foundations (done):** `ui`, `sys` (with fake runner), `txn`, `state`, `secrets` (including the Sealer extension above), `render`. Port `ui_test`, `txn_test`, `state_test`, `htpasswd_test`, `render_test`.
+   Packages: `internal/core/{sys,ui,render,htpasswd,txn,state,secrets}`; `internal/cli/deps_test.go` now also guards every `internal/core/...` package (no fiber, sqlite, age, minio, sftp, no `internal/panel`). Notes for later milestones:
+   - The panel callers (`internal/auth`, `internal/server/monitor.go`, `backups.go`) adopt the `SealCtx` contexts when milestone 5 switches them to `secrets`.
+   - The `ui` debug report gets its system probes from the commands that own them.
+   - `systemd-creds` key wrapping was only tested against a fake runner on macOS. Verify it in the VM test: systemd 250+, `decrypt` output newline handling, `--newline=no`.
+   - The credentials store takes an `flock` on `<path>.lock`.
+   - The key file lives at the caller-chosen `Path`; core uses `/etc/meow-lemp/credentials.key`.
 3. **Distro and stack base:** `distro` adapters, `versions`, `tune`, nginx, MariaDB/MySQL, PHP, `phpini`, `phpcfg`, `db`. Port `distro_test`, `versions_test`, `tune_test`, `phpini_test`, `phpcfg_test`, `nginx_test`, `fresh_test`, `db_test`.
 4. **Sites and apps:** `vhost`, `site` (add, list, remove, root, fix), `login`, `pma`, composer, WordPress, Laravel, certbot, panel install. Delete the temporary `deploy/` once the `templates/panel/*.service` goldens pass. Port `vhost_test`, `site_test`, `apps_test`, `panel_test`, `extras_test`, `status_test`, `login_test`.
 5. **Commands and integration:** `install` flow with steps and extras, `update`, `verify`, `secret`, `status`, welcome prompt; switch the panel from `exec meow` to the core packages: delete `MeowBin` (`internal/helper/server.go:49,95`), the `-meow-bin` flag (`cmd/lemp-panel/main.go:85`), `RunTool` (`internal/helper/exec.go`) and its caller (`internal/helper/tools.go:480`), and the "no installer configured" path in `internal/server/tools.go:148`; replace `CredsFile` reads (`server.go:97`) with the secrets package; re-check unit hardening (see Migration). Port `update_test`, `verify_test`.

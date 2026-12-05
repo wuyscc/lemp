@@ -87,3 +87,27 @@ func TestNoPanelDeps(t *testing.T) {
 		}
 	}
 }
+
+// TestNoCoreForbiddenDeps guards the shared core: no package under
+// internal/core may reach a panel-only third-party module or import
+// internal/panel. The forbidden-prefix detection is proven by the control in
+// TestNoPanelDeps; here we also require the walk to have seen core packages.
+func TestNoCoreForbiddenDeps(t *testing.T) {
+	core := 0
+	for _, d := range listDeps(t, "../../internal/core/...") {
+		if strings.HasPrefix(d, "meow/internal/core/") {
+			core++
+		}
+		for _, p := range forbiddenPrefixes {
+			if strings.HasPrefix(d, p) {
+				t.Errorf("internal/core depends on forbidden package %s", d)
+			}
+		}
+		if strings.HasPrefix(d, "meow/internal/panel") {
+			t.Errorf("internal/core imports panel package %s", d)
+		}
+	}
+	if core == 0 {
+		t.Fatal("go list found no internal/core packages; guard is not exercising anything")
+	}
+}

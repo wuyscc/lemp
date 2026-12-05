@@ -50,4 +50,4 @@ clean:
 	rm -rf dist .dev
 
 depguard:
-	go test -count=1 ./internal/cli -run TestNoPanelDeps
+	go test -count=1 ./internal/cli -run "TestNoPanelDeps|TestNoCoreForbiddenDeps"

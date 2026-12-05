@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // StoreContext binds the credentials file to its purpose.
@@ -53,6 +54,9 @@ func (s *Store) load() (map[string]string, error) {
 	if err := json.Unmarshal(plain, &m); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", s.Path, err)
 	}
+	if m == nil { // sealed JSON "null"
+		m = map[string]string{}
+	}
 	return m, nil
 }
 
@@ -66,7 +70,7 @@ func (s *Store) save(m map[string]string) error {
 		return err
 	}
 	dir := filepath.Dir(s.Path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := ensureDir(dir); err != nil {
 		return err
 	}
 	var suf [8]byte
@@ -92,7 +96,58 @@ func (s *Store) save(m map[string]string) error {
 		os.Remove(tmp)
 		return err
 	}
+	// Make the rename durable. Best effort: some filesystems cannot sync a
+	// directory, and the data is already safely renamed.
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
 	return nil
+}
+
+// ensureDir creates dir 0700 and tightens an existing one: the directory
+// holds the sealed store and its lock, and an older looser mode (for example
+// from the bash tooling) should not stay readable by other users.
+func ensureDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm() != 0o700 {
+		return os.Chmod(dir, 0o700)
+	}
+	return nil
+}
+
+// lock takes the in-process mutex and an exclusive flock on <Path>.lock (never
+// deleted) so writers in other processes cannot interleave a read-modify-write.
+// The returned func releases both.
+func (s *Store) lock() (func(), error) {
+	s.mu.Lock()
+	if err := ensureDir(filepath.Dir(s.Path)); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	f, err := os.OpenFile(s.Path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if err != syscall.EINTR {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		s.mu.Unlock()
+		return nil, err
+	}
+	return func() { f.Close(); s.mu.Unlock() }, nil // closing drops the flock
 }
 
 // List returns the sorted credential names, never values.
@@ -131,8 +186,11 @@ func (s *Store) Set(name, value string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	m, err := s.load()
 	if err != nil {
 		return err
@@ -146,8 +204,11 @@ func (s *Store) Delete(name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	m, err := s.load()
 	if err != nil {
 		return err
@@ -190,8 +251,11 @@ func (s *Store) Import(plaintextPath string) (int, error) {
 	if err := sc.Err(); err != nil {
 		return 0, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	m, err := s.load()
 	if err != nil {
 		return 0, err

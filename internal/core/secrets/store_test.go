@@ -2,10 +2,12 @@ package secrets
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -75,10 +77,20 @@ func TestStoreModes(t *testing.T) {
 
 func TestSetFreshNonce(t *testing.T) {
 	s := newStore(t)
-	s.Set("a", "b")
-	b1, _ := os.ReadFile(s.Path)
-	s.Set("a", "b")
-	b2, _ := os.ReadFile(s.Path)
+	if err := s.Set("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	b1, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if bytes.Equal(b1, b2) {
 		t.Fatal("same ciphertext")
 	}
@@ -86,20 +98,35 @@ func TestSetFreshNonce(t *testing.T) {
 
 func TestSetLeavesNoTempFiles(t *testing.T) {
 	s := newStore(t)
-	s.Set("a", "1")
-	s.Set("b", "2")
-	es, _ := os.ReadDir(filepath.Dir(s.Path))
-	if len(es) != 1 {
-		t.Fatalf("entries %v", es)
+	for k, v := range map[string]string{"a": "1", "b": "2"} {
+		if err := s.Set(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	es, err := os.ReadDir(filepath.Dir(s.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		if n := e.Name(); n != "credentials.enc" && n != "credentials.enc.lock" {
+			t.Fatalf("stray file %s", n)
+		}
 	}
 }
 
 func TestCorruptFileNotOverwritten(t *testing.T) {
 	s := newStore(t)
-	s.Set("a", "1")
-	raw, _ := os.ReadFile(s.Path)
+	if err := s.Set("a", "1"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	raw = raw[:len(raw)-5]
-	os.WriteFile(s.Path, raw, 0o600)
+	if err := os.WriteFile(s.Path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Set("b", "2"); err == nil {
 		t.Fatal("expected error")
 	}
@@ -118,8 +145,12 @@ func TestStoreWrongContextFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.MkdirAll(filepath.Dir(s.Path), 0o700)
-	os.WriteFile(s.Path, sealed, 0o600)
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.Path, sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.List(); err == nil {
 		t.Fatal("expected error")
 	}
@@ -127,7 +158,9 @@ func TestStoreWrongContextFails(t *testing.T) {
 
 func TestWrongKeyFails(t *testing.T) {
 	s := newStore(t)
-	s.Set("a", "1")
+	if err := s.Set("a", "1"); err != nil {
+		t.Fatal(err)
+	}
 	o := &Store{Path: s.Path, Sealer: &Sealer{Path: filepath.Join(t.TempDir(), "k2")}}
 	if _, _, err := o.Get("a"); err == nil {
 		t.Fatal("expected error")
@@ -149,7 +182,9 @@ func TestBadNameRejected(t *testing.T) {
 func TestImportBashFormat(t *testing.T) {
 	s := newStore(t)
 	p := filepath.Join(t.TempDir(), "credentials")
-	os.WriteFile(p, []byte("db_root=a\nsite_x=b=c\n\ndb_root=z\n"), 0o600)
+	if err := os.WriteFile(p, []byte("db_root=a\nsite_x=b=c\n\ndb_root=z\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	n, err := s.Import(p)
 	if err != nil {
 		t.Fatal(err)
@@ -186,5 +221,113 @@ func TestRandPass(t *testing.T) {
 		if p, _ := RandPass(n); len(p) != 24 {
 			t.Fatalf("n=%d len %d", n, len(p))
 		}
+	}
+}
+
+func TestExistingLooseDirTightened(t *testing.T) {
+	s := newStore(t)
+	dir := filepath.Dir(s.Path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	di, _ := os.Stat(dir)
+	if di.Mode().Perm() != 0o700 {
+		t.Fatalf("dir %v", di.Mode())
+	}
+}
+
+func TestSealedNullDoesNotPanic(t *testing.T) {
+	s := newStore(t)
+	sealed, err := s.Sealer.SealCtx(StoreContext, []byte("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.Path, sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImportFailureModes(t *testing.T) {
+	write := func(content string) string {
+		p := filepath.Join(t.TempDir(), "c")
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	s := newStore(t)
+	if err := s.Set("keep", "1"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(s.Path)
+	for _, c := range []string{"good=1\nnoequals\n", "good=1\nbad name=2\n"} {
+		if n, err := s.Import(write(c)); err == nil || n != 0 {
+			t.Errorf("Import(%q) = %d, %v", c, n, err)
+		}
+	}
+	after, _ := os.ReadFile(s.Path)
+	if !bytes.Equal(before, after) {
+		t.Fatal("store changed by failed import")
+	}
+	if _, ok, _ := s.Get("good"); ok {
+		t.Fatal("partial import")
+	}
+	n, err := s.Import(write("# comment\n\n   \nx=1\n"))
+	if err != nil || n != 1 {
+		t.Fatalf("comments: %d %v", n, err)
+	}
+	if n, err := s.Import(write("")); err != nil || n != 0 {
+		t.Fatalf("empty: %d %v", n, err)
+	}
+	if _, err := s.Import(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("missing file accepted")
+	}
+}
+
+func TestConcurrentSetsAcrossStores(t *testing.T) {
+	d := t.TempDir()
+	path := filepath.Join(d, "credentials.enc")
+	keyPath := filepath.Join(d, "key")
+	shared := &Sealer{Path: keyPath}
+	const N = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, N)
+	for i := 0; i < N; i++ {
+		sl := shared
+		if i%2 == 1 {
+			sl = &Sealer{Path: keyPath}
+		}
+		st := &Store{Path: path, Sealer: sl}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs <- st.Set(fmt.Sprintf("name%d", i), "v")
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	names, err := (&Store{Path: path, Sealer: shared}).List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != N {
+		t.Fatalf("got %d names, want %d: lost updates", len(names), N)
 	}
 }

@@ -134,6 +134,10 @@ func TestNoCoreForbiddenDeps(t *testing.T) {
 		if isPanelPackage(d) {
 			t.Errorf("internal/core imports panel package %s", d)
 		}
+		// The CLI framework belongs to internal/cli only; the core stays reusable by the panel.
+		if d == "github.com/spf13/cobra" || strings.HasPrefix(d, "github.com/spf13/cobra/") {
+			t.Errorf("internal/core imports the CLI framework %s", d)
+		}
 	}
 	if core == 0 {
 		t.Fatal("go list found no internal/core packages; guard is not exercising anything")

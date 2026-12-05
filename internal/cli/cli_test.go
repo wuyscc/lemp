@@ -36,3 +36,25 @@ func TestUnknownCommand(t *testing.T) {
 		t.Errorf("code=%d out=%q err=%q", code, out, errs)
 	}
 }
+
+func TestStubReportsNotImplemented(t *testing.T) {
+	code, out, errs := run("site", "add", "x.com")
+	if code != 1 || out != "" || !strings.Contains(errs, "site: not yet implemented") {
+		t.Errorf("code=%d out=%q err=%q", code, out, errs)
+	}
+}
+
+func TestHelpListsGroupsAndCommands(t *testing.T) {
+	_, out, _ := run("help")
+	for _, want := range []string{"Setup", "Sites", "Apps", "Info", "install", "site", "ssl", "version"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help is missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestVersionRejectsArgs(t *testing.T) {
+	if code, _, _ := run("version", "extra"); code != 1 {
+		t.Errorf("code=%d, want 1", code)
+	}
+}

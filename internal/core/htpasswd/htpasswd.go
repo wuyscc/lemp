@@ -64,6 +64,9 @@ func Set(path, user, pass string) (err error) {
 	if _, err = tmp.WriteString(strings.Join(lines, "\n") + "\n"); err != nil {
 		return err
 	}
+	if err = tmp.Sync(); err != nil {
+		return err
+	}
 	if err = tmp.Close(); err != nil {
 		return err
 	}

@@ -303,3 +303,18 @@ func TestNoKeyPath(t *testing.T) {
 		t.Fatalf("OpenCtx err = %v", err)
 	}
 }
+
+func TestKeyCreatedInMissingDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "new", "secrets")
+	s := &Sealer{Path: filepath.Join(dir, "key")}
+	if _, err := s.Seal([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(dir)
+	if err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("dir: %v %v", fi, err)
+	}
+	if _, err := os.Stat(s.Path); err != nil {
+		t.Fatal(err)
+	}
+}

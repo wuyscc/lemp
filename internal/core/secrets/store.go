@@ -60,6 +60,9 @@ func (s *Store) load() (map[string]string, error) {
 	return m, nil
 }
 
+// rename is a seam so tests can fail save after the temp file exists.
+var rename = os.Rename
+
 func (s *Store) save(m map[string]string) error {
 	plain, err := json.Marshal(m)
 	if err != nil {
@@ -90,7 +93,7 @@ func (s *Store) save(m map[string]string) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp, s.Path)
+		err = rename(tmp, s.Path)
 	}
 	if err != nil {
 		os.Remove(tmp)

@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -329,5 +330,31 @@ func TestConcurrentSetsAcrossStores(t *testing.T) {
 	}
 	if len(names) != N {
 		t.Fatalf("got %d names, want %d: lost updates", len(names), N)
+	}
+}
+
+func TestRenameFailureCleansUpAndKeepsOriginal(t *testing.T) {
+	s := newStore(t)
+	if err := s.Set("a", "1"); err != nil {
+		t.Fatal(err)
+	}
+	orig, err := os.ReadFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := rename
+	t.Cleanup(func() { rename = old })
+	rename = func(string, string) error { return errors.New("boom") }
+	if err := s.Set("b", "2"); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v", err)
+	}
+	if got, _ := os.ReadFile(s.Path); !bytes.Equal(got, orig) {
+		t.Fatal("original credentials.enc changed")
+	}
+	es, _ := os.ReadDir(filepath.Dir(s.Path))
+	for _, e := range es {
+		if n := e.Name(); n != "credentials.enc" && n != "credentials.enc.lock" {
+			t.Fatalf("stray file %s", n)
+		}
 	}
 }

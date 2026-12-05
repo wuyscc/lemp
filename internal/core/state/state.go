@@ -43,6 +43,9 @@ func (s Store) Get(key string) string {
 // untouched. An env.json that is not a valid JSON object is an error, where
 // bash would silently skip it.
 func (s Store) Set(key, value string) error {
+	if key == "sites_root" && !cleanPath(value) {
+		return fmt.Errorf("sites_root %q must be a clean absolute path of plain characters", value)
+	}
 	var keep []string
 	if b, err := os.ReadFile(s.File()); err == nil {
 		for _, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
@@ -151,6 +154,15 @@ func (s Store) WriteEnv(in EnvInput) error {
 	if err := enc.Encode(o); err != nil {
 		return err
 	}
+	// Validate exactly as Load will, so we never write an env.json the panel
+	// would refuse to start with.
+	var chk Env
+	if err := json.Unmarshal(buf.Bytes(), &chk); err != nil {
+		return fmt.Errorf("refusing to write %s: %w", s.EnvFile(), err)
+	}
+	if err := chk.validate(); err != nil {
+		return fmt.Errorf("refusing to write %s: %w", s.EnvFile(), err)
+	}
 	return writeAtomic(s.EnvFile(), buf.Bytes())
 }
 
@@ -236,6 +248,10 @@ func writeAtomic(path string, data []byte) error {
 		return err
 	}
 	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
 		f.Close()
 		return err
 	}

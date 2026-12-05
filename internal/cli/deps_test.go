@@ -88,6 +88,34 @@ func TestNoPanelDeps(t *testing.T) {
 	}
 }
 
+// panelPackages are the panel-only packages core must never import. Matched on
+// the path element boundary (meow/internal/api must not match meow/internal/apix).
+var panelPackages = []string{
+	"meow/internal/panel", "meow/internal/api", "meow/internal/auth", "meow/internal/helper",
+	"meow/internal/server", "meow/internal/store", "meow/internal/sysinfo", "meow/internal/totp",
+	"meow/internal/certtest",
+}
+
+func isPanelPackage(d string) bool {
+	for _, p := range panelPackages {
+		if d == p || strings.HasPrefix(d, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestIsPanelPackageBoundary(t *testing.T) {
+	for d, want := range map[string]bool{
+		"meow/internal/api": true, "meow/internal/api/x": true, "meow/internal/apix": false,
+		"meow/internal/helper": true, "meow/internal/core/stack": false, "meow/internal/panel/x": true,
+	} {
+		if isPanelPackage(d) != want {
+			t.Errorf("%s: want %v", d, want)
+		}
+	}
+}
+
 // TestNoCoreForbiddenDeps guards the shared core: no package under
 // internal/core may reach a panel-only third-party module or import
 // internal/panel. The forbidden-prefix detection is proven by the control in
@@ -103,7 +131,7 @@ func TestNoCoreForbiddenDeps(t *testing.T) {
 				t.Errorf("internal/core depends on forbidden package %s", d)
 			}
 		}
-		if strings.HasPrefix(d, "meow/internal/panel") {
+		if isPanelPackage(d) {
 			t.Errorf("internal/core imports panel package %s", d)
 		}
 	}

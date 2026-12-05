@@ -152,8 +152,12 @@ func readKeyFile(path string) ([]byte, error) {
 // to Path. The link fails if Path exists, so concurrent creators (goroutines
 // with separate Sealers, or processes) end up with exactly one key, and a
 // reader never sees a partly written file. Losing the race is not an error:
-// the caller reads the winner's file.
+// the caller reads the winner's file. A missing parent directory is created
+// with mode 0700 (an existing one is left as it is).
 func (s *Sealer) createKeyFile() error {
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		return err
+	}
 	raw := make([]byte, keySize)
 	if _, err := rand.Read(raw); err != nil {
 		return err

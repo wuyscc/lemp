@@ -111,6 +111,39 @@ func TestNginxRejectionRollsBack(t *testing.T) {
 	}
 }
 
+func TestRejectionReportsLogPathAndTail(t *testing.T) {
+	d := t.TempDir()
+	f := sys.NewFake()
+	var errb strings.Builder
+	lp := filepath.Join(d, "log")
+	u := ui.New(ui.Options{LogPath: lp, Runner: f, Err: &errb})
+	tx := New(f, u, &fakeHost{})
+	f.On("nginx -t", sys.Result{Stderr: []byte("nginx: [emerg] unknown directive \"bogus\"\n"), ExitCode: 1}, &sys.ExitError{Cmd: sys.Cmd{Name: "nginx -t"}, Code: 1})
+	a := filepath.Join(d, "a.conf")
+	os.WriteFile(a, []byte("o"), 0o644)
+	if err := tx.Begin(a); err != nil {
+		t.Fatal(err)
+	}
+	err := tx.Commit(context.Background(), false, "nginx")
+	if err == nil || !strings.Contains(err.Error(), "(details: "+lp+")") {
+		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(errb.String(), "unknown directive") {
+		t.Fatalf("Err = %q", errb.String())
+	}
+}
+
+func TestRejectionWithoutLogIncludesOutput(t *testing.T) {
+	f := sys.NewFake()
+	u := ui.New(ui.Options{Runner: f})
+	tx := New(f, u, &fakeHost{})
+	f.On("nginx -t", sys.Result{Stderr: []byte("nginx: [emerg] unknown directive \"bogus\"\n"), ExitCode: 1}, &sys.ExitError{Cmd: sys.Cmd{Name: "nginx -t"}, Code: 1})
+	err := tx.Commit(context.Background(), false, "nginx")
+	if err == nil || !strings.Contains(err.Error(), "unknown directive") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestCommitPHPFPMReloadsAndRestarts(t *testing.T) {
 	e := setup(t, false)
 	e.edit(t)

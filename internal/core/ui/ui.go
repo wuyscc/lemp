@@ -269,9 +269,7 @@ func (u *UI) Run(ctx context.Context, desc string, c sys.Cmd) error {
 	if err == nil {
 		return nil
 	}
-	if b, rerr := os.ReadFile(u.o.LogPath); rerr == nil {
-		fmt.Fprint(u.o.Err, tailLines(string(b), 15))
-	}
+	fmt.Fprint(u.o.Err, u.TailLog(15))
 	code := "?"
 	var ee *sys.ExitError
 	if errors.As(err, &ee) {
@@ -281,6 +279,28 @@ func (u *UI) Run(ctx context.Context, desc string, c sys.Cmd) error {
 	//lint:ignore ST1005 message text is mandated by the brief (matches bash)
 	return fmt.Errorf("Failed: %s (full log: %s)", desc, u.o.LogPath)
 }
+
+// LogPath is the log file path ("" = none).
+func (u *UI) LogPath() string { return u.o.LogPath }
+
+// TailLog returns the last n lines of the log file, each newline-terminated;
+// "" when there is no log or it cannot be read.
+func (u *UI) TailLog(n int) string {
+	if u.o.LogPath == "" {
+		return ""
+	}
+	b, err := os.ReadFile(u.o.LogPath)
+	if err != nil {
+		return ""
+	}
+	return tailLines(string(b), n)
+}
+
+// ErrRaw writes s verbatim to Err.
+func (u *UI) ErrRaw(s string) { fmt.Fprint(u.o.Err, s) }
+
+// Tail returns the last n lines of s (see TailLog).
+func (u *UI) Tail(s string, n int) string { return tailLines(s, n) }
 
 // tailLines returns the last n lines of s, each newline-terminated.
 func tailLines(s string, n int) string {

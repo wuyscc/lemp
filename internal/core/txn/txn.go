@@ -135,6 +135,12 @@ func (t *Txn) Check(ctx context.Context, targets ...string) error {
 		if err != nil {
 			rerr := t.Rollback()
 			e := fmt.Errorf("%s rejected the new configuration; the change was rolled back: %w", label, err)
+			if lp := t.ui.LogPath(); lp != "" {
+				t.ui.ErrRaw(t.ui.TailLog(15))
+				e = fmt.Errorf("%w (details: %s)", e, lp)
+			} else if out := t.ui.Tail(strings.TrimSpace(string(res.Stdout)+string(res.Stderr))+"\n", 15); strings.TrimSpace(out) != "" {
+				e = fmt.Errorf("%w\n%s", e, strings.TrimSuffix(out, "\n"))
+			}
 			if rerr != nil {
 				e = errors.Join(e, fmt.Errorf("rollback: %w", rerr))
 			}

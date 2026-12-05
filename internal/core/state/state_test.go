@@ -28,7 +28,7 @@ func read(t *testing.T, p string) string {
 	return string(b)
 }
 
-func testPHP(root string) PHP {
+func testPHP() PHP {
 	return PHP{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3",
 		PoolDir: "/etc/php/8.3/fpm/pool.d", IniDir: "/etc/php/8.3/fpm/conf.d", SockDir: "/run/php"}
 }
@@ -83,11 +83,15 @@ func TestSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SitesRootEnv = ""
-	s.Set("acme_email", "a@example.com")
+	if err := s.Set("acme_email", "a@example.com"); err != nil {
+		t.Fatal(err)
+	}
 	if s.Get("acme_email") != "a@example.com" {
 		t.Fatal("append")
 	}
-	s.Set("acme_email", "b@example.com")
+	if err := s.Set("acme_email", "b@example.com"); err != nil {
+		t.Fatal(err)
+	}
 	if n := strings.Count(read(t, s.File()), "acme_email="); n != 1 || s.Get("acme_email") != "b@example.com" {
 		t.Fatalf("replace: %d", n)
 	}
@@ -113,7 +117,7 @@ func TestWriteEnvExact(t *testing.T) {
 	s := newStore(t)
 	s.SitesRootEnv = "/srv/x"
 	in := EnvInput{Family: "debian", OSID: "debian", OSVersion: "12", NginxDir: s.Root + "/nginx",
-		WebUser: "nginx", DBEngine: "mariadb", DBService: "mariadb", PHP: []PHP{testPHP(s.Root)}}
+		WebUser: "nginx", DBEngine: "mariadb", DBService: "mariadb", PHP: []PHP{testPHP()}}
 	if err := s.WriteEnv(in); err != nil {
 		t.Fatal(err)
 	}
@@ -124,31 +128,128 @@ func TestWriteEnvExact(t *testing.T) {
 	}
 	// service defaults to engine
 	in.DBService = ""
-	s.WriteEnv(in)
+	if err := s.WriteEnv(in); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(read(t, s.EnvFile()), `"db":{"engine":"mariadb","service":"mariadb"}`) {
 		t.Fatal("service default")
 	}
 	// no php, no db
-	s.WriteEnv(EnvInput{Family: "debian", OSID: "debian", OSVersion: "12", NginxDir: "/e", WebUser: "nginx"})
-	got := read(t, s.EnvFile())
-	if !strings.Contains(got, `"php":[],"db":null}`) {
+	if err := s.WriteEnv(EnvInput{Family: "debian", OSID: "debian", OSVersion: "12", NginxDir: "/e", WebUser: "nginx"}); err != nil {
+		t.Fatal(err)
+	}
+	want = `{"family":"debian","os":"debian 12","nginx_conf_dir":"/e","sites_root":"/srv/x","web_user":"nginx","php":[],"db":null}` + "\n"
+	if got := read(t, s.EnvFile()); got != want {
 		t.Fatalf("empty: %s", got)
+	}
+}
+
+func writeRaw(t *testing.T, s Store, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(s.EnvFile()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.EnvFile(), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestSetSitesRootMirrors(t *testing.T) {
 	s := newStore(t)
-	s.WriteEnv(EnvInput{Family: "debian", OSID: "debian", OSVersion: "12", NginxDir: "/e", WebUser: "nginx", PHP: []PHP{testPHP("")}})
+	in := EnvInput{Family: "debian", OSID: "debian", OSVersion: "12", NginxDir: "/e", WebUser: "nginx", PHP: []PHP{testPHP()}}
+	if err := s.WriteEnv(in); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Set("sites_root", `/srv/a "b"`); err != nil {
 		t.Fatal(err)
 	}
-	got := read(t, s.EnvFile())
-	if !strings.Contains(got, `"sites_root":"/srv/a \"b\"","web_user":"nginx"`) {
+	p := `{"ver":"8.3","fpm_service":"php8.3-fpm","fpm_bin":"/usr/sbin/php-fpm8.3","pool_dir":"/etc/php/8.3/fpm/pool.d","ini_dir":"/etc/php/8.3/fpm/conf.d","sock_dir":"/run/php"}`
+	want := `{"family":"debian","os":"debian 12","nginx_conf_dir":"/e","sites_root":"/srv/a \"b\"","web_user":"nginx","php":[` + p + `],"db":null}` + "\n"
+	if got := read(t, s.EnvFile()); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	if err := s.Set("acme_email", "c@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, s.EnvFile()); got != want {
+		t.Fatal("other keys changed env.json")
+	}
+}
+
+func TestSetSitesRootPrettyPrinted(t *testing.T) {
+	s := newStore(t)
+	writeRaw(t, s, "{\n  \"family\": \"debian\",\n  \"sites_root\" :   \"/var/www\" ,\n  \"web_user\": \"nginx\"\n}\n")
+	if err := s.Set("sites_root", "/srv/x"); err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"family\": \"debian\",\n  \"sites_root\" :   \"/srv/x\" ,\n  \"web_user\": \"nginx\"\n}\n"
+	if got := read(t, s.EnvFile()); got != want {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSetSitesRootMissingKey(t *testing.T) {
+	s := newStore(t)
+	writeRaw(t, s, "{\n  \"family\": \"debian\"\n}\n")
+	if err := s.Set("sites_root", "/srv/x"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := read(t, s.EnvFile()), "{\n  \"family\": \"debian\",\"sites_root\":\"/srv/x\"\n}\n"; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	writeRaw(t, s, "{}")
+	if err := s.Set("sites_root", "/a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, s.EnvFile()); got != `{"sites_root":"/a"}` {
+		t.Fatalf("got %q", got)
+	}
+	writeRaw(t, s, "not json")
+	if err := s.Set("sites_root", "/a"); err == nil {
+		t.Fatal("want error for invalid env.json")
+	}
+}
+
+func TestSetSitesRootEqualToOtherField(t *testing.T) {
+	s := newStore(t)
+	in := EnvInput{Family: "debian", OSID: "debian", OSVersion: "12", NginxDir: "/e", WebUser: "nginx", PHP: []PHP{testPHP()}}
+	if err := s.WriteEnv(in); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{"nginx", "8.3", "debian"} {
+		if err := s.Set("sites_root", v); err != nil {
+			t.Fatal(err)
+		}
+		e := read(t, s.EnvFile())
+		if !strings.Contains(e, `"sites_root":"`+v+`","web_user":"nginx","php":[{"ver":"8.3"`) || !strings.HasPrefix(e, `{"family":"debian","os":"debian 12"`) {
+			t.Fatalf("v=%s corrupted: %s", v, e)
+		}
+	}
+}
+
+func TestWriteEnvNoHTMLEscape(t *testing.T) {
+	s := newStore(t)
+	in := EnvInput{Family: "debian", OSID: "d&<>", OSVersion: "é12", NginxDir: "/a&b<c>d/é", WebUser: "nginx"}
+	if err := s.WriteEnv(in); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"family":"debian","os":"d&<> é12","nginx_conf_dir":"/a&b<c>d/é","sites_root":"/var/www","web_user":"nginx","php":[],"db":null}` + "\n"
+	if got := read(t, s.EnvFile()); got != want {
 		t.Fatalf("got %s", got)
 	}
-	s.Set("acme_email", "c@example.com")
-	if strings.Contains(read(t, s.EnvFile()), "acme_email") {
-		t.Fatal("mirrored")
+}
+
+func TestEnvFileModePreserved(t *testing.T) {
+	s := newStore(t)
+	writeRaw(t, s, `{"sites_root":"/a"}`)
+	if err := os.Chmod(s.EnvFile(), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("sites_root", "/b"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(s.EnvFile()); fi.Mode().Perm() != 0o640 {
+		t.Fatalf("mode %v", fi.Mode().Perm())
 	}
 }
 
@@ -166,7 +267,7 @@ func TestLoadEnv(t *testing.T) {
 	if e.DB.Engine != "mysql" || e.DB.Service != "mysql" || len(e.PHP) != 2 || e.PHP[0].Ver != "8.3" || e.PHP[1].Ver != "8.2" {
 		t.Fatalf("%+v", e)
 	}
-	p := testPHP("")
+	p := testPHP()
 	p.Ver = "8.4"
 	if err := s.WriteEnv(EnvInput{Family: "debian", OSID: "debian", OSVersion: "12", NginxDir: "/etc/nginx", WebUser: "nginx", PHP: []PHP{p}}); err != nil {
 		t.Fatal(err)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,7 +39,9 @@ func (s Store) Get(key string) string {
 }
 
 // Set replaces or appends key in the state file. sites_root is also mirrored
-// into an existing env.json, leaving every other byte of it untouched.
+// into an existing env.json (added if absent), leaving every other byte of it
+// untouched. An env.json that is not a valid JSON object is an error, where
+// bash would silently skip it.
 func (s Store) Set(key, value string) error {
 	var keep []string
 	if b, err := os.ReadFile(s.File()); err == nil {
@@ -61,7 +62,7 @@ func (s Store) Set(key, value string) error {
 	if err != nil {
 		return nil // no env.json (or unreadable): nothing to mirror
 	}
-	nb, err := replaceTopLevelString(b, "sites_root", value)
+	nb, err := setTopLevelString(b, "sites_root", value)
 	if err != nil {
 		return fmt.Errorf("update %s: %w", s.EnvFile(), err)
 	}
@@ -130,6 +131,8 @@ func (s Store) WriteEnv(in EnvInput) error {
 		SitesRoot: s.SitesRoot(), WebUser: in.WebUser, PHP: []envPHP{},
 	}
 	for _, p := range in.PHP {
+		// An entry without a version is the bash loop's empty-string artifact
+		// (PHP_VERSIONS=()); it must not become a bogus php[] element.
 		if p.Ver == "" {
 			continue
 		}
@@ -160,13 +163,28 @@ func (s Store) LoadEnv() (*Env, error) {
 	return Load(s.EnvFile())
 }
 
-// replaceTopLevelString swaps the value of a top-level key in a JSON object,
-// splicing bytes so key order and every other field are preserved.
-func replaceTopLevelString(b []byte, key, value string) ([]byte, error) {
+// setTopLevelString sets a top-level string key in a JSON object (like jq
+// '.key = $v'), splicing bytes so every other byte is preserved. An existing
+// key's value is replaced in place; a missing key is appended as the last key.
+// Input that is not a valid JSON object is an error (bash silently skips it).
+func setTopLevelString(b []byte, key, value string) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(value); err != nil {
+		return nil, err
+	}
+	val := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	splice := func(start, end int, ins []byte) []byte {
+		out := append([]byte{}, b[:start]...)
+		out = append(out, ins...)
+		return append(out, b[end:]...)
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return nil, errors.New("not a JSON object")
 	}
+	lastEnd, n := int(dec.InputOffset()), 0
 	for dec.More() {
 		kt, err := dec.Token()
 		if err != nil {
@@ -176,33 +194,36 @@ func replaceTopLevelString(b []byte, key, value string) ([]byte, error) {
 		if err := dec.Decode(&raw); err != nil {
 			return nil, err
 		}
-		if kt.(string) != key {
-			continue
-		}
 		end := int(dec.InputOffset())
-		start := end - len(raw)
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		if err := enc.Encode(value); err != nil {
-			return nil, err
+		if kt.(string) == key {
+			return splice(end-len(raw), end, val), nil
 		}
-		out := append([]byte{}, b[:start]...)
-		out = append(out, bytes.TrimSuffix(buf.Bytes(), []byte("\n"))...)
-		return append(out, b[end:]...), nil
+		lastEnd = end
+		n++
 	}
-	if _, err := dec.Token(); err != nil && err != io.EOF {
+	if _, err := dec.Token(); err != nil {
 		return nil, err
 	}
-	return nil, fmt.Errorf("no %q key", key)
+	kv, _ := json.Marshal(key)
+	ins := append(append(kv, ':'), val...)
+	if n > 0 {
+		ins = append([]byte{','}, ins...)
+	}
+	return splice(lastEnd, lastEnd, ins), nil
 }
 
 // writeAtomic writes data to path via a temp file and rename, creating the
-// directory (0755) and leaving the file 0644.
+// directory (0755). The file keeps the permission bits of an existing file at
+// path, else 0644. Ownership is not preserved (callers run as root and the
+// files are root-owned).
 func writeAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
+	}
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
 	}
 	f, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
@@ -214,7 +235,7 @@ func writeAtomic(path string, data []byte) error {
 		f.Close()
 		return err
 	}
-	if err := f.Chmod(0o644); err != nil {
+	if err := f.Chmod(mode); err != nil {
 		f.Close()
 		return err
 	}

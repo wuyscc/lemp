@@ -294,3 +294,9 @@ func tailLines(s string, n int) string {
 	}
 	return strings.Join(l, "\n") + "\n"
 }
+
+// DryRun reports whether dry-run mode is on.
+func (u *UI) DryRun() bool { return u.o.DryRun }
+
+// LogOutput appends raw command output to the log file (no-op without a LogPath).
+func (u *UI) LogOutput(b []byte) { u.logRaw(b) }

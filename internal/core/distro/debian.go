@@ -1,0 +1,264 @@
+package distro
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	"meow/internal/core/osinfo"
+	"meow/internal/core/sys"
+)
+
+const nginxKeyring = "/usr/share/keyrings/nginx-archive-keyring.gpg"
+
+// debian implements Distro for Debian and Ubuntu (port of init/distro/debian.sh).
+type debian struct{ o Options }
+
+func (d *debian) Info() osinfo.Info { return d.o.Info }
+
+func (d *debian) arch() string {
+	switch d.o.Info.Arch {
+	case "aarch64", "arm64":
+		return "arm64"
+	}
+	return "amd64"
+}
+
+// --- packages ---
+
+func (d *debian) PkgInstall(ctx context.Context, desc string, pkgs ...string) error {
+	args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-qq"}, pkgs...)
+	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "env", Args: args})
+}
+
+// PkgRefresh warns only: a vendor repo left from an earlier failed run must
+// not block the re-run that repairs it.
+func (d *debian) PkgRefresh(ctx context.Context) error {
+	u := d.o.UI
+	u.Info("Refreshing package index")
+	if u.DrySkip("apt-get update -qq") {
+		return nil
+	}
+	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "apt-get", Args: []string{"update", "-qq"}})
+	u.LogOutput(res.Stdout)
+	u.LogOutput(res.Stderr)
+	if cerr := ctx.Err(); cerr != nil {
+		return fmt.Errorf("refreshing the package index: %w", cerr)
+	}
+	if err != nil {
+		u.Warn("apt-get update reported errors (see %s); continuing", u.LogPath())
+	}
+	return nil
+}
+
+// PkgExists reports false when the lookup fails, including on a cancelled context.
+func (d *debian) PkgExists(ctx context.Context, pkg string) bool {
+	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "apt-cache", Args: []string{"policy", pkg}})
+	if err != nil {
+		return false
+	}
+	out := string(res.Stdout)
+	return strings.Contains(out, "Candidate: ") && !strings.Contains(out, "Candidate: (none)")
+}
+
+// PkgInstalled reports false when the lookup fails, including on a cancelled context.
+func (d *debian) PkgInstalled(ctx context.Context, pattern string) bool {
+	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "dpkg-query", Args: []string{"-W", `-f=${db:Status-Abbrev} ${Package}\n`, pattern}})
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Split(string(res.Stdout), "\n") {
+		if strings.HasPrefix(l, "ii") {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *debian) Base(ctx context.Context) error {
+	if err := d.PkgRefresh(ctx); err != nil {
+		return err
+	}
+	return d.PkgInstall(ctx, "Installing base packages", "curl", "ca-certificates", "gnupg", "openssl", "unzip", "tar", "gzip", "acl", "lsb-release")
+}
+
+// --- nginx ---
+
+func (d *debian) NginxRepo(ctx context.Context) error {
+	const desc = "Fetching the nginx.org signing key"
+	tmp, err := d.o.fetchTmp(ctx, desc, "https://nginx.org/keys/nginx_signing.key", nginxKeyring)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if tmp != "" {
+			os.Remove(tmp)
+		}
+	}()
+	if tmp != "" {
+		key, err := os.ReadFile(tmp)
+		if err != nil {
+			return fmt.Errorf("%s: %w", desc, err)
+		}
+		res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "gpg", Args: []string{"--dearmor"}, Stdin: bytes.NewReader(key)})
+		if err != nil {
+			return fmt.Errorf("dearmoring the nginx.org signing key: %w", err)
+		}
+		if err := d.o.writeFile(nginxKeyring, res.Stdout, 0o644); err != nil {
+			return fmt.Errorf("writing the nginx keyring: %w", err)
+		}
+	}
+	// nginx.list is written before the pin file; both precede the refresh.
+	list := fmt.Sprintf("deb [signed-by=%s] https://nginx.org/packages/%s %s nginx\n", nginxKeyring, d.o.Info.ID, d.o.Info.Codename)
+	if err := d.o.writeFile("/etc/apt/sources.list.d/nginx.list", []byte(list), 0o644); err != nil {
+		return fmt.Errorf("writing nginx.list: %w", err)
+	}
+	// prefer nginx.org over the distro's nginx package
+	pin := "Package: *\nPin: origin nginx.org\nPin: release o=nginx\nPin-Priority: 900\n"
+	if err := d.o.writeFile("/etc/apt/preferences.d/99nginx", []byte(pin), 0o644); err != nil {
+		return fmt.Errorf("writing the nginx apt pin: %w", err)
+	}
+	return d.PkgRefresh(ctx)
+}
+
+func (d *debian) NginxFixLabels(context.Context) error { return nil }
+
+// --- php ---
+
+func (d *debian) PHPRepo(ctx context.Context) error {
+	if d.o.Info.ID == "ubuntu" {
+		if err := d.PkgInstall(ctx, "Installing add-apt-repository", "software-properties-common"); err != nil {
+			return err
+		}
+		if err := d.o.UI.Run(ctx, "Adding the ondrej/php PPA", sys.Cmd{Name: "add-apt-repository", Args: []string{"-y", "ppa:ondrej/php"}}); err != nil {
+			return err
+		}
+	} else {
+		const key = "/usr/share/keyrings/deb.sury.org-php.gpg"
+		if err := d.o.download(ctx, "Fetching the Sury signing key", "https://packages.sury.org/php/apt.gpg", key); err != nil {
+			return err
+		}
+		list := fmt.Sprintf("deb [signed-by=%s] https://packages.sury.org/php/ %s main\n", key, d.o.Info.Codename)
+		if err := d.o.writeFile("/etc/apt/sources.list.d/php.list", []byte(list), 0o644); err != nil {
+			return err
+		}
+	}
+	return d.PkgRefresh(ctx)
+}
+
+func (d *debian) PHPInstall(ctx context.Context, v string) error {
+	var pkgs []string
+	for _, e := range strings.Fields("fpm cli common mysql mbstring xml gd intl bcmath opcache zip soap curl") {
+		p := "php" + v + "-" + e
+		// opcache is built into core from PHP 8.5, so only add packages that exist
+		if e == "opcache" && !d.PkgExists(ctx, p) {
+			continue
+		}
+		pkgs = append(pkgs, p)
+	}
+	return d.PkgInstall(ctx, "Installing PHP "+v+" and PHP-FPM", pkgs...)
+}
+
+func (d *debian) PHPPost(context.Context, string) error { return nil }
+func (d *debian) PHPFPMService(v string) string         { return "php" + v + "-fpm" }
+func (d *debian) PHPFPMBin(v string) string             { return "/usr/sbin/php-fpm" + v }
+func (d *debian) PHPPoolFile(v string) string           { return "/etc/php/" + v + "/fpm/pool.d/www.conf" }
+func (d *debian) PHPIniDir(v string) string             { return "/etc/php/" + v + "/fpm/conf.d" }
+func (d *debian) PHPSock(v string) string               { return "/run/php/php" + v + "-fpm.sock" }
+func (d *debian) PHPCLI(v string) string                { return "php" + v }
+
+// --- databases ---
+
+func (d *debian) MariaDBRepo(ctx context.Context, ver string) error {
+	const key = "/etc/apt/keyrings/mariadb-keyring.pgp"
+	if err := d.o.download(ctx, "Fetching the MariaDB signing key", "https://mariadb.org/mariadb_release_signing_key.pgp", key); err != nil {
+		return err
+	}
+	list := fmt.Sprintf("deb [signed-by=%s] https://mirror.mariadb.org/repo/%s/%s %s main\n", key, ver, d.o.Info.ID, d.o.Info.Codename)
+	if err := d.o.writeFile("/etc/apt/sources.list.d/mariadb.list", []byte(list), 0o644); err != nil {
+		return err
+	}
+	return d.PkgRefresh(ctx)
+}
+
+func (d *debian) MariaDBInstall(ctx context.Context) error {
+	return d.PkgInstall(ctx, "Installing MariaDB server", "mariadb-server", "mariadb-client")
+}
+
+func (d *debian) MySQLRepo(ctx context.Context, ver string) error {
+	const key = "/etc/apt/keyrings/mysql.asc"
+	if err := d.o.download(ctx, "Fetching the MySQL signing key", "https://repo.mysql.com/RPM-GPG-KEY-mysql-2025", key); err != nil {
+		return err
+	}
+	list := fmt.Sprintf("deb [signed-by=%s] https://repo.mysql.com/apt/%s %s mysql-%s-lts mysql-tools\n", key, d.o.Info.ID, d.o.Info.Codename, ver)
+	if err := d.o.writeFile("/etc/apt/sources.list.d/mysql.list", []byte(list), 0o644); err != nil {
+		return err
+	}
+	return d.PkgRefresh(ctx)
+}
+
+func (d *debian) MySQLInstall(ctx context.Context) error {
+	return d.PkgInstall(ctx, "Installing MySQL server", "mysql-server", "mysql-client")
+}
+
+func (d *debian) MySQLService() string                        { return "mysql" }
+func (d *debian) MySQLRoot(context.Context) (string, error)   { return "", nil } // root logs in with auth_socket
+func (d *debian) DBConfInclude(context.Context, string) error { return nil }     // /etc/mysql/my.cnf already includes these dirs
+
+func (d *debian) DBConfFile(engine string) string {
+	if engine == "mariadb" {
+		return "/etc/mysql/mariadb.conf.d/99-lemp.cnf"
+	}
+	return "/etc/mysql/mysql.conf.d/zz-lemp.cnf"
+}
+
+// --- system ---
+
+func (d *debian) SELinux(context.Context, string) error             { return nil }
+func (d *debian) SELinuxPath(context.Context, string, string) error { return nil }
+func (d *debian) SELinuxProxy(context.Context) error                { return nil }
+
+func (d *debian) FirewallOpen(ctx context.Context) error {
+	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "ufw", Args: []string{"status"}})
+	if cerr := ctx.Err(); cerr != nil {
+		return fmt.Errorf("checking ufw: %w", cerr)
+	}
+	if err != nil {
+		return nil // ufw missing or unusable
+	}
+	for _, l := range strings.Split(string(res.Stdout), "\n") {
+		if strings.HasPrefix(l, "Status: active") {
+			return d.o.UI.Run(ctx, "Opening HTTP and HTTPS in ufw", sys.Cmd{Name: "ufw", Args: []string{"allow", "80,443/tcp"}})
+		}
+	}
+	return nil
+}
+
+func (d *debian) CertbotInstall(ctx context.Context) error {
+	return d.PkgInstall(ctx, "Installing certbot", "certbot", "python3-certbot-nginx")
+}
+
+func (d *debian) CertbotTimer() string { return "certbot.timer" }
+
+// --- repo probing ---
+
+func (d *debian) RepoProbeURL(product, v string) string {
+	i := d.o.Info
+	switch product {
+	case "mariadb":
+		return fmt.Sprintf("https://mirror.mariadb.org/repo/%s/%s/dists/%s/InRelease", v, i.ID, i.Codename)
+	case "mysql":
+		return fmt.Sprintf("https://repo.mysql.com/apt/%s/dists/%s/mysql-%s-lts/binary-%s/Packages.gz", i.ID, i.Codename, v, d.arch())
+	}
+	return ""
+}
+
+func (d *debian) PHPIndexURL() string {
+	i := d.o.Info
+	if i.ID == "ubuntu" {
+		return fmt.Sprintf("https://ppa.launchpadcontent.net/ondrej/php/ubuntu/dists/%s/main/binary-%s/Packages.gz", i.Codename, d.arch())
+	}
+	return fmt.Sprintf("https://packages.sury.org/php/dists/%s/main/binary-%s/Packages.gz", i.Codename, d.arch())
+}

@@ -1,4 +1,4 @@
-package env
+package state
 
 import (
 	"os"
@@ -7,7 +7,7 @@ import (
 )
 
 func TestLoadSample(t *testing.T) {
-	e, err := Load("../../testdata/env.json")
+	e, err := Load("../../../testdata/env.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestLoadSample(t *testing.T) {
 
 // Installer-written env.json has no PHP dirs: they default per family (rhel = Remi SCL layout).
 func TestLoadDefaultsRHEL(t *testing.T) {
-	e, err := Load("../../testdata/env-rhel.json")
+	e, err := Load("../../../testdata/env-rhel.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestLoadDBDefaults(t *testing.T) {
 			t.Errorf("%s %s: got %+v", c.family, c.db, e.DB)
 		}
 	}
-	e, err := Load("../../testdata/env-rhel.json")
+	e, err := Load("../../../testdata/env-rhel.json")
 	if err != nil || e.DB.Engine != "mysql" || e.DB.DefaultsFile != "/root/.my.cnf" {
 		t.Fatalf("%v %+v", err, e)
 	}

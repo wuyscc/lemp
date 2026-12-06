@@ -25,8 +25,8 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/api"
+	"meow/internal/core/secrets"
 	"meow/internal/helper"
-	"meow/internal/seal"
 )
 
 const (
@@ -268,7 +268,7 @@ func (m *Monitor) store(in channelReq, prev *Channel) (cfg string, secret []byte
 	}
 	raw, _ := json.Marshal(s)
 	if secret, err = m.sealer.Seal(raw); err != nil {
-		if errors.Is(err, seal.ErrNoKey) {
+		if errors.Is(err, secrets.ErrNoKey) {
 			return "", nil, api.Err(fiber.StatusServiceUnavailable, "no_key", "storing secrets is not available: no key file is configured")
 		}
 		log.Printf("monitor: seal: %v", err)
@@ -382,7 +382,7 @@ func newNotifier(rt http.RoundTripper) *notifier {
 func (m *Monitor) sendTo(ctx context.Context, ch *Channel, ev Event) string {
 	sec, err := m.openSecrets(ch)
 	if err != nil {
-		if errors.Is(err, seal.ErrNoKey) {
+		if errors.Is(err, secrets.ErrNoKey) {
 			return "no_key"
 		}
 		return "secret_unreadable"

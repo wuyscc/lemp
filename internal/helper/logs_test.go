@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 )
 
 func logServer(t *testing.T) (*Server, string) {
@@ -151,12 +151,12 @@ func TestLogRejects(t *testing.T) {
 }
 
 func TestLogsFor(t *testing.T) {
-	e := &env.Env{Family: "rhel", PHP: []env.PHP{{Ver: "8.3"}}, DB: env.DB{Engine: "mariadb", Service: "mariadb"}}
+	e := &state.Env{Family: "rhel", PHP: []state.PHP{{Ver: "8.3"}}, DB: state.DB{Engine: "mariadb", Service: "mariadb"}}
 	got := LogsFor(e)
 	if len(got) != 4 || got[2].Path != "/var/opt/remi/php83/log/php-fpm/error.log" || got[3].Path != "/var/log/mariadb/mariadb.log" {
 		t.Fatalf("%+v", got)
 	}
-	e = &env.Env{Family: "debian", PHP: []env.PHP{{Ver: "8.3"}}}
+	e = &state.Env{Family: "debian", PHP: []state.PHP{{Ver: "8.3"}}}
 	if got := LogsFor(e); len(got) != 3 || got[2].Path != "/var/log/php8.3-fpm.log" {
 		t.Fatalf("%+v", got)
 	}

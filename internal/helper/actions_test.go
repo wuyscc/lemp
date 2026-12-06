@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 )
 
 type call []string
@@ -79,7 +79,7 @@ func wantCode(t *testing.T, r Response, code string) {
 }
 
 func TestUnitsFromEnv(t *testing.T) {
-	e := &env.Env{PHP: []env.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}, {Ver: "8.2", FPMService: "php-fpm"}}, DB: env.DB{Service: "mariadb"}}
+	e := &state.Env{PHP: []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}, {Ver: "8.2", FPMService: "php-fpm"}}, DB: state.DB{Service: "mariadb"}}
 	got := Units(e)
 	want := []string{"nginx", "php8.3-fpm", "php-fpm", "mariadb"}
 	if !reflect.DeepEqual(got, want) {
@@ -370,8 +370,8 @@ func TestNewRejectsOverlappingManagedDirs(t *testing.T) {
 		{Roots: []string{"/var/www/nginx/lemp-sites/x"}, NginxDir: "/var/www/nginx/lemp-sites"},
 		{Roots: []string{"/etc/nginx/lemp-sites"}, NginxDir: "/etc/nginx/lemp-sites"},
 		{NginxDir: "relative"},
-		{Roots: []string{"/etc/php"}, PHP: []env.PHP{{Ver: "8.3", PoolDir: "/etc/php/8.3/fpm/pool.d"}}},
-		{Roots: []string{"/etc/opt/remi/php83/php.d"}, PHP: []env.PHP{{Ver: "8.3", IniDir: "/etc/opt/remi/php83/php.d"}}},
+		{Roots: []string{"/etc/php"}, PHP: []state.PHP{{Ver: "8.3", PoolDir: "/etc/php/8.3/fpm/pool.d"}}},
+		{Roots: []string{"/etc/opt/remi/php83/php.d"}, PHP: []state.PHP{{Ver: "8.3", IniDir: "/etc/opt/remi/php83/php.d"}}},
 		{Roots: []string{"/etc/nginx"}, HtpasswdDir: "/etc/nginx/lemp-htpasswd"},
 		{WebUser: "www-data\nuser = root"},
 		{SitesRoot: "/var/w w w"},

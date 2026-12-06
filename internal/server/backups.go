@@ -17,8 +17,8 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/api"
+	"meow/internal/core/secrets"
 	"meow/internal/helper"
-	"meow/internal/seal"
 )
 
 // backupHelperTimeout bounds one helper backup call; it is a little longer
@@ -100,7 +100,7 @@ type Backups struct {
 	now     func() time.Time
 	keyPath string // "" = encryption unavailable
 
-	sealer *seal.Sealer // shared with 2FA secrets
+	sealer *secrets.Sealer // shared with 2FA secrets
 
 	mu   sync.Mutex     // serialises job mutations
 	busy atomic.Bool    // a run or restore started by this process is in flight
@@ -110,7 +110,7 @@ type Backups struct {
 // NewBackups marks runs and restores left "running" by a previous process as
 // failed and returns the service. keyPath is the sealing key file.
 func NewBackups(db *sql.DB, h Helper, keyPath string, now func() time.Time) *Backups {
-	b := &Backups{db: db, h: h, now: now, keyPath: keyPath, sealer: &seal.Sealer{Path: keyPath}}
+	b := &Backups{db: db, h: h, now: now, keyPath: keyPath, sealer: &secrets.Sealer{Path: keyPath}}
 	t := now().Unix()
 	for _, q := range []string{
 		`UPDATE backup_runs SET status = 'failed', error = 'interrupted', finished_at = ? WHERE status = 'running'`,
@@ -127,14 +127,14 @@ func NewBackups(db *sql.DB, h Helper, keyPath string, now func() time.Time) *Bac
 }
 
 // Sealer is the key-file sealer shared with other secrets (monitoring channels).
-func (b *Backups) Sealer() *seal.Sealer { return b.sealer }
+func (b *Backups) Sealer() *secrets.Sealer { return b.sealer }
 
 // Wait blocks until background runs and restores finish (tests, shutdown).
 func (b *Backups) Wait() { b.wg.Wait() }
 
 // ---- secrets ----
 
-var errNoKey = seal.ErrNoKey
+var errNoKey = secrets.ErrNoKey
 
 func (b *Backups) seal(pass string) ([]byte, error) { return b.sealer.Seal([]byte(pass)) }
 

@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 )
 
 // SQL safety model. The helper builds every statement from typed fields:
@@ -92,7 +92,7 @@ func ValidCollation(charset, collation string) bool {
 
 var clientRe = regexp.MustCompile(`^(mariadb|mysql|(/[A-Za-z0-9._-]+)+)$`)
 
-func checkDBConfig(d env.DB) error {
+func checkDBConfig(d state.DB) error {
 	if d.Engine == "" {
 		return nil
 	}

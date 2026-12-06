@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 	"meow/internal/helper"
 )
 
@@ -39,7 +39,7 @@ func newDBEnv(t *testing.T) *dbEnv {
 	t.Helper()
 	se := newSiteEnv(t)
 	x := &sqlExec{}
-	srv, err := helper.New(helper.Config{DB: env.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"},
+	srv, err := helper.New(helper.Config{DB: state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"},
 		OwnedFile: filepath.Join(t.TempDir(), "db-owned.json"), Exec: x})
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +197,7 @@ func TestDBHelperErrors(t *testing.T) {
 
 func TestDBNotInstalled(t *testing.T) {
 	de := newDBEnv(t)
-	de.env.DB = env.DB{}
+	de.env.DB = state.DB{}
 	code, out := de.req(t, "POST", "/api/v1/databases", map[string]any{"name": "shop"})
 	if c, _, _ := errOf(out); code != 409 || c != "db_not_installed" || len(de.h.calls) != 0 {
 		t.Fatalf("%d %v", code, out)

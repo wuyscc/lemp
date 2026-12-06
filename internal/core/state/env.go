@@ -1,5 +1,5 @@
-// Package env loads the installer-written /etc/lemp/env.json.
-package env
+// Package state loads the installer-written /etc/lemp/env.json.
+package state
 
 import (
 	"encoding/json"

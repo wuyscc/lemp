@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"meow/internal/api"
-	"meow/internal/env"
+	"meow/internal/core/state"
 	"meow/internal/helper"
 )
 
@@ -99,7 +99,7 @@ type siteReq struct {
 
 type sites struct {
 	db  *sql.DB
-	env *env.Env
+	env *state.Env
 	h   Helper
 	mu  sync.Mutex // serialises mutations so DB and helper state stay in step
 }

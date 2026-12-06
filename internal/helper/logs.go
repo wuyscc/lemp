@@ -15,7 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 )
 
 // Log tail limits. A tail reads at most tailWindow bytes from the end of the
@@ -43,7 +43,7 @@ var siteLogRe = regexp.MustCompile(`^(.+)\.(access|error)\.log$`)
 var LogIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.:_-]{0,200}$`)
 
 // LogsFor lists the fixed (non per-site) logs for an installation.
-func LogsFor(e *env.Env) []LogFile {
+func LogsFor(e *state.Env) []LogFile {
 	logs := []LogFile{
 		{"nginx-access", "nginx access", "nginx", filepath.Join(LogDir, "access.log")},
 		{"nginx-error", "nginx error", "nginx", filepath.Join(LogDir, "error.log")},

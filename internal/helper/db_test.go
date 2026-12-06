@@ -12,19 +12,19 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/env"
+	"meow/internal/core/state"
 )
 
 const testPass = "S3cret-Pa55word!"
 
-var mariadbDB = env.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"}
-var mysqlRHEL = env.DB{Engine: "mysql", Service: "mysqld", Socket: "/var/lib/mysql/mysql.sock", Client: "mysql", DefaultsFile: "/root/.my.cnf"}
+var mariadbDB = state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"}
+var mysqlRHEL = state.DB{Engine: "mysql", Service: "mysqld", Socket: "/var/lib/mysql/mysql.sock", Client: "mysql", DefaultsFile: "/root/.my.cnf"}
 
 // defaultOwned is what most tests pretend the helper created earlier.
 var defaultOwned = owned{DBs: []string{"shop", "shop_db"}, Users: []string{"app@localhost", "app@127.0.0.1"}}
 
 // dbServerAt starts a helper whose ownership file is path, seeded with o (nil = no file).
-func dbServerAt(t *testing.T, db env.DB, path string, o *owned) (*Server, *fakeExec) {
+func dbServerAt(t *testing.T, db state.DB, path string, o *owned) (*Server, *fakeExec) {
 	t.Helper()
 	if o != nil {
 		b, _ := json.Marshal(o)
@@ -40,7 +40,7 @@ func dbServerAt(t *testing.T, db env.DB, path string, o *owned) (*Server, *fakeE
 	return s, fx
 }
 
-func newDBServer(t *testing.T, db env.DB) (*Server, *fakeExec) {
+func newDBServer(t *testing.T, db state.DB) (*Server, *fakeExec) {
 	t.Helper()
 	o := defaultOwned
 	return dbServerAt(t, db, filepath.Join(t.TempDir(), "db-owned.json"), &o)
@@ -96,7 +96,7 @@ func TestDBActionsGolden(t *testing.T) {
 				[]string{revoke, grant(engine, "ALL PRIVILEGES")}},
 			{ActionDBGrantRevoke, DBGrantRef{DB: "shop_db", User: "app", Host: "localhost"}, []string{revoke}},
 		}
-		db := map[string]env.DB{"mariadb": mariadbDB, "mysql": mysqlRHEL}[engine]
+		db := map[string]state.DB{"mariadb": mariadbDB, "mysql": mysqlRHEL}[engine]
 		for _, c := range cases {
 			s, fx := newDBServer(t, db)
 			wantCode(t, do(s, c.action, c.args), "")
@@ -116,7 +116,7 @@ func TestDBActionsGolden(t *testing.T) {
 }
 
 func TestDBActionsNeedEngine(t *testing.T) {
-	s, fx := newDBServer(t, env.DB{})
+	s, fx := newDBServer(t, state.DB{})
 	wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: "shop", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), CodeInvalidArgs)
 	if len(fx.calls) != 0 {
 		t.Fatal(fx.calls)
@@ -125,7 +125,7 @@ func TestDBActionsNeedEngine(t *testing.T) {
 
 var hostileIdents = []string{
 	"", "a'b", "a`b", "a\"b", "a;b", "a b", "a\nb", "a\rb", "a\x00b", "a--b", "a/*b", "a\\b", "a.b", "a-b", "a%b", "a@b",
-	"x'; DROP DATABASE mysql; --", "db`; DROP USER root; --", "Shop", "1shop", "_shop", "shöp", "shop​", "ｓhop",
+	"x'; DROP DATABASE mysql; --", "db`; DROP USER root; --", "Shop", "1shop", "_shop", "shöp", "shop\u200b", "ｓhop",
 	strings.Repeat("a", 33), "mysql", "information_schema", "performance_schema", "sys", "root", "mariadb.sys", "debian-sys-maint",
 }
 
@@ -265,7 +265,7 @@ func TestDBExistsCodes(t *testing.T) {
 }
 
 func TestNewRejectsBadDBConfig(t *testing.T) {
-	for _, db := range []env.DB{
+	for _, db := range []state.DB{
 		{Engine: "postgres", Socket: "/run/x.sock", Client: "psql"},
 		{Engine: "mysql", Socket: "run/mysqld.sock", Client: "mysql"},
 		{Engine: "mysql", Socket: "/run/mysqld.sock", Client: "-e"},

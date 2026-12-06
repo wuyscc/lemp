@@ -10,7 +10,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/api"
-	"meow/internal/env"
+	"meow/internal/core/state"
 	"meow/internal/helper"
 )
 
@@ -47,7 +47,7 @@ type toolDef struct {
 	Args        []toolArg `json:"args"`
 }
 
-func toolCatalog(e *env.Env) []toolDef {
+func toolCatalog(e *state.Env) []toolDef {
 	vers := make([]string, 0, len(e.PHP))
 	for _, p := range e.PHP {
 		vers = append(vers, p.Ver)
@@ -120,7 +120,7 @@ type tools struct {
 	catalog []toolDef
 }
 
-func newTools(e *env.Env, h Helper) *tools { return &tools{h: h, catalog: toolCatalog(e)} }
+func newTools(e *state.Env, h Helper) *tools { return &tools{h: h, catalog: toolCatalog(e)} }
 
 func (t *tools) list(c fiber.Ctx) error { return api.OK(c, t.catalog) }
 

@@ -190,3 +190,25 @@ func TestStageKeepsSymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An include that does not start its line (after a `{`, `}` or `;`) is still
+// pointed at the copy; otherwise nginx reads the live file instead of the
+// candidate and a broken candidate passes (found against a real nginx).
+func TestRewriteIncludesMidLine(t *testing.T) {
+	live, tmp := "/etc/nginx", "/tmp/s"
+	for in, want := range map[string]string{
+		"include /etc/nginx/a.conf;":                         "include /tmp/s/a.conf;",
+		"    include \"/etc/nginx/a.conf\";":                 "    include \"/tmp/s/a.conf\";",
+		"location /x { include /etc/nginx/a.conf; }":         "location /x { include /tmp/s/a.conf; }",
+		"server { listen 80; include '/etc/nginx/a.conf'; }": "server { listen 80; include '/tmp/s/a.conf'; }",
+		"}include /etc/nginx/a.conf;include /etc/nginx/b;":   "}include /tmp/s/a.conf;include /tmp/s/b;",
+		"include conf.d/a.conf;":                             "include conf.d/a.conf;",
+		"root /etc/nginx/html;":                              "root /etc/nginx/html;",
+		"x_include /etc/nginx/a.conf;":                       "x_include /etc/nginx/a.conf;",
+		"include /etc/nginxfoo/a.conf;":                      "include /etc/nginxfoo/a.conf;",
+	} {
+		if got := rewriteIncludes(in, live, tmp); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}

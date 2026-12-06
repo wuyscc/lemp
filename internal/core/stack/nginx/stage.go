@@ -144,9 +144,11 @@ func copyTree(src, dst, live, tmp, relDir string) error {
 	return nil
 }
 
-// rewriteIncludes points `include <live>/...;` lines at tmp. Relative includes
-// resolve against the config file's directory under -c and need no change.
+// rewriteIncludes points `include <live>/...;` directives at tmp, wherever a
+// directive can start: at the start of a line or after `{`, `}` or `;`
+// (`location /x { include ...; }`). Relative includes resolve against the
+// config file's directory under -c and need no change.
 func rewriteIncludes(conf, live, tmp string) string {
-	re := regexp.MustCompile(`(?m)^(\s*include\s+["']?)` + regexp.QuoteMeta(live) + `/`)
-	return re.ReplaceAllString(conf, "${1}"+strings.ReplaceAll(tmp, "$", "$$")+"/")
+	re := regexp.MustCompile(`(?m)(^|[{};])(\s*include\s+["']?)` + regexp.QuoteMeta(live) + `/`)
+	return re.ReplaceAllString(conf, "${1}${2}"+strings.ReplaceAll(tmp, "$", "$$")+"/")
 }

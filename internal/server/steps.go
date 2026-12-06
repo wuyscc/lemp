@@ -131,10 +131,6 @@ func newStepPlan(ctx context.Context, h Helper, mapErr func(error) error) *stepP
 	return &stepPlan{ctx: ctx, h: h, mapErr: mapErr}
 }
 
-func (p *stepPlan) add(s step) {
-	p.steps = append(p.steps, s)
-}
-
 func (p *stepPlan) do(name string, do func() error, undo func(context.Context) error) {
 	p.steps = append(p.steps, step{name: name, do: do, undo: undo})
 }

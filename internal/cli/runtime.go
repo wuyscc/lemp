@@ -233,18 +233,6 @@ func flagOrEnv(cmd *cobra.Command, flagName, envName, def string, getenv func(st
 	return def
 }
 
-func boolFlagOrEnv(cmd *cobra.Command, flagName, envName string, getenv func(string) string) bool {
-	if cmd != nil && flagName != "" && cmd.Flags().Changed(flagName) {
-		if v, err := cmd.Flags().GetBool(flagName); err == nil {
-			return v
-		}
-	}
-	if envName != "" && getenv != nil {
-		return getenv(envName) == "1"
-	}
-	return false
-}
-
 func (e *cliEnv) freshChecker(d distro.Distro) fresh.Checker {
 	var pkg fresh.Packages
 	if d != nil {

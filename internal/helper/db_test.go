@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
 )
 
@@ -21,10 +22,10 @@ var mariadbDB = state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/my
 var mysqlRHEL = state.DB{Engine: "mysql", Service: "mysqld", Socket: "/var/lib/mysql/mysql.sock", Client: "mysql", DefaultsFile: "/root/.my.cnf"}
 
 // defaultOwned is what most tests pretend the helper created earlier.
-var defaultOwned = owned{DBs: []string{"shop", "shop_db"}, Users: []string{"app@localhost", "app@127.0.0.1"}}
+var defaultOwned = db.Owned{DBs: []string{"shop", "shop_db"}, Users: []string{"app@localhost", "app@127.0.0.1"}}
 
 // dbServerAt starts a helper whose ownership file is path, seeded with o (nil = no file).
-func dbServerAt(t *testing.T, db state.DB, path string, o *owned) (*Server, *fakeExec) {
+func dbServerAt(t *testing.T, db state.DB, path string, o *db.Owned) (*Server, *fakeExec) {
 	t.Helper()
 	if o != nil {
 		b, _ := json.Marshal(o)
@@ -46,9 +47,9 @@ func newDBServer(t *testing.T, db state.DB) (*Server, *fakeExec) {
 	return dbServerAt(t, db, filepath.Join(t.TempDir(), "db-owned.json"), &o)
 }
 
-func readOwned(t *testing.T, path string) owned {
+func readOwned(t *testing.T, path string) db.Owned {
 	t.Helper()
-	o, err := loadOwned(path)
+	o, err := db.LoadOwned(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,22 +202,22 @@ func TestDBActionsRejectHostileInput(t *testing.T) {
 
 func TestDBValidators(t *testing.T) {
 	for _, ok := range []string{"a", "shop", "shop_db", "wp_2", "a" + strings.Repeat("b", 31)} {
-		if !ValidDBName(ok) || !ValidDBUser(ok) {
+		if !db.ValidName(ok) || !db.ValidUser(ok) {
 			t.Errorf("rejected %q", ok)
 		}
 	}
 	for _, bad := range hostileIdents {
-		if ValidDBName(bad) || ValidDBUser(bad) {
+		if db.ValidName(bad) || db.ValidUser(bad) {
 			t.Errorf("accepted %q", bad)
 		}
 	}
 	for _, ok := range []string{"abcdefgh", testPass, "a!#$%&()*+,./:;<=>?@[]^_{|}~-0", strings.Repeat("x", 128)} {
-		if !ValidDBPassword(ok) {
+		if !db.ValidPassword(ok) {
 			t.Errorf("rejected %q", ok)
 		}
 	}
 	for _, bad := range hostilePasswords {
-		if ValidDBPassword(bad) {
+		if db.ValidPassword(bad) {
 			t.Errorf("accepted %q", bad)
 		}
 	}
@@ -284,18 +285,18 @@ func TestNewRejectsBadDBConfig(t *testing.T) {
 func TestDBNameTestPrefixReserved(t *testing.T) {
 	s, fx := newDBServer(t, mariadbDB)
 	for _, n := range []string{"test", "test_", "test_shop", "test_1"} {
-		if ValidDBName(n) {
+		if db.ValidName(n) {
 			t.Errorf("accepted %q", n)
 		}
 		wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: n, Charset: "utf8mb4", Collation: "utf8mb4_bin"}), CodeInvalidArgs)
 		wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: n, User: "app", Host: "localhost", Privileges: "all"}), CodeInvalidArgs)
 	}
 	for _, n := range []string{"tests", "testshop", "mytest_x"} {
-		if !ValidDBName(n) {
+		if !db.ValidName(n) {
 			t.Errorf("rejected %q", n)
 		}
 	}
-	if !ValidDBUser("test_user") {
+	if !db.ValidUser("test_user") {
 		t.Error("prefix applies to databases only")
 	}
 	if len(fx.calls) != 0 {
@@ -341,7 +342,7 @@ func TestGrantSetRevokeThenGrant(t *testing.T) {
 		return nil, nil
 	}
 	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: "read_only"}), "")
-	if len(fx.stdin) != 2 || !strings.HasPrefix(fx.stdin[1], NoAutoCreateUser) {
+	if len(fx.stdin) != 2 || !strings.HasPrefix(fx.stdin[1], db.NoAutoCreateUser) {
 		t.Fatalf("%q", fx.stdin)
 	}
 	// any other revoke failure stops before the grant
@@ -378,7 +379,7 @@ func TestDBOwnershipEnforced(t *testing.T) {
 		t.Fatal(fx.calls)
 	}
 	// a known name with a different host is a different account
-	s2, _ := dbServerAt(t, mariadbDB, filepath.Join(t.TempDir(), "o.json"), &owned{DBs: []string{"shop"}, Users: []string{"app@localhost"}})
+	s2, _ := dbServerAt(t, mariadbDB, filepath.Join(t.TempDir(), "o.json"), &db.Owned{DBs: []string{"shop"}, Users: []string{"app@localhost"}})
 	wantCode(t, do(s2, ActionDBUserDrop, DBUserRef{User: "app", Host: "127.0.0.1"}), CodeInvalidArgs)
 }
 
@@ -388,7 +389,7 @@ func TestDBOwnershipLifecycle(t *testing.T) {
 	s, fx := dbServerAt(t, mariadbDB, path, nil) // no file yet: empty
 	listedDuringExec := false
 	fx.fn = func(in string) ([]byte, error) {
-		o, _ := loadOwned(path)
+		o, _ := db.LoadOwned(path)
 		listedDuringExec = listedDuringExec || (strings.Contains(in, "`blog`") && slices.Contains(o.DBs, "blog")) ||
 			(strings.Contains(in, "'bloguser'") && slices.Contains(o.Users, "bloguser@localhost"))
 		return nil, nil
@@ -398,7 +399,7 @@ func TestDBOwnershipLifecycle(t *testing.T) {
 	if listedDuringExec {
 		t.Fatal("listed before the SQL ran")
 	}
-	if o := readOwned(t, path); !reflect.DeepEqual(o, owned{DBs: []string{"blog"}, Users: []string{"bloguser@localhost"}}) {
+	if o := readOwned(t, path); !reflect.DeepEqual(o, db.Owned{DBs: []string{"blog"}, Users: []string{"bloguser@localhost"}}) {
 		t.Fatalf("%+v", o)
 	}
 	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "blog", User: "bloguser", Host: "localhost", Privileges: "all"}), "")
@@ -408,7 +409,7 @@ func TestDBOwnershipLifecycle(t *testing.T) {
 	wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: "other", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), CodeDBFailed)
 	wantCode(t, do(s, ActionDBUserCreate, DBUserArgs{User: "otheruser", Host: "localhost", Password: testPass}), CodeDBFailed)
 	wantCode(t, do(s, ActionDBDrop, DBNameArgs{Name: "blog"}), CodeDBFailed)
-	if o := readOwned(t, path); !reflect.DeepEqual(o, owned{DBs: []string{"blog"}, Users: []string{"bloguser@localhost"}}) {
+	if o := readOwned(t, path); !reflect.DeepEqual(o, db.Owned{DBs: []string{"blog"}, Users: []string{"bloguser@localhost"}}) {
 		t.Fatalf("%+v", o)
 	}
 

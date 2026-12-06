@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
 )
 
@@ -105,7 +106,7 @@ type Server struct {
 	cfg       Config
 	units     map[string]bool
 	php       map[string]*state.PHP
-	owned     owned // guarded by mu
+	ledger    *db.Ledger
 	actions   map[string]func(context.Context, json.RawMessage) (any, error)
 	mu        sync.Mutex // actions run one at a time
 	ioTimeout time.Duration
@@ -201,7 +202,7 @@ func New(cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("helper: a DB engine needs a clean absolute OwnedFile, got %q", cfg.OwnedFile)
 		}
 		var err error
-		if s.owned, err = loadOwned(cfg.OwnedFile); err != nil {
+		if s.ledger, err = db.NewLedger(cfg.OwnedFile); err != nil {
 			return nil, err
 		}
 	}

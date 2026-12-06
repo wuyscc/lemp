@@ -22,10 +22,18 @@ type Server struct {
 	Runner  sys.Runner
 	UI      *ui.UI
 	Creds   *secrets.Store
+
+	// Management (manage.go). All optional.
+	Ledger     *Ledger  // managed databases/accounts; nil = nothing is managed (mutations of existing objects are refused)
+	ClientPath string   // client binary override (the helper pins an absolute path)
+	Args       []string // client argv after the binary; nil = batch output over the local socket
 }
 
 // Client is the client binary for the engine.
 func (s Server) Client() string {
+	if s.ClientPath != "" {
+		return s.ClientPath
+	}
 	if s.Engine == "mariadb" {
 		return "mariadb"
 	}
@@ -53,7 +61,7 @@ func (s Server) Scalar(ctx context.Context, sql string) string {
 var (
 	versionRE  = regexp.MustCompile(`[0-9]+\.[0-9]+(\.[0-9]+)?`)
 	distribRE  = regexp.MustCompile(`Distrib ([0-9]+\.[0-9]+(\.[0-9]+)?)`)
-	nonAlnumRE = regexp.MustCompile(`[^A-Za-z0-9]`)
+	nonAlnumRE = regexp.MustCompile(`[^a-z0-9]`)
 )
 
 // Version is the installed server version, e.g. 11.8.2 ("" if unknown). The
@@ -84,10 +92,13 @@ func (s Server) Provision(ctx context.Context, name string) (Provisioned, error)
 	if s.Creds == nil && !effects.New(s.UI).DryRun() {
 		return Provisioned{}, errors.New("provisioning needs a credentials store")
 	}
-	n := nonAlnumRE.ReplaceAllString(name, "_")
+	n := nonAlnumRE.ReplaceAllString(strings.ToLower(name), "_")
 	short := n
-	if len(short) > 32 {
-		short = short[:32]
+	if len(short) > MaxIdent {
+		short = short[:MaxIdent]
+	}
+	if !ValidName(short) || !ValidUser(short) {
+		return Provisioned{}, fmt.Errorf("cannot derive a valid database name from %q (got %q)", name, short)
 	}
 	pass, err := secrets.RandPass(24)
 	if err != nil {
@@ -104,6 +115,14 @@ func (s Server) Provision(ctx context.Context, name string) (Provisioned, error)
 	}
 	if effects.New(s.UI).DryRun() { // nothing was created, so there is nothing to record
 		return p, nil
+	}
+	if s.Ledger != nil {
+		if err := s.Ledger.Update(func(o *Owned) {
+			o.Add(&o.DBs, p.Name)
+			o.Add(&o.Users, OwnedUser(p.User, "localhost"))
+		}); err != nil {
+			return Provisioned{}, &OwnedWriteError{err}
+		}
 	}
 	for _, kv := range [][2]string{{n + "_db_name", p.Name}, {n + "_db_user", p.User}, {n + "_db_password", p.Pass}} {
 		if err := s.Creds.Set(kv[0], kv[1]); err != nil {

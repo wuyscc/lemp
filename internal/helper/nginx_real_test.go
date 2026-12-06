@@ -1,0 +1,286 @@
+package helper
+
+// Real-nginx checks of the vhost template, the snippet library and the file
+// editor. They run only with MEOW_REAL_NGINX=1 and an nginx on PATH, drive
+// the helper actions with the real `nginx -t` and WRITE under /etc/nginx and
+// /var/www, so run them only in a throwaway container: tests/real/run.sh
+// does that (official nginx image, nginx.org's layout, nginx running as PID 1).
+// `go test ./...` skips them.
+
+import (
+	"context"
+	"crypto/rsa"
+	"crypto/x509"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"meow/internal/certtest"
+	"meow/internal/core/stack/nginx/snippets"
+	"meow/internal/core/stack/site"
+	"meow/internal/core/state"
+)
+
+// realNginxExec runs commands for real, except that a container has no
+// systemd: `systemctl reload -- nginx` becomes `nginx -s reload`.
+type realNginxExec struct{ OSExecutor }
+
+func (e realNginxExec) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return e.RunInput(ctx, nil, name, args...)
+}
+
+func (e realNginxExec) RunInput(ctx context.Context, in []byte, name string, args ...string) ([]byte, error) {
+	if name == "systemctl" && strings.Join(args, " ") == "reload -- nginx" {
+		name, args = "nginx", []string{"-s", "reload"}
+	}
+	return e.OSExecutor.RunInput(ctx, in, name, args...)
+}
+
+func realNginxServer(t *testing.T) *Server {
+	t.Helper()
+	if os.Getenv("MEOW_REAL_NGINX") != "1" {
+		t.Skip("set MEOW_REAL_NGINX=1 (in a throwaway container) to run against a real nginx")
+	}
+	if _, err := exec.LookPath("nginx"); err != nil {
+		t.Skip("nginx not on PATH")
+	}
+	for _, d := range []string{"/etc/nginx/conf.d/snippets", "/etc/nginx/lemp-htpasswd", "/etc/nginx/lemp-certs", "/var/www", "/var/lib/lemp/sessions", "/var/log/nginx"} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile("/etc/nginx/conf.d/snippets/meow-php.conf",
+		[]byte("# managed by meow\nclient_max_body_size 64M;\nfastcgi_read_timeout 300s;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{
+		AllowedUIDs: []uint32{0}, Units: []string{"nginx"}, Roots: []string{"/var/www"},
+		NginxDir: "/etc/nginx/conf.d", HtpasswdDir: "/etc/nginx/lemp-htpasswd", CertDir: "/etc/nginx/lemp-certs",
+		SitesRoot: "/var/www", SessionDir: "/var/lib/lemp/sessions", WebUser: "nginx", WebUID: 0, WebGID: 0,
+		PHP:  []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: t.TempDir(), IniDir: t.TempDir(), SockDir: "/run/php"}},
+		Exec: realNginxExec{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func liveNginxOK(t *testing.T) {
+	t.Helper()
+	if out, err := exec.Command("nginx", "-t").CombinedOutput(); err != nil {
+		t.Fatalf("live nginx -t fails: %s", out)
+	}
+}
+
+// serve sends one request to the local nginx for host and retries for a few
+// seconds until ready accepts the answer (a reload swaps workers
+// asynchronously).
+func serve(t *testing.T, method, host string, ready func(*http.Response) bool) *http.Response {
+	t.Helper()
+	var last *http.Response
+	for i := 0; i < 30; i++ {
+		req, _ := http.NewRequest(method, "http://127.0.0.1/", nil)
+		req.Host = host
+		req.Header.Set("Origin", "https://app.example.org")
+		req.Header.Set("Access-Control-Request-Method", "GET")
+		r, err := http.DefaultClient.Do(req)
+		if err == nil {
+			r.Body.Close()
+			last = r
+			if ready(r) {
+				return r
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if last == nil {
+		t.Fatalf("%s %s: no answer", method, host)
+	}
+	t.Fatalf("%s %s: unexpected answer %d %v", method, host, last.StatusCode, last.Header)
+	return nil
+}
+
+func wantNginxFail(t *testing.T, r Response, want ...string) {
+	t.Helper()
+	wantCode(t, r, CodeNginxTestFailed)
+	if strings.Contains(r.Error.Message, "meow-nginx-stage") {
+		t.Fatalf("staging dir leaked: %q", r.Error.Message)
+	}
+	for _, w := range want {
+		if !strings.Contains(r.Error.Message, w) {
+			t.Fatalf("message %q lacks %q", r.Error.Message, w)
+		}
+	}
+	t.Logf("nginx said: %s", r.Error.Message)
+}
+
+func TestRealNginxSnippetsAndVhost(t *testing.T) {
+	s := realNginxServer(t)
+	const d = "example.com"
+	var all []string
+	// Every catalogue snippet, custom values first and then the defaults:
+	// preview (staged under a throwaway server block) and apply (live nginx -t
+	// and reload).
+	for _, sn := range snippets.Catalogue() {
+		all = append(all, sn.Name)
+		def := map[string]string{}
+		if sn.Name == "reverse-proxy" {
+			def["upstream"] = "http://127.0.0.1:3000"
+		}
+		variants := []map[string]string{def}
+		if v := snippetVars[sn.Name]; v != nil {
+			variants = []map[string]string{v, def}
+		}
+		for _, vars := range variants {
+			a := NginxSnippetArgs{Domain: d, Name: sn.Name, Vars: vars}
+			r := do(s, ActionNginxSnippetPreview, a)
+			wantCode(t, r, "")
+			if out := decode[NginxSnippetResult](t, r).Output; !strings.Contains(out, "test is successful") {
+				t.Fatalf("%s preview output %q", sn.Name, out)
+			}
+			wantCode(t, do(s, ActionNginxSnippetApply, a), "")
+		}
+		if _, err := os.Stat("/etc/nginx/conf.d/" + snippetTestFile); err == nil {
+			t.Fatal("throwaway test vhost left in the live tree")
+		}
+	}
+	liveNginxOK(t)
+
+	// A PHP vhost rendered by the helper template that includes all ten
+	// (rate-limit's http part at the top), with redirects and basic auth.
+	va := VhostArgs{Domain: d, PHP: "8.3", Root: "public", Snippets: all,
+		Redirects: []Redirect{{"/old", "/new", 301}, {"/blog", "https://blog.example.org/a?b=1&c=2", 302}},
+		BasicAuth: &BasicAuth{User: "admin", Hash: testHash}}
+	wantCode(t, do(s, ActionNginxWriteVhost, va), "")
+	conf := readOr("/etc/nginx/conf.d/"+d+".conf", "")
+	if !strings.Contains(conf, "include /etc/nginx/conf.d/snippets/"+d+"--rate-limit.http.conf;") {
+		t.Fatalf("vhost lacks the http include:\n%s", conf)
+	}
+	liveNginxOK(t)
+
+	// A preview and a re-apply with new values while the vhost includes the
+	// snippet (no throwaway block); a second site's rate-limit zone coexists.
+	for _, a := range []NginxSnippetArgs{
+		{Domain: d, Name: "rate-limit", Vars: map[string]string{"rate": "5", "per": "m"}},
+		{Domain: d, Name: "cors", Vars: map[string]string{"origin": "https://app.example.org"}},
+	} {
+		wantCode(t, do(s, ActionNginxSnippetPreview, a), "")
+		wantCode(t, do(s, ActionNginxSnippetApply, a), "")
+	}
+	// The running nginx answers a CORS preflight with the preflight headers
+	// and a plain request without them (waiting for the reload that applied
+	// the specific origin).
+	newOrigin := func(r *http.Response) bool {
+		return r.Header.Get("Access-Control-Allow-Origin") == "https://app.example.org"
+	}
+	pre := serve(t, http.MethodOptions, d, newOrigin)
+	if pre.StatusCode != http.StatusNoContent {
+		t.Fatalf("preflight status %d", pre.StatusCode)
+	}
+	if pre.Header.Get("Access-Control-Allow-Methods") != "GET,HEAD,OPTIONS" || pre.Header.Get("Access-Control-Max-Age") != "600" ||
+		pre.Header.Get("Access-Control-Allow-Origin") != "https://app.example.org" || pre.Header.Get("Vary") != "Origin" {
+		t.Fatalf("preflight headers %v", pre.Header)
+	}
+	get := serve(t, http.MethodGet, d, newOrigin)
+	if get.Header.Get("Access-Control-Allow-Methods") != "" || get.Header.Get("Access-Control-Max-Age") != "" {
+		t.Fatalf("preflight headers on a plain request: %v", get.Header)
+	}
+	if get.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("security headers missing: %v", get.Header)
+	}
+
+	wantCode(t, do(s, ActionNginxSnippetApply, NginxSnippetArgs{Domain: "other-site.example.org", Name: "rate-limit"}), "")
+	wantCode(t, do(s, ActionNginxWriteVhost, VhostArgs{Domain: "other-site.example.org", Snippets: []string{"rate-limit"}}), "")
+	liveNginxOK(t)
+
+	// SSL: upload a certificate through cert.upload (live nginx -t and
+	// reload), then the HTTPS variant of the template with every snippet.
+	k := certtest.RSAKey(2048)
+	_, inter := certtest.NewCA("Real")
+	leaf := inter.Leaf(k, []string{d}, time.Now().Add(-time.Hour), time.Now().AddDate(0, 0, 30))
+	keyPEM := encKey(t, "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(k.(*rsa.PrivateKey)), nil)
+	wantCode(t, do(s, ActionCertUpload, CertUploadArgs{Domain: d, Cert: certtest.PEM(leaf, inter.Cert), Key: keyPEM}), "")
+	va.SSL = true
+	wantCode(t, do(s, ActionNginxWriteVhost, va), "")
+	if conf := readOr("/etc/nginx/conf.d/"+d+".conf", ""); !strings.Contains(conf, "listen 443 ssl;") {
+		t.Fatalf("not an HTTPS vhost:\n%s", conf)
+	}
+	liveNginxOK(t)
+	ssl, err := s.renderVhost(VhostArgs{Domain: d, PHP: "8.3", Root: "public", Snippets: all}, site.Vhost{}, "/etc/nginx/lemp-certs/"+d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.stage(t.Context(), map[string]string{d + ".conf": ssl}); err != nil || !strings.Contains(out, "successful") {
+		t.Fatalf("ssl vhost: %v %q", err, out)
+	}
+
+	// Removing a snippet the vhost still includes fails nginx -t and rolls back.
+	gz := "/etc/nginx/conf.d/snippets/" + d + "--gzip.conf"
+	before := readOr(gz, "")
+	wantNginxFail(t, do(s, ActionNginxSnippetRemove, NginxSnippetArgs{Domain: d, Name: "gzip"}), gz)
+	if readOr(gz, "") != before || before == "" {
+		t.Fatal("snippet file not restored after the failed remove")
+	}
+	// The panel's order: vhost without the snippets first, then the files.
+	wantCode(t, do(s, ActionNginxWriteVhost, VhostArgs{Domain: d, PHP: "8.3", Root: "public"}), "")
+	for _, n := range all {
+		wantCode(t, do(s, ActionNginxSnippetRemove, NginxSnippetArgs{Domain: d, Name: n}), "")
+	}
+	if left, _ := filepath.Glob("/etc/nginx/conf.d/snippets/" + d + "--*"); len(left) != 0 {
+		t.Fatalf("snippet files left: %v", left)
+	}
+	liveNginxOK(t)
+}
+
+func TestRealNginxFileEditor(t *testing.T) {
+	s := realNginxServer(t)
+	const d = "edit.example.com"
+	name := d + ".conf"
+	live := "/etc/nginx/conf.d/" + name
+	wantCode(t, do(s, ActionNginxSnippetApply, NginxSnippetArgs{Domain: d, Name: "gzip"}), "")
+	wantCode(t, do(s, ActionNginxWriteVhost, VhostArgs{Domain: d, Snippets: []string{"gzip"}}), "")
+	orig := readOr(live, "")
+
+	// test and save of a broken vhost: 422-class error with nginx's text
+	// about the real path; nothing written.
+	broken := strings.Replace(orig, "    root ", "    bogus_directive on;\n    root ", 1)
+	for _, act := range []string{ActionNginxFileTest, ActionNginxFileSave} {
+		wantNginxFail(t, do(s, act, NginxFileSaveArgs{Name: name, Content: broken}),
+			`unknown directive "bogus_directive" in `+live)
+		if readOr(live, "") != orig {
+			t.Fatalf("%s changed the live file", act)
+		}
+	}
+	// A broken snippet the vhost includes is caught through the include.
+	sn := "snippets/" + d + "--gzip.conf"
+	wantNginxFail(t, do(s, ActionNginxFileTest, NginxFileSaveArgs{Name: sn, Content: "gzip maybe;\n"}),
+		"/etc/nginx/conf.d/"+sn)
+
+	// A valid edit saves, reloads, and marks the file user-edited.
+	edited := strings.Replace(orig, "    root ", "    add_header X-Edited 1;\n    root ", 1)
+	r := do(s, ActionNginxFileTest, NginxFileSaveArgs{Name: name, Content: edited})
+	wantCode(t, r, "")
+	wantCode(t, do(s, ActionNginxFileSave, NginxFileSaveArgs{Name: name, Content: edited}), "")
+	if got := readOr(live, ""); stateOf(got) != "user-edited" || !strings.Contains(got, "X-Edited") {
+		t.Fatalf("saved file state %q:\n%s", stateOf(got), got)
+	}
+	liveNginxOK(t)
+	// The panel now refuses to overwrite it; reset re-renders the template.
+	wantCode(t, do(s, ActionNginxWriteVhost, VhostArgs{Domain: d, Snippets: []string{"gzip"}}), CodeConflict)
+	wantCode(t, do(s, ActionNginxWriteVhost, VhostArgs{Domain: d, Snippets: []string{"gzip"}, ResetEdited: true}), "")
+	if got := readOr(live, ""); stateOf(got) != "managed" || strings.Contains(got, "X-Edited") {
+		t.Fatalf("reset file state %q", stateOf(got))
+	}
+	// A broken snippet no vhost includes is not loaded by nginx, so nginx -t
+	// cannot see it: the editor accepts it (documented limitation).
+	wantCode(t, do(s, ActionNginxFileTest, NginxFileSaveArgs{Name: "snippets/loose.conf", Content: "not nginx {"}), "")
+
+	wantCode(t, do(s, ActionNginxWriteVhost, VhostArgs{Domain: d}), "")
+	wantCode(t, do(s, ActionNginxSnippetRemove, NginxSnippetArgs{Domain: d, Name: "gzip"}), "")
+	liveNginxOK(t)
+}

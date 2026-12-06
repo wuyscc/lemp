@@ -1,0 +1,110 @@
+#!/bin/sh
+# Real-server checks: runs the MEOW_REAL_* integration tests against a real
+# nginx, MariaDB and MySQL, each in a throwaway container. Nothing listens on
+# the host (--network none, no -p); the test binaries are cross-compiled for
+# the Docker host's architecture and run INSIDE the containers, against the
+# worktree bind-mounted read-only. Every container is removed on exit.
+#
+#   tests/real/run.sh            # nginx, mariadb, mysql
+#   tests/real/run.sh nginx      # only some of them
+#
+# Images can be overridden: NGINX_IMAGE, MARIADB_IMAGE, MYSQL_IMAGE.
+# See docs/VM-TEST.md "Real-server checks" for what this covers.
+set -eu
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+NGINX_IMAGE=${NGINX_IMAGE:-nginx:stable}
+MARIADB_IMAGE=${MARIADB_IMAGE:-mariadb:11.8}
+MYSQL_IMAGE=${MYSQL_IMAGE:-mysql:8.4}
+P=meow-verify-$$
+OUT=$(mktemp -d)
+cleanup() {
+  for c in nginx mariadb mysql; do docker rm -f -v "$P-$c" >/dev/null 2>&1 || true; done
+  rm -rf "$OUT"
+}
+trap cleanup EXIT INT TERM
+
+WHAT=${*:-nginx mariadb mysql}
+ARCH=$(docker version --format '{{.Server.Arch}}')
+fails=0
+
+build() { # build <name> <package>
+  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go test -c -o "$OUT/$1.test" "$2")
+}
+
+# start <name> <image> [env...]: a container with no network and the source
+# mounted read-only at /src.
+start() {
+  n=$1 img=$2
+  shift 2
+  envs=""
+  for e in "$@"; do envs="$envs -e $e"; done
+  # shellcheck disable=SC2086  # envs is a list of -e flags
+  docker run -d --name "$P-$n" --network none $envs -v "$ROOT:/src:ro" "$img" >/dev/null
+}
+
+# t <container> <binary> <package dir> <env...>: run the Real tests.
+t() {
+  c=$1 bin=$2 dir=$3
+  shift 3
+  docker cp "$OUT/$bin.test" "$P-$c:/tmp/$bin.test" >/dev/null
+  envs=""
+  for e in "$@"; do envs="$envs -e $e"; done
+  echo "--- $c: $bin ($dir)"
+  # shellcheck disable=SC2086
+  if ! docker exec -w "/src/$dir" $envs "$P-$c" "/tmp/$bin.test" -test.run '^TestReal' -test.v -test.count=1; then
+    fails=$((fails + 1))
+  fi
+}
+
+# waitdb <container> <client>: the image's entrypoint first runs a temporary
+# server for initialisation and then execs the real one as PID 1.
+waitdb() {
+  i=0
+  while [ $i -lt 120 ]; do
+    comm=$(docker exec "$P-$1" cat /proc/1/comm 2>/dev/null || true)
+    case $comm in
+    mysqld | mariadbd)
+      if echo 'SELECT 1' | docker exec -i "$P-$1" "$2" >/dev/null 2>&1; then return 0; fi
+      ;;
+    esac
+    i=$((i + 1))
+    sleep 1
+  done
+  echo "$1 did not come up" >&2
+  docker logs "$P-$1" 2>&1 | tail -20 >&2
+  return 1
+}
+
+for w in $WHAT; do
+  case $w in
+  nginx)
+    build nginx ./internal/core/stack/nginx
+    build helper ./internal/helper
+    start nginx "$NGINX_IMAGE"
+    docker exec "$P-nginx" nginx -v
+    t nginx nginx internal/core/stack/nginx MEOW_REAL_NGINX=1
+    t nginx helper internal/helper MEOW_REAL_NGINX=1
+    ;;
+  mariadb | mysql)
+    build db ./internal/core/stack/db
+    if [ "$w" = mariadb ]; then
+      start mariadb "$MARIADB_IMAGE" MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1
+    else
+      start mysql "$MYSQL_IMAGE" MYSQL_ALLOW_EMPTY_PASSWORD=yes
+    fi
+    waitdb "$w" "$w"
+    docker exec "$P-$w" "$w" --version
+    t "$w" db internal/core/stack/db MEOW_REAL_DB="$w" MEOW_REAL_LEDGER=1
+    ;;
+  *)
+    echo "unknown target $w (nginx, mariadb, mysql)" >&2
+    exit 2
+    ;;
+  esac
+done
+
+if [ $fails -ne 0 ]; then
+  echo "FAIL: $fails test binary run(s) failed"
+  exit 1
+fi
+echo "PASS"

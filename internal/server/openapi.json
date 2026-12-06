@@ -2738,7 +2738,7 @@
      "databases"
     ],
     "summary": "Adopt an existing database or user",
-    "description": "Registers an object that already exists on the server so the panel can manage it. Reserved and system names are refused. Existing grants between registered objects are imported.",
+    "description": "Registers an object that already exists on the server so the panel can manage it. Reserved and system names are refused. Existing grants between registered objects are imported. If the helper refuses after the registry row was written, the row is removed again; a failed removal is named in error.message.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -2877,7 +2877,7 @@
      "databases"
     ],
     "summary": "Create a database",
-    "description": "409 db_not_installed when no database server exists.",
+    "description": "409 db_not_installed when no database server exists. If a later step fails, the earlier steps are undone in reverse; if an undo step fails too, error.message ends with a note that the rollback did not finish and names the steps that were not undone (the panel's record and the server may disagree). The status and code of the original error are unchanged.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -2988,6 +2988,7 @@
      "databases"
     ],
     "summary": "Drop a database",
+    "description": "Revokes the database's grants, then drops it. If the drop fails the grants are restored (in reverse order of the revokes); if a restore fails too, error.message ends with a note that the rollback did not finish and names the steps that were not undone (the panel's record and the server may disagree). The status and code of the original error are unchanged.",
     "parameters": [
      {
       "name": "id",
@@ -3150,6 +3151,7 @@
      "databases"
     ],
     "summary": "Create a database user",
+    "description": "Creates the user, then applies its grants. If a later step fails the earlier steps are undone in reverse; if an undo step fails too, error.message ends with a note that the rollback did not finish and names the steps that were not undone (the panel's record and the server may disagree). The status and code of the original error are unchanged.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -3401,6 +3403,7 @@
      "databases"
     ],
     "summary": "Replace the user's grants",
+    "description": "Applies the new grants and revokes the ones no longer listed. If a step fails the earlier changes are restored; if a restore fails too, error.message ends with a note that the rollback did not finish and names the steps that were not undone (the panel's record and the server may disagree). The status and code of the original error are unchanged.",
     "parameters": [
      {
       "name": "id",
@@ -6018,7 +6021,7 @@
      "nginx"
     ],
     "summary": "A site's snippets",
-    "description": "The catalogue with each snippet's two sources: enabled (the panel's stored row, with its variables) and applied (the snippet file is on disk with the panel's header). drift reports where they disagree: row_without_file (enabled, but the file is missing or was edited by hand; saving the settings writes it again) or file_without_row (a file the panel wrote but no row enables; disabling removes it). Also the vhost's ownership state and warning (vhost_user_edited or vhost_imported when the vhost is not re-rendered) with its text.",
+    "description": "The catalogue with each snippet's two sources: enabled (the panel's stored row, with its variables) and applied (the snippet file is on disk with the panel's header). drift reports where they disagree: row_without_file (enabled, but the file is missing or was edited by hand; saving the settings writes a missing file again, while a hand-edited file is refused with 409 until its edits are reviewed or restored in the nginx editor) or file_without_row (a file the panel wrote but no row enables; disabling removes it). Also the vhost's ownership state and warning (vhost_user_edited or vhost_imported when the vhost is not re-rendered) with its text.",
     "parameters": [
      {
       "name": "id",
@@ -6157,7 +6160,7 @@
      "nginx"
     ],
     "summary": "Enable a snippet (or change its variables)",
-    "description": "Writes the snippet files, stores the resolved variables, then re-renders the vhost to include it. A failure undoes the earlier steps in reverse; if an undo step fails too, error.message ends by saying the rollback did not finish and the snippet list shows the drift. A user-edited or imported vhost is not re-rendered: the response warning says so and the include must be added by hand or the vhost reset. nginx_test_failed (422) carries nginx's own error text in error.message.",
+    "description": "Writes the snippet files, stores the resolved variables, then re-renders the vhost to include it. A failure undoes the earlier steps in reverse; if an undo step fails too, error.message ends with a note that the rollback did not finish, naming the steps that were not undone (the panel's record and the server may disagree); the status and code of the original error are unchanged, and the snippet list shows the drift. A user-edited or imported vhost is not re-rendered: the response warning says so and the include must be added by hand or the vhost reset. nginx_test_failed (422) carries nginx's own error text in error.message.",
     "parameters": [
      {
       "name": "id",

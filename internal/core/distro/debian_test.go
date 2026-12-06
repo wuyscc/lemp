@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"meow/internal/core/osinfo"
-	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -35,7 +34,6 @@ func newEnv(t *testing.T, id, codename string) *env {
 		Root:   root,
 		Runner: f,
 		UI:     u,
-		Svc:    svc.Manager{UI: u, Runner: f},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -299,7 +297,7 @@ func TestNginxRepoCurlFails(t *testing.T) {
 	// match any curl by registering after discovering the temp name is unknowable: use failing runner
 	fr := failCurl{f}
 	u := ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, DebugDir: "/nonexistent-meow-test", Runner: fr})
-	d, _ := New(Options{Info: osinfo.Info{ID: "debian", Codename: "bookworm", Family: "debian"}, Root: e.root, Runner: fr, UI: u, Svc: svc.Manager{UI: u, Runner: fr}})
+	d, _ := New(Options{Info: osinfo.Info{ID: "debian", Codename: "bookworm", Family: "debian"}, Root: e.root, Runner: fr, UI: u})
 	err := d.NginxRepo(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "Fetching the nginx.org signing key") {
 		t.Fatalf("err=%v", err)

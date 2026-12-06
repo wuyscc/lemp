@@ -11,7 +11,6 @@ import (
 
 	"meow/internal/core/fsx"
 	"meow/internal/core/osinfo"
-	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -75,7 +74,6 @@ type Options struct {
 	Root   string
 	Runner sys.Runner
 	UI     *ui.UI
-	Svc    svc.Manager
 	Rand   io.Reader
 }
 

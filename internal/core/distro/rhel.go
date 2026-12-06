@@ -120,6 +120,9 @@ func (d *rhel) NginxFixLabels(ctx context.Context) error {
 		return nil
 	}
 	if !d.has(ctx, "restorecon") {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("nginx fix labels: %w", err)
+		}
 		return nil
 	}
 	return d.quiet(ctx, sys.Cmd{Name: "restorecon", Args: []string{"-F", "/run/nginx.pid"}})
@@ -360,9 +363,17 @@ func (d *rhel) DBConfInclude(ctx context.Context, _ string) error {
 // write to the web root or reach the database.
 func (d *rhel) SELinux(ctx context.Context, sitesRoot string) error {
 	if !d.has(ctx, "getenforce") {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("selinux: %w", err)
+		}
 		return nil
 	}
 	mode := d.selinuxMode(ctx)
+	if mode == "" {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("selinux: %w", err)
+		}
+	}
 	if mode == "Disabled" {
 		d.o.UI.Info("SELinux is disabled; nothing to configure")
 		return nil
@@ -378,19 +389,44 @@ func (d *rhel) SELinux(ctx context.Context, sitesRoot string) error {
 }
 
 func (d *rhel) SELinuxPath(ctx context.Context, dir, typ string) error {
-	if !d.has(ctx, "semanage") || d.selinuxMode(ctx) == "Disabled" {
+	if !d.has(ctx, "semanage") {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("selinux path: %w", err)
+		}
+		return nil
+	}
+	mode := d.selinuxMode(ctx)
+	if mode == "" {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("selinux path: %w", err)
+		}
+	}
+	if mode == "Disabled" {
 		return nil
 	}
 	if typ == "" {
 		typ = "httpd_sys_rw_content_t"
 	}
-	script := fmt.Sprintf("semanage fcontext -a -t %[1]s '%[2]s(/.*)?' || semanage fcontext -m -t %[1]s '%[2]s(/.*)?'; restorecon -R '%[2]s'", typ, dir)
-	return d.o.UI.Run(ctx, "Labeling "+dir+" for nginx/PHP", sys.Cmd{Name: "sh", Args: []string{"-c", script}})
+	// type and directory travel as positional arguments, never inside the script text
+	const script = `semanage fcontext -a -t "$1" "$2(/.*)?" || semanage fcontext -m -t "$1" "$2(/.*)?"; restorecon -R "$2"`
+	return d.o.UI.Run(ctx, "Labeling "+dir+" for nginx/PHP", sys.Cmd{Name: "sh", Args: []string{"-c", script, "sh", typ, dir}})
 }
 
 // SELinuxProxy: nginx may not connect to a local port (the panel) by default.
 func (d *rhel) SELinuxProxy(ctx context.Context) error {
-	if d.selinuxMode(ctx) == "Disabled" || !d.has(ctx, "setsebool") {
+	mode := d.selinuxMode(ctx)
+	if mode == "" {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("selinux proxy: %w", err)
+		}
+	}
+	if mode == "Disabled" {
+		return nil
+	}
+	if !d.has(ctx, "setsebool") {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("selinux proxy: %w", err)
+		}
 		return nil
 	}
 	return d.o.UI.Run(ctx, "Allowing nginx to proxy to the panel", sys.Cmd{Name: "setsebool", Args: []string{"-P", "httpd_can_network_connect", "1"}})

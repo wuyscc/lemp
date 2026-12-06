@@ -7,11 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"meow/internal/core/osinfo"
-	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -31,7 +31,6 @@ func newELRand(t *testing.T, id string, major int, rnd io.Reader, dry bool) *env
 		Root:   root,
 		Runner: f,
 		UI:     u,
-		Svc:    svc.Manager{UI: u, Runner: f},
 		Rand:   rnd,
 	})
 	if err != nil {
@@ -261,7 +260,7 @@ func TestELSELinuxEnforcing(t *testing.T) {
 		"setsebool -P httpd_can_network_connect_db 1",
 		"sh -c command -v semanage",
 		"getenforce",
-		"sh -c semanage fcontext -a -t " + t1 + " '/srv/www(/.*)?' || semanage fcontext -m -t " + t1 + " '/srv/www(/.*)?'; restorecon -R '/srv/www'",
+		"sh -c " + selinuxScript + " sh " + t1 + " /srv/www",
 	})
 	if !strings.Contains(e.out.String(), "Labeling /srv/www for nginx/PHP") {
 		t.Fatal(e.out.String())
@@ -273,7 +272,7 @@ func TestELSELinuxPathTypeAndDisabled(t *testing.T) {
 	if err := e.d.SELinuxPath(bg, "/d", "httpd_log_t"); err != nil {
 		t.Fatal(err)
 	}
-	if l := e.f.Lines(); !strings.Contains(l[len(l)-1], "-t httpd_log_t '/d(/.*)?'") {
+	if l := e.f.Lines(); l[len(l)-1] != "sh -c "+selinuxScript+" sh httpd_log_t /d" {
 		t.Fatal(l)
 	}
 	e2 := newEL(t, "rocky", 9)
@@ -668,3 +667,55 @@ func TestELMySQLRootRandError(t *testing.T) {
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("no entropy") }
+
+const selinuxScript = `semanage fcontext -a -t "$1" "$2(/.*)?" || semanage fcontext -m -t "$1" "$2(/.*)?"; restorecon -R "$2"`
+
+func TestELSELinuxPathHostileDirIsOneArgv(t *testing.T) {
+	e := newEL(t, "rocky", 9)
+	dir := `/srv/it's $(touch /pwned)`
+	if err := e.d.SELinuxPath(bg, dir, "httpd_log_t"); err != nil {
+		t.Fatal(err)
+	}
+	calls := e.f.Calls()
+	c := calls[len(calls)-1]
+	if c.Name != "sh" || !reflect.DeepEqual(c.Args, []string{"-c", selinuxScript, "sh", "httpd_log_t", dir}) {
+		t.Fatalf("argv = %q", c.Args)
+	}
+	if strings.Contains(c.Args[1], "pwned") || strings.Contains(c.Args[1], "it's") {
+		t.Fatal("directory leaked into the script text")
+	}
+}
+
+func cancelled() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+func TestELCancelledIsNotAbsent(t *testing.T) {
+	missing := func(cmd string) *env {
+		e := newEL(t, "rocky", 9)
+		e.f.On("sh -c command -v "+cmd, sys.Result{}, errors.New("cancelled"))
+		return e
+	}
+	noMode := func() *env {
+		e := newEL(t, "rocky", 9)
+		e.f.On("getenforce", sys.Result{}, errors.New("cancelled"))
+		return e
+	}
+	check := func(name string, err error) {
+		t.Helper()
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	check("SELinux has", missing("getenforce").d.SELinux(cancelled(), "/v"))
+	check("SELinux mode", noMode().d.SELinux(cancelled(), "/v"))
+	check("SELinuxPath has", missing("semanage").d.SELinuxPath(cancelled(), "/d", ""))
+	check("SELinuxPath mode", noMode().d.SELinuxPath(cancelled(), "/d", ""))
+	check("SELinuxProxy mode", noMode().d.SELinuxProxy(cancelled()))
+	check("SELinuxProxy has", missing("setsebool").d.SELinuxProxy(cancelled()))
+	e := missing("restorecon")
+	e.write(t, "/run/nginx.pid", "1\n")
+	check("NginxFixLabels has", e.d.NginxFixLabels(cancelled()))
+}

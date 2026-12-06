@@ -100,6 +100,16 @@ func SaveOwned(path string, o Owned) error {
 type Ledger struct {
 	Path string
 	mu   sync.Mutex
+	// assumed holds changes a dry-run pretends to have made, in memory only,
+	// so a later step of the same run (create user, then grant) previews cleanly.
+	assumed Owned
+}
+
+// Assume applies change to the in-memory overlay only; nothing is written.
+func (l *Ledger) Assume(change func(*Owned)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	change(&l.assumed)
 }
 
 // NewLedger checks that path is loadable (missing is fine) and returns the Ledger.
@@ -139,8 +149,13 @@ func (l *Ledger) Owns(db, user, host string) error {
 	if err != nil {
 		return &OwnedWriteError{err}
 	}
-	if (db != "" && !slices.Contains(o.DBs, db)) ||
-		(user != "" && !slices.Contains(o.Users, OwnedUser(user, host))) {
+	l.mu.Lock()
+	has := func(db, user, host string) bool {
+		return (db == "" || slices.Contains(o.DBs, db) || slices.Contains(l.assumed.DBs, db)) &&
+			(user == "" || slices.Contains(o.Users, OwnedUser(user, host)) || slices.Contains(l.assumed.Users, OwnedUser(user, host)))
+	}(db, user, host)
+	l.mu.Unlock()
+	if !has {
 		return ErrNotManaged
 	}
 	return nil

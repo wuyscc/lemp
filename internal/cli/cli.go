@@ -56,6 +56,7 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 		&cobra.Group{ID: groupSetup, Title: "Setup"},
 		&cobra.Group{ID: groupSites, Title: "Sites"},
 		&cobra.Group{ID: groupApps, Title: "Apps"},
+		&cobra.Group{ID: groupDB, Title: "Databases"},
 		&cobra.Group{ID: groupInfo, Title: "Info"},
 	)
 	for _, s := range stubs {
@@ -70,6 +71,7 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 			},
 		})
 	}
+	root.AddCommand(newDBCmd())
 	root.AddCommand(&cobra.Command{
 		Use:     "version",
 		Short:   "print the installed version",

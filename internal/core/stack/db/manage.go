@@ -109,7 +109,11 @@ func (s Server) owns(db, user, host string) error { return s.Ledger.Owns(db, use
 // fails, undoSQL (if any) removes the object just created so nothing unowned
 // is left. No ledger means nothing to record; in dry-run nothing happened.
 func (s Server) record(ctx context.Context, change func(*Owned), undoSQL string) error {
-	if s.Ledger == nil || s.dry() {
+	if s.Ledger == nil {
+		return nil
+	}
+	if s.dry() {
+		s.Ledger.Assume(change)
 		return nil
 	}
 	err := s.Ledger.Update(change)

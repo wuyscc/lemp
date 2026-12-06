@@ -1,15 +1,5 @@
 import { z } from 'zod';
-
-// Mirrors helper.ValidCronSchedule / ValidCronScript and cronReq in internal/server/cron.go.
-export const MAX_CRON_ENTRIES = 20;
-export const SPECIALS = ['@hourly', '@daily', '@weekly', '@monthly', '@yearly'] as const;
-const RANGES: [number, number][] = [
-	[0, 59],
-	[0, 23],
-	[1, 31],
-	[1, 12],
-	[0, 7]
-];
+import type { CronRules } from '#lib/rules.js';
 
 function num(s: string, lo: number, hi: number): number | null {
 	if (!/^[0-9]{1,2}$/.test(s)) return null;
@@ -17,8 +7,8 @@ function num(s: string, lo: number, hi: number): number | null {
 	return n >= lo && n <= hi ? n : null;
 }
 
-function validField(f: string, lo: number, hi: number): boolean {
-	if (!/^[0-9*,/-]+$/.test(f)) return false;
+function validField(f: string, lo: number, hi: number, fieldRe: RegExp): boolean {
+	if (!fieldRe.test(f)) return false;
 	return f.split(',').every((part) => {
 		const [base, step, ...extra] = part.split('/');
 		if (extra.length > 0) return false;
@@ -36,26 +26,30 @@ function validField(f: string, lo: number, hi: number): boolean {
 	});
 }
 
-export function validSchedule(s: string): boolean {
-	if ((SPECIALS as readonly string[]).includes(s)) return true;
+export function validSchedule(s: string, r: CronRules): boolean {
+	if (r.specials.includes(s)) return true;
+	const fieldRe = new RegExp(r.field_pattern);
 	const f = s.split(' ');
-	return f.length === 5 && f.every((x, i) => validField(x, RANGES[i][0], RANGES[i][1]));
+	return f.length === r.ranges.length && f.every((x, i) => validField(x, r.ranges[i][0], r.ranges[i][1], fieldRe));
 }
 
-const segPat = '[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}';
-const scriptRe = new RegExp(`^(?:${segPat}/){0,7}[A-Za-z0-9_-][A-Za-z0-9._-]{0,59}\\.php$`);
-export const validScript = (p: string) => scriptRe.test(p);
+export const validScript = (p: string, r: CronRules) => new RegExp(r.script_pattern).test(p);
 
-export const cronSchema = z
-	.object({
-		schedule: z.string().refine(validSchedule, 'must be five numeric cron fields or @hourly, @daily, @weekly, @monthly, @yearly'),
-		kind: z.enum(['php', 'artisan']),
-		script: z.string(),
-		enabled: z.boolean()
-	})
-	.superRefine((v, ctx) => {
-		if (v.kind === 'php' && !validScript(v.script))
-			ctx.addIssue({ code: 'custom', path: ['script'], message: 'must be a .php path inside the site, like scripts/job.php' });
-		if (v.kind === 'artisan' && v.script !== '')
-			ctx.addIssue({ code: 'custom', path: ['script'], message: 'must be empty for Laravel schedule:run' });
-	});
+export function cronSchema(r: CronRules) {
+	const scriptRe = new RegExp(r.script_pattern);
+	return z
+		.object({
+			schedule: z
+				.string()
+				.refine((s) => validSchedule(s, r), 'must be five numeric cron fields or @hourly, @daily, @weekly, @monthly, @yearly'),
+			kind: z.enum(['php', 'artisan']),
+			script: z.string(),
+			enabled: z.boolean()
+		})
+		.superRefine((v, ctx) => {
+			if (v.kind === 'php' && !scriptRe.test(v.script))
+				ctx.addIssue({ code: 'custom', path: ['script'], message: 'must be a .php path inside the site, like scripts/job.php' });
+			if (v.kind === 'artisan' && v.script !== '')
+				ctx.addIssue({ code: 'custom', path: ['script'], message: 'must be empty for Laravel schedule:run' });
+		});
+}

@@ -3,10 +3,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from './Field.svelte';
-	import { MAX_REDIRECTS, type Redirect } from '#lib/schemas/sites.js';
+	import type { Redirect } from '#lib/schemas/sites.js';
 
 	type Errs = { from?: string[]; to?: string[]; code?: string[] }[] & { _errors?: string[] };
-	let { redirects = $bindable(), errors, prefix = 'redirect' }: { redirects: Redirect[]; errors?: Errs; prefix?: string } = $props();
+	let { redirects = $bindable(), maxRedirects, errors, prefix = 'redirect' }: { redirects: Redirect[]; maxRedirects: number; errors?: Errs; prefix?: string } = $props();
 	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm aria-invalid:border-destructive';
 </script>
 
@@ -34,7 +34,7 @@
 	{/each}
 	{#if errors?._errors}<p class="text-xs text-destructive">{errors._errors[0]}</p>{/if}
 	<div>
-		<Button variant="outline" size="sm" disabled={redirects.length >= MAX_REDIRECTS} onclick={() => (redirects = [...redirects, { from: '', to: '', code: 301 }])}>
+		<Button variant="outline" size="sm" disabled={redirects.length >= maxRedirects} onclick={() => (redirects = [...redirects, { from: '', to: '', code: 301 }])}>
 			<Plus />Add redirect
 		</Button>
 	</div>

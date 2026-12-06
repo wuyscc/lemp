@@ -6,6 +6,7 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import { api, ApiError } from '#lib/api.js';
+	import type { SiteRules } from '#lib/rules.js';
 	import { emptyToolForm, toolFormSchema, toolRunBody, type ToolForm } from '#lib/schemas/tools.js';
 	import type { Tool } from '#lib/tools.js';
 
@@ -13,7 +14,7 @@
 	 * Run dialog generated from a tool's argument list (GET /tools). `sites` are the domains offered for
 	 * tools that need an existing site. Starting a job navigates to its page.
 	 */
-	let { tool = $bindable(), sites }: { tool: Tool | null; sites: string[] } = $props();
+	let { tool = $bindable(), sites, siteRules }: { tool: Tool | null; sites: string[]; siteRules: SiteRules } = $props();
 
 	let f = $state<ToolForm>(emptyToolForm());
 	let errors = $state<Record<string, string>>({});
@@ -35,7 +36,7 @@
 		e.preventDefault();
 		if (!tool) return;
 		formError = '';
-		const parsed = toolFormSchema(tool).safeParse(f);
+		const parsed = toolFormSchema(tool, siteRules).safeParse(f);
 		if (!parsed.success) {
 			errors = Object.fromEntries(parsed.error.issues.map((i) => [i.path.join('.'), i.message]).reverse());
 			return;

@@ -74,15 +74,15 @@
 	<div role="tabpanel" id="panel-{tab}" aria-labelledby="tab-{tab}" class="p-4">
 		{#key data.site.updated_at + tab}
 			{#if tab === 'general'}
-				<GeneralTab site={data.site} {saved} ondelete={() => (toDelete = data.site)} />
+				<GeneralTab site={data.site} rules={data.rules!.site} {saved} ondelete={() => (toDelete = data.site)} />
 			{:else if tab === 'php'}
-				<PhpTab site={data.site} php={data.php} {saved} />
+				<PhpTab site={data.site} php={data.php} rules={data.rules!.php} {saved} />
 			{:else if tab === 'snippets'}
 				<SnippetsTab site={data.site} />
 			{:else if tab === 'files'}
 				<FileBrowser siteId={data.site.id} domain={data.site.domain} />
 			{:else}
-				<AccessTab site={data.site} {saved} />
+				<AccessTab site={data.site} rules={data.rules!.site} {saved} />
 			{/if}
 		{/key}
 		<p role="status" class="pt-3 text-xs text-ok">{status}</p>

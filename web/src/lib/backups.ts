@@ -90,31 +90,7 @@ export const PER_PAGE = 20;
 export const STATUS_LABEL: Record<RunStatus, string> = { running: 'Running', ok: 'OK', failed: 'Failed' };
 export const STATUS_DOT: Record<RunStatus, string> = { running: 'bg-primary', ok: 'bg-ok', failed: 'bg-destructive' };
 
-/** Fixed error tokens from the API (helper error codes) in words. */
-const ERRORS: Record<string, string> = {
-	no_space: 'Not enough free disk space',
-	db_failed: 'The database dump or restore failed',
-	busy: 'Another backup operation was running',
-	timeout: 'Timed out',
-	io_error: 'Disk error',
-	not_found: 'Site or archive not found',
-	bad_passphrase: 'Wrong or missing passphrase',
-	bad_archive: 'The archive is damaged or unsafe',
-	interrupted: 'Interrupted by a panel restart',
-	no_key: 'Encryption key unavailable',
-	helper_unavailable: 'The privileged helper is unavailable',
-	invalid_args: 'The helper rejected the request',
-	auth_failed: 'The remote rejected the credentials',
-	unreachable: 'The remote could not be reached',
-	host_key_mismatch: "The server's host key does not match the pinned fingerprint",
-	host_key_required: 'No host key is pinned for this target',
-	no_permission: 'The credentials may not write to the remote location',
-	tls: 'TLS certificate problem (use a trusted certificate)',
-	no_bucket: 'The bucket does not exist',
-	remote_failed: 'The remote storage reported an error',
-	checksum: 'The remote copy did not match the archive'
-};
-export const errorText = (t: string) => ERRORS[t] ?? (t ? 'Failed' : '');
+export const errorText = (t: string, labels: Record<string, string>) => labels[t] ?? (t ? 'Failed' : '');
 
 export function sizeText(n: number): string {
 	if (n < 1024) return `${n} B`;

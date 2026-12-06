@@ -158,7 +158,7 @@
 		</Panel>
 	</div>
 {:else if tab === 'channels'}
-	<MonitoringChannels channels={data.channels} />
+	<MonitoringChannels channels={data.channels} siteRules={data.rules!.site} />
 {:else}
 	<Panel title="Thresholds and timing">
 		<form method="POST" use:enhance novalidate class="grid max-w-xl gap-4">

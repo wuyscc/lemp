@@ -10,10 +10,11 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import { api } from '#lib/api.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import type { SiteRules } from '#lib/rules.js';
 	import { channelBody, channelSchema, type ChannelForm } from '#lib/schemas/monitoring.js';
 	import { CHANNEL_LABEL, testErrorText, type Channel, type ChannelTest, type ChannelType } from '#lib/monitoring.js';
 
-	let { channels }: { channels: Channel[] } = $props();
+	let { channels, siteRules }: { channels: Channel[]; siteRules: SiteRules } = $props();
 
 	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
@@ -35,10 +36,12 @@
 
 	const secretField = (t: ChannelType) => (t === 'telegram' ? 'bot_token' : t === 'webhook' ? 'url' : null);
 
-	const cf = superForm(defaults(initial, zod4(channelSchema)), {
+	// svelte-ignore state_referenced_locally
+	const schema = channelSchema(siteRules);
+	const cf = superForm(defaults(initial, zod4(schema)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(channelSchema),
+		validators: zod4Client(schema),
 		resetForm: false,
 		async onUpdate({ form }) {
 			formError = '';

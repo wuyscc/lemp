@@ -1,48 +1,33 @@
 import { z } from 'zod';
+import type { IniLimit } from '#lib/rules.js';
 
-// Mirrors helper.IniLimits (internal/helper/validate.go). Values are integers; memory/size keys are in MB.
-export const iniLimits = {
-	memory_limit: { min: 32, max: 4096, unit: 'M' },
-	upload_max_filesize: { min: 1, max: 2048, unit: 'M' },
-	post_max_size: { min: 1, max: 2048, unit: 'M' },
-	max_execution_time: { min: 1, max: 3600, unit: 's' },
-	max_input_vars: { min: 100, max: 100000, unit: '' }
-} as const;
-
-export type IniKey = keyof typeof iniLimits;
-export const iniKeys = Object.keys(iniLimits) as IniKey[];
+export type IniForm = Record<string, number | null>;
 
 // null / empty means "no override": the key is omitted from the request.
-const iniField = (k: IniKey) =>
+const iniField = (l: IniLimit) =>
 	z
 		.number('must be a number')
 		.int('must be a whole number')
-		.min(iniLimits[k].min, `must be at least ${iniLimits[k].min}`)
-		.max(iniLimits[k].max, `must be at most ${iniLimits[k].max}`)
+		.min(l.min, `must be at least ${l.min}`)
+		.max(l.max, `must be at most ${l.max}`)
 		.nullable();
 
-export const iniSchema = z.object({
-	memory_limit: iniField('memory_limit'),
-	upload_max_filesize: iniField('upload_max_filesize'),
-	post_max_size: iniField('post_max_size'),
-	max_execution_time: iniField('max_execution_time'),
-	max_input_vars: iniField('max_input_vars')
-});
-export type IniForm = z.infer<typeof iniSchema>;
+export function iniSchema(limits: Record<string, IniLimit>) {
+	const shape: Record<string, ReturnType<typeof iniField>> = {};
+	for (const [k, l] of Object.entries(limits)) shape[k] = iniField(l);
+	return z.object(shape);
+}
 
 /** Form values (null = unset) to the API map (unset keys omitted). */
 export function iniToApi(v: IniForm): Record<string, number> {
 	const out: Record<string, number> = {};
-	for (const k of iniKeys) if (v[k] != null) out[k] = v[k];
+	for (const [k, val] of Object.entries(v)) if (val != null) out[k] = val;
 	return out;
 }
 
 /** API map to form values. */
-export function iniFromApi(m: Record<string, number> | null | undefined): IniForm {
-	const out = {} as IniForm;
-	for (const k of iniKeys) out[k] = m?.[k] ?? null;
+export function iniFromApi(m: Record<string, number> | null | undefined, keys: string[]): IniForm {
+	const out: IniForm = {};
+	for (const k of keys) out[k] = m?.[k] ?? null;
 	return out;
 }
-
-// PUT /php/:version/ini body shape.
-export const phpIniSchema = z.object({ ini: iniSchema });

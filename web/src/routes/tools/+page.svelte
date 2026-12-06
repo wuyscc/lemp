@@ -87,4 +87,4 @@
 	</Panel>
 </div>
 
-<ToolRunDialog bind:tool={picked} sites={data.sites} />
+<ToolRunDialog bind:tool={picked} sites={data.sites} siteRules={data.rules!.site} />

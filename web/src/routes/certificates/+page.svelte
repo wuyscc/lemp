@@ -20,6 +20,10 @@
 	import { formError, requestError } from '#lib/errors.js';
 
 	let { data } = $props();
+	// svelte-ignore state_referenced_locally
+	const siteRules = data.rules!.site;
+	const issueSch = issueSchema(siteRules);
+	const uploadSch = uploadSchema(siteRules);
 	const params = $derived(page.url.searchParams);
 	const sort = $derived(params.get('sort') ?? 'not_after');
 	let q = $state(page.url.searchParams.get('q') ?? '');
@@ -44,10 +48,10 @@
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
 
-	const issue = superForm(defaults({ domain: '', email: '' }, zod4(issueSchema)), {
+	const issue = superForm(defaults({ domain: '', email: '' }, zod4(issueSch)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(issueSchema),
+		validators: zod4Client(issueSch),
 		resetForm: false,
 		async onUpdate({ form }) {
 			issueError = '';
@@ -62,10 +66,10 @@
 			await invalidateAll();
 		}
 	});
-	const upload = superForm(defaults({ domain: '', cert: '', key: '' }, zod4(uploadSchema)), {
+	const upload = superForm(defaults({ domain: '', cert: '', key: '' }, zod4(uploadSch)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(uploadSchema),
+		validators: zod4Client(uploadSch),
 		resetForm: false,
 		async onUpdate({ form }) {
 			uploadError = '';

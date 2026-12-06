@@ -21,6 +21,10 @@
 	import { REMOTE_LABEL, STATUS_DOT, STATUS_LABEL, durationText, errorText, sizeText, stamp, type BackupJob, type BackupRun } from '#lib/backups.js';
 
 	let { data } = $props();
+	// svelte-ignore state_referenced_locally
+	const rules = data.rules!;
+	const jobSch = jobSchema(rules.backup, rules.cron);
+	const restoreSch = restoreSchema(rules.backup);
 	const params = $derived(page.url.searchParams);
 	const tab = $derived(params.get('tab') === 'runs' ? 'runs' : params.get('tab') === 'targets' ? 'targets' : 'jobs');
 
@@ -59,10 +63,10 @@
 	let jobError = $state('');
 	let preset = $state('@daily');
 	const initial = { site_id: 0, schedule: '@daily', keep_last: 7, keep_days: 0, databases: [] as string[], encrypted: false, passphrase: '', target_id: null as number | null, keep_local: true, enabled: true };
-	const jf = superForm(defaults(initial, zod4(jobSchema)), {
+	const jf = superForm(defaults(initial, zod4(jobSch)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(jobSchema),
+		validators: zod4Client(jobSch),
 		resetForm: false,
 		async onUpdate({ form }) {
 			jobError = '';
@@ -93,7 +97,7 @@
 		preset = v;
 		if (v !== CUSTOM) $form.schedule = v;
 	}
-	const preview = $derived(validSchedule($form.schedule) ? describeSchedule($form.schedule) : '');
+	const preview = $derived(validSchedule($form.schedule, rules.cron) ? describeSchedule($form.schedule) : '');
 	// Remote targets need an encrypted archive (the passphrase stays on the server).
 	function onTarget() {
 		if ($form.target_id !== null) $form.encrypted = true;
@@ -158,10 +162,10 @@
 	let restoring = $state<BackupRun | null>(null);
 	let confirm = $state('');
 	let restoreError = $state('');
-	const rf = superForm(defaults({ files: true, db: false, passphrase: '' }, zod4(restoreSchema)), {
+	const rf = superForm(defaults({ files: true, db: false, passphrase: '' }, zod4(restoreSch)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(restoreSchema),
+		validators: zod4Client(restoreSch),
 		resetForm: false,
 		async onUpdate({ form }) {
 			restoreError = '';
@@ -240,9 +244,9 @@
 										{STATUS_LABEL[j.last_run.status]}
 									</span>
 									<span class="block text-xs text-muted-foreground">
-										{stamp(j.last_run.started_at)}{j.last_run.error ? ` · ${errorText(j.last_run.error)}` : ''}
+										{stamp(j.last_run.started_at)}{j.last_run.error ? ` · ${errorText(j.last_run.error, rules.backup.error_labels)}` : ''}
 									</span>
-									{#if j.last_run.remote_status === 'failed'}<span class="block text-xs text-destructive">Upload failed · {errorText(j.last_run.remote_error)}</span>{/if}
+									{#if j.last_run.remote_status === 'failed'}<span class="block text-xs text-destructive">Upload failed · {errorText(j.last_run.remote_error, rules.backup.error_labels)}</span>{/if}
 								{:else}
 									<span class="text-xs text-muted-foreground">Never</span>
 								{/if}
@@ -315,7 +319,7 @@
 									<span class="size-1.5 {STATUS_DOT[r.status]}" aria-hidden="true"></span>
 									{STATUS_LABEL[r.status]}
 								</span>
-								{#if r.error}<span class="block text-xs text-destructive">{errorText(r.error)}</span>{/if}
+								{#if r.error}<span class="block text-xs text-destructive">{errorText(r.error, rules.backup.error_labels)}</span>{/if}
 							</td>
 							<td class="{td} text-muted-foreground"><time datetime={r.started_at}>{stamp(r.started_at)}</time></td>
 							<td class="{td} tabular-nums">{r.status === 'ok' ? sizeText(r.size) : '—'}</td>
@@ -323,7 +327,7 @@
 							<td class={td}>
 								{#if r.remote_status}
 									<span class="text-xs {r.remote_status === 'failed' ? 'text-destructive' : ''}">
-										{r.remote_status === 'failed' ? `${REMOTE_LABEL.failed} · ${errorText(r.remote_error)}` : REMOTE_LABEL[r.remote_status]}
+										{r.remote_status === 'failed' ? `${REMOTE_LABEL.failed} · ${errorText(r.remote_error, rules.backup.error_labels)}` : REMOTE_LABEL[r.remote_status]}
 									</span>
 									<span class="block text-xs text-muted-foreground">{r.target_name}{r.local_present ? '' : ' · remote only'}</span>
 								{:else}<span class="text-xs text-muted-foreground">—</span>{/if}
@@ -331,7 +335,7 @@
 							<td class={td}>
 								{#if r.restore_status}
 									<span class="text-xs {r.restore_status === 'failed' ? 'text-destructive' : ''}">
-										{r.restore_status === 'running' ? 'Restoring…' : r.restore_status === 'ok' ? 'Restored' : errorText(r.restore_error)}
+										{r.restore_status === 'running' ? 'Restoring…' : r.restore_status === 'ok' ? 'Restored' : errorText(r.restore_error, rules.backup.error_labels)}
 									</span>
 								{:else}<span class="text-xs text-muted-foreground">—</span>{/if}
 							</td>
@@ -357,7 +361,7 @@
 		</nav>
 	{/if}
 {:else}
-	<BackupTargets targets={data.targets} />
+	<BackupTargets targets={data.targets} rules={rules.backup} />
 {/if}
 
 <Modal bind:open={jobOpen} title={editing ? `Edit backup job · ${editing.domain}` : 'Add backup job'}>

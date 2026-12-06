@@ -49,8 +49,8 @@ const (
 	restoreMargin = 64 << 20
 	archiveExt    = ".tar.zst"
 	encryptedExt  = ".age"
-	minPassphrase = 12
-	maxPassphrase = 128
+	MinPassphrase = 12
+	MaxPassphrase = 128
 )
 
 // scryptWorkFactor is the age scrypt cost (2^N); tests lower it.
@@ -74,7 +74,7 @@ func ValidBackupID(id string) bool {
 
 // ValidBackupPassphrase: 12-128 bytes of valid UTF-8 without control characters.
 func ValidBackupPassphrase(p string) bool {
-	if len(p) < minPassphrase || len(p) > maxPassphrase {
+	if len(p) < MinPassphrase || len(p) > MaxPassphrase {
 		return false
 	}
 	for _, r := range p {

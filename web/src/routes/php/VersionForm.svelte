@@ -13,10 +13,12 @@
 	let saved = $state(false);
 
 	// svelte-ignore state_referenced_locally
-	const { form, errors, enhance, submitting } = superForm(defaults(iniFromApi(version.ini), zod4(iniSchema)), {
+	const schema = iniSchema(limits);
+	// svelte-ignore state_referenced_locally
+	const { form, errors, enhance, submitting } = superForm(defaults(iniFromApi(version.ini, Object.keys(limits)), zod4(schema)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(iniSchema),
+		validators: zod4Client(schema),
 		resetForm: false,
 		async onUpdate({ form }) {
 			formError = '';

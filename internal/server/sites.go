@@ -600,7 +600,9 @@ func helperErr(err error) error {
 	return api.Err(fiber.StatusBadGateway, "helper_failed", "the privileged helper failed to apply the change")
 }
 
-var monitorPathRe = regexp.MustCompile(`^/[A-Za-z0-9._~%/:@!$&'()*+,;=?-]{0,199}$`)
+const monitorPathPattern = `^/[A-Za-z0-9._~%/:@!$&'()*+,;=?-]{0,199}$`
+
+var monitorPathRe = regexp.MustCompile(monitorPathPattern)
 
 func validMonitorPath(p string) bool { return monitorPathRe.MatchString(p) }
 

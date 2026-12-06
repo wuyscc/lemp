@@ -26,11 +26,18 @@ const maxSockPath = 107
 
 const segPat = `[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}`
 
+const (
+	rootPattern     = `^` + segPat + `(?:/` + segPat + `){0,7}$`
+	urlPathPattern  = `^/[A-Za-z0-9._~/-]{0,254}$`
+	urlPattern      = `^https?://` + site.DomainPattern + `(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/%?=&+-]{0,1000})?$`
+	authUserPattern = `^[A-Za-z0-9._-]{1,32}$`
+)
+
 var (
-	rootRe     = regexp.MustCompile(`^` + segPat + `(?:/` + segPat + `){0,7}$`)
-	urlPathRe  = regexp.MustCompile(`^/[A-Za-z0-9._~/-]{0,254}$`)
-	urlRe      = regexp.MustCompile(`^https?://` + site.DomainPattern + `(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/%?=&+-]{0,1000})?$`)
-	authUserRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,32}$`)
+	rootRe     = regexp.MustCompile(rootPattern)
+	urlPathRe  = regexp.MustCompile(urlPathPattern)
+	urlRe      = regexp.MustCompile(urlPattern)
+	authUserRe = regexp.MustCompile(authUserPattern)
 	bcryptRe   = regexp.MustCompile(`^\$2[aby]\$(?:0[4-9]|[12][0-9]|3[01])\$[./A-Za-z0-9]{53}$`)
 )
 

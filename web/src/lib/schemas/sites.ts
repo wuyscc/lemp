@@ -1,54 +1,54 @@
 import { z } from 'zod';
+import type { PHPRules, SiteRules } from '#lib/rules.js';
 import { iniSchema } from './php.js';
 
-// Mirrors internal/helper/validate.go and the siteReq tags in internal/server/sites.go.
-const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
-export const domainPat = `(?:${label}\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])`;
-const seg = '[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}';
-const domainRe = new RegExp(`^${domainPat}$`);
-const rootRe = new RegExp(`^${seg}(?:/${seg}){0,7}$`);
-const pathRe = /^\/[A-Za-z0-9._~/-]{0,254}$/;
-const urlRe = new RegExp(`^https?://${domainPat}(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/%?=&+-]{0,1000})?$`);
-const authUserRe = /^[A-Za-z0-9._-]{1,32}$/;
+export type Redirect = { from: string; to: string; code: 301 | 302 };
 
-export const MAX_DOMAIN = 57; // helper.MaxDomainLen: keeps the FPM socket path under the unix limit
-export const MAX_REDIRECTS = 50;
-export const MAX_CHILDREN = { min: 1, max: 200 };
-export const PMS = ['static', 'dynamic', 'ondemand'] as const;
-
-const validPath = (p: string) => pathRe.test(p) && !p.includes('//') && !`${p}/`.includes('/./') && !`${p}/`.includes('/../');
+const validPath = (pathRe: RegExp, p: string) =>
+	pathRe.test(p) && !p.includes('//') && !`${p}/`.includes('/./') && !`${p}/`.includes('/../');
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 
-export const domainSchema = z
-	.string()
-	.min(1, 'required')
-	.max(MAX_DOMAIN, `must be at most ${MAX_DOMAIN} characters`)
-	.refine((d) => domainRe.test(d), 'must be a lowercase domain such as example.com');
-
-export const rootSchema = z
-	.string()
-	.refine((r) => r === '' || rootRe.test(r), 'use up to 8 folders of letters, digits, _ - . (no leading dot)');
-
-export const redirectSchema = z.object({
-	from: z.string().min(1, 'required').refine(validPath, 'must be a path like /old (letters, digits, . _ ~ / -)'),
-	to: z
+export function domainSchema(r: SiteRules) {
+	const domainRe = new RegExp(`^${r.domain_pattern}$`);
+	return z
 		.string()
 		.min(1, 'required')
-		.refine((t) => validPath(t) || urlRe.test(t), 'must be a path like /new or an http(s) URL with a lowercase host'),
-	code: z.union([z.literal(301), z.literal(302)])
-});
-export type Redirect = z.infer<typeof redirectSchema>;
+		.max(r.max_domain_len, `must be at most ${r.max_domain_len} characters`)
+		.refine((d) => domainRe.test(d), 'must be a lowercase domain such as example.com');
+}
 
-export const redirectsSchema = z
-	.array(redirectSchema)
-	.max(MAX_REDIRECTS, `at most ${MAX_REDIRECTS} redirects`)
-	.superRefine((rs, ctx) => {
-		const seen = new Set<string>();
-		rs.forEach((r, i) => {
-			if (seen.has(r.from)) ctx.addIssue({ code: 'custom', path: [i, 'from'], message: 'duplicate' });
-			seen.add(r.from);
-		});
+export function rootSchema(r: SiteRules) {
+	const rootRe = new RegExp(r.root_pattern);
+	return z
+		.string()
+		.refine((v) => v === '' || rootRe.test(v), 'use up to 8 folders of letters, digits, _ - . (no leading dot)');
+}
+
+export function redirectSchema(r: SiteRules) {
+	const pathRe = new RegExp(r.url_path_pattern);
+	const urlRe = new RegExp(r.url_pattern);
+	return z.object({
+		from: z.string().min(1, 'required').refine((p) => validPath(pathRe, p), 'must be a path like /old (letters, digits, . _ ~ / -)'),
+		to: z
+			.string()
+			.min(1, 'required')
+			.refine((t) => validPath(pathRe, t) || urlRe.test(t), 'must be a path like /new or an http(s) URL with a lowercase host'),
+		code: z.union([z.literal(301), z.literal(302)])
 	});
+}
+
+export function redirectsSchema(r: SiteRules) {
+	return z
+		.array(redirectSchema(r))
+		.max(r.max_redirects, `at most ${r.max_redirects} redirects`)
+		.superRefine((rs, ctx) => {
+			const seen = new Set<string>();
+			rs.forEach((item, i) => {
+				if (seen.has(item.from)) ctx.addIssue({ code: 'custom', path: [i, 'from'], message: 'duplicate' });
+				seen.add(item.from);
+			});
+		});
+}
 
 // Basic auth as flat form fields; mapped to basic_auth{user,password} on submit.
 // A blank password is allowed only when the site already has one stored (hadAuth).
@@ -61,48 +61,60 @@ const authFields = {
 export function checkAuth(
 	v: { auth_enabled: boolean; auth_user: string; auth_password: string },
 	ctx: z.RefinementCtx,
-	hadAuth: boolean
+	hadAuth: boolean,
+	r: SiteRules
 ) {
 	if (!v.auth_enabled) return;
+	const authUserRe = new RegExp(r.auth_user_pattern);
 	if (!authUserRe.test(v.auth_user))
 		ctx.addIssue({ code: 'custom', path: ['auth_user'], message: 'use 1-32 letters, digits, . _ -' });
 	if (v.auth_password === '') {
 		if (!hadAuth) ctx.addIssue({ code: 'custom', path: ['auth_password'], message: 'required' });
-	} else if ([...v.auth_password].length < 8) {
-		ctx.addIssue({ code: 'custom', path: ['auth_password'], message: 'must be at least 8 characters' });
-	} else if (bytes(v.auth_password) > 72) {
-		ctx.addIssue({ code: 'custom', path: ['auth_password'], message: 'must be at most 72 bytes' });
+	} else if ([...v.auth_password].length < r.auth_password.min) {
+		ctx.addIssue({ code: 'custom', path: ['auth_password'], message: `must be at least ${r.auth_password.min} characters` });
+	} else if (bytes(v.auth_password) > r.auth_password.max) {
+		ctx.addIssue({ code: 'custom', path: ['auth_password'], message: `must be at most ${r.auth_password.max} bytes` });
 	}
 }
 
-export const createSiteSchema = z
-	.object({
-		domain: domainSchema,
+export function createSiteSchema(r: SiteRules) {
+	return z
+		.object({
+			domain: domainSchema(r),
+			php_version: z.string(),
+			root: rootSchema(r),
+			redirects: redirectsSchema(r),
+			...authFields
+		})
+		.superRefine((v, ctx) => checkAuth(v, ctx, false, r));
+}
+
+export function generalSchema(r: SiteRules) {
+	const monitorRe = new RegExp(r.monitor_path_pattern);
+	return z.object({
+		status: z.enum(['active', 'disabled']),
+		root: rootSchema(r),
+		ssl: z.boolean(),
+		monitor: z.boolean(),
+		monitor_path: z
+			.string()
+			.refine((p) => p === '' || monitorRe.test(p), 'must start with / and use URL path characters only')
+	});
+}
+
+export function poolSchema(r: PHPRules) {
+	return z.object({
 		php_version: z.string(),
-		root: rootSchema,
-		redirects: redirectsSchema,
-		...authFields
-	})
-	.superRefine((v, ctx) => checkAuth(v, ctx, false));
+		pm: z.string().refine((v) => r.pms.includes(v), 'invalid process manager'),
+		max_children: z
+			.number('must be a number')
+			.int('must be a whole number')
+			.min(r.children.min, `must be at least ${r.children.min}`)
+			.max(r.children.max, `must be at most ${r.children.max}`),
+		ini: iniSchema(r.ini_limits)
+	});
+}
 
-export const generalSchema = z.object({
-	status: z.enum(['active', 'disabled']),
-	root: rootSchema,
-	ssl: z.boolean(),
-	monitor: z.boolean(),
-	monitor_path: z.string().refine((p) => p === '' || /^\/[A-Za-z0-9._~%/:@!$&'()*+,;=?-]{0,199}$/.test(p), 'must start with / and use URL path characters only')
-});
-
-export const poolSchema = z.object({
-	php_version: z.string(),
-	pm: z.enum(PMS),
-	max_children: z
-		.number('must be a number')
-		.int('must be a whole number')
-		.min(MAX_CHILDREN.min, `must be at least ${MAX_CHILDREN.min}`)
-		.max(MAX_CHILDREN.max, `must be at most ${MAX_CHILDREN.max}`),
-	ini: iniSchema
-});
-
-export const accessSchema = (hadAuth: boolean) =>
-	z.object({ redirects: redirectsSchema, ...authFields }).superRefine((v, ctx) => checkAuth(v, ctx, hadAuth));
+export function accessSchema(r: SiteRules, hadAuth: boolean) {
+	return z.object({ redirects: redirectsSchema(r), ...authFields }).superRefine((v, ctx) => checkAuth(v, ctx, hadAuth, r));
+}

@@ -32,7 +32,7 @@ const (
 
 func init() {
 	api.Register("backup_passphrase", func(s string) bool { return s == "" || helper.ValidBackupPassphrase(s) },
-		fmt.Sprintf("must be %d-%d characters without control characters", 12, 128))
+		fmt.Sprintf("must be %d-%d characters without control characters", helper.MinPassphrase, helper.MaxPassphrase))
 }
 
 // BackupRun is one backup execution (and, after a restore, its outcome).

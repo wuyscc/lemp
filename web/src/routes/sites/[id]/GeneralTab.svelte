@@ -6,17 +6,20 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
 	import { api } from '#lib/api.js';
+	import type { SiteRules } from '#lib/rules.js';
 	import { generalSchema } from '#lib/schemas/sites.js';
 	import { siteBody, siteFormError, type Site } from '#lib/sites.js';
 
-	let { site, saved, ondelete }: { site: Site; saved: () => Promise<void>; ondelete: () => void } = $props();
+	let { site, rules, saved, ondelete }: { site: Site; rules: SiteRules; saved: () => Promise<void>; ondelete: () => void } = $props();
 	let formError = $state('');
 
 	// Initial values only: the parent remounts this tab when the site changes.
 	// svelte-ignore state_referenced_locally
-	const { form, errors, enhance, submitting } = superForm(defaults({ status: site.status, root: site.root, ssl: site.ssl, monitor: site.monitor, monitor_path: site.monitor_path }, zod4(generalSchema)), {
+	const schema = generalSchema(rules);
+	// svelte-ignore state_referenced_locally
+	const { form, errors, enhance, submitting } = superForm(defaults({ status: site.status, root: site.root, ssl: site.ssl, monitor: site.monitor, monitor_path: site.monitor_path }, zod4(schema)), {
 		SPA: true,
-		validators: zod4Client(generalSchema),
+		validators: zod4Client(schema),
 		resetForm: false,
 		async onUpdate({ form }) {
 			formError = '';

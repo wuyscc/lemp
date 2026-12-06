@@ -108,6 +108,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 		}
 		return api.OK(c, fiber.Map{"os": e.OS, "family": e.Family, "db": e.DB, "php": vers})
 	})
+	v1.Get("/system/rules", systemRules)
 	st := &sites{db: db, env: e, h: h}
 	v1.Get("/sites", st.list)
 	v1.Get("/sites/importable", st.listImportable)

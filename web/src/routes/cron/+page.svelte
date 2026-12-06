@@ -12,10 +12,13 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import { api } from '#lib/api.js';
 	import { CUSTOM, KIND_LABEL, PRESETS, describeSchedule, type CronEntry } from '#lib/cron.js';
-	import { MAX_CRON_ENTRIES, cronSchema, validSchedule } from '#lib/schemas/cron.js';
+	import { cronSchema, validSchedule } from '#lib/schemas/cron.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
 
 	let { data } = $props();
+	// svelte-ignore state_referenced_locally
+	const cronRules = data.rules!.cron;
+	const schema = cronSchema(cronRules);
 	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
@@ -33,10 +36,10 @@
 	let preset = $state(PRESETS[0].value);
 
 	const initial = { schedule: PRESETS[0].value, kind: 'php' as 'php' | 'artisan', script: '', enabled: true };
-	const cron = superForm(defaults(initial, zod4(cronSchema)), {
+	const cron = superForm(defaults(initial, zod4(schema)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(cronSchema),
+		validators: zod4Client(schema),
 		resetForm: false,
 		async onUpdate({ form }) {
 			formError = '';
@@ -67,7 +70,7 @@
 		preset = v;
 		if (v !== CUSTOM) $form.schedule = v;
 	}
-	const preview = $derived(validSchedule($form.schedule) ? describeSchedule($form.schedule) : '');
+	const preview = $derived(validSchedule($form.schedule, cronRules) ? describeSchedule($form.schedule) : '');
 
 	let toDelete = $state<CronEntry | null>(null);
 	let busy = $state(false);
@@ -104,7 +107,7 @@
 <svelte:head><title>Cron · meow</title></svelte:head>
 
 <PageHeader title="Cron" subtitle="Scheduled PHP scripts per site, run as the web user">
-	{#if data.site}<Button onclick={() => openEdit(null)} disabled={data.entries.length >= MAX_CRON_ENTRIES} class="h-9 {btn}"><Plus />Add job</Button>{/if}
+	{#if data.site}<Button onclick={() => openEdit(null)} disabled={data.entries.length >= cronRules.max_entries} class="h-9 {btn}"><Plus />Add job</Button>{/if}
 </PageHeader>
 
 {#if data.sites.length === 0}
@@ -167,7 +170,7 @@
 				</tbody>
 			</table>
 		</div>
-		<p class="pt-3 text-xs text-muted-foreground">{data.entries.length} of {MAX_CRON_ENTRIES} jobs. Output is discarded; jobs run with the server time zone.</p>
+		<p class="pt-3 text-xs text-muted-foreground">{data.entries.length} of {cronRules.max_entries} jobs. Output is discarded; jobs run with the server time zone.</p>
 	{/if}
 {/if}
 

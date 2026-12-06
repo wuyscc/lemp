@@ -14,12 +14,16 @@
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
 	import { api, ApiError } from '#lib/api.js';
-	import { createSiteSchema, domainSchema, MAX_DOMAIN } from '#lib/schemas/sites.js';
+	import { createSiteSchema, domainSchema } from '#lib/schemas/sites.js';
 	import { authBody, siteFormError, type Site } from '#lib/sites.js';
 	import ImportSites from '#lib/components/ImportSites.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 
 	let { data } = $props();
+	// svelte-ignore state_referenced_locally
+	const siteRules = data.rules!.site;
+	const createSchema = createSiteSchema(siteRules);
+	const checkDomain = domainSchema(siteRules);
 	const params = $derived(page.url.searchParams);
 	const sort = $derived(params.get('sort') ?? 'domain');
 	let q = $state(page.url.searchParams.get('q') ?? '');
@@ -46,10 +50,10 @@
 		['created_at', 'Created']
 	] as const;
 
-	const { form, errors, enhance, submitting, reset } = superForm(defaults(zod4(createSiteSchema)), {
+	const { form, errors, enhance, submitting, reset } = superForm(defaults(zod4(createSchema)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(createSiteSchema),
+		validators: zod4Client(createSchema),
 		resetForm: false,
 		async onUpdate({ form }) {
 			formError = '';
@@ -105,7 +109,7 @@
 	async function startPreset(e: SubmitEvent) {
 		e.preventDefault();
 		pError = pDomainError = '';
-		const d = domainSchema.safeParse(pDomain);
+		const d = checkDomain.safeParse(pDomain);
 		if (!d.success) {
 			pDomainError = d.error.issues[0].message;
 			return;
@@ -269,7 +273,7 @@
 		</form>
 	{:else}
 	<form method="POST" use:enhance novalidate class="grid gap-4">
-		<Field id="domain" label="Domain" error={$errors.domain} hint="Lowercase, up to {MAX_DOMAIN} characters. It cannot be changed later.">
+		<Field id="domain" label="Domain" error={$errors.domain} hint="Lowercase, up to {siteRules.max_domain_len} characters. It cannot be changed later.">
 			<Input id="domain" bind:value={$form.domain} placeholder="example.com" autocomplete="off" spellcheck="false" aria-invalid={$errors.domain ? 'true' : undefined} aria-describedby="domain-hint{$errors.domain ? ' domain-err' : ''}" />
 		</Field>
 		{#if preset === 'php'}
@@ -282,7 +286,7 @@
 		<Field id="root" label="Document root folder" error={$errors.root} hint="Relative to the site folder. Leave blank to serve the site folder itself.">
 			<Input id="root" bind:value={$form.root} placeholder="public" autocomplete="off" spellcheck="false" aria-invalid={$errors.root ? 'true' : undefined} aria-describedby="root-hint{$errors.root ? ' root-err' : ''}" />
 		</Field>
-		<RedirectsEditor bind:redirects={$form.redirects} errors={$errors.redirects as never} prefix="new-redirect" />
+		<RedirectsEditor bind:redirects={$form.redirects} maxRedirects={siteRules.max_redirects} errors={$errors.redirects as never} prefix="new-redirect" />
 		<AuthFields bind:enabled={$form.auth_enabled} bind:user={$form.auth_user} bind:password={$form.auth_password} errors={$errors} prefix="new-auth" />
 		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
 		<div class="flex justify-end gap-2">

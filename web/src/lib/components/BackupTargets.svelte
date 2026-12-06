@@ -11,10 +11,11 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import { api } from '#lib/api.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import type { BackupRules } from '#lib/rules.js';
 	import { targetBody, targetSchema, type TargetForm } from '#lib/schemas/backups.js';
 	import { TARGET_LABEL, errorText, type BackupTarget, type TargetTest, type TargetType } from '#lib/backups.js';
 
-	let { targets }: { targets: BackupTarget[] } = $props();
+	let { targets, rules }: { targets: BackupTarget[]; rules: BackupRules } = $props();
 
 	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
@@ -38,10 +39,12 @@
 	/** The API reports config.<field> / secrets.<field>; the form is flat. */
 	const stripPrefix = (f: string) => f.replace(/^(config|secrets)\./, '');
 
-	const tf = superForm(defaults(initial, zod4(targetSchema)), {
+	// svelte-ignore state_referenced_locally
+	const schema = targetSchema(rules);
+	const tf = superForm(defaults(initial, zod4(schema)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(targetSchema),
+		validators: zod4Client(schema),
 		resetForm: false,
 		async onUpdate({ form }) {
 			formError = '';
@@ -84,7 +87,7 @@
 	}
 
 	function fail(token: string) {
-		result = { ok: false, text: errorText(token) };
+		result = { ok: false, text: errorText(token, rules.error_labels) };
 	}
 
 	/**
@@ -95,7 +98,7 @@
 		result = null;
 		formError = '';
 		const probeOnly = $form.type === 'sftp' && !$form.host_key;
-		if (!targetSchema.safeParse(probeOnly ? { ...$form, host_key: 'SHA256:' + 'A'.repeat(43) } : $form).success) {
+		if (!schema.safeParse(probeOnly ? { ...$form, host_key: 'SHA256:' + 'A'.repeat(43) } : $form).success) {
 			result = { ok: false, text: 'Fix the highlighted fields first.' };
 			await tf.validateForm({ update: true });
 			return;
@@ -129,7 +132,7 @@
 		rowResult = null;
 		try {
 			const r = await api<TargetTest>('POST', 'backup-targets/test', { id: t.id, type: t.type, config: t.config });
-			rowResult = r.error ? { id: t.id, ok: false, text: errorText(r.error) } : { id: t.id, ok: r.ok, text: 'Connection works' };
+			rowResult = r.error ? { id: t.id, ok: false, text: errorText(r.error, rules.error_labels) } : { id: t.id, ok: r.ok, text: 'Connection works' };
 		} catch (e) {
 			rowResult = { id: t.id, ok: false, text: requestError(e) };
 		}

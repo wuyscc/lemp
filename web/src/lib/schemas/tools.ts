@@ -1,10 +1,8 @@
 import { z } from 'zod';
-import { domainPat } from './sites.js';
+import type { SiteRules } from '#lib/rules.js';
 import type { SettingKind, Tool } from '../tools.js';
 
 // Mirrors internal/helper/tools.go (checkTool, validPHPSetting) and meow's phpcfg_valid.
-const domainRe = new RegExp(`^${domainPat}$`);
-const emailRe = new RegExp(`^[A-Za-z0-9._%+-]{1,64}@${domainPat}$`);
 const adminUserRe = /^[A-Za-z0-9._@-]{1,60}$/;
 const control = /[\u0000-\u001f\u007f]/;
 
@@ -35,7 +33,9 @@ export const emptyToolForm = (): ToolForm => ({
 });
 
 /** Zod schema for the run dialog of one tool, generated from its argument list. */
-export function toolFormSchema(tool: Tool) {
+export function toolFormSchema(tool: Tool, siteRules: SiteRules) {
+	const domainRe = new RegExp(`^${siteRules.domain_pattern}$`);
+	const emailRe = new RegExp(`^[A-Za-z0-9._%+-]{1,64}@${siteRules.domain_pattern}$`);
 	const shape: Record<string, z.ZodType> = {};
 	for (const a of tool.args) {
 		switch (a.type) {
@@ -43,7 +43,7 @@ export function toolFormSchema(tool: Tool) {
 				shape.domain = z
 					.string()
 					.min(1, 'required')
-					.max(57, 'must be at most 57 characters')
+					.max(siteRules.max_domain_len, `must be at most ${siteRules.max_domain_len} characters`)
 					.refine((d) => domainRe.test(d), 'must be a lowercase domain such as example.com');
 				break;
 			case 'php':

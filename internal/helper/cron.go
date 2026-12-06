@@ -13,12 +13,20 @@ import (
 // must be root-owned and not group/world writable, which put guarantees.
 const CronDir = "/etc/cron.d"
 
-var (
+const (
 	// A .php path of up to 8 plain segments (no leading dot, so no "." or
 	// ".."); every character is shell-safe, so it needs no quoting.
-	cronScriptRe = regexp.MustCompile(`^(?:` + segPat + `/){0,7}[A-Za-z0-9_-][A-Za-z0-9._-]{0,59}\.php$`)
-	cronFieldRe  = regexp.MustCompile(`^[0-9*,/-]+$`)
+	cronScriptPattern = `^(?:` + segPat + `/){0,7}[A-Za-z0-9_-][A-Za-z0-9._-]{0,59}\.php$`
+	cronFieldPattern  = `^[0-9*,/-]+$`
 )
+
+var (
+	cronScriptRe = regexp.MustCompile(cronScriptPattern)
+	cronFieldRe  = regexp.MustCompile(cronFieldPattern)
+)
+
+// CronSpecials lists the special schedule keywords accepted by ValidCronSchedule.
+var CronSpecials = []string{"@hourly", "@daily", "@weekly", "@monthly", "@yearly"}
 
 var cronSpecials = map[string]bool{"@hourly": true, "@daily": true, "@weekly": true, "@monthly": true, "@yearly": true}
 

@@ -149,16 +149,27 @@ type Target interface {
 	Close() error
 }
 
+const (
+	hostPattern     = `^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?){0,10}$`
+	endpointPattern = `^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?){0,10}(?::[0-9]{1,5})?$`
+	bucketPattern   = `^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`
+	regionPattern   = `^[a-z0-9-]{1,32}$`
+	prefixPattern   = `^[A-Za-z0-9._-]{1,64}(?:/[A-Za-z0-9._-]{1,64}){0,7}$`
+	sftpUserPattern = `^[A-Za-z0-9._-]{1,64}$`
+	fingerPattern   = `^SHA256:[A-Za-z0-9+/]{43}$`
+	dirSegPattern   = `^[A-Za-z0-9._-]+$`
+	pemKeyStart     = "-----BEGIN "
+)
+
 var (
-	hostRe      = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?){0,10}$`)
-	bucketRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
-	regionRe    = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
-	prefixRe    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}(?:/[A-Za-z0-9._-]{1,64}){0,7}$`)
-	sftpUserRe  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
-	fingerRe    = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
-	remoteName  = regexp.MustCompile(`^\.?[A-Za-z0-9][A-Za-z0-9._-]{0,200}$`)
-	dirSegRe    = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	pemKeyStart = "-----BEGIN "
+	hostRe     = regexp.MustCompile(hostPattern)
+	bucketRe   = regexp.MustCompile(bucketPattern)
+	regionRe   = regexp.MustCompile(regionPattern)
+	prefixRe   = regexp.MustCompile(prefixPattern)
+	sftpUserRe = regexp.MustCompile(sftpUserPattern)
+	fingerRe   = regexp.MustCompile(fingerPattern)
+	remoteName = regexp.MustCompile(`^\.?[A-Za-z0-9][A-Za-z0-9._-]{0,200}$`)
+	dirSegRe   = regexp.MustCompile(dirSegPattern)
 )
 
 const maxCredLen = 256

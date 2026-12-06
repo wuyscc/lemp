@@ -7,25 +7,28 @@
 	import Field from '#lib/components/Field.svelte';
 	import IniFields from '#lib/components/IniFields.svelte';
 	import { api } from '#lib/api.js';
+	import type { PHPRules } from '#lib/rules.js';
 	import { iniFromApi, iniToApi } from '#lib/schemas/php.js';
-	import { MAX_CHILDREN, PMS, poolSchema } from '#lib/schemas/sites.js';
+	import { poolSchema } from '#lib/schemas/sites.js';
 	import { siteBody, siteFormError, type PhpInfo, type Site } from '#lib/sites.js';
 
-	let { site, php, saved }: { site: Site; php: PhpInfo; saved: () => Promise<void> } = $props();
+	let { site, php, rules, saved }: { site: Site; php: PhpInfo; rules: PHPRules; saved: () => Promise<void> } = $props();
 	let formError = $state('');
 
 	// Initial values only: the parent remounts this tab when the site changes.
+	// svelte-ignore state_referenced_locally
+	const schema = poolSchema(rules);
 	// svelte-ignore state_referenced_locally
 	const initial = {
 		php_version: site.php_version,
 		pm: site.pool.pm,
 		max_children: site.pool.max_children,
-		ini: iniFromApi(site.ini)
+		ini: iniFromApi(site.ini, Object.keys(php.ini_limits))
 	};
-	const { form, errors, enhance, submitting } = superForm(defaults(initial, zod4(poolSchema)), {
+	const { form, errors, enhance, submitting } = superForm(defaults(initial, zod4(schema)), {
 		SPA: true,
 		dataType: 'json',
-		validators: zod4Client(poolSchema),
+		validators: zod4Client(schema),
 		resetForm: false,
 		async onUpdate({ form }) {
 			formError = '';
@@ -57,10 +60,10 @@
 	<div class="grid gap-4 sm:grid-cols-2">
 		<Field id="p-pm" label="Process manager" error={$errors.pm}>
 			<select id="p-pm" class={sel} bind:value={$form.pm}>
-				{#each PMS as pm}<option value={pm}>{pm}</option>{/each}
+				{#each rules.pms as pm}<option value={pm}>{pm}</option>{/each}
 			</select>
 		</Field>
-		<Field id="p-children" label="Max children" error={$errors.max_children} hint="{MAX_CHILDREN.min} to {MAX_CHILDREN.max}.">
+		<Field id="p-children" label="Max children" error={$errors.max_children} hint="{rules.children.min} to {rules.children.max}.">
 			<Input id="p-children" type="number" inputmode="numeric" bind:value={$form.max_children} aria-invalid={$errors.max_children ? 'true' : undefined} aria-describedby="p-children-hint{$errors.max_children ? ' p-children-err' : ''}" />
 		</Field>
 	</div>

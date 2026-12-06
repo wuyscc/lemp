@@ -1222,6 +1222,41 @@
     }
    }
   },
+  "/system/rules": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Validation rules and error labels",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/SystemRules"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
   "/search": {
    "get": {
     "tags": [
@@ -7218,6 +7253,23 @@
        "type": "string"
       },
       "description": "Installed PHP versions"
+     }
+    }
+   },
+   "SystemRules": {
+    "type": "object",
+    "properties": {
+     "site": {
+      "type": "object"
+     },
+     "php": {
+      "type": "object"
+     },
+     "backup": {
+      "type": "object"
+     },
+     "cron": {
+      "type": "object"
      }
     }
    },

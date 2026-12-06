@@ -51,6 +51,13 @@ func (l Layout) TuneConf() string { return l.VhostDir() + "/00-lemp.conf" }
 // Snippets is included by vhosts, not loaded on its own.
 func (l Layout) Snippets() string { return l.VhostDir() + "/snippets" }
 
+// PHPSnippetName is meow's PHP snippet (client_max_body_size and
+// fastcgi_read_timeout), relative to VhostDir; PHP vhosts include it.
+const PHPSnippetName = "snippets/meow-php.conf"
+
+// PHPSnippet is the file of PHPSnippetName.
+func (l Layout) PHPSnippet() string { return l.VhostDir() + "/" + PHPSnippetName }
+
 // Htpasswd is the password file of kind (pma|panel).
 func (l Layout) Htpasswd(kind string) string { return l.dir() + "/.htpasswd-" + kind }
 

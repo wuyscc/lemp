@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+
+	"meow/internal/core/stack/site"
 )
 
 // Tools run a fixed allowlist of `meow` subcommands (docs/INIT-CONTRACT.md) as
@@ -31,59 +33,16 @@ const (
 )
 
 var (
-	toolJobRe  = regexp.MustCompile(`^[0-9a-f]{16}$`)
-	ansiRe     = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
-	sizeRe     = regexp.MustCompile(`^[0-9]{1,9}[KMG]$`)
-	intRe      = regexp.MustCompile(`^[0-9]{1,10}$`)
-	tzRe       = regexp.MustCompile(`^[A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*$`)
-	errLevelRe = regexp.MustCompile(`^(?:[0-9]{1,6}|E_[A-Z_]+(?: ?[&|^] ?~?E_[A-Z_]+)*)$`)
-	adminUser  = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,60}$`)
+	toolJobRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+	ansiRe    = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
+	adminUser = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,60}$`)
 )
 
-// PHPSetting is one key `meow php set` accepts (modules/phpcfg.sh
-// PHPCFG_KEYS), with the shape of its value.
-type PHPSetting struct {
-	Key     string `json:"key"`
-	Kind    string `json:"kind"` // size | int | onoff | timezone | errlevel
-	Example string `json:"example"`
-}
+// PHPSetting is one key `meow php set` accepts; see site.Settings.
+type PHPSetting = site.Setting
 
-// PHPSettings mirrors meow's key allowlist and phpcfg_valid.
-var PHPSettings = []PHPSetting{
-	{"upload_max_filesize", "size", "128M"},
-	{"post_max_size", "size", "140M"},
-	{"memory_limit", "size", "256M"},
-	{"max_execution_time", "int", "120"},
-	{"max_input_time", "int", "120"},
-	{"max_input_vars", "int", "5000"},
-	{"max_file_uploads", "int", "50"},
-	{"session.gc_maxlifetime", "int", "1440"},
-	{"date.timezone", "timezone", "Europe/Berlin"},
-	{"display_errors", "onoff", "Off"},
-	{"opcache.enable", "onoff", "On"},
-	{"error_reporting", "errlevel", "E_ALL & ~E_NOTICE"},
-}
-
-func validPHPSetting(key, val string) bool {
-	for _, s := range PHPSettings {
-		if s.Key != key {
-			continue
-		}
-		switch s.Kind {
-		case "size":
-			return sizeRe.MatchString(val)
-		case "int":
-			return intRe.MatchString(val)
-		case "onoff":
-			return val == "On" || val == "Off"
-		case "timezone":
-			return len(val) <= 64 && tzRe.MatchString(val)
-		default:
-			return len(val) <= 128 && errLevelRe.MatchString(val)
-		}
-	}
-	return false
-}
+// PHPSettings is the allowlist of `meow php set` keys, owned by the Site module.
+var PHPSettings = site.Settings
 
 type toolSpec struct {
 	domain   string // "" = takes none; "new" = its vhost must not exist (meow creates it); "site" = its vhost must exist
@@ -203,7 +162,7 @@ func (s *Server) checkTool(a ToolRunArgs) (toolSpec, []string, []string, error) 
 		return sp, nil, nil, toolErr("settings", "at least one setting is required")
 	}
 	for k, v := range a.Settings {
-		if !validPHPSetting(k, v) {
+		if !site.ValidSetting(k, v) {
 			return sp, nil, nil, toolErr("settings."+k, "not an allowed setting or value")
 		}
 	}

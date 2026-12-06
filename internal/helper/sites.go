@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"text/template"
 
+	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 )
 
@@ -67,32 +68,20 @@ func (s *Server) sessionDir(domain string) string { return s.cfg.SessionDir + "/
 
 func poolFile(domain string) string { return "lemp-" + domain + ".conf" }
 
-// vhostType is the installer's site type for the header: the type of the
-// vhost being replaced when it still fits (wordpress, laravel), else php or static.
-func vhostType(php string, prev vhostFile) string {
-	if siteTypes[prev.Type] && (prev.Type == "static") == (php == "") {
-		return prev.Type
-	}
-	if php == "" {
-		return "static"
-	}
-	return "php"
-}
-
 // renderVhost renders conf.d/<domain>.conf. prev is the vhost being replaced
 // (zero if none): its installer type and www alias are kept. certDir is the
 // directory of the certificate to serve over HTTPS ("" = HTTP only).
-func (s *Server) renderVhost(a VhostArgs, prev vhostFile, certDir string) (string, error) {
+func (s *Server) renderVhost(a VhostArgs, prev site.Vhost, certDir string) (string, error) {
 	base := path.Join(s.cfg.SitesRoot, a.Domain)
 	names := a.Domain
-	if prev.hasName("www." + a.Domain) {
+	if prev.HasName("www." + a.Domain) {
 		names += " www." + a.Domain
 	}
 	v := struct {
 		VhostArgs
-		Type, Base, Names, DocRoot, Sock, LogDir, CertDir, Htpasswd, Snippet string
-	}{VhostArgs: a, Type: vhostType(a.PHP, prev), Base: base, Names: names, DocRoot: path.Join(base, a.Root), LogDir: LogDir,
-		CertDir: certDir, Htpasswd: s.cfg.HtpasswdDir + "/" + a.Domain, Snippet: s.snippet()}
+		Header, Base, Names, DocRoot, Sock, LogDir, CertDir, Htpasswd, Snippet string
+	}{VhostArgs: a, Header: site.Header(site.TypeFor(a.PHP, prev), a.PHP, base), Base: base, Names: names, DocRoot: path.Join(base, a.Root), LogDir: LogDir,
+		CertDir: certDir, Htpasswd: s.cfg.HtpasswdDir + "/" + a.Domain, Snippet: s.vhosts().Snippet()}
 	if a.PHP != "" {
 		v.Sock = s.sock(a.PHP, a.Domain)
 	}

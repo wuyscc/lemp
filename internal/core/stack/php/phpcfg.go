@@ -60,7 +60,7 @@ type Cfg struct {
 
 // Snippet is the path of meow-php.conf, taken from Layout as given.
 func (c Cfg) Snippet() string {
-	return filepath.Join(c.Layout.Snippets(), "meow-php.conf")
+	return filepath.FromSlash(c.Layout.PHPSnippet())
 }
 
 // Show lists the effective value of every key, in CfgKeys order.

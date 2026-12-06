@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 )
 
@@ -57,13 +58,13 @@ func TestTemplatesGolden(t *testing.T) {
 			s := layoutServer(t, envFile)
 			v, err := s.renderVhost(VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
 				Redirects: []Redirect{{"/old", "/new", 301}, {"/blog", "https://blog.example.org/a?b=1&c=2", 302}},
-				BasicAuth: &BasicAuth{User: "admin", Hash: testHash}}, vhostFile{}, "")
+				BasicAuth: &BasicAuth{User: "admin", Hash: testHash}}, site.Vhost{}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			golden(t, layout+"/vhost-php.conf", v)
 
-			v, err = s.renderVhost(VhostArgs{Domain: "static.example.com", SSL: true}, vhostFile{}, "/etc/letsencrypt/live/static.example.com")
+			v, err = s.renderVhost(VhostArgs{Domain: "static.example.com", SSL: true}, site.Vhost{}, "/etc/letsencrypt/live/static.example.com")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -71,7 +72,7 @@ func TestTemplatesGolden(t *testing.T) {
 
 			v, err = s.renderVhost(VhostArgs{Domain: "example.com", PHP: "8.3", SSL: true,
 				Redirects: []Redirect{{"/old", "/new", 301}}, BasicAuth: &BasicAuth{User: "admin", Hash: testHash}},
-				vhostFile{}, "/etc/letsencrypt/live/example.com")
+				site.Vhost{}, "/etc/letsencrypt/live/example.com")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +83,7 @@ func TestTemplatesGolden(t *testing.T) {
 			os.MkdirAll(filepath.Join(s.cfg.NginxDir, "snippets"), 0o755)
 			os.WriteFile(filepath.Join(s.cfg.NginxDir, "snippets", "meow-php.conf"), []byte("x"), 0o644)
 			v, err = s.renderVhost(VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"},
-				vhostFile{Meow: true, Type: "wordpress", Names: []string{"example.com", "www.example.com"}}, "")
+				site.Vhost{Meow: true, Type: "wordpress", Names: []string{"example.com", "www.example.com"}}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -306,7 +307,7 @@ func TestVhostHeaderMatchesInstaller(t *testing.T) {
 	if !strings.HasPrefix(head("static.example.com"), "# meow-lemp: type=static php=-\n# root: "+f.www+"/static.example.com\n") {
 		t.Fatalf("header:\n%s", head("static.example.com"))
 	}
-	v := parseVhost(readOr(filepath.Join(f.nginx, "example.com.conf"), ""))
+	v := site.Parse(readOr(filepath.Join(f.nginx, "example.com.conf"), ""))
 	if !v.Meow || !v.Managed || v.Type != "php" || v.PHP != "8.3" || v.Base != f.www+"/example.com" || v.DocRoot != f.www+"/example.com/public" {
 		t.Fatalf("%+v", v)
 	}
@@ -552,7 +553,7 @@ func TestSocketPerVersion(t *testing.T) {
 		t.Fatalf("%s %s", a, b)
 	}
 	for _, ver := range []string{"8.3", "8.2"} {
-		v, _ := s.renderVhost(VhostArgs{Domain: "example.com", PHP: ver}, vhostFile{}, "")
+		v, _ := s.renderVhost(VhostArgs{Domain: "example.com", PHP: ver}, site.Vhost{}, "")
 		p, _ := s.renderPool(PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1})
 		sock := s.sock(ver, "example.com")
 		if !strings.Contains(v, "fastcgi_pass unix:"+sock+";") || !strings.Contains(p, "listen = "+sock+"\n") {

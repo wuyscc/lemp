@@ -634,27 +634,6 @@ func (s *Server) removeCertDir(domain string) {
 	}
 }
 
-// readVhost returns the managed vhost of domain ("" if none).
-func (s *Server) readVhost(domain string) (string, error) {
-	r, err := os.OpenRoot(s.cfg.NginxDir)
-	if err != nil {
-		return "", errf(CodeIO, err.Error())
-	}
-	defer r.Close()
-	fi, err := r.Lstat(domain + ".conf")
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil || !fi.Mode().IsRegular() {
-		return "", errf(CodePathEscape, "managed vhost is not a regular file")
-	}
-	b, err := r.ReadFile(domain + ".conf")
-	if err != nil {
-		return "", errf(CodeIO, err.Error())
-	}
-	return string(b), nil
-}
-
 // certNames lists the subdirectory names of dir (inside root) that are valid domains.
 func certNames(root, dir string) []string {
 	r, err := os.OpenRoot(root)

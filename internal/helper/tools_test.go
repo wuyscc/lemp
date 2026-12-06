@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 )
 
@@ -214,7 +215,7 @@ func TestToolsValidation(t *testing.T) {
 	}
 	// good values
 	for _, kv := range [][2]string{{"error_reporting", "E_ALL & ~E_NOTICE"}, {"error_reporting", "32767"}, {"date.timezone", "UTC"}, {"date.timezone", "America/Argentina/Buenos_Aires"}, {"post_max_size", "1G"}, {"opcache.enable", "On"}} {
-		if !validPHPSetting(kv[0], kv[1]) {
+		if !site.ValidSetting(kv[0], kv[1]) {
 			t.Errorf("%v rejected", kv)
 		}
 	}

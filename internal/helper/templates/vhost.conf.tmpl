@@ -1,7 +1,4 @@
-# meow-lemp: type={{.Type}} php={{if .PHP}}{{.PHP}}{{else}}-{{end}}
-# root: {{.Base}}
-# managed-by: meow-lemp-panel; saving the site in the panel overwrites this file
-server {
+{{.Header}}server {
     listen 80;
     listen [::]:80;
     server_name {{.Names}};

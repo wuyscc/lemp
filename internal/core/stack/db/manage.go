@@ -348,6 +348,9 @@ func parseListing(out []byte, owned Owned) Listing {
 		if len(f) < 4 {
 			continue
 		}
+		for i := range f {
+			f[i] = unbatch(f[i])
+		}
 		switch f[0] {
 		case "D":
 			l.Databases = append(l.Databases, DatabaseInfo{Name: f[1], Charset: f[2], Collation: f[3], Managed: slices.Contains(owned.DBs, f[1])})
@@ -379,6 +382,40 @@ func parseListing(out []byte, owned Owned) Listing {
 		return a.User+"@"+a.Host+" "+a.DB < b.User+"@"+b.Host+" "+b.DB
 	})
 	return l
+}
+
+// unbatch undoes the escaping both clients apply to values in --batch mode
+// without --raw (\\, \t, \n, \0). A grant's database pattern is stored as
+// `shop\_a`, so the client prints `shop\\_a`.
+func unbatch(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case '\\':
+				b.WriteByte('\\')
+				i++
+				continue
+			case 't':
+				b.WriteByte('\t')
+				i++
+				continue
+			case 'n':
+				b.WriteByte('\n')
+				i++
+				continue
+			case '0':
+				b.WriteByte(0)
+				i++
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // splitGrantee parses information_schema's 'user'@'host'.

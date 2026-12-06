@@ -340,8 +340,10 @@ func TestList(t *testing.T) {
 			"D\twordpress\tutf8mb4\tutf8mb4_unicode_ci\n" +
 			"U\t'app'@'localhost'\t\t\n" +
 			"U\t'wp'@'localhost'\t\t\n" +
-			"G\t'app'@'localhost'\tshop\\_db\tSELECT\n" +
-			"G\t'app'@'localhost'\tshop\\_db\tINSERT\n" +
+			// What the real clients print in --batch mode: the stored
+			// pattern `shop\_db` with its backslash escaped again.
+			"G\t'app'@'localhost'\tshop\\\\_db\tSELECT\n" +
+			"G\t'app'@'localhost'\tshop\\\\_db\tINSERT\n" +
 			"G\t'wp'@'localhost'\twordpress\tALL PRIVILEGES\n")}, nil)
 	l, err := s.List(ctx)
 	if err != nil {

@@ -12,28 +12,31 @@ export type SnippetInfo = {
 	vars: SnippetVar[];
 	applied: boolean;
 };
-export type SiteSnippetInfo = SnippetInfo & { enabled: boolean; values: Record<string, string> };
+/** Where the stored row (enabled) and the file on disk (applied) disagree; empty when they agree. */
+export type SnippetDrift = '' | 'row_without_file' | 'file_without_row';
+export type SiteSnippetInfo = SnippetInfo & {
+	enabled: boolean;
+	values: Record<string, string>;
+	drift: SnippetDrift;
+	/** The drift's text, from the server. */
+	drift_message: string;
+};
 export type SiteSnippets = {
 	snippets: SiteSnippetInfo[];
 	vhost_state: string;
 	/** Why the site's vhost is not re-rendered; empty when it is. */
 	warning: '' | 'vhost_user_edited' | 'vhost_imported';
+	/** The warning's text, from the server. */
+	warning_message: string;
 };
 export type SnippetPreview = { files: { name: string; content: string }[]; vars: Record<string, string>; output: string };
-export type SnippetApplied = SnippetPreview & { name: string; vhost_rendered: boolean; warning: SiteSnippets['warning'] };
+export type SnippetApplied = SnippetPreview & { name: string; vhost_rendered: boolean; warning: SiteSnippets['warning']; warning_message: string };
 
 export const STATE_LABEL: Record<string, string> = {
 	managed: 'Managed by the panel',
 	'user-edited': 'Edited by hand',
 	installer: 'Installer',
 	snippet: 'Snippet'
-};
-
-export const WARNING_TEXT: Record<string, string> = {
-	vhost_user_edited:
-		"This site's nginx config was edited by hand, so the panel does not re-render it. Enabling or disabling a snippet does not add or remove its include; add or remove the include line in the file yourself, or reset the config to the template.",
-	vhost_imported:
-		"This site's nginx config is the installer's and the panel does not re-render it until the site is saved. Enabling a snippet does not add its include yet."
 };
 
 /** The form values for a catalogue entry: stored values over defaults. */

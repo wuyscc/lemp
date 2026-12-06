@@ -6,7 +6,7 @@
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
 	import { api, ApiError } from '#lib/api.js';
 	import { requestError } from '#lib/databases.js';
-	import { initialValues, WARNING_TEXT, type SiteSnippetInfo, type SiteSnippets, type SnippetApplied, type SnippetPreview } from '#lib/nginx.js';
+	import { initialValues, type SiteSnippetInfo, type SiteSnippets, type SnippetApplied, type SnippetPreview } from '#lib/nginx.js';
 	import { checkSnippetVars } from '#lib/schemas/nginx.js';
 	import type { Site } from '#lib/sites.js';
 
@@ -114,7 +114,7 @@
 
 {#if warning}
 	<div role="alert" class="mb-4 grid gap-2 border border-primary px-3 py-2 text-xs">
-		<p>{WARNING_TEXT[warning]}</p>
+		<p>{data?.warning_message}</p>
 		{#if warning === 'vhost_user_edited'}
 			<div class="flex flex-wrap items-center gap-2">
 				{#if resetAsk}
@@ -139,6 +139,7 @@
 					<div class="min-w-0">
 						<p class="flex items-center gap-2 text-sm font-medium">{s.title}{#if s.enabled}<Chip>Enabled</Chip>{/if}</p>
 						<p class="text-xs text-muted-foreground">{s.description}</p>
+						{#if s.drift}<p role="alert" class="mt-1 text-xs text-destructive">{s.drift_message}</p>{/if}
 					</div>
 					<Button variant="outline" size="sm" aria-expanded={openName === s.name} aria-controls="{id}-body" onclick={() => toggleOpen(s)} class={btn}>
 						{openName === s.name ? 'Close' : s.enabled ? 'Settings' : 'Set up'}
@@ -162,7 +163,7 @@
 						<div class="flex flex-wrap gap-2">
 							<Button variant="outline" disabled={busy} onclick={() => runPreview(s)} class={btn}><Eye />Preview and test</Button>
 							<Button disabled={busy} onclick={() => enable(s)} class={btn}>{#if s.enabled}<Save />Save settings{:else}<Power />Enable{/if}</Button>
-							{#if s.enabled}
+							{#if s.enabled || s.drift === 'file_without_row'}
 								<Button variant="outline" disabled={busy} onclick={() => disable(s)} class={btn}><PowerOff />Disable</Button>
 							{/if}
 						</div>

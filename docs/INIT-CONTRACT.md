@@ -52,10 +52,13 @@ server { ... }
 |---|---|
 | absent | write |
 | has `# managed-by: meow-lemp-panel` | write / delete |
+| has `# managed-by: meow-lemp-panel; user-edited` | write refused (`conflict`, also with `adopt`) unless the request has `reset_edited` (the user chose "reset to template"); delete allowed |
 | installer header, no panel marker | refused (`conflict`, HTTP 409 `vhost_conflict`) unless the request has `adopt` (set by the panel only for sites the user imported and that were not yet saved) |
 | anything else (no `# meow-lemp:` line 1) | always refused |
 
-The panel never touches other files in `conf.d` (`00-lemp.conf`, snippets, the panel's own `type=panel` vhost). The panel's `nginx -t` + reload + rollback behaviour is unchanged.
+The `user-edited` mark is set by `nginx.file.save` (the raw editor) when the file it saves was panel-managed: the editor replaces the managed line with `# managed-by: meow-lemp-panel; user-edited`, so a later site save in the panel does not overwrite the hand edits. The installer ignores the line like the other header comments. The editor also keeps the `# meow-lemp:` header of a managed file (it refuses a save that drops it). Installer vhosts edited through the editor stay installer vhosts (no mark). `nginx.file.*` reads and writes only `conf.d/*.conf` and `conf.d/snippets/*.conf` (not `00-lemp.conf`, not the panel's own `type=panel` vhost), at most 1 MiB, never through a symlink, and tests the result in a copy of the nginx tree (`nginx -t -c`) before touching the live file.
+
+Apart from that editor, the panel never touches other files in `conf.d` (`00-lemp.conf`, snippets, the panel's own `type=panel` vhost). The panel's `nginx -t` + reload + rollback behaviour is unchanged.
 
 ## Import (`site.scan`, `GET /sites/importable`, `POST /sites/import`)
 

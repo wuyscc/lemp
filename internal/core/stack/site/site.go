@@ -28,6 +28,9 @@ const (
 	// ManagedMark marks a vhost the panel rendered and may overwrite.
 	ManagedMark = "# managed-by: meow-lemp-panel"
 	managedLine = ManagedMark + "; saving the site in the panel overwrites this file"
+	// UserEditedMark replaces the managed line once a person edited the file
+	// by hand: the panel must not re-render it.
+	UserEditedMark = ManagedMark + "; user-edited"
 
 	// MaxVhostBytes bounds a vhost Scan reads.
 	MaxVhostBytes = 1 << 20
@@ -48,13 +51,16 @@ func ValidDocRoot(p string) bool { return docRootRe.MatchString(p) }
 // Vhost is what a vhost file says about its site.
 type Vhost struct {
 	Meow    bool // line 1 is the installer's header
-	Managed bool // carries ManagedMark
-	Type    string
-	PHP     string
-	Base    string   // "# root:" value, "" if absent
-	Names   []string // first server_name
-	DocRoot string   // first root directive
-	SSL     bool
+	Managed bool // carries ManagedMark (also when UserEdited)
+	// UserEdited: the mark says a person owns the content now; a panel
+	// re-render would destroy their edits, so it is refused.
+	UserEdited bool
+	Type       string
+	PHP        string
+	Base       string   // "# root:" value, "" if absent
+	Names      []string // first server_name
+	DocRoot    string   // first root directive
+	SSL        bool
 }
 
 // Parse reads the header and the first server_name / root of conf.
@@ -81,6 +87,7 @@ func Parse(conf string) Vhost {
 			}
 			if strings.HasPrefix(l, ManagedMark) {
 				v.Managed = true
+				v.UserEdited = strings.TrimRight(l, " \t\r") == UserEditedMark
 			}
 			continue
 		}
@@ -126,6 +133,31 @@ func Header(typ, phpVer, base string) string {
 		phpVer = "-"
 	}
 	return headerPrefix + " type=" + typ + " php=" + phpVer + "\n" + rootPrefix + base + "\n" + managedLine + "\n"
+}
+
+// MarkUserEdited returns conf with the managed line replaced by UserEditedMark
+// (added after the header when it has none). A file without the installer's
+// header is returned unchanged: it is not the panel's to mark.
+func MarkUserEdited(conf string) string {
+	if !Parse(conf).Meow {
+		return conf
+	}
+	lines := strings.Split(conf, "\n")
+	for i := 1; i < len(lines); i++ {
+		if !strings.HasPrefix(lines[i], "#") {
+			break
+		}
+		if strings.HasPrefix(lines[i], ManagedMark) {
+			lines[i] = UserEditedMark
+			return strings.Join(lines, "\n")
+		}
+	}
+	at := 1
+	for at < len(lines) && strings.HasPrefix(lines[at], rootPrefix) {
+		at++
+	}
+	lines = append(lines[:at], append([]string{UserEditedMark}, lines[at:]...)...)
+	return strings.Join(lines, "\n")
 }
 
 // Setting is one key `meow php set` accepts (modules/phpcfg.sh PHPCFG_KEYS),
@@ -197,20 +229,25 @@ func (d Vhosts) Snippet() string {
 
 // Read returns the vhost text of domain, "" when there is none. Symlinks
 // cannot lead out of the directory; a non-regular entry is ErrNotRegular.
-func (d Vhosts) Read(domain string) (string, error) {
+func (d Vhosts) Read(domain string) (string, error) { return d.ReadRel(domain + ".conf") }
+
+// ReadRel is Read for a file path relative to the directory (e.g.
+// "snippets/x.conf"), with the same confinement: "" when absent, ErrNotRegular
+// for anything but a regular file, and no resolution that leaves the directory.
+func (d Vhosts) ReadRel(rel string) (string, error) {
 	r, err := os.OpenRoot(d.Dir)
 	if err != nil {
 		return "", err
 	}
 	defer r.Close()
-	fi, err := r.Lstat(domain + ".conf")
+	fi, err := r.Lstat(rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil || !fi.Mode().IsRegular() {
 		return "", ErrNotRegular
 	}
-	b, err := r.ReadFile(domain + ".conf")
+	b, err := r.ReadFile(rel)
 	return string(b), err
 }
 

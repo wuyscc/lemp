@@ -32,12 +32,12 @@ func (s *Server) dbServer() db.Server {
 }
 
 // dbErrRule is the one place a db error kind meets the protocol: the code
-// the helper reports and whether the REST layer shows it as a 409 on the
-// field that named the object (helperErr maps the other codes to statuses).
+// the helper reports and its message. HTTP statuses stay in the server's
+// helperErr, keyed by code, because only the code crosses the socket; the one
+// db-specific status (409 for "exists") is read back through DBConflictCode.
 type dbErrRule struct {
-	Code     string
-	Conflict bool
-	Msg      func(error) string
+	Code string
+	Msg  func(error) string
 }
 
 func fixedMsg(m string) func(error) string { return func(error) string { return m } }
@@ -55,22 +55,15 @@ var dbErrTable = map[db.ErrKind]dbErrRule{
 	db.KindInvalid:     {Code: CodeInvalidArgs, Msg: invalidMsg},
 	db.KindNotManaged:  {Code: CodeInvalidArgs, Msg: fixedMsg("object not managed by the panel")},
 	db.KindNotOnServer: {Code: CodeInvalidArgs, Msg: fixedMsg("not found on the database server")},
-	db.KindExists:      {Code: CodeDBExists, Conflict: true, Msg: fixedMsg("already exists")},
+	db.KindExists:      {Code: CodeDBExists, Msg: fixedMsg("already exists")},
 	db.KindOwnedWrite:  {Code: CodeIO, Msg: errMsg},
 	db.KindClient:      {Code: CodeDBFailed, Msg: errMsg},
 	db.KindOther:       {Code: CodeDBFailed, Msg: errMsg},
 }
 
-// DBConflictCode reports whether a helper code means "already exists on the
-// database server", which the REST layer answers with 409 on the named field.
-func DBConflictCode(code string) bool {
-	for _, r := range dbErrTable {
-		if r.Code == code && r.Conflict {
-			return true
-		}
-	}
-	return false
-}
+// DBConflictCode reports whether a helper code is the one the table gives
+// db.KindExists, which the REST layer answers with 409 on the named field.
+func DBConflictCode(code string) bool { return code == dbErrTable[db.KindExists].Code }
 
 // dbErr maps a db module error to the helper's protocol errors.
 func dbErr(ctx context.Context, err error) error {
@@ -81,7 +74,10 @@ func dbErr(ctx context.Context, err error) error {
 	if (k == db.KindClient || k == db.KindOther) && ctx.Err() != nil {
 		return errf(CodeTimeout, "db client: "+ctx.Err().Error())
 	}
-	r := dbErrTable[k]
+	r, ok := dbErrTable[k]
+	if !ok { // a kind without a row is a bug (dberr_test.go); fail as the generic db error
+		return errf(CodeDBFailed, err.Error())
+	}
 	return errf(r.Code, r.Msg(err))
 }
 

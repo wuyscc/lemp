@@ -33,23 +33,65 @@ func sampleDBErr(t *testing.T, k db.ErrKind) error {
 	return nil
 }
 
+// want pins the protocol code and message of every kind to the values the
+// helper has always sent (the table must not merely agree with itself).
+var wantDBErr = map[db.ErrKind]struct{ code, msg string }{
+	db.KindInvalid:     {CodeInvalidArgs, ""}, // message is the InvalidError's own
+	db.KindNotManaged:  {CodeInvalidArgs, "object not managed by the panel"},
+	db.KindNotOnServer: {CodeInvalidArgs, "not found on the database server"},
+	db.KindExists:      {CodeDBExists, "already exists"},
+	db.KindOwnedWrite:  {CodeIO, "ownership file write failed: disk"},
+	db.KindClient:      {CodeDBFailed, "db client failed: ERROR 1045 (28000)"},
+	db.KindOther:       {CodeDBFailed, "boom"},
+}
+
 func TestEveryDBErrorKindIsMapped(t *testing.T) {
 	for _, k := range db.ErrKinds {
 		err := sampleDBErr(t, k)
 		if got := db.KindOf(err); got != k {
 			t.Errorf("sample for %q classified as %q", k, got)
 		}
-		rule, ok := dbErrTable[k]
-		if !ok || rule.Code == "" {
+		if _, ok := dbErrTable[k]; !ok {
 			t.Errorf("db error kind %q has no row in dbErrTable", k)
+		}
+		w, ok := wantDBErr[k]
+		if !ok {
+			t.Errorf("no expected protocol code for kind %q", k)
 			continue
 		}
 		var he *Error
-		if !errors.As(dbErr(context.Background(), err), &he) || he.Code != rule.Code {
-			t.Errorf("kind %q: dbErr code != table code %q", k, rule.Code)
+		if !errors.As(dbErr(context.Background(), err), &he) {
+			t.Errorf("kind %q: not a helper error", k)
+			continue
+		}
+		wantMsg := w.msg
+		if k == db.KindInvalid {
+			wantMsg = err.Error()
+		}
+		if he.Code != w.code || he.Message != wantMsg {
+			t.Errorf("kind %q: got %s %q, want %s %q", k, he.Code, he.Message, w.code, wantMsg)
 		}
 	}
 	if len(dbErrTable) != len(db.ErrKinds) {
 		t.Errorf("dbErrTable has %d rows, db has %d kinds", len(dbErrTable), len(db.ErrKinds))
+	}
+}
+
+func TestDBErrTimeoutAndConflictCode(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var he *Error
+	if !errors.As(dbErr(ctx, sampleDBErr(t, db.KindClient)), &he) || he.Code != CodeTimeout {
+		t.Errorf("cancelled ctx: %v", he)
+	}
+	for _, c := range []string{CodeDBExists} {
+		if !DBConflictCode(c) {
+			t.Errorf("%s should conflict", c)
+		}
+	}
+	for _, c := range []string{CodeDBFailed, CodeInvalidArgs, CodeIO, CodeTimeout, ""} {
+		if DBConflictCode(c) {
+			t.Errorf("%s should not conflict", c)
+		}
 	}
 }

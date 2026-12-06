@@ -16,27 +16,37 @@ const (
 	KindOther       ErrKind = "other"         // anything else
 )
 
-// ErrKinds lists every kind KindOf can return.
-var ErrKinds = []ErrKind{KindInvalid, KindNotManaged, KindNotOnServer, KindExists, KindOwnedWrite, KindClient, KindOther}
+// kindRules is the single list of kinds: ErrKinds and KindOf both read it, so
+// a kind cannot be listed without a classifier or classified without being
+// listed. errkind_test.go fails when a new error type or Err* value in this
+// package is missing from it (it would fall back to KindOther).
+var kindRules = []struct {
+	kind  ErrKind
+	match func(error) bool
+}{
+	{KindInvalid, func(e error) bool { var t *InvalidError; return errors.As(e, &t) }},
+	{KindNotManaged, func(e error) bool { return errors.Is(e, ErrNotManaged) }},
+	{KindNotOnServer, func(e error) bool { return errors.Is(e, ErrNotOnServer) }},
+	{KindExists, func(e error) bool { return errors.Is(e, ErrExists) }},
+	{KindOwnedWrite, func(e error) bool { var t *OwnedWriteError; return errors.As(e, &t) }},
+	{KindClient, func(e error) bool { var t *ClientError; return errors.As(e, &t) }},
+}
+
+// ErrKinds lists every kind KindOf can return, KindOther last.
+var ErrKinds = func() []ErrKind {
+	var l []ErrKind
+	for _, r := range kindRules {
+		l = append(l, r.kind)
+	}
+	return append(l, KindOther)
+}()
 
 // KindOf classifies a non-nil error from the management methods.
 func KindOf(err error) ErrKind {
-	var inv *InvalidError
-	var ow *OwnedWriteError
-	var ce *ClientError
-	switch {
-	case errors.As(err, &inv):
-		return KindInvalid
-	case errors.Is(err, ErrNotManaged):
-		return KindNotManaged
-	case errors.Is(err, ErrNotOnServer):
-		return KindNotOnServer
-	case errors.Is(err, ErrExists):
-		return KindExists
-	case errors.As(err, &ow):
-		return KindOwnedWrite
-	case errors.As(err, &ce):
-		return KindClient
+	for _, r := range kindRules {
+		if r.match(err) {
+			return r.kind
+		}
 	}
 	return KindOther
 }

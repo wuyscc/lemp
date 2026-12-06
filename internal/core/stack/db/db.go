@@ -108,8 +108,8 @@ func (s Server) Provision(ctx context.Context, name string) (Provisioned, error)
 	sql := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%[1]s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"+
 		"CREATE USER IF NOT EXISTS '%[2]s'@'localhost' IDENTIFIED BY '%[3]s';\n"+
 		"ALTER USER '%[2]s'@'localhost' IDENTIFIED BY '%[3]s';\n"+
-		"GRANT ALL PRIVILEGES ON `%[1]s`.* TO '%[2]s'@'localhost';\n"+
-		"FLUSH PRIVILEGES;\n", p.Name, p.User, p.Pass)
+		"GRANT ALL PRIVILEGES ON %[4]s TO '%[2]s'@'localhost';\n"+
+		"FLUSH PRIVILEGES;\n", p.Name, p.User, p.Pass, GrantDB(p.Name))
 	if err := s.Run(ctx, "Creating database "+p.Name+" and user "+p.User, sql); err != nil {
 		return Provisioned{}, fmt.Errorf("creating database %s: %w", p.Name, err)
 	}

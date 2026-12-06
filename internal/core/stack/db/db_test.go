@@ -82,7 +82,7 @@ func TestVersionBanners(t *testing.T) {
 const wantSQL = "CREATE DATABASE IF NOT EXISTS `my_site_example_com` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n" +
 	"CREATE USER IF NOT EXISTS 'my_site_example_com'@'localhost' IDENTIFIED BY '%[1]s';\n" +
 	"ALTER USER 'my_site_example_com'@'localhost' IDENTIFIED BY '%[1]s';\n" +
-	"GRANT ALL PRIVILEGES ON `my_site_example_com`.* TO 'my_site_example_com'@'localhost';\n" +
+	"GRANT ALL PRIVILEGES ON `my\\_site\\_example\\_com`.* TO 'my_site_example_com'@'localhost';\n" +
 	"FLUSH PRIVILEGES;\n"
 
 func TestProvision(t *testing.T) {

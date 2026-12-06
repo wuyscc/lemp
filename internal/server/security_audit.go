@@ -92,6 +92,7 @@ var actionOverrides = map[string]string{
 	"POST /api/v1/auth/login/2fa":               "auth.login.2fa",
 	"POST /api/v1/auth/logout":                  "auth.logout",
 	"POST /api/v1/auth/password":                "auth.password.change",
+	"POST /api/v1/auth/username":                "auth.username.change",
 	"POST /api/v1/auth/2fa/setup":               "auth.2fa.setup",
 	"POST /api/v1/auth/2fa/enable":              "auth.2fa.enable",
 	"POST /api/v1/auth/2fa/disable":             "auth.2fa.disable",

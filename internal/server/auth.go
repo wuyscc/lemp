@@ -36,6 +36,11 @@ type passwordReq struct {
 	New     string `json:"new" validate:"required,min=12,max=256"`
 }
 
+type usernameReq struct {
+	Current  string `json:"current" validate:"required,max=256"`
+	Username string `json:"username" validate:"required,min=2,max=64"`
+}
+
 // csrfGuard requires a custom header on state-changing requests; browsers cannot send it cross-site without CORS.
 func csrfGuard(c fiber.Ctx) error {
 	switch c.Method() {
@@ -190,5 +195,38 @@ func changePassword(a *auth.Service) fiber.Handler {
 			return err
 		}
 		return api.OK(c, fiber.Map{})
+	}
+}
+
+func changeUsername(a *auth.Service) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		in, err := api.Bind[usernameReq](c)
+		if err != nil {
+			return err
+		}
+		name := strings.TrimSpace(in.Username)
+		for i := 0; i < len(name); i++ {
+			b := name[i]
+			if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-') {
+				return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
+					Fields: []api.FieldError{{Field: "username", Message: "use letters, digits, ., _, or -"}}}
+			}
+		}
+		if len(name) < 2 {
+			return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
+				Fields: []api.FieldError{{Field: "username", Message: "must be at least 2 characters"}}}
+		}
+		err = a.ChangeUsername(c.Locals(userKey).(*auth.User).ID, in.Current, name)
+		switch {
+		case errors.Is(err, auth.ErrInvalidCredentials):
+			return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
+				Fields: []api.FieldError{{Field: "current", Message: "is incorrect"}}}
+		case errors.Is(err, auth.ErrUsernameTaken):
+			return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
+				Fields: []api.FieldError{{Field: "username", Message: "is already taken"}}}
+		case err != nil:
+			return err
+		}
+		return api.OK(c, fiber.Map{"username": name})
 	}
 }

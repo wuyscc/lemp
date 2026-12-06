@@ -152,3 +152,27 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 		t.Errorf("current session revoked: %v", err)
 	}
 }
+
+func TestChangeUsername(t *testing.T) {
+	s, _ := newSvc(t)
+	seed(t, s)
+	tok, u, err := s.Login("bob", "ip", "secret-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChangeUsername(u.ID, "wrong", "alice"); err != ErrInvalidCredentials {
+		t.Errorf("wrong current: %v", err)
+	}
+	if err := s.ChangeUsername(u.ID, "secret-pass", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Session(tok); err != nil || got.Username != "alice" {
+		t.Errorf("session after rename: %v %+v", err, got)
+	}
+	if _, _, err := s.Login("bob", "ip", "secret-pass"); err != ErrInvalidCredentials {
+		t.Errorf("old username still logs in: %v", err)
+	}
+	if _, u2, err := s.Login("alice", "ip", "secret-pass"); err != nil || u2.ID != u.ID {
+		t.Errorf("new username login failed: %v %+v", err, u2)
+	}
+}

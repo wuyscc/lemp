@@ -1,18 +1,22 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto, invalidateAll } from '$app/navigation';
-	import { KeyRound, Eye, EyeOff, Check, Circle, ShieldCheck, ShieldAlert } from '@lucide/svelte';
+	import { KeyRound, Eye, EyeOff, Check, Circle, ShieldCheck, ShieldAlert, UserPen } from '@lucide/svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { api, ApiError } from '#lib/api.js';
-	import { passwordSchema } from '#lib/schemas/auth.js';
+	import { passwordSchema, usernameSchema } from '#lib/schemas/auth.js';
 
 	let { data } = $props();
 	let formError = $state('');
+	let userError = $state('');
+	let userSuccess = $state('');
+	let showUserPw = $state(false);
 	let show = $state<Record<'current' | 'new' | 'confirm', boolean>>({
 		current: false,
 		new: false,
@@ -36,6 +40,36 @@
 			}
 			await invalidateAll();
 			await goto('/');
+		}
+	});
+
+	const {
+		form: userForm,
+		errors: userErrors,
+		enhance: userEnhance,
+		submitting: userSubmitting
+	} = superForm(defaults({ username: untrack(() => data.user?.username ?? ''), current: '' }, zod4(usernameSchema)), {
+		SPA: true,
+		validators: zod4Client(usernameSchema),
+		resetForm: false,
+		async onUpdate({ form }) {
+			userError = '';
+			userSuccess = '';
+			if (!form.valid) return;
+			try {
+				await api('POST', 'auth/username', {
+					username: form.data.username,
+					current: form.data.current
+				});
+			} catch (e) {
+				if (!(e instanceof ApiError)) throw e;
+				if (e.fields.length) for (const f of e.fields) setError(form, f.field as 'username' | 'current', f.message);
+				else userError = e.message;
+				return;
+			}
+			$userForm.current = '';
+			userSuccess = `Username updated to ${form.data.username}.`;
+			await invalidateAll();
 		}
 	});
 
@@ -163,6 +197,59 @@
 	</form>
 
 	<div class="grid content-start gap-6 lg:col-span-5 xl:col-span-6">
+		{#if !data.user?.must_change}
+			<form method="POST" use:userEnhance novalidate class="border bg-card">
+				<div class="flex items-center justify-between border-b px-4 py-2.5">
+					<span class="text-[11px] font-medium tracking-[0.14em] uppercase">Change username</span>
+					<UserPen class="size-3.5 text-muted-foreground" aria-hidden="true" />
+				</div>
+				<div class="grid gap-4 p-4 sm:p-5">
+					<div class="grid gap-1.5">
+						<Label for="new-username" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Username</Label>
+						<Input
+							id="new-username"
+							name="username"
+							type="text"
+							autocomplete="username"
+							bind:value={$userForm.username}
+							aria-invalid={$userErrors.username ? 'true' : undefined}
+							aria-describedby={$userErrors.username ? 'new-username-err' : undefined}
+						/>
+						{#if $userErrors.username}<p id="new-username-err" class="text-xs text-destructive">{$userErrors.username}</p>{/if}
+					</div>
+					<div class="grid gap-1.5">
+						<Label for="username-current-pw" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Current password</Label>
+						<div class="relative">
+							<Input
+								id="username-current-pw"
+								name="current"
+								type={showUserPw ? 'text' : 'password'}
+								autocomplete="current-password"
+								bind:value={$userForm.current}
+								class="pr-10"
+								aria-invalid={$userErrors.current ? 'true' : undefined}
+								aria-describedby={$userErrors.current ? 'username-current-pw-err' : undefined}
+							/>
+							<button
+								type="button"
+								onclick={() => (showUserPw = !showUserPw)}
+								aria-label={showUserPw ? 'Hide current password' : 'Show current password'}
+								class="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-muted-foreground transition-colors duration-150 hover:text-foreground"
+							>
+								{#if showUserPw}<EyeOff class="size-4" />{:else}<Eye class="size-4" />{/if}
+							</button>
+						</div>
+						{#if $userErrors.current}<p id="username-current-pw-err" class="text-xs text-destructive">{$userErrors.current}</p>{/if}
+					</div>
+					{#if userError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{userError}</p>{/if}
+					{#if userSuccess}<p role="status" class="border border-ok bg-ok/10 px-3 py-2 text-xs text-ok">{userSuccess}</p>{/if}
+					<Button type="submit" disabled={$userSubmitting} class="h-9 text-[11px] tracking-[0.14em] uppercase">
+						<UserPen />{$userSubmitting ? 'Updating…' : 'Update username'}
+					</Button>
+				</div>
+			</form>
+		{/if}
+
 		<Panel title="Account summary">
 			<dl class="grid gap-3 text-xs">
 				<div class="flex items-center justify-between gap-4 border-b pb-2.5">

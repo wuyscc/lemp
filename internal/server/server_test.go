@@ -174,6 +174,31 @@ func TestLogoutAndPassword(t *testing.T) {
 	}
 }
 
+func TestChangeUsername(t *testing.T) {
+	app := newApp(t)
+	tok := loginTok(t, app)
+	res, _ := do(t, app, "POST", "/api/v1/auth/password", `{"current":"secret-password","new":"another-password"}`, tok, true)
+	if res.StatusCode != 200 {
+		t.Fatalf("password change: %d", res.StatusCode)
+	}
+	res, _ = do(t, app, "POST", "/api/v1/auth/username", `{"current":"wrong","username":"meowadmin"}`, tok, true)
+	if res.StatusCode != 422 {
+		t.Errorf("wrong current: %d", res.StatusCode)
+	}
+	res, _ = do(t, app, "POST", "/api/v1/auth/username", `{"current":"another-password","username":"bad name!"}`, tok, true)
+	if res.StatusCode != 422 {
+		t.Errorf("invalid username: %d", res.StatusCode)
+	}
+	res, out := do(t, app, "POST", "/api/v1/auth/username", `{"current":"another-password","username":"meowadmin"}`, tok, true)
+	if res.StatusCode != 200 {
+		t.Fatalf("rename: %d %v", res.StatusCode, out)
+	}
+	_, me := do(t, app, "GET", "/api/v1/auth/me", "", tok, false)
+	if me["data"].(map[string]any)["username"] != "meowadmin" {
+		t.Errorf("me username = %v", me)
+	}
+}
+
 func loginStatus(t *testing.T, send func(*http.Request) (*http.Response, error), url, ip, pw string) int {
 	t.Helper()
 	req, _ := http.NewRequest("POST", url+"/api/v1/auth/login", strings.NewReader(`{"username":"bob","password":"`+pw+`"}`))

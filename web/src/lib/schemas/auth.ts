@@ -14,3 +14,13 @@ export const passwordSchema = z
 		confirm: z.string()
 	})
 	.refine((v) => v.new === v.confirm, { path: ['confirm'], message: 'does not match' });
+
+export const usernameSchema = z.object({
+	username: z
+		.string()
+		.trim()
+		.min(2, 'must be at least 2 characters')
+		.max(64, 'must be 64 characters or fewer')
+		.regex(/^[a-zA-Z0-9._-]+$/, 'use letters, digits, ., _, or -'),
+	current: z.string().min(1, 'required').max(256)
+});

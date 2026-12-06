@@ -391,6 +391,68 @@
     }
    }
   },
+  "/auth/username": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Change the username",
+    "description": "Session only. Verifies the current password and updates the account username.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UsernameRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "username": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
   "/auth/2fa": {
    "get": {
     "tags": [
@@ -6779,6 +6841,23 @@
     "required": [
      "current",
      "new"
+    ]
+   },
+   "UsernameRequest": {
+    "type": "object",
+    "properties": {
+     "current": {
+      "type": "string"
+     },
+     "username": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "current",
+     "username"
     ]
    },
    "TOTPStatus": {

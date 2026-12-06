@@ -79,6 +79,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 	// Session-only: API tokens can never manage the login, 2FA, tokens or sessions.
 	v1.Post("/auth/logout", sessionOnly, logout(a))
 	v1.Post("/auth/password", sessionOnly, changePassword(a))
+	v1.Post("/auth/username", sessionOnly, changeUsername(a))
 	v1.Get("/auth/2fa", sessionOnly, sec.status)
 	v1.Post("/auth/2fa/setup", sessionOnly, sec.setup)
 	v1.Post("/auth/2fa/enable", sessionOnly, sec.enable)

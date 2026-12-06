@@ -29,6 +29,7 @@ const (
 
 var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
+	ErrUsernameTaken      = errors.New("username already taken")
 	ErrLocked             = errors.New("too many failed attempts")
 	ErrUnauthenticated    = errors.New("unauthenticated")
 	ErrMFARequired        = errors.New("second factor required")
@@ -219,5 +220,25 @@ func (s *Service) ChangePassword(userID int64, keepToken, current, next string) 
 		return err
 	}
 	_, err = s.db.Exec(`DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, tokenHash(keepToken))
+	return err
+}
+
+// ChangeUsername updates a user's login name after verifying their current password.
+func (s *Service) ChangeUsername(userID int64, current, next string) error {
+	var hash string
+	if err := s.db.QueryRow(`SELECT hash FROM users WHERE id = ?`, userID).Scan(&hash); err != nil {
+		return err
+	}
+	if !VerifyPassword(hash, current) {
+		return ErrInvalidCredentials
+	}
+	var taken int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM users WHERE username = ? AND id != ?`, next, userID).Scan(&taken); err != nil {
+		return err
+	}
+	if taken > 0 {
+		return ErrUsernameTaken
+	}
+	_, err := s.db.Exec(`UPDATE users SET username = ? WHERE id = ?`, next, userID)
 	return err
 }

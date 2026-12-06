@@ -53,6 +53,8 @@ func dbErr(ctx context.Context, err error) error {
 		return errf(CodeInvalidArgs, inv.Msg)
 	case errors.Is(err, db.ErrNotManaged):
 		return errf(CodeInvalidArgs, "object not managed by the panel")
+	case errors.Is(err, db.ErrNotOnServer):
+		return errf(CodeInvalidArgs, "not found on the database server")
 	case errors.Is(err, db.ErrExists):
 		return errf(CodeDBExists, "already exists")
 	case errors.As(err, &ow):
@@ -127,8 +129,11 @@ func (s *Server) dbGrantSet(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	// The wire format carries a preset name; a custom list comes with the panel gaps.
-	return struct{}{}, dbErr(ctx, s.dbServer().Grant(ctx, a.DB, a.User, a.Host, db.Privileges{Preset: a.Privileges}))
+	p, err := db.ParsePrivileges(a.Privileges)
+	if err != nil {
+		return nil, dbErr(ctx, err)
+	}
+	return struct{}{}, dbErr(ctx, s.dbServer().Grant(ctx, a.DB, a.User, a.Host, p))
 }
 
 func (s *Server) dbGrantRevoke(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -137,6 +142,45 @@ func (s *Server) dbGrantRevoke(ctx context.Context, raw json.RawMessage) (any, e
 		return nil, err
 	}
 	return struct{}{}, dbErr(ctx, s.dbServer().Revoke(ctx, a.DB, a.User, a.Host))
+}
+
+// dbList reads the live server (read-only).
+func (s *Server) dbList(ctx context.Context, raw json.RawMessage) (any, error) {
+	if _, err := decodeDB[struct{}](s, raw); err != nil {
+		return nil, err
+	}
+	l, err := s.dbServer().List(ctx)
+	if err != nil {
+		return nil, dbErr(ctx, err)
+	}
+	r := DBListResult{Databases: []DBListDatabase{}, Users: []DBListUser{}, Grants: []DBListGrant{}}
+	for _, d := range l.Databases {
+		r.Databases = append(r.Databases, DBListDatabase{d.Name, d.Charset, d.Collation, d.Managed})
+	}
+	for _, u := range l.Users {
+		r.Users = append(r.Users, DBListUser{u.User, u.Host, u.Managed})
+	}
+	for _, g := range l.Grants {
+		r.Grants = append(r.Grants, DBListGrant{g.DB, g.User, g.Host, g.Privileges})
+	}
+	return r, nil
+}
+
+// dbAdopt records an existing database or account in the ownership ledger.
+func (s *Server) dbAdopt(ctx context.Context, raw json.RawMessage) (any, error) {
+	a, err := decodeDB[DBAdoptArgs](s, raw)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case a.DB != "" && (a.User != "" || a.Host != ""), a.DB == "" && a.User == "":
+		return nil, errf(CodeInvalidArgs, "give either db or user")
+	case a.DB != "":
+		err = s.dbServer().AdoptDB(ctx, a.DB)
+	default:
+		err = s.dbServer().AdoptUser(ctx, a.User, a.Host)
+	}
+	return struct{}{}, dbErr(ctx, err)
 }
 
 var clientRe = regexp.MustCompile(`^(mariadb|mysql|(/[A-Za-z0-9._-]+)+)$`)

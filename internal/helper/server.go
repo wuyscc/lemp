@@ -241,6 +241,8 @@ func New(cfg Config) (*Server, error) {
 		ActionDBUserDrop:        s.dbUserDrop,
 		ActionDBGrantSet:        s.dbGrantSet,
 		ActionDBGrantRevoke:     s.dbGrantRevoke,
+		ActionDBList:            s.dbList,
+		ActionDBAdopt:           s.dbAdopt,
 
 		ActionCertIssue:  s.certIssue,
 		ActionCertRenew:  s.certRenew,

@@ -511,3 +511,77 @@ func TestOwnedWriteFailureCompensates(t *testing.T) {
 	// still not owned
 	wantCode(t, do(s, ActionDBDrop, DBNameArgs{Name: "blog"}), CodeInvalidArgs)
 }
+
+const liveListing = "D\tinformation_schema\tutf8\tutf8_general_ci\nD\tshop_db\tutf8mb4\tutf8mb4_bin\nD\twordpress\tutf8mb4\tutf8mb4_unicode_ci\n" +
+	"U\t'app'@'localhost'\t\t\nU\t'wp'@'localhost'\t\t\n" +
+	"G\t'wp'@'localhost'\twordpress\tALL PRIVILEGES\nG\t'app'@'localhost'\tshop\\_db\tSELECT\n"
+
+func TestDBListAction(t *testing.T) {
+	s, fx := newDBServer(t, mariadbDB)
+	fx.fn = func(string) ([]byte, error) { return []byte(liveListing), nil }
+	r := do(s, ActionDBList, struct{}{})
+	wantCode(t, r, "")
+	var got DBListResult
+	if err := json.Unmarshal(r.Data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Databases) != 3 || got.Databases[1].Name != "shop_db" || !got.Databases[1].Managed || got.Databases[2].Managed ||
+		got.Users[0].User != "app" || !got.Users[0].Managed || got.Users[1].Managed ||
+		len(got.Grants) != 2 || got.Grants[1].DB != "wordpress" || got.Grants[1].Privileges[0] != "ALL PRIVILEGES" {
+		t.Fatalf("%+v", got)
+	}
+	if len(fx.stdin) != 1 || strings.Contains(fx.stdin[0], "GRANT ") || strings.Contains(fx.stdin[0], "CREATE ") || strings.Contains(fx.stdin[0], "DROP ") {
+		t.Fatalf("list must be read-only: %q", fx.stdin)
+	}
+	fx.fn = func(string) ([]byte, error) { return sqlFail("1045") }
+	wantCode(t, do(s, ActionDBList, struct{}{}), CodeDBFailed)
+	s2, _ := newDBServer(t, state.DB{})
+	wantCode(t, do(s2, ActionDBList, struct{}{}), CodeInvalidArgs)
+}
+
+func TestDBAdoptAction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db-owned.json")
+	s, fx := dbServerAt(t, mariadbDB, path, &db.Owned{DBs: []string{}, Users: []string{}})
+	fx.fn = func(string) ([]byte, error) { return []byte(liveListing), nil }
+	wantCode(t, do(s, ActionDBAdopt, DBAdoptArgs{DB: "wordpress"}), "")
+	wantCode(t, do(s, ActionDBAdopt, DBAdoptArgs{User: "wp", Host: "localhost"}), "")
+	if o := readOwned(t, path); !reflect.DeepEqual(o, db.Owned{DBs: []string{"wordpress"}, Users: []string{"wp@localhost"}}) {
+		t.Fatalf("%+v", o)
+	}
+	// the adopted objects are now manageable
+	fx.fn = nil
+	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "wordpress", User: "wp", Host: "localhost", Privileges: "read_only"}), "")
+
+	n := len(fx.calls)
+	for _, a := range []DBAdoptArgs{{DB: "mysql"}, {DB: "sys"}, {DB: "information_schema"}, {DB: "performance_schema"},
+		{DB: "test_x"}, {DB: "Bad-Name"}, {DB: "a`b"}, {User: "mysql", Host: "localhost"}, {User: "wp", Host: "%"},
+		{User: "wp", Host: "10.0.0.1"}, {User: "wp'--", Host: "localhost"}, {}, {DB: "wordpress", User: "wp", Host: "localhost"}} {
+		wantCode(t, do(s, ActionDBAdopt, a), CodeInvalidArgs)
+	}
+	if len(fx.calls) != n {
+		t.Fatalf("rejected adopt ran the client: %v", fx.calls[n:])
+	}
+	// valid name that is not on the server
+	fx.fn = func(string) ([]byte, error) { return []byte(liveListing), nil }
+	wantCode(t, do(s, ActionDBAdopt, DBAdoptArgs{DB: "ghost"}), CodeInvalidArgs)
+	if o := readOwned(t, path); len(o.DBs) != 1 || len(o.Users) != 1 {
+		t.Fatalf("%+v", o)
+	}
+}
+
+func TestDBGrantCustomPrivileges(t *testing.T) {
+	maria := "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'NO_AUTO_CREATE_USER');\n"
+	s, fx := newDBServer(t, mariadbDB)
+	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "insert, select, create temporary tables"}), "")
+	want := maria + "GRANT SELECT, INSERT, CREATE TEMPORARY TABLES ON `shop\\_db`.* TO 'app'@'localhost';\n"
+	if len(fx.stdin) != 2 || fx.stdin[1] != want {
+		t.Fatalf("%q", fx.stdin)
+	}
+	for _, p := range []string{"", "ALL PRIVILEGES", "ALL", "SELECT,GRANT OPTION", "SELECT, FILE", "SELECT;DROP USER x", "read_only,SELECT", "SUPER"} {
+		s, fx := newDBServer(t, mariadbDB)
+		wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: p}), CodeInvalidArgs)
+		if len(fx.calls) != 0 {
+			t.Errorf("%q ran the client", p)
+		}
+	}
+}

@@ -34,6 +34,8 @@ const (
 	ActionDBUserDrop        = "dbuser.drop"
 	ActionDBGrantSet        = "dbgrant.set"
 	ActionDBGrantRevoke     = "dbgrant.revoke"
+	ActionDBList            = "db.list"
+	ActionDBAdopt           = "db.adopt"
 
 	ActionCertIssue  = "cert.issue"
 	ActionCertRenew  = "cert.renew"
@@ -305,13 +307,53 @@ type DBUserRef struct {
 	Host string `json:"host"`
 }
 
-// DBGrantArgs replaces the user's privileges on one database with a preset
-// from Privileges (never global, never GRANT OPTION).
+// DBGrantArgs replaces the user's privileges on one database. Privileges is a
+// preset (read_only, read_write, all) or a comma separated list from the
+// privilege allowlist such as "SELECT, INSERT" (db.ParsePrivileges); never
+// global, never GRANT OPTION.
 type DBGrantArgs struct {
 	DB         string `json:"db"`
 	User       string `json:"user"`
 	Host       string `json:"host"`
 	Privileges string `json:"privileges"`
+}
+
+// DBAdoptArgs registers an object that already exists on the server in the
+// ownership ledger: exactly one of DB, or User (with Host). It runs no
+// mutating SQL.
+type DBAdoptArgs struct {
+	DB   string `json:"db,omitempty"`
+	User string `json:"user,omitempty"`
+	Host string `json:"host,omitempty"`
+}
+
+// DBListResult is what db.list returns: the live server's contents. Managed
+// means the ownership ledger knows the object. Privileges are the server's
+// own names (e.g. "ALL PRIVILEGES").
+type DBListResult struct {
+	Databases []DBListDatabase `json:"databases"`
+	Users     []DBListUser     `json:"users"`
+	Grants    []DBListGrant    `json:"grants"`
+}
+
+type DBListDatabase struct {
+	Name      string `json:"name"`
+	Charset   string `json:"charset"`
+	Collation string `json:"collation"`
+	Managed   bool   `json:"managed"`
+}
+
+type DBListUser struct {
+	User    string `json:"user"`
+	Host    string `json:"host"`
+	Managed bool   `json:"managed"`
+}
+
+type DBListGrant struct {
+	DB         string   `json:"db"`
+	User       string   `json:"user"`
+	Host       string   `json:"host"`
+	Privileges []string `json:"privileges"`
 }
 
 // DBGrantRef removes all of the user's privileges on one database.

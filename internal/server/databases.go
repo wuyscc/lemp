@@ -124,7 +124,7 @@ func conflict(field, msg string) error {
 // rest as helperErr.
 func dbHelperErr(err error, field string) error {
 	var he *helper.Error
-	if errors.As(err, &he) && he.Code == helper.CodeDBExists {
+	if errors.As(err, &he) && helper.DBConflictCode(he.Code) {
 		log.Printf("helper call failed: %v", err)
 		return conflict(field, "already exists on the database server")
 	}

@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"regexp"
 
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
-	"meow/internal/core/sys"
 )
 
 // The helper owns only the socket protocol and the client config for DB
@@ -23,21 +21,9 @@ import (
 // OwnedFile is where the databases and accounts created through meow are recorded.
 const OwnedFile = db.OwnedFile
 
-// dbRunner adapts the helper's Executor to the sys.Runner the db module uses.
-type dbRunner struct{ x Executor }
-
-func (r dbRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
-	var in []byte
-	if c.Stdin != nil {
-		in, _ = io.ReadAll(c.Stdin)
-	}
-	out, err := r.x.RunInput(ctx, in, c.Name, c.Args...)
-	return sys.Result{Stdout: out}, err
-}
-
 // dbServer is the db module bound to this helper's config.
 func (s *Server) dbServer() db.Server {
-	srv := db.Server{Engine: s.cfg.DB.Engine, Runner: dbRunner{s.cfg.Exec}, ClientPath: s.cfg.DB.Client,
+	srv := db.Server{Engine: s.cfg.DB.Engine, Runner: execRunner{s.cfg.Exec}, ClientPath: s.cfg.DB.Client,
 		Args: s.dbArgv()}
 	if s.ledger != nil { // keep a nil *Ledger out of the interface
 		srv.Ledger = s.ledger
@@ -45,30 +31,58 @@ func (s *Server) dbServer() db.Server {
 	return srv
 }
 
+// dbErrRule is the one place a db error kind meets the protocol: the code
+// the helper reports and whether the REST layer shows it as a 409 on the
+// field that named the object (helperErr maps the other codes to statuses).
+type dbErrRule struct {
+	Code     string
+	Conflict bool
+	Msg      func(error) string
+}
+
+func fixedMsg(m string) func(error) string { return func(error) string { return m } }
+
+func errMsg(err error) string { return err.Error() }
+
+func invalidMsg(err error) string {
+	var inv *db.InvalidError
+	errors.As(err, &inv)
+	return inv.Msg
+}
+
+// dbErrTable has a row for every db.ErrKinds entry (dberr_test.go proves it).
+var dbErrTable = map[db.ErrKind]dbErrRule{
+	db.KindInvalid:     {Code: CodeInvalidArgs, Msg: invalidMsg},
+	db.KindNotManaged:  {Code: CodeInvalidArgs, Msg: fixedMsg("object not managed by the panel")},
+	db.KindNotOnServer: {Code: CodeInvalidArgs, Msg: fixedMsg("not found on the database server")},
+	db.KindExists:      {Code: CodeDBExists, Conflict: true, Msg: fixedMsg("already exists")},
+	db.KindOwnedWrite:  {Code: CodeIO, Msg: errMsg},
+	db.KindClient:      {Code: CodeDBFailed, Msg: errMsg},
+	db.KindOther:       {Code: CodeDBFailed, Msg: errMsg},
+}
+
+// DBConflictCode reports whether a helper code means "already exists on the
+// database server", which the REST layer answers with 409 on the named field.
+func DBConflictCode(code string) bool {
+	for _, r := range dbErrTable {
+		if r.Code == code && r.Conflict {
+			return true
+		}
+	}
+	return false
+}
+
 // dbErr maps a db module error to the helper's protocol errors.
 func dbErr(ctx context.Context, err error) error {
-	var inv *db.InvalidError
-	var ce *db.ClientError
-	var ow *db.OwnedWriteError
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case errors.As(err, &inv):
-		return errf(CodeInvalidArgs, inv.Msg)
-	case errors.Is(err, db.ErrNotManaged):
-		return errf(CodeInvalidArgs, "object not managed by the panel")
-	case errors.Is(err, db.ErrNotOnServer):
-		return errf(CodeInvalidArgs, "not found on the database server")
-	case errors.Is(err, db.ErrExists):
-		return errf(CodeDBExists, "already exists")
-	case errors.As(err, &ow):
-		return errf(CodeIO, ow.Error())
-	case ctx.Err() != nil:
-		return errf(CodeTimeout, "db client: "+ctx.Err().Error())
-	case errors.As(err, &ce):
-		return errf(CodeDBFailed, ce.Error())
 	}
-	return errf(CodeDBFailed, err.Error())
+	k := db.KindOf(err)
+	if (k == db.KindClient || k == db.KindOther) && ctx.Err() != nil {
+		return errf(CodeTimeout, "db client: "+ctx.Err().Error())
+	}
+	r := dbErrTable[k]
+	return errf(r.Code, r.Msg(err))
 }
 
 func (s *Server) needDB() error {

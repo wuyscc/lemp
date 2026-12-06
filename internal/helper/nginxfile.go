@@ -285,9 +285,19 @@ func (s *Server) ensureSnippetsDir(dir string) error {
 }
 
 // execRunner adapts the helper's Executor to sys.Runner (combined output).
+// Stdin, when the command has any, goes through RunInput; an unreadable
+// stdin fails the run instead of running the command on partial input.
 type execRunner struct{ x Executor }
 
 func (e execRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
-	out, err := e.x.Run(ctx, c.Name, c.Args...)
+	if c.Stdin == nil {
+		out, err := e.x.Run(ctx, c.Name, c.Args...)
+		return sys.Result{Stdout: out}, err
+	}
+	in, err := io.ReadAll(c.Stdin)
+	if err != nil {
+		return sys.Result{}, err
+	}
+	out, err := e.x.RunInput(ctx, in, c.Name, c.Args...)
 	return sys.Result{Stdout: out}, err
 }

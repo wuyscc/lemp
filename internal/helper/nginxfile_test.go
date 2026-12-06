@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"meow/internal/core/stack/site"
 )
 
 // stagedCalls are the nginx -t -c <tmp> runs (Stage) among the fake's calls.
@@ -247,7 +249,7 @@ func TestNginxFileUserEditedSurvivesSiteSave(t *testing.T) {
 	edited := strings.Replace(managedConf, "server {}", "server { listen 80; server_name example.com; # mine\n}", 1)
 	wantCode(t, do(f.s, ActionNginxFileSave, NginxFileSaveArgs{Name: "example.com.conf", Content: edited}), "")
 	b, _ := os.ReadFile(conf)
-	if !strings.Contains(string(b), ManagedMark+"; user-edited\n") || !strings.Contains(string(b), "# mine") || strings.Count(string(b), "managed-by") != 1 {
+	if !strings.Contains(string(b), site.ManagedMark+"; user-edited\n") || !strings.Contains(string(b), "# mine") || strings.Count(string(b), "managed-by") != 1 {
 		t.Fatalf("mark missing:\n%s", b)
 	}
 	rd := read(t, f, "example.com.conf")
@@ -258,7 +260,7 @@ func TestNginxFileUserEditedSurvivesSiteSave(t *testing.T) {
 	}
 	// Saving it again keeps the mark (also when the editor sends the old line back).
 	wantCode(t, do(f.s, ActionNginxFileSave, NginxFileSaveArgs{Name: "example.com.conf", Content: edited}), "")
-	assertFileContains(t, conf, ManagedMark+"; user-edited\n")
+	assertFileContains(t, conf, site.ManagedMark+"; user-edited\n")
 
 	// A site save does not re-render it.
 	before, _ := os.ReadFile(conf)
@@ -272,7 +274,7 @@ func TestNginxFileUserEditedSurvivesSiteSave(t *testing.T) {
 	// An explicit reset re-renders it with the plain managed mark.
 	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public", ResetEdited: true}), "")
 	b, _ = os.ReadFile(conf)
-	if strings.Contains(string(b), "user-edited") || !strings.Contains(string(b), ManagedMark) {
+	if strings.Contains(string(b), "user-edited") || !strings.Contains(string(b), site.ManagedMark) {
 		t.Fatalf("reset kept the mark:\n%s", b)
 	}
 

@@ -77,7 +77,7 @@ func ConfigFor(e *state.Env) Config {
 		WebUser:     e.WebUser,
 		PHP:         e.PHP,
 		DB:          e.DB,
-		OwnedFile:   OwnedFile,
+		OwnedFile:   db.OwnedFile,
 		MeowBin:     MeowBin,
 		CredsFile:   CredsFile,
 		LogDir:      LogDir,

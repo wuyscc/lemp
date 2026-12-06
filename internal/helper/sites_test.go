@@ -243,7 +243,7 @@ func TestDeleteVhost(t *testing.T) {
 }
 
 const (
-	managedConf = "# meow-lemp: type=php php=8.3\n# root: /var/www/example.com\n" + ManagedMark + "\nserver {}\n"
+	managedConf = "# meow-lemp: type=php php=8.3\n# root: /var/www/example.com\n" + site.ManagedMark + "\nserver {}\n"
 	meowConf    = "# meow-lemp: type=wordpress php=8.3\n# root: /var/www/example.com\nserver {\n    listen 80;\n    server_name example.com www.example.com;\n    root /var/www/example.com/public;\n}\n"
 )
 
@@ -271,7 +271,7 @@ func TestVhostOwnership(t *testing.T) {
 	os.WriteFile(conf, []byte(meowConf), 0o644)
 	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public", Adopt: true}), "")
 	got := readOr(conf, "")
-	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + f.www + "/example.com\n" + ManagedMark,
+	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + f.www + "/example.com\n" + site.ManagedMark,
 		"server_name example.com www.example.com;"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)
@@ -301,7 +301,7 @@ func TestVhostHeaderMatchesInstaller(t *testing.T) {
 	head := func(d string) string {
 		return strings.Join(strings.Split(readOr(filepath.Join(f.nginx, d+".conf"), ""), "\n")[:3], "\n")
 	}
-	if want := "# meow-lemp: type=php php=8.3\n# root: " + f.www + "/example.com\n" + ManagedMark; !strings.HasPrefix(head("example.com"), want) {
+	if want := "# meow-lemp: type=php php=8.3\n# root: " + f.www + "/example.com\n" + site.ManagedMark; !strings.HasPrefix(head("example.com"), want) {
 		t.Fatalf("header:\n%s", head("example.com"))
 	}
 	if !strings.HasPrefix(head("static.example.com"), "# meow-lemp: type=static php=-\n# root: "+f.www+"/static.example.com\n") {

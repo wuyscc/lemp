@@ -18,9 +18,6 @@ import (
 // helper never returns client output: failures report only
 // "ERROR <n> (<sqlstate>)".
 
-// OwnedFile is where the databases and accounts created through meow are recorded.
-const OwnedFile = db.OwnedFile
-
 // dbServer is the db module bound to this helper's config.
 func (s *Server) dbServer() db.Server {
 	srv := db.Server{Engine: s.cfg.DB.Engine, Runner: execRunner{s.cfg.Exec}, ClientPath: s.cfg.DB.Client,

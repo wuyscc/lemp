@@ -38,12 +38,6 @@ var (
 	adminUser = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,60}$`)
 )
 
-// PHPSetting is one key `meow php set` accepts; see site.Settings.
-type PHPSetting = site.Setting
-
-// PHPSettings is the allowlist of `meow php set` keys, owned by the Site module.
-var PHPSettings = site.Settings
-
 type toolSpec struct {
 	domain   string // "" = takes none; "new" = its vhost must not exist (meow creates it); "site" = its vhost must exist
 	php      bool

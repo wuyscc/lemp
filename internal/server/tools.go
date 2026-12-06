@@ -10,6 +10,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/api"
+	coresite "meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/helper"
 )
@@ -28,13 +29,13 @@ import (
 const toolHelperTimeout = 15 * time.Second
 
 type toolArg struct {
-	Name     string              `json:"name"` // the request field: domain | php | db | pma | admin | settings
-	Type     string              `json:"type"` // domain | php | bool | wp_admin | php_settings
-	Label    string              `json:"label"`
-	Help     string              `json:"help,omitempty"`
-	Required bool                `json:"required"`
-	Options  []string            `json:"options,omitempty"` // php: installed versions
-	Fields   []helper.PHPSetting `json:"fields,omitempty"`  // php_settings: the keys meow accepts
+	Name     string             `json:"name"` // the request field: domain | php | db | pma | admin | settings
+	Type     string             `json:"type"` // domain | php | bool | wp_admin | php_settings
+	Label    string             `json:"label"`
+	Help     string             `json:"help,omitempty"`
+	Required bool               `json:"required"`
+	Options  []string           `json:"options,omitempty"` // php: installed versions
+	Fields   []coresite.Setting `json:"fields,omitempty"`  // php_settings: the keys meow accepts
 }
 
 type toolDef struct {
@@ -81,7 +82,7 @@ func toolCatalog(e *state.Env) []toolDef {
 		{ID: helper.ToolPHPSet, Label: "Change PHP settings", Group: "php",
 			Description: "meow php set: values kept across meow tune. The panel's own PHP page (zz-lemp-panel.ini) loads later and wins for the keys both set.",
 			Args: []toolArg{php, {Name: "settings", Type: "php_settings", Label: "Settings", Required: true,
-				Help: "Fill in only what you want to change.", Fields: helper.PHPSettings}}},
+				Help: "Fill in only what you want to change.", Fields: coresite.Settings}}},
 		{ID: helper.ToolPHPShow, Label: "Show PHP settings", Group: "php", Description: "meow php show: the effective values.", Args: []toolArg{php}},
 		{ID: helper.ToolComposerInstall, Label: "Install Composer", Group: "maintenance",
 			Description: "Installs Composer with its installer signature verified (kept if already installed).", Args: []toolArg{}},

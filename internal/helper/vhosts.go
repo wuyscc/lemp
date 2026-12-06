@@ -11,9 +11,6 @@ import (
 	"meow/internal/core/stack/site"
 )
 
-// ManagedMark marks a vhost the panel rendered and may overwrite.
-const ManagedMark = site.ManagedMark
-
 func (s *Server) vhosts() site.Vhosts { return site.Vhosts{Dir: s.cfg.NginxDir} }
 
 // readVhost returns the managed vhost of domain ("" if none).

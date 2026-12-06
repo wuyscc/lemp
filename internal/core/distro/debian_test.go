@@ -68,16 +68,6 @@ func eqLines(t *testing.T, got, want []string) {
 
 const install = "env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "
 
-func TestNewRhelNotImplemented(t *testing.T) {
-	_, err := New(Options{Info: osinfo.Info{Family: "rhel"}})
-	if err == nil || !strings.Contains(err.Error(), "rhel") {
-		t.Fatalf("err=%v", err)
-	}
-	if _, err := New(Options{Info: osinfo.Info{Family: "bsd"}}); err == nil {
-		t.Fatal("want error")
-	}
-}
-
 func TestPkgInstall(t *testing.T) {
 	e := newEnv(t, "debian", "bookworm")
 	if err := e.d.PkgInstall(context.Background(), "Installing x", "a", "b"); err != nil {

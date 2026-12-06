@@ -84,7 +84,7 @@ func New(o Options) (Distro, error) {
 	case "debian":
 		return &debian{o: o}, nil
 	case "rhel":
-		return nil, fmt.Errorf("distro family rhel not implemented yet")
+		return &rhel{o: o}, nil
 	}
 	return nil, fmt.Errorf("unsupported distro family %q", o.Info.Family)
 }

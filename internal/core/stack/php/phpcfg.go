@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"meow/internal/core/distro"
@@ -24,9 +25,10 @@ var (
 	reSize = regexp.MustCompile(`^[0-9]+[KMG]$`)
 	reInt  = regexp.MustCompile(`^[0-9]+$`)
 	reTZ   = regexp.MustCompile(`^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$`)
-	// The bash bracket [\&\|^] is a POSIX bracket expression, where the
-	// backslash is a literal member; it is kept here for parity.
-	reErr = regexp.MustCompile(`^E_[A-Z_]+([[:space:]]*[\\&|^][[:space:]]*~?E_[A-Z_]+)*$`)
+	// Operators are exactly & | ^. This deliberately differs from bash 3.2
+	// (macOS), whose bracket [\&\|^] also accepted a literal backslash; bash 4/5
+	// on the Linux targets rejects it, and it would write an invalid ini expression.
+	reErr = regexp.MustCompile(`^E_[A-Z_]+([[:space:]]*[&|^][[:space:]]*~?E_[A-Z_]+)*$`)
 )
 
 // Valid reports whether value is acceptable for key; unknown keys never are.
@@ -60,7 +62,8 @@ type Cfg struct {
 	Root   string
 }
 
-// Snippet is the path of meow-php.conf.
+// Snippet is the path of meow-php.conf. Root is applied only when Layout.Dir
+// is empty; a non-empty Layout.Dir is taken as already final (nginx.Layout convention).
 func (c Cfg) Snippet() string {
 	dir := c.Layout.Snippets()
 	if c.Layout.Dir == "" {
@@ -120,10 +123,15 @@ func (c Cfg) Set(ctx context.Context, ver string, kv map[string]string) error {
 	for _, k := range CfgKeys {
 		known[k] = true
 	}
+	var unknown []string
 	for k := range kv {
 		if !known[k] {
-			return fmt.Errorf("Unsupported key: %s. Keys: %s", k, strings.Join(CfgKeys, " "))
+			unknown = append(unknown, k)
 		}
+	}
+	if len(unknown) > 0 {
+		sort.Strings(unknown)
+		return fmt.Errorf("Unsupported key: %s. Keys: %s", strings.Join(unknown, ", "), strings.Join(CfgKeys, " "))
 	}
 	nginxChanged := false
 	for _, k := range CfgKeys {

@@ -94,7 +94,11 @@ func TestInstallMissingPoolNamesStep(t *testing.T) {
 
 func TestInstallDryRunTouchesNothing(t *testing.T) {
 	e := newEnv(t, true)
+	e.write(t, pool, debPool, 0o644)
 	must(t, e.inst.Install(context.Background(), "8.3"))
+	eq(t, "preview only: nothing executed", e.f.Lines(), []string{})
+	eq(t, "pool unchanged", e.read(t, pool), debPool)
+	eq(t, "no orig", e.exists(pool+".orig"), false)
 	eq(t, "no ini", e.exists(confD+"99-lemp.ini"), false)
 }
 

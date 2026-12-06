@@ -93,3 +93,13 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestSetKeySpecialChars(t *testing.T) {
+	e := newEnv(t, false)
+	p := e.write(t, "s.ini", "date.timezone = UTC\ndateXtimezone = keep\na+b = 0\naab = keep\n", 0o644)
+	must(t, SetKey(p, "date.timezone", `a&b\1|c/d'e`))
+	must(t, SetKey(p, "a+b", `\0 & $1 ${x}`))
+	eq(t, "bytes", e.read(t, "s.ini"), "date.timezone = a&b\\1|c/d'e\ndateXtimezone = keep\na+b = \\0 & $1 ${x}\naab = keep\n")
+	must(t, SetKey(p, "new.key", `x\&y`))
+	eq(t, "appended", e.read(t, "s.ini")[len(e.read(t, "s.ini"))-len("new.key = x\\&y\n"):], "new.key = x\\&y\n")
+}

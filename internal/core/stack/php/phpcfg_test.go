@@ -29,7 +29,7 @@ func TestValid(t *testing.T) {
 		{"date.timezone", "Europe/Berlin", true}, {"date.timezone", "UTC", true}, {"date.timezone", "America/Port-au-Prince", true}, {"date.timezone", "America/Port au", false}, {"date.timezone", "Etc/GMT+5", true},
 		{"date.timezone", "x;y", false}, {"date.timezone", "Europe/", false}, {"date.timezone", "", false},
 		{"error_reporting", "32767", true}, {"error_reporting", "E_ALL", true}, {"error_reporting", "E_ALL & ~E_DEPRECATED", true},
-		{"error_reporting", "E_ALL|E_STRICT", true}, {"error_reporting", "E_ALL ^ ~E_NOTICE", true}, {"error_reporting", `E_ALL \ E_X`, true},
+		{"error_reporting", "E_ALL|E_STRICT", true}, {"error_reporting", "E_ALL ^ ~E_NOTICE", true}, {"error_reporting", `E_ALL \ E_X`, false},
 		{"error_reporting", "E_ALL &", false}, {"error_reporting", "e_all", false}, {"error_reporting", "E_ALL & ~", false},
 		{"disable_functions", "exec", false}, {"", "1", false},
 	}
@@ -112,15 +112,17 @@ func TestSetSecondVersionOnly(t *testing.T) {
 	eq(t, "8.3 untouched", e.exists(userIni), false)
 }
 
+var errFpm = errors.New("exit 1")
+
 func TestSetFpmFailureRollsBack(t *testing.T) {
 	e := newEnv(t, false)
 	must(t, e.ini.WriteInstall("8.3"))
 	must(t, setCfg(t, e, "8.3", map[string]string{"post_max_size": "200M", "memory_limit": "1G"}))
 	u0, s0 := e.read(t, userIni), e.read(t, snip)
-	e.f.On("/usr/sbin/php-fpm8.3 -t", sys.Result{}, errors.New("exit 1"))
+	e.f.On("/usr/sbin/php-fpm8.3 -t", sys.Result{}, errFpm)
 	n := len(e.f.Lines())
 	err := setCfg(t, e, "8.3", map[string]string{"memory_limit": "2G", "post_max_size": "300M"})
-	if err == nil || !errors.Is(err, err) || !strings.Contains(err.Error(), "PHP-FPM 8.3 rejected") {
+	if err == nil || !errors.Is(err, errFpm) || !strings.Contains(err.Error(), "PHP-FPM 8.3 rejected the new configuration; the change was rolled back") {
 		t.Fatalf("err = %v", err)
 	}
 	eq(t, "user ini restored", e.read(t, userIni), u0)
@@ -192,4 +194,15 @@ func TestWriteSnippetDefaultsAndZeroLayout(t *testing.T) {
 	eq(t, "zero layout prefixed by Root", c.Snippet(), e.path("etc/nginx/conf.d/snippets/meow-php.conf"))
 	st, _ := os.Stat(e.path(snip))
 	eq(t, "mode", st.Mode().Perm(), os.FileMode(0o644))
+}
+
+func TestSetUnknownKeysDeterministic(t *testing.T) {
+	e := newEnv(t, false)
+	for i := 0; i < 20; i++ {
+		err := setCfg(t, e, "8.3", map[string]string{"zeta": "1", "alpha": "2", "memory_limit": "1G"})
+		if err == nil || !strings.HasPrefix(err.Error(), "Unsupported key: alpha, zeta. Keys: ") {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	eq(t, "nothing written", e.exists(userIni), false)
 }

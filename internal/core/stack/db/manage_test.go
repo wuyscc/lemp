@@ -62,7 +62,9 @@ func TestManageGoldenSQL(t *testing.T) {
 				[]string{"ALTER USER 'app'@'localhost' IDENTIFIED BY '" + testPass + "';\n"}},
 			{"userdrop", func(s Server) error { return s.DropUser(ctx, "app", "localhost") },
 				[]string{"DROP USER IF EXISTS 'app'@'localhost';\n"}},
-			{"grant preset", func(s Server) error { return s.Grant(ctx, "shop_db", "app", "localhost", Privileges{Preset: "read_only"}) },
+			{"grant preset", func(s Server) error {
+				return s.Grant(ctx, "shop_db", "app", "localhost", Privileges{Preset: "read_only"})
+			},
 				[]string{revoke, grant(maria, "SELECT, SHOW VIEW")}},
 			{"grant all", func(s Server) error { return s.Grant(ctx, "shop_db", "app", "localhost", Privileges{Preset: "all"}) },
 				[]string{revoke, grant(maria, "ALL PRIVILEGES")}},

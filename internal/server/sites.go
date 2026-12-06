@@ -59,6 +59,7 @@ type Site struct {
 	CreatedAt   time.Time         `json:"created_at"`
 	UpdatedAt   time.Time         `json:"updated_at"`
 	authHash    string
+	resetEdited bool // write the vhost over a hand-edited file (set per request, never stored)
 }
 
 type siteAuth struct {
@@ -96,6 +97,8 @@ type siteReq struct {
 	BasicAuth   *basicAuthReq  `json:"basic_auth"`
 	Pool        *pool          `json:"pool"`
 	Ini         map[string]int `json:"ini"`
+	// ResetEdited discards hand edits of the site's vhost and renders it from the template again.
+	ResetEdited bool `json:"reset_edited"`
 }
 
 type sites struct {
@@ -207,7 +210,7 @@ func (s *sites) show(c fiber.Ctx) error {
 func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	var bad []api.FieldError
 	st := &Site{Domain: in.Domain, Status: in.Status, PHPVersion: in.PHPVersion, Root: in.Root, SSL: in.SSL,
-		Monitor: in.Monitor, MonitorPath: in.MonitorPath, Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
+		Monitor: in.Monitor, MonitorPath: in.MonitorPath, resetEdited: in.ResetEdited, Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
 	if st.Status == "" {
 		st.Status = "active"
 	}
@@ -527,10 +530,7 @@ func (s *sites) applyOnce(ctx context.Context, old, new *Site) error {
 		}
 	}
 	if nv {
-		a := helper.VhostArgs{Domain: new.Domain, PHP: np, Root: new.Root, Redirects: new.Redirects, SSL: new.SSL, Adopt: adopt, Snippets: snippetNames(new.Snippets)}
-		if new.BasicAuth != nil {
-			a.BasicAuth = &helper.BasicAuth{User: new.BasicAuth.User, Hash: new.authHash}
-		}
+		a := vhostArgs(new, np, adopt)
 		if err := s.h.Call(ctx, helper.ActionNginxWriteVhost, a, nil); err != nil {
 			return err
 		}
@@ -543,6 +543,16 @@ func (s *sites) applyOnce(ctx context.Context, old, new *Site) error {
 		return s.h.Call(ctx, helper.ActionPHPDeletePool, helper.DeletePoolArgs{Domain: old.Domain, PHP: op}, nil)
 	}
 	return nil
+}
+
+// vhostArgs is what the helper needs to render a site's vhost.
+func vhostArgs(st *Site, php string, adopt bool) helper.VhostArgs {
+	a := helper.VhostArgs{Domain: st.Domain, PHP: php, Root: st.Root, Redirects: st.Redirects, SSL: st.SSL, Adopt: adopt,
+		ResetEdited: st.resetEdited, Snippets: snippetNames(st.Snippets)}
+	if st.BasicAuth != nil {
+		a.BasicAuth = &helper.BasicAuth{User: st.BasicAuth.User, Hash: st.authHash}
+	}
+	return a
 }
 
 // helperErr maps helper failures to fixed API errors; the helper's message
@@ -561,6 +571,9 @@ func helperErr(err error) error {
 	case helper.CodeDBFailed:
 		return api.Err(fiber.StatusBadGateway, "db_failed", "the database server rejected the operation")
 	case helper.CodeConflict:
+		if strings.Contains(he.Message, "edited by hand") {
+			return api.Err(fiber.StatusConflict, "vhost_user_edited", "the site's nginx config was edited by hand; reset it to the template to let the panel manage it again")
+		}
 		return api.Err(fiber.StatusConflict, "vhost_conflict", "an nginx config for this domain exists that the panel does not manage; import the site first")
 	case helper.CodeInvalidArgs, helper.CodePathEscape:
 		if he.Message == "ssl needs an installed certificate" {
@@ -579,6 +592,14 @@ func validMonitorPath(p string) bool { return monitorPathRe.MatchString(p) }
 type SiteSnippet struct {
 	Name string            `json:"name"`
 	Vars map[string]string `json:"vars"`
+}
+
+// storeSnippets writes only the snippets column (the other columns belong to
+// site saves).
+func (s *sites) storeSnippets(id int64, list []SiteSnippet, now time.Time) error {
+	raw, _ := json.Marshal(list)
+	_, err := s.db.Exec(`UPDATE sites SET snippets = ?, updated_at = ? WHERE id = ?`, string(raw), now.Unix(), id)
+	return err
 }
 
 func snippetNames(l []SiteSnippet) []string {

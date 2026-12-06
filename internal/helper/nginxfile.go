@@ -37,6 +37,9 @@ func validNginxName(name string) bool {
 	return nginxNameRe.MatchString(name) && name != tuneName
 }
 
+// ValidNginxName is validNginxName for other packages (the REST layer).
+func ValidNginxName(name string) bool { return validNginxName(name) }
+
 func (s *Server) nginxName(name string) error {
 	if !validNginxName(name) {
 		return errf(CodeInvalidArgs, "name must be NAME.conf or snippets/NAME.conf (not "+tuneName+")")

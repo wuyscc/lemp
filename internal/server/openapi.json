@@ -60,6 +60,9 @@
   },
   {
    "name": "monitoring"
+  },
+  {
+   "name": "nginx"
   }
  ],
  "paths": {
@@ -5650,6 +5653,751 @@
      }
     }
    }
+  },
+  "/nginx/files": {
+   "get": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "List editable nginx files",
+    "description": "Files under conf.d (*.conf) and conf.d/snippets. nginx.conf, 00-lemp.conf and the panel's own vhost are never listed. state: managed, user-edited, installer, snippet or empty.",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/NginxFile"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/nginx/files/content": {
+   "get": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "Read an nginx file",
+    "description": "",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "query",
+      "required": true,
+      "description": "NAME.conf or snippets/NAME.conf",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/NginxFileContent"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "413": {
+      "$ref": "#/components/responses/PayloadTooLarge"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "Save an nginx file",
+    "description": "Stage-tests the content in a copy of the nginx tree, then writes it atomically, tests, reloads and restores the old file on failure. Saving a file the panel renders marks it user-edited so later site saves keep the edits. nginx_test_failed (422) carries nginx's own error text in error.message.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Saved. Data is the NginxFileContent as stored.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/NginxFileContent"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "413": {
+      "$ref": "#/components/responses/PayloadTooLarge"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NginxFileRequest"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/nginx/files/test": {
+   "post": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "Test an nginx file without saving",
+    "description": "Runs nginx -t on a copy of the tree with the candidate content in place; no live file changes. nginx_test_failed (422) carries nginx's own error text in error.message.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Config accepted",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              },
+              "output": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "413": {
+      "$ref": "#/components/responses/PayloadTooLarge"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NginxFileRequest"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/nginx/snippets": {
+   "get": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "Snippet catalogue",
+    "description": "Every snippet with its typed variables (kind: int, bool, enum, size, duration, path, upstream, origin; values are strings).",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/NginxSnippetInfo"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/nginx/snippets/preview": {
+   "post": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "Render a snippet for a domain",
+    "description": "Renders and stage-tests a snippet; nothing is written. nginx_test_failed (422) carries nginx's own error text in error.message.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/NginxSnippetResult"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NginxSnippetPreviewRequest"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/sites/{id}/snippets": {
+   "get": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "A site's snippets",
+    "description": "The catalogue with enabled flags and stored variables, the vhost's ownership state and warning (vhost_user_edited or vhost_imported when the vhost is not re-rendered).",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/SiteSnippets"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/snippets/{name}/preview": {
+   "post": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "Preview a snippet for a site",
+    "description": "Renders and stage-tests the snippet with these variables; nothing is written. nginx_test_failed (422) carries nginx's own error text in error.message.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "Snippet name from the catalogue",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/NginxSnippetResult"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SiteSnippetRequest"
+       }
+      }
+     }
+    }
+   }
+  },
+  "/sites/{id}/snippets/{name}": {
+   "put": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "Enable a snippet (or change its variables)",
+    "description": "Writes the snippet files, stores the resolved variables, then re-renders the vhost to include it. If the vhost write fails the snippet row and files are restored. A user-edited or imported vhost is not re-rendered: the response warning says so and the include must be added by hand or the vhost reset. nginx_test_failed (422) carries nginx's own error text in error.message.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "Snippet name from the catalogue",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/SiteSnippetApplied"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SiteSnippetRequest"
+       }
+      }
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "Disable a snippet",
+    "description": "Re-renders the vhost without the include, then removes the snippet files. query reset=true removes files that were edited by hand.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "description": "Snippet name from the catalogue",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "reset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "name": {
+               "type": "string"
+              },
+              "vhost_rendered": {
+               "type": "boolean"
+              },
+              "warning": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/vhost/reset": {
+   "post": {
+    "tags": [
+     "nginx"
+    ],
+    "summary": "Reset the site's vhost to the template",
+    "description": "Re-renders the vhost from the panel's template and the site's settings, discarding hand edits.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "warning": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
   }
  },
  "components": {
@@ -6608,6 +7356,23 @@
      "monitor_path": {
       "type": "string",
       "description": "Path (and query) the probe requests"
+     },
+     "snippets": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "vars": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "string"
+         }
+        }
+       }
+      }
      }
     }
    },
@@ -6691,6 +7456,10 @@
      "monitor_path": {
       "type": "string",
       "description": "Probe path, starts with / (at most 200 chars); empty means /"
+     },
+     "reset_edited": {
+      "type": "boolean",
+      "description": "Discard hand edits of the vhost and render it from the template again"
      }
     },
     "required": [
@@ -8494,6 +9263,270 @@
         }
        }
       }
+     }
+    }
+   },
+   "NginxFile": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "size": {
+      "type": "integer"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "managed",
+       "user-edited",
+       "installer",
+       "snippet",
+       ""
+      ]
+     }
+    }
+   },
+   "NginxFileContent": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "content": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string"
+     }
+    }
+   },
+   "NginxFileRequest": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "NAME.conf or snippets/NAME.conf"
+     },
+     "content": {
+      "type": "string",
+      "maxLength": 1048576
+     }
+    },
+    "required": [
+     "name",
+     "content"
+    ]
+   },
+   "NginxSnippetVar": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "label": {
+      "type": "string"
+     },
+     "help": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "int",
+       "bool",
+       "enum",
+       "size",
+       "duration",
+       "path",
+       "upstream",
+       "origin"
+      ]
+     },
+     "default": {
+      "type": "string"
+     },
+     "options": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "min": {
+      "type": "integer"
+     },
+     "max": {
+      "type": "integer"
+     },
+     "required": {
+      "type": "boolean"
+     }
+    }
+   },
+   "NginxSnippetInfo": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "http": {
+      "type": "boolean"
+     },
+     "applied": {
+      "type": "boolean"
+     },
+     "vars": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/NginxSnippetVar"
+      }
+     }
+    }
+   },
+   "NginxSnippetResult": {
+    "type": "object",
+    "properties": {
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "content": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "vars": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "output": {
+      "type": "string"
+     }
+    }
+   },
+   "NginxSnippetPreviewRequest": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "vars": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "domain",
+     "name"
+    ]
+   },
+   "SiteSnippetRequest": {
+    "type": "object",
+    "properties": {
+     "vars": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "reset": {
+      "type": "boolean",
+      "description": "Take over a snippet file that was edited by hand"
+     }
+    }
+   },
+   "SiteSnippets": {
+    "type": "object",
+    "properties": {
+     "snippets": {
+      "type": "array",
+      "items": {
+       "allOf": [
+        {
+         "$ref": "#/components/schemas/NginxSnippetInfo"
+        },
+        {
+         "type": "object",
+         "properties": {
+          "enabled": {
+           "type": "boolean"
+          },
+          "values": {
+           "type": "object",
+           "additionalProperties": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "vhost_state": {
+      "type": "string"
+     },
+     "warning": {
+      "type": "string",
+      "enum": [
+       "",
+       "vhost_user_edited",
+       "vhost_imported"
+      ]
+     }
+    }
+   },
+   "SiteSnippetApplied": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "content": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "vars": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "output": {
+      "type": "string"
+     },
+     "vhost_rendered": {
+      "type": "boolean"
+     },
+     "warning": {
+      "type": "string"
      }
     }
    }

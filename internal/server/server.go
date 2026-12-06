@@ -125,6 +125,18 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 	v1.Post("/backup-targets/test", bk.testTarget)
 	v1.Put("/backup-targets/:id", bk.updateTarget)
 	v1.Delete("/backup-targets/:id", bk.deleteTarget)
+	ng := &nginxCfg{sites: st, h: h}
+	v1.Get("/nginx/files", ng.listFiles)
+	v1.Get("/nginx/files/content", ng.readFile)
+	v1.Post("/nginx/files/test", ng.testFile)
+	v1.Put("/nginx/files/content", ng.saveFile)
+	v1.Get("/nginx/snippets", ng.catalogue)
+	v1.Post("/nginx/snippets/preview", ng.previewAny)
+	v1.Get("/sites/:id/snippets", ng.siteList)
+	v1.Post("/sites/:id/snippets/:name/preview", ng.sitePreview)
+	v1.Put("/sites/:id/snippets/:name", ng.enable)
+	v1.Delete("/sites/:id/snippets/:name", ng.disable)
+	v1.Post("/sites/:id/vhost/reset", ng.resetVhost)
 	v1.Get("/php", st.phpInfo)
 	v1.Put("/php/:version/ini", st.putIni)
 	d := &dbs{db: db, env: e, h: h}

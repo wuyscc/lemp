@@ -3,8 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"slices"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -29,6 +27,7 @@ const (
 type nginxCfg struct {
 	sites *sites
 	h     Helper
+	snip  *snippetState
 }
 
 // nginxErr maps helper failures of the editor routes. Unlike helperErr it
@@ -177,27 +176,6 @@ func (n *nginxCfg) previewAny(c fiber.Ctx) error {
 
 // --- per-site snippets ---
 
-// SiteSnippetInfo is a catalogue entry as seen from one site.
-type SiteSnippetInfo struct {
-	helper.NginxSnippetInfo
-	Enabled bool              `json:"enabled"`
-	Values  map[string]string `json:"values"` // the stored (resolved) variables when enabled
-}
-
-// vhostState reads the site vhost's ownership state ("" when there is none).
-func (n *nginxCfg) vhostState(ctx context.Context, domain string) (string, error) {
-	var out helper.NginxFileReadResult
-	err := n.h.Call(ctx, helper.ActionNginxFileRead, helper.NginxFileArgs{Name: domain + ".conf"}, &out)
-	var he *helper.Error
-	switch {
-	case errors.As(err, &he) && he.Code == helper.CodeNotFound:
-		return "", nil
-	case err != nil:
-		return "", nginxErr(err)
-	}
-	return out.State, nil
-}
-
 // vhostWarning is why a site's vhost will not be re-rendered ("" = it will).
 func vhostWarning(st *Site, state string) string {
 	switch {
@@ -216,23 +194,11 @@ func (n *nginxCfg) siteList(c fiber.Ctx) error {
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var cat helper.NginxSnippetListResult
-	if err := n.h.Call(ctx, helper.ActionNginxSnippetList, helper.NginxSnippetListArgs{Domain: st.Domain}, &cat); err != nil {
-		return nginxErr(err)
-	}
-	state, err := n.vhostState(ctx, st.Domain)
+	out, err := n.snip.list(ctx, st)
 	if err != nil {
 		return err
 	}
-	out := make([]SiteSnippetInfo, 0, len(cat.Snippets))
-	for _, sn := range cat.Snippets {
-		info := SiteSnippetInfo{NginxSnippetInfo: sn, Values: map[string]string{}}
-		if i := slices.IndexFunc(st.Snippets, func(x SiteSnippet) bool { return x.Name == sn.Name }); i >= 0 {
-			info.Enabled, info.Values = true, st.Snippets[i].Vars
-		}
-		out = append(out, info)
-	}
-	return api.OK(c, fiber.Map{"snippets": out, "vhost_state": state, "warning": vhostWarning(st, state)})
+	return api.OK(c, out)
 }
 
 // siteSnippetName validates the :name route parameter against the catalogue.
@@ -266,28 +232,7 @@ func (n *nginxCfg) sitePreview(c fiber.Ctx) error {
 	return api.OK(c, out)
 }
 
-// saveSnippets persists the site's enabled list.
-func (n *nginxCfg) saveSnippets(st *Site, list []SiteSnippet) error {
-	return n.sites.setSnippets(st.ID, list)
-}
-
-// rerender writes the site's vhost with the given snippet list. It is a
-// no-op (false) when the vhost is not the panel's to re-render.
-func (n *nginxCfg) rerender(ctx context.Context, st *Site, list []SiteSnippet, state string) (bool, error) {
-	if st.Status != "active" || vhostWarning(st, state) != "" {
-		return false, nil
-	}
-	cp := *st
-	cp.Snippets, cp.resetEdited = list, false
-	if err := n.h.Call(ctx, helper.ActionNginxWriteVhost, vhostArgs(&cp, cp.PHPVersion, false), nil); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// enable turns a snippet on (or changes its variables). Order: render the
-// snippet files, store the row with the resolved variables, then re-render the
-// vhost; if that fails the row and the snippet files are put back.
+// enable turns a snippet on or changes its variables (snippetState.enable).
 func (n *nginxCfg) enable(c fiber.Ctx) error {
 	name, err := siteSnippetName(c)
 	if err != nil {
@@ -305,57 +250,15 @@ func (n *nginxCfg) enable(c fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	state, err := n.vhostState(ctx, st.Domain)
+	ch, err := n.snip.enable(ctx, st, name, in.Vars, in.Reset)
 	if err != nil {
 		return err
 	}
-	prev := st.Snippets
-	prevIdx := slices.IndexFunc(prev, func(x SiteSnippet) bool { return x.Name == name })
-	// undoFiles puts the snippet files back to the state before this request.
-	undoFiles := helperCall(ctx, n.h, helper.ActionNginxSnippetRemove, helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
-	if prevIdx >= 0 {
-		undoFiles = helperCall(ctx, n.h, helper.ActionNginxSnippetApply,
-			helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: prev[prevIdx].Vars, Reset: true})
-	}
-	var res helper.NginxSnippetResult
-	var list []SiteSnippet
-	var rendered bool
-	if _, err := runSteps([]step{
-		{name: "apply snippet files", undo: undoFiles, do: func() error {
-			if err := n.h.Call(ctx, helper.ActionNginxSnippetApply,
-				helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: in.Vars, Reset: in.Reset}, &res); err != nil {
-				return nginxErr(err)
-			}
-			list = slices.Clone(prev)
-			entry := SiteSnippet{Name: name, Vars: res.Vars}
-			if prevIdx >= 0 {
-				list[prevIdx] = entry
-			} else {
-				list = append(list, entry)
-			}
-			return nil
-		}},
-		{name: "store snippet row", do: func() error { return n.saveSnippets(st, list) },
-			undo: func() error { return n.saveSnippets(st, prev) }},
-		{name: "re-render vhost", do: func() (err error) {
-			if rendered, err = n.rerender(ctx, st, list, state); err != nil {
-				return nginxErr(err)
-			}
-			return nil
-		}},
-	}); err != nil {
-		return err
-	}
-	return n.siteResult(c, st, name, res, state, rendered)
+	return api.OK(c, fiber.Map{"name": name, "files": ch.res.Files, "vars": ch.res.Vars, "output": ch.res.Output,
+		"vhost_rendered": ch.rendered, "warning": ch.warning, "warning_message": warningText[ch.warning]})
 }
 
-func (n *nginxCfg) siteResult(c fiber.Ctx, st *Site, name string, res helper.NginxSnippetResult, state string, rendered bool) error {
-	return api.OK(c, fiber.Map{"name": name, "files": res.Files, "vars": res.Vars, "output": res.Output,
-		"vhost_rendered": rendered, "warning": vhostWarning(st, state)})
-}
-
-// disable turns a snippet off. Order: re-render the vhost without it, store the
-// row, then remove the files; if that fails the vhost and row are put back.
+// disable turns a snippet off (snippetState.disable).
 func (n *nginxCfg) disable(c fiber.Ctx) error {
 	name, err := siteSnippetName(c)
 	if err != nil {
@@ -367,41 +270,13 @@ func (n *nginxCfg) disable(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	prev := st.Snippets
-	i := slices.IndexFunc(prev, func(x SiteSnippet) bool { return x.Name == name })
-	if i < 0 {
-		return api.Err(fiber.StatusNotFound, "not_found", "this snippet is not enabled for the site")
-	}
-	list := slices.Delete(slices.Clone(prev), i, i+1)
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	state, err := n.vhostState(ctx, st.Domain)
+	ch, err := n.snip.disable(ctx, st, name, c.Query("reset") == "true")
 	if err != nil {
 		return err
 	}
-	var rendered bool
-	restoreVhost := func() error {
-		if !rendered {
-			return nil
-		}
-		_, err := n.rerender(ctx, st, prev, state)
-		return err
-	}
-	if _, err := runSteps([]step{
-		{name: "re-render vhost", undo: restoreVhost, do: func() (err error) {
-			if rendered, err = n.rerender(ctx, st, list, state); err != nil {
-				return nginxErr(err)
-			}
-			return nil
-		}},
-		{name: "store snippet row", do: func() error { return n.saveSnippets(st, list) },
-			undo: func() error { return n.saveSnippets(st, prev) }},
-		{name: "remove snippet files", do: helperDo(ctx, n.h, nginxErr, helper.ActionNginxSnippetRemove,
-			helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: c.Query("reset") == "true"})},
-	}); err != nil {
-		return err
-	}
-	return api.OK(c, fiber.Map{"name": name, "vhost_rendered": rendered, "warning": vhostWarning(st, state)})
+	return api.OK(c, fiber.Map{"name": name, "vhost_rendered": ch.rendered, "warning": ch.warning, "warning_message": warningText[ch.warning]})
 }
 
 // resetVhost renders the site's vhost from the template again, discarding
@@ -426,11 +301,5 @@ func (n *nginxCfg) resetVhost(c fiber.Ctx) error {
 	if err := n.h.Call(ctx, helper.ActionNginxWriteVhost, vhostArgs(&cp, cp.PHPVersion, false), nil); err != nil {
 		return nginxErr(err)
 	}
-	return api.OK(c, fiber.Map{"warning": ""})
-}
-
-// setSnippets stores a site's enabled snippets (the helper files are the
-// caller's business).
-func (s *sites) setSnippets(id int64, list []SiteSnippet) error {
-	return s.storeSnippets(id, list, time.Now())
+	return api.OK(c, fiber.Map{"warning": "", "warning_message": ""})
 }

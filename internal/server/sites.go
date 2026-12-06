@@ -594,14 +594,6 @@ type SiteSnippet struct {
 	Vars map[string]string `json:"vars"`
 }
 
-// storeSnippets writes only the snippets column (the other columns belong to
-// site saves).
-func (s *sites) storeSnippets(id int64, list []SiteSnippet, now time.Time) error {
-	raw, _ := json.Marshal(list)
-	_, err := s.db.Exec(`UPDATE sites SET snippets = ?, updated_at = ? WHERE id = ?`, string(raw), now.Unix(), id)
-	return err
-}
-
 func snippetNames(l []SiteSnippet) []string {
 	var out []string
 	for _, s := range l {

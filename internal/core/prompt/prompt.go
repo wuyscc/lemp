@@ -1,0 +1,135 @@
+// Package prompt is the Go port of init/lib/prompt.sh: questions with
+// MEOW_<NAME> presets for unattended runs.
+package prompt
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+
+	"meow/internal/core/ui"
+)
+
+// ErrNoInput is returned when an interactive read is needed but impossible.
+var ErrNoInput = errors.New("no input available; set MEOW_* variables for unattended use")
+
+// Option is one entry of a Choose menu.
+type Option struct{ Value, Label string }
+
+// Prompter asks questions. In nil means any interactive read fails with
+// ErrNoInput. Getenv supplies MEOW_<NAME> presets and MEOW_YES.
+type Prompter struct {
+	UI     *ui.UI
+	In     io.Reader
+	Getenv func(string) string
+
+	br *bufio.Reader
+}
+
+func (p *Prompter) preset(name string) string { return p.Getenv("MEOW_" + name) }
+
+func (p *Prompter) yes() bool { return p.Getenv("MEOW_YES") == "1" }
+
+// echo prints "  ? question value" for a preset answer.
+func (p *Prompter) echo(q, v string) {
+	_, dim, cyn, rst := p.UI.Styles()
+	fmt.Fprintf(p.UI.Stdout(), "  %s?%s %s %s%s%s\n", cyn, rst, q, dim, v, rst)
+}
+
+// read prints prompt and returns one line; "" under MEOW_YES.
+func (p *Prompter) read(prompt string) (string, error) {
+	if p.yes() {
+		return "", nil
+	}
+	if p.In == nil {
+		return "", ErrNoInput
+	}
+	fmt.Fprint(p.UI.Stdout(), prompt)
+	if p.br == nil {
+		p.br = bufio.NewReader(p.In)
+	}
+	line, err := p.br.ReadString('\n')
+	if err != nil && line == "" {
+		return "", ErrNoInput
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+// Ask returns the preset, or the typed line, or def when empty.
+func (p *Prompter) Ask(name, question, def string) (string, error) {
+	if v := p.preset(name); v != "" {
+		p.echo(question, v)
+		return v, nil
+	}
+	_, dim, cyn, rst := p.UI.Styles()
+	hint := ""
+	if def != "" {
+		hint = " " + dim + "[" + def + "]" + rst
+	}
+	ans, err := p.read(fmt.Sprintf("  %s?%s %s%s: ", cyn, rst, question, hint))
+	if err != nil {
+		return "", err
+	}
+	if ans == "" {
+		ans = def
+	}
+	return ans, nil
+}
+
+// AskYN asks a yes/no question; an answer starting with Y or y is yes.
+func (p *Prompter) AskYN(name, question string, defYes bool) (bool, error) {
+	def, hint := "n", "y/N"
+	if defYes {
+		def, hint = "y", "Y/n"
+	}
+	var ans string
+	if v := p.preset(name); v != "" {
+		ans = v
+		p.echo(question, v)
+	} else {
+		_, dim, cyn, rst := p.UI.Styles()
+		a, err := p.read(fmt.Sprintf("  %s?%s %s %s[%s]%s: ", cyn, rst, question, dim, hint, rst))
+		if err != nil {
+			return false, err
+		}
+		if ans = a; ans == "" {
+			ans = def
+		}
+	}
+	return ans != "" && (ans[0] == 'y' || ans[0] == 'Y'), nil
+}
+
+// Choose shows a numbered menu and returns the chosen Option.Value. A preset
+// is returned as-is; validating it is the caller's job.
+func (p *Prompter) Choose(name, question, def string, opts []Option) (string, error) {
+	if v := p.preset(name); v != "" {
+		p.echo(question, v)
+		return v, nil
+	}
+	b, dim, cyn, rst := p.UI.Styles()
+	out := p.UI.Stdout()
+	defn := 1
+	fmt.Fprintf(out, "\n  %s%s%s\n", b, question, rst)
+	for i, o := range opts {
+		if o.Value == def {
+			defn = i + 1
+		}
+		fmt.Fprintf(out, "    %s%d)%s %s\n", cyn, i+1, rst, o.Label)
+	}
+	for {
+		ans, err := p.read(fmt.Sprintf("  %s>%s Choose %s[%d]%s: ", cyn, rst, dim, defn, rst))
+		if err != nil {
+			return "", err
+		}
+		if ans == "" {
+			ans = strconv.Itoa(defn)
+		}
+		if n, err := strconv.Atoi(ans); err == nil && n >= 1 && n <= len(opts) && !strings.HasPrefix(ans, "+") && !strings.HasPrefix(ans, "-") {
+			return opts[n-1].Value, nil
+		}
+		p.UI.Warn("Enter a number from 1 to %d.", len(opts))
+	}
+}

@@ -320,3 +320,9 @@ func (u *UI) DryRun() bool { return u.o.DryRun }
 
 // LogOutput appends raw command output to the log file (no-op without a LogPath).
 func (u *UI) LogOutput(b []byte) { u.logRaw(b) }
+
+// Stdout is the writer for normal output (prompts print here).
+func (u *UI) Stdout() io.Writer { return u.o.Out }
+
+// Styles returns the bold, dim, cyan and reset escape codes ("" without colour).
+func (u *UI) Styles() (b, dim, cyn, rst string) { return u.b, u.dim, u.cyn, u.rst }

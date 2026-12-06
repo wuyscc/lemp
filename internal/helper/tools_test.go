@@ -19,29 +19,20 @@ import (
 	"meow/internal/core/sys"
 )
 
-// toolRunnerFake fakes ToolRunner: it records the ToolRunArgs and Getenv values,
+// toolRunnerFake fakes ToolRunner: it records the ToolRunArgs,
 // writes lines to out, and can block.
 type toolRunnerFake struct {
 	mu    sync.Mutex
 	calls []ToolRunArgs
-	env   map[string]string
 	lines []string
 	err   error
 	block chan struct{} // if set, wait for close or ctx
 	after func()        // runs before returning (writes creds)
 }
 
-func (x *toolRunnerFake) run(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error {
+func (x *toolRunnerFake) run(ctx context.Context, a ToolRunArgs, out io.Writer) error {
 	x.mu.Lock()
 	x.calls = append(x.calls, a)
-	x.env = map[string]string{
-		"MEOW_YES":               getenv("MEOW_YES"),
-		"MEOW_REMOVE":            getenv("MEOW_REMOVE"),
-		"MEOW_WP_ADMIN_USER":     getenv("MEOW_WP_ADMIN_USER"),
-		"MEOW_WP_ADMIN_EMAIL":    getenv("MEOW_WP_ADMIN_EMAIL"),
-		"MEOW_WP_ADMIN_PASSWORD": getenv("MEOW_WP_ADMIN_PASSWORD"),
-		"MEOW_WP_TITLE":          getenv("MEOW_WP_TITLE"),
-	}
 	x.mu.Unlock()
 	for _, l := range x.lines {
 		fmt.Fprintln(out, l)
@@ -142,7 +133,7 @@ func (f *toolFix) vhost(domain string) {
 	os.WriteFile(filepath.Join(f.nginx, domain+".conf"), []byte("# meow-lemp: type=php php=8.3\n"), 0o644)
 }
 
-func TestToolsDispatchAndEnv(t *testing.T) {
+func TestToolsDispatch(t *testing.T) {
 	cases := []struct {
 		a     ToolRunArgs
 		vhost bool
@@ -171,12 +162,6 @@ func TestToolsDispatchAndEnv(t *testing.T) {
 		}
 		if len(f.x.calls) != 1 || !reflect.DeepEqual(f.x.calls[0], c.a) {
 			t.Errorf("%s calls %+v want %+v", c.a.Tool, f.x.calls, c.a)
-		}
-		if f.x.env["MEOW_YES"] != "1" {
-			t.Errorf("%s MEOW_YES=%q", c.a.Tool, f.x.env["MEOW_YES"])
-		}
-		if (c.a.Tool == ToolPMARemove) != (f.x.env["MEOW_REMOVE"] == "y") {
-			t.Errorf("%s MEOW_REMOVE=%q", c.a.Tool, f.x.env["MEOW_REMOVE"])
 		}
 	}
 }
@@ -395,20 +380,13 @@ func TestToolsSecretsMaskedAndSurfacedOnce(t *testing.T) {
 		t.Fatal("other credentials leaked")
 	}
 
-	// password passed by the caller goes via Getenv, and is masked in output
+	// password passed by the caller is forwarded in ToolRunArgs and masked in output
 	g := newToolFix(t, nil)
 	g.x.lines = []string{"creating admin with " + pw, "plain line"}
-	st = g.wait(t, g.run(t, ToolRunArgs{Tool: ToolWPInstall, Domain: "wp.example.com",
-		Admin: &WPAdmin{User: "admin", Email: "a@example.com", Password: pw, Title: "My Blog"}}, ""))
-	for k, v := range map[string]string{
-		"MEOW_WP_ADMIN_USER":     "admin",
-		"MEOW_WP_ADMIN_EMAIL":    "a@example.com",
-		"MEOW_WP_ADMIN_PASSWORD": pw,
-		"MEOW_WP_TITLE":          "My Blog",
-	} {
-		if g.x.env[k] != v {
-			t.Errorf("env[%s]=%q want %q", k, g.x.env[k], v)
-		}
+	wantAdmin := &WPAdmin{User: "admin", Email: "a@example.com", Password: pw, Title: "My Blog"}
+	st = g.wait(t, g.run(t, ToolRunArgs{Tool: ToolWPInstall, Domain: "wp.example.com", Admin: wantAdmin}, ""))
+	if len(g.x.calls) != 1 || !reflect.DeepEqual(g.x.calls[0].Admin, wantAdmin) {
+		t.Fatalf("admin args %+v want %+v", g.x.calls, wantAdmin)
 	}
 	if strings.Contains(st.Output, pw) || !strings.Contains(st.Output, "creating admin with "+strings.Repeat("*", len(pw))) {
 		t.Fatalf("output %q", st.Output)

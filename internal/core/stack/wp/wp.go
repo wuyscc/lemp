@@ -46,19 +46,31 @@ type Distro interface {
 	PHPCLI(ver string) string
 }
 
+// AdminOptions supplies non-interactive WordPress admin account details.
+// When set on Manager, coreInstall runs without prompting or reading MEOW_WP_*
+// environment variables.
+type AdminOptions struct {
+	User     string
+	Email    string
+	Password string
+	Title    string
+}
+
 // Manager installs WordPress sites and wp-cli.
 type Manager struct {
-	WPCLIBin string // default /usr/local/bin/wp
-	Root     string
-	HTTP     HTTPDoer
-	Runner   sys.Runner
-	UI       *ui.UI
-	Prompter *prompt.Prompter
-	Distro   Distro
-	Store    *secrets.Store
-	Sites    *site.Manager
-	Getenv   func(string) string
-	Rand     io.Reader
+	WPCLIBin        string // default /usr/local/bin/wp
+	Root            string
+	HTTP            HTTPDoer
+	Runner          sys.Runner
+	UI              *ui.UI
+	Prompter        *prompt.Prompter
+	Distro          Distro
+	Store           *secrets.Store
+	Sites           *site.Manager
+	Getenv          func(string) string
+	Admin           *AdminOptions
+	SkipCoreInstall bool
+	Rand            io.Reader
 }
 
 func (m *Manager) wpCLIBin() string {
@@ -226,28 +238,55 @@ require_once ABSPATH . 'wp-settings.php';
 }
 
 func (m *Manager) coreInstall(ctx context.Context, domain, docroot, phpVer string) error {
-	if m.getenv("MEOW_WP_ADMIN_USER") == "" {
-		ok, err := m.Prompter.AskYN("WP_CORE", "Create the WordPress admin account now?", false)
+	if m.SkipCoreInstall {
+		return nil
+	}
+	var user, email, title, pass string
+	var err error
+	if m.Admin != nil {
+		user = m.Admin.User
+		if user == "" {
+			user = "admin"
+		}
+		email = m.Admin.Email
+		if email == "" {
+			email = "admin@" + domain
+		}
+		title = m.Admin.Title
+		if title == "" {
+			title = domain
+		}
+		pass = m.Admin.Password
+	} else {
+		if m.getenv("MEOW_WP_ADMIN_USER") == "" {
+			if m.Prompter == nil {
+				return prompt.ErrNoInput
+			}
+			ok, err := m.Prompter.AskYN("WP_CORE", "Create the WordPress admin account now?", false)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return nil
+			}
+		}
+		if m.Prompter == nil {
+			return prompt.ErrNoInput
+		}
+		user, err = m.Prompter.Ask("WP_ADMIN_USER", "Admin username", "admin")
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return nil
+		email, err = m.Prompter.Ask("WP_ADMIN_EMAIL", "Admin email", "admin@"+domain)
+		if err != nil {
+			return err
 		}
+		title, err = m.Prompter.Ask("WP_TITLE", "Site title", domain)
+		if err != nil {
+			return err
+		}
+		pass = m.getenv("MEOW_WP_ADMIN_PASSWORD")
 	}
-	user, err := m.Prompter.Ask("WP_ADMIN_USER", "Admin username", "admin")
-	if err != nil {
-		return err
-	}
-	email, err := m.Prompter.Ask("WP_ADMIN_EMAIL", "Admin email", "admin@"+domain)
-	if err != nil {
-		return err
-	}
-	title, err := m.Prompter.Ask("WP_TITLE", "Site title", domain)
-	if err != nil {
-		return err
-	}
-	pass := m.getenv("MEOW_WP_ADMIN_PASSWORD")
 	if pass == "" {
 		pass, err = m.randPass(24)
 		if err != nil {

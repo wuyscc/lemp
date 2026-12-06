@@ -52,7 +52,7 @@ type Config struct {
 	CredsStore    *secrets.Store
 	ToolTimeout   time.Duration // bound on one tools job; default 30m
 	Root          string        // optional root prefix for core packages (tests)
-	ToolRunner    func(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error
+	ToolRunner    func(ctx context.Context, a ToolRunArgs, out io.Writer) error
 	OwnedFile     string        // DBs/accounts the helper created (see owned.go); required with a DB engine
 	SELinux       bool          // rhel family: repair /run/nginx.pid's label after `nginx -t`
 	Runner        sys.Runner    // runs systemctl / nginx / php-fpm / core tools

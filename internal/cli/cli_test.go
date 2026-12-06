@@ -43,27 +43,13 @@ func (f *fakeRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 
 func withTestEnv(t *testing.T, root string, envMap map[string]string, tty bool, r sys.Runner) {
 	t.Helper()
-	origOpen := openEnv
-	origEuid := geteuid
-	t.Cleanup(func() {
-		openEnv = origOpen
-		geteuid = origEuid
-	})
-	geteuid = func() int { return 0 }
-	getenv := func(k string) string { return envMap[k] }
-	openEnv = func(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
-		e, err := newCLIEnv(cmd, root, getenv)
-		if err != nil {
-			return nil, err
-		}
-		e.isTTY = func() bool { return tty }
-		e.numCPU = func() int { return 2 }
-		if r != nil {
-			e.runner = r
-			e.svc.Runner = r
-		}
-		return e, nil
-	}
+	t.Cleanup(WithTestEnv(TestEnvOptions{
+		Root:   root,
+		Env:    envMap,
+		TTY:    tty,
+		NumCPU: 2,
+		Runner: r,
+	}))
 }
 
 func setupInstalledRoot(t *testing.T, root string) {

@@ -64,9 +64,10 @@ type Manager struct {
 	Vhosts     site.Vhosts
 	Txn        *txn.Txn
 	Login      *login.Manager
-	DefaultPHP string
-	WebUser    string // default nginx.WebUser
-	Rand       io.Reader
+	DefaultPHP    string
+	WebUser       string // default nginx.WebUser
+	ConfirmRemove bool   // skip interactive REMOVE confirmation prompt
+	Rand          io.Reader
 }
 
 func (m *Manager) dir() string {
@@ -413,13 +414,18 @@ func (m *Manager) Attach(ctx context.Context, domain string) error {
 // removes the phpMyAdmin directories.
 func (m *Manager) Remove(ctx context.Context) error {
 	u := m.ui()
-	ok, err := m.Prompter.AskYN("REMOVE", "Remove phpMyAdmin and its /pma login?", false)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		u.Info("Cancelled.")
-		return nil
+	if !m.ConfirmRemove {
+		if m.Prompter == nil {
+			return prompt.ErrNoInput
+		}
+		ok, err := m.Prompter.AskYN("REMOVE", "Remove phpMyAdmin and its /pma login?", false)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			u.Info("Cancelled.")
+			return nil
+		}
 	}
 	if u.DrySkip("remove phpMyAdmin") {
 		return nil

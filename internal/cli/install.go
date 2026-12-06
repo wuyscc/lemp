@@ -110,14 +110,14 @@ func (e *cliEnv) runInstall() error {
 			return err
 		}
 		dbService = srv.Service
-		e.dbSrv = &srv
+		e.setDBServer(&srv)
 	case "mysql":
 		srv, err := (db.Installer{D: d, S: e.svc, UI: e.ui, Runner: e.runner, Creds: e.creds}).InstallMySQL(e.ctx, dbVer)
 		if err != nil {
 			return err
 		}
 		dbService = srv.Service
-		e.dbSrv = &srv
+		e.setDBServer(&srv)
 	default:
 		dbEngine = ""
 		e.ui.Info("No database selected")
@@ -153,10 +153,10 @@ func (e *cliEnv) runInstall() error {
 			return err
 		}
 		if loaded, err := e.state.LoadEnv(); err == nil {
-			e.env = loaded
+			e.setEnv(loaded)
 		}
 	} else {
-		e.env = &state.Env{
+		e.setEnv(&state.Env{
 			Family:       e.info.Family,
 			OS:           e.info.ID + " " + e.info.Version,
 			NginxConfDir: e.layout().Dir,
@@ -164,7 +164,7 @@ func (e *cliEnv) runInstall() error {
 			WebUser:      nginx.WebUser,
 			PHP:          envIn.PHP,
 			DB:           state.DB{Engine: dbEngine, Service: dbService},
-		}
+		})
 	}
 
 	e.ui.Step("Tuning for this server")

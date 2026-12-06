@@ -1,0 +1,377 @@
+// Package stack assembles the core LEMP stack managers around a shared host
+// root, runner, UI, credentials store, and installed environment.
+package stack
+
+import (
+	"net/http"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"meow/internal/core/distro"
+	"meow/internal/core/osinfo"
+	"meow/internal/core/prompt"
+	"meow/internal/core/secrets"
+	"meow/internal/core/stack/certbot"
+	"meow/internal/core/stack/composer"
+	"meow/internal/core/stack/db"
+	"meow/internal/core/stack/laravel"
+	"meow/internal/core/stack/login"
+	"meow/internal/core/stack/nginx"
+	"meow/internal/core/stack/panel"
+	"meow/internal/core/stack/php"
+	"meow/internal/core/stack/pma"
+	"meow/internal/core/stack/site"
+	"meow/internal/core/stack/wp"
+	"meow/internal/core/state"
+	"meow/internal/core/svc"
+	"meow/internal/core/sys"
+	"meow/internal/core/tune"
+	"meow/internal/core/txn"
+	"meow/internal/core/ui"
+	"meow/internal/core/versions"
+)
+
+// Options configures a Stack assembler.
+type Options struct {
+	Root      string
+	Runner    sys.Runner
+	UI        *ui.UI
+	Prompter  *prompt.Prompter
+	HTTP      *http.Client
+	State     state.Store
+	Creds     *secrets.Store
+	LookPath  func(string) (string, error)
+	Getenv    func(string) string
+	DryRun    bool
+	OwnedFile string // optional override for db.OwnedFile when Root == ""
+
+	// Optional configuration overrides (typically from CLI environment).
+	PMAVersion   string
+	ACMEStaging  bool
+	SSLEmail     string
+	Yes          bool
+	PanelURL     string
+	RefreshCache bool
+}
+
+// Stack assembles and caches the core LEMP stack managers.
+type Stack struct {
+	opts Options
+
+	Info   osinfo.Info
+	Distro distro.Distro
+	Env    *state.Env
+	Svc    svc.Manager
+	Layout nginx.Layout
+	DB     *db.Server
+}
+
+// New creates a Stack with defaults filled for omitted collaborators.
+func New(opts Options) *Stack {
+	if opts.Runner == nil {
+		opts.Runner = sys.Exec{}
+	}
+	if opts.HTTP == nil {
+		opts.HTTP = &http.Client{Timeout: 30 * time.Second}
+	}
+	if opts.LookPath == nil {
+		opts.LookPath = exec.LookPath
+	}
+	if opts.State.Root == "" && opts.Root != "" {
+		opts.State.Root = opts.Root
+	}
+	return &Stack{
+		opts:   opts,
+		Svc:    svc.Manager{UI: opts.UI, Runner: opts.Runner},
+		Layout: nginx.At(opts.Root),
+	}
+}
+
+// EnsureDistro detects the host OS and initializes Distro if not already done.
+func (s *Stack) EnsureDistro() (distro.Distro, error) {
+	if s.Distro != nil {
+		return s.Distro, nil
+	}
+	info, err := osinfo.Detect(s.opts.Root, s.opts.Runner)
+	if err != nil {
+		return nil, err
+	}
+	d, err := distro.New(distro.Options{
+		Info:   info,
+		Root:   s.opts.Root,
+		Runner: s.opts.Runner,
+		UI:     s.opts.UI,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.Info = info
+	s.Distro = d
+	return d, nil
+}
+
+// BuildDBServer constructs a *db.Server for env without mutating s.DB.
+func (s *Stack) BuildDBServer(env *state.Env) (*db.Server, error) {
+	ownedPath := filepath.Join(s.opts.Root, db.OwnedFile)
+	if s.opts.Root == "" && s.opts.OwnedFile != "" {
+		ownedPath = s.opts.OwnedFile
+	}
+	ledger, err := db.NewLedger(ownedPath)
+	if err != nil {
+		return nil, err
+	}
+	srv := &db.Server{
+		Engine:  env.DB.Engine,
+		Service: env.DB.Service,
+		Runner:  s.opts.Runner,
+		UI:      s.opts.UI,
+		Creds:   s.opts.Creds,
+		Ledger:  ledger,
+	}
+	if s.opts.DryRun && ledger != nil {
+		srv.Ledger = db.NewDryLedger(ledger)
+	}
+	if env.DB.DefaultsFile != "" {
+		srv.Args = []string{
+			"--defaults-extra-file=" + env.DB.DefaultsFile,
+			"--batch", "--skip-column-names", "--default-character-set=utf8mb4",
+		}
+	}
+	return srv, nil
+}
+
+// InitDB initializes s.DB from env if a database engine is configured.
+func (s *Stack) InitDB(env *state.Env) error {
+	if env == nil || env.DB.Engine == "" {
+		s.DB = nil
+		return nil
+	}
+	srv, err := s.BuildDBServer(env)
+	if err != nil {
+		return err
+	}
+	s.DB = srv
+	return nil
+}
+
+// LoadEnv loads env.json into s.Env and initializes s.DB when a DB engine is present.
+func (s *Stack) LoadEnv() (*state.Env, error) {
+	env, err := s.opts.State.LoadEnv()
+	if err != nil {
+		return nil, err
+	}
+	s.Env = env
+	if err := s.InitDB(env); err != nil {
+		return nil, err
+	}
+	return env, nil
+}
+
+// LoadAll ensures OS/distro detection and loads env.json + DB server.
+func (s *Stack) LoadAll() (*state.Env, error) {
+	if _, err := s.EnsureDistro(); err != nil {
+		return nil, err
+	}
+	return s.LoadEnv()
+}
+
+// DefaultPHP returns the primary installed PHP version, or "".
+func (s *Stack) DefaultPHP() string {
+	if s.Env != nil && len(s.Env.PHP) > 0 {
+		return s.Env.PHP[0].Ver
+	}
+	return ""
+}
+
+// Txn returns a transaction manager for nginx config edits.
+func (s *Stack) Txn() *txn.Txn {
+	return txn.New(s.opts.Runner, s.opts.UI, s.Distro, s.Svc)
+}
+
+// PHPIni returns a PHP ini editor.
+func (s *Stack) PHPIni() php.Ini {
+	return php.Ini{D: s.Distro, Root: s.opts.Root}
+}
+
+// PHPCfg returns a PHP configuration manager.
+func (s *Stack) PHPCfg() php.Cfg {
+	return php.Cfg{Ini: s.PHPIni(), Layout: s.Layout, Txn: s.Txn()}
+}
+
+// Login returns a basic-auth login manager.
+func (s *Stack) Login() *login.Manager {
+	return &login.Manager{Layout: s.Layout, Store: s.opts.Creds}
+}
+
+// PMA returns a phpMyAdmin manager.
+func (s *Stack) PMA() *pma.Manager {
+	return &pma.Manager{
+		Root:       s.opts.Root,
+		Version:    s.opts.PMAVersion,
+		HTTP:       s.opts.HTTP,
+		Runner:     s.opts.Runner,
+		UI:         s.opts.UI,
+		Prompter:   s.opts.Prompter,
+		Distro:     s.Distro,
+		Layout:     s.Layout,
+		Vhosts:     site.In(s.Layout),
+		Txn:        s.Txn(),
+		Login:      s.Login(),
+		DefaultPHP: s.DefaultPHP(),
+	}
+}
+
+// Composer returns a Composer manager.
+func (s *Stack) Composer() *composer.Manager {
+	return &composer.Manager{
+		Root:       s.opts.Root,
+		HTTP:       s.opts.HTTP,
+		Runner:     s.opts.Runner,
+		UI:         s.opts.UI,
+		Distro:     s.Distro,
+		DefaultPHP: s.DefaultPHP(),
+		LookPath:   s.opts.LookPath,
+	}
+}
+
+// Certbot returns a Let's Encrypt certbot manager.
+func (s *Stack) Certbot() *certbot.Manager {
+	return &certbot.Manager{
+		Runner:   s.opts.Runner,
+		UI:       s.opts.UI,
+		Prompter: s.opts.Prompter,
+		HTTP:     s.opts.HTTP,
+		LookPath: s.opts.LookPath,
+		Distro:   s.Distro,
+		Layout:   s.Layout,
+		State:    s.opts.State,
+		Svc:      s.Svc,
+		Staging:  s.opts.ACMEStaging,
+		Email:    s.opts.SSLEmail,
+		Yes:      s.opts.Yes,
+		Root:     s.opts.Root,
+	}
+}
+
+// Site returns a site manager.
+func (s *Stack) Site() *site.Manager {
+	var envVal state.Env
+	if s.Env != nil {
+		envVal = *s.Env
+	}
+	var dbProv site.DBProvisioner
+	var dbOwned db.Ownership
+	if s.DB != nil {
+		dbProv = s.DB
+		if s.DB.Ledger != nil {
+			dbOwned = s.DB.Ledger
+		}
+	}
+	return &site.Manager{
+		Runner:   s.opts.Runner,
+		UI:       s.opts.UI,
+		Prompter: s.opts.Prompter,
+		Distro:   s.Distro,
+		Layout:   s.Layout,
+		State:    s.opts.State,
+		Txn:      s.Txn(),
+		Env:      envVal,
+		PHPCfg:   s.PHPCfg(),
+		DB:       dbProv,
+		DBOwned:  dbOwned,
+		Creds:    s.opts.Creds,
+		PMA:      s.PMA(),
+	}
+}
+
+// WP returns a WordPress manager.
+func (s *Stack) WP() *wp.Manager {
+	return &wp.Manager{
+		Root:     s.opts.Root,
+		HTTP:     s.opts.HTTP,
+		Runner:   s.opts.Runner,
+		UI:       s.opts.UI,
+		Prompter: s.opts.Prompter,
+		Distro:   s.Distro,
+		Store:    s.opts.Creds,
+		Sites:    s.Site(),
+		Getenv:   s.opts.Getenv,
+	}
+}
+
+// Laravel returns a Laravel manager.
+func (s *Stack) Laravel() *laravel.Manager {
+	dbEngine := ""
+	if s.Env != nil {
+		dbEngine = s.Env.DB.Engine
+	}
+	return &laravel.Manager{
+		Root:     s.opts.Root,
+		Runner:   s.opts.Runner,
+		UI:       s.opts.UI,
+		Prompter: s.opts.Prompter,
+		Distro:   s.Distro,
+		Composer: s.Composer(),
+		Sites:    s.Site(),
+		DBEngine: dbEngine,
+	}
+}
+
+// Panel returns a lemp-panel manager.
+func (s *Stack) Panel() *panel.Manager {
+	credsPath := ""
+	if s.opts.Creds != nil {
+		credsPath = s.opts.Creds.Path
+	}
+	return &panel.Manager{
+		PanelURL:  s.opts.PanelURL,
+		Arch:      s.Info.Arch,
+		Runner:    s.opts.Runner,
+		UI:        s.opts.UI,
+		Prompter:  s.opts.Prompter,
+		HTTP:      s.opts.HTTP,
+		Distro:    s.Distro,
+		Layout:    s.Layout,
+		Vhosts:    site.In(s.Layout),
+		Txn:       s.Txn(),
+		Svc:       s.Svc,
+		Login:     s.Login(),
+		Certbot:   s.Certbot(),
+		State:     s.opts.State,
+		CredsPath: credsPath,
+	}
+}
+
+// VersionsFinder returns an upstream version finder.
+func (s *Stack) VersionsFinder(refresh bool) *versions.Finder {
+	return &versions.Finder{
+		HTTP:     s.opts.HTTP,
+		Distro:   s.Distro,
+		UI:       s.opts.UI,
+		CacheDir: filepath.Join(s.opts.Root, "var/cache/meow-lemp"),
+		Now:      time.Now,
+		Refresh:  refresh || s.opts.RefreshCache,
+	}
+}
+
+// TuneApplier returns a tune.Applier for the current stack.
+func (s *Stack) TuneApplier() tune.Applier {
+	var phpVers []string
+	if s.Env != nil {
+		for _, p := range s.Env.PHP {
+			phpVers = append(phpVers, p.Ver)
+		}
+	}
+	return tune.Applier{
+		D:           s.Distro,
+		Server:      s.DB,
+		PHPVersions: phpVers,
+		Ini:         s.PHPIni(),
+		Layout:      s.Layout,
+		Txn:         s.Txn(),
+		UI:          s.opts.UI,
+		Runner:      s.opts.Runner,
+		Root:        s.opts.Root,
+	}
+}

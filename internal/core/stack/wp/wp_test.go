@@ -239,3 +239,41 @@ func TestInstallWordPress(t *testing.T) {
 		t.Fatal("expected missing domain error")
 	}
 }
+
+func TestInstallWordPressStructuredAdminAndSkip(t *testing.T) {
+	m, _, runner, _ := setupWP(t, nil)
+	m.Prompter = nil
+	m.Getenv = nil
+	m.Admin = &AdminOptions{
+		User:     "chief",
+		Email:    "chief@example.com",
+		Password: "secret-password",
+		Title:    "Chief Blog",
+	}
+	if _, err := m.Install(context.Background(), site.AddOptions{Domain: "structured.example.com"}); err != nil {
+		t.Fatalf("Install with AdminOptions: %v", err)
+	}
+	found := false
+	for _, c := range runner.cmds {
+		if c.Name == "php8.3" && strings.Contains(strings.Join(c.Args, " "), "core install --url=http://structured.example.com --title=Chief Blog --admin_user=chief --admin_password=secret-password --admin_email=chief@example.com") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected structured wp core install command, got: %+v", runner.cmds)
+	}
+
+	m2, _, runner2, _ := setupWP(t, nil)
+	m2.Prompter = nil
+	m2.Getenv = nil
+	m2.SkipCoreInstall = true
+	if _, err := m2.Install(context.Background(), site.AddOptions{Domain: "skip.example.com"}); err != nil {
+		t.Fatalf("Install with SkipCoreInstall: %v", err)
+	}
+	for _, c := range runner2.cmds {
+		if c.Name == "php8.3" && strings.Contains(strings.Join(c.Args, " "), "core install") {
+			t.Fatalf("unexpected wp core install with SkipCoreInstall: %+v", c)
+		}
+	}
+}

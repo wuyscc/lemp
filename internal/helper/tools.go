@@ -23,28 +23,15 @@ import (
 	"time"
 	"unicode"
 
-	"meow/internal/core/distro"
-	"meow/internal/core/osinfo"
-	"meow/internal/core/prompt"
-	"meow/internal/core/stack/composer"
-	"meow/internal/core/stack/db"
-	"meow/internal/core/stack/laravel"
-	"meow/internal/core/stack/login"
-	"meow/internal/core/stack/nginx"
-	"meow/internal/core/stack/panel"
-	"meow/internal/core/stack/php"
-	"meow/internal/core/stack/pma"
+	"meow/internal/core/stack"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/stack/wp"
 	"meow/internal/core/state"
 	"meow/internal/core/status"
-	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/tune"
-	"meow/internal/core/txn"
 	"meow/internal/core/ui"
 	coreupdate "meow/internal/core/update"
-	"meow/internal/core/versions"
 )
 
 // Tools run a fixed allowlist of core operations as in-process background jobs.
@@ -116,70 +103,52 @@ func printable(s string) bool {
 	return true
 }
 
-// checkTool validates a request against its spec and returns a Getenv function
-// carrying the per-tool presets and admin fields without mutating os.Environ.
-func (s *Server) checkTool(a ToolRunArgs) (ToolSpec, func(string) string, error) {
+// checkTool validates a request against its spec.
+func (s *Server) checkTool(a ToolRunArgs) (ToolSpec, error) {
 	sp, ok := toolSpecs[a.Tool]
 	if !ok {
-		return sp, nil, toolErr("tool", "unknown tool")
+		return sp, toolErr("tool", "unknown tool")
 	}
 	switch {
 	case sp.Domain == "" && a.Domain != "":
-		return sp, nil, toolErr("domain", "not used by this tool")
+		return sp, toolErr("domain", "not used by this tool")
 	case sp.Domain != "" && !ValidDomain(a.Domain):
-		return sp, nil, toolErr("domain", "must be a valid domain")
+		return sp, toolErr("domain", "must be a valid domain")
 	case !sp.PHP && a.PHP != "":
-		return sp, nil, toolErr("php", "not used by this tool")
+		return sp, toolErr("php", "not used by this tool")
 	case a.PHP != "" && s.php[a.PHP] == nil:
-		return sp, nil, toolErr("php", "version not installed")
+		return sp, toolErr("php", "version not installed")
 	case !sp.DB && a.DB:
-		return sp, nil, toolErr("db", "not used by this tool")
+		return sp, toolErr("db", "not used by this tool")
 	case a.DB && s.cfg.DB.Engine == "":
-		return sp, nil, toolErr("db", "no database server is installed")
+		return sp, toolErr("db", "no database server is installed")
 	case !sp.PMA && a.PMA:
-		return sp, nil, toolErr("pma", "not used by this tool")
+		return sp, toolErr("pma", "not used by this tool")
 	case !sp.Admin && a.Admin != nil:
-		return sp, nil, toolErr("admin", "not used by this tool")
+		return sp, toolErr("admin", "not used by this tool")
 	case !sp.Settings && a.Settings != nil:
-		return sp, nil, toolErr("settings", "not used by this tool")
+		return sp, toolErr("settings", "not used by this tool")
 	case sp.Settings && len(a.Settings) == 0:
-		return sp, nil, toolErr("settings", "at least one setting is required")
+		return sp, toolErr("settings", "at least one setting is required")
 	}
 	for k, v := range a.Settings {
 		if !site.ValidSetting(k, v) {
-			return sp, nil, toolErr("settings."+k, "not an allowed setting or value")
+			return sp, toolErr("settings."+k, "not an allowed setting or value")
 		}
-	}
-	env := map[string]string{
-		"MEOW_YES": "1",
-	}
-	if a.Tool == ToolPMARemove {
-		// pma.Manager.Remove asks "Remove phpMyAdmin?" with default n; MEOW_YES answers n, so preset MEOW_REMOVE=y.
-		env["MEOW_REMOVE"] = "y"
 	}
 	if ad := a.Admin; ad != nil {
 		switch {
 		case !adminUser.MatchString(ad.User):
-			return sp, nil, toolErr("admin.user", "1-60 characters: letters, digits and . _ @ -")
+			return sp, toolErr("admin.user", "1-60 characters: letters, digits and . _ @ -")
 		case ad.Email != "" && !ValidEmail(ad.Email):
-			return sp, nil, toolErr("admin.email", "must be a valid email address")
+			return sp, toolErr("admin.email", "must be a valid email address")
 		case ad.Password != "" && (len(ad.Password) < 8 || len(ad.Password) > 128 || !printable(ad.Password)):
-			return sp, nil, toolErr("admin.password", "8-128 printable characters")
+			return sp, toolErr("admin.password", "8-128 printable characters")
 		case len(ad.Title) > 100 || !printable(ad.Title):
-			return sp, nil, toolErr("admin.title", "at most 100 printable characters")
-		}
-		env["MEOW_WP_ADMIN_USER"] = ad.User
-		if ad.Email != "" {
-			env["MEOW_WP_ADMIN_EMAIL"] = ad.Email
-		}
-		if ad.Password != "" {
-			env["MEOW_WP_ADMIN_PASSWORD"] = ad.Password
-		}
-		if ad.Title != "" {
-			env["MEOW_WP_TITLE"] = ad.Title
+			return sp, toolErr("admin.title", "at most 100 printable characters")
 		}
 	}
-	return sp, func(k string) string { return env[k] }, nil
+	return sp, nil
 }
 
 // vhostExists: <NginxDir>/<domain>.conf exists (domain is validated).
@@ -359,7 +328,7 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	sp, getenv, err := s.checkTool(a)
+	sp, err := s.checkTool(a)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +377,7 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 		ctx, cancel := context.WithTimeout(t.ctx, s.cfg.ToolTimeout)
 		defer cancel()
 		w := &lineWriter{on: j.addLine}
-		err := s.runTool(ctx, a, getenv, w)
+		err := s.runTool(ctx, a, w)
 		if err != nil {
 			fmt.Fprintf(w, "%v\n", err)
 		}
@@ -441,14 +410,14 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 	return ToolRunResult{Job: id}, nil
 }
 
-func (s *Server) runTool(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error {
+func (s *Server) runTool(ctx context.Context, a ToolRunArgs, out io.Writer) error {
 	if s.cfg.ToolRunner != nil {
-		return s.cfg.ToolRunner(ctx, a, getenv, out)
+		return s.cfg.ToolRunner(ctx, a, out)
 	}
-	return s.runCoreTool(ctx, a, getenv, out)
+	return s.runCoreTool(ctx, a, out)
 }
 
-func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error {
+func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) error {
 	runner := s.cfg.Runner
 	if runner == nil {
 		runner = sys.Exec{}
@@ -461,10 +430,7 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, getenv func(str
 	})
 	root := s.cfg.Root
 	httpClient := &http.Client{Timeout: 30 * time.Second}
-	prompter := &prompt.Prompter{UI: u, In: strings.NewReader(""), Getenv: getenv}
 	st := state.Store{Root: root}
-	layout := nginx.At(root)
-	svcMgr := svc.Manager{UI: u, Runner: runner}
 
 	if a.Tool == ToolVerify {
 		return coreupdate.VerifyBinary(ctx, coreupdate.VerifyOptions{
@@ -475,37 +441,28 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, getenv func(str
 		})
 	}
 
-	if a.Tool == ToolVersions {
-		info, err := osinfo.Detect(root, runner)
-		if err != nil {
-			return err
-		}
-		d, err := distro.New(distro.Options{Info: info, Root: root, Runner: runner, UI: u})
-		if err != nil {
-			return err
-		}
-		f := &versions.Finder{
-			HTTP:     httpClient,
-			Distro:   d,
-			UI:       u,
-			CacheDir: filepath.Join(root, "var/cache/meow-lemp"),
-			Now:      time.Now,
-		}
-		return f.Show(ctx, out)
-	}
+	stk := stack.New(stack.Options{
+		Root:      root,
+		Runner:    runner,
+		UI:        u,
+		HTTP:      httpClient,
+		State:     st,
+		Creds:     s.cfg.CredsStore,
+		OwnedFile: s.cfg.OwnedFile,
+	})
 
-	env, err := st.LoadEnv()
-	if err != nil {
-		return err
-	}
-	defaultPHP := func() string {
-		if len(env.PHP) > 0 {
-			return env.PHP[0].Ver
+	if a.Tool == ToolVersions {
+		if _, err := stk.EnsureDistro(); err != nil {
+			return err
 		}
-		return ""
+		return stk.VersionsFinder(false).Show(ctx, out)
 	}
 
 	if a.Tool == ToolTuneShow {
+		env, err := st.LoadEnv()
+		if err != nil {
+			return err
+		}
 		ramMB, cpus := tune.Detect(
 			func(p string) ([]byte, error) {
 				if root != "" {
@@ -535,119 +492,44 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, getenv func(str
 		return nil
 	}
 
-	info, err := osinfo.Detect(root, runner)
+	env, err := stk.LoadAll()
 	if err != nil {
 		return err
-	}
-	d, err := distro.New(distro.Options{Info: info, Root: root, Runner: runner, UI: u})
-	if err != nil {
-		return err
-	}
-	txnMgr := txn.New(runner, u, d, svcMgr)
-	phpCfg := php.Cfg{Ini: php.Ini{D: d, Root: root}, Layout: layout, Txn: txnMgr}
-	loginMgr := &login.Manager{Layout: layout, Store: s.cfg.CredsStore}
-	pmaMgr := &pma.Manager{
-		Root:       root,
-		Version:    getenv("MEOW_PMA_VERSION"),
-		HTTP:       httpClient,
-		Runner:     runner,
-		UI:         u,
-		Prompter:   prompter,
-		Distro:     d,
-		Layout:     layout,
-		Vhosts:     site.In(layout),
-		Txn:        txnMgr,
-		Login:      loginMgr,
-		DefaultPHP: defaultPHP(),
-	}
-	composerMgr := &composer.Manager{
-		Root:       root,
-		HTTP:       httpClient,
-		Runner:     runner,
-		UI:         u,
-		Distro:     d,
-		DefaultPHP: defaultPHP(),
-		LookPath:   exec.LookPath,
-	}
-
-	var dbSrv *db.Server
-	if env.DB.Engine != "" {
-		ownedPath := filepath.Join(root, db.OwnedFile)
-		if root == "" && s.cfg.OwnedFile != "" {
-			ownedPath = s.cfg.OwnedFile
-		}
-		ledger, err := db.NewLedger(ownedPath)
-		if err != nil {
-			return err
-		}
-		dbSrv = &db.Server{
-			Engine:  env.DB.Engine,
-			Service: env.DB.Service,
-			Runner:  runner,
-			UI:      u,
-			Creds:   s.cfg.CredsStore,
-			Ledger:  ledger,
-		}
-		if env.DB.DefaultsFile != "" {
-			dbSrv.Args = []string{"--defaults-extra-file=" + env.DB.DefaultsFile, "--batch", "--skip-column-names", "--default-character-set=utf8mb4"}
-		}
-	}
-	var dbProv site.DBProvisioner
-	var dbOwned db.Ownership
-	if dbSrv != nil {
-		dbProv = dbSrv
-		if dbSrv.Ledger != nil {
-			dbOwned = dbSrv.Ledger
-		}
-	}
-	siteMgr := &site.Manager{
-		Runner:   runner,
-		UI:       u,
-		Prompter: prompter,
-		Distro:   d,
-		Layout:   layout,
-		State:    st,
-		Txn:      txnMgr,
-		Env:      *env,
-		PHPCfg:   phpCfg,
-		DB:       dbProv,
-		DBOwned:  dbOwned,
-		Creds:    s.cfg.CredsStore,
-		PMA:      pmaMgr,
 	}
 
 	switch a.Tool {
 	case ToolPHPShow:
 		ver := a.PHP
 		if ver == "" {
-			ver = defaultPHP()
+			ver = stk.DefaultPHP()
 		}
 		if ver == "" {
 			return fmt.Errorf("no PHP version installed")
 		}
 		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-		for _, r := range phpCfg.Show(ver) {
+		for _, r := range stk.PHPCfg().Show(ver) {
 			fmt.Fprintf(tw, "%s\t%s\n", r.Key, r.Value)
 		}
 		return tw.Flush()
 	case ToolPHPSet:
 		ver := a.PHP
 		if ver == "" {
-			ver = defaultPHP()
+			ver = stk.DefaultPHP()
 		}
 		if ver == "" {
 			return fmt.Errorf("no PHP version installed")
 		}
-		return phpCfg.Set(ctx, ver, a.Settings)
+		return stk.PHPCfg().Set(ctx, ver, a.Settings)
 	case ToolStatus:
-		panelMgr := &panel.Manager{Vhosts: site.In(layout)}
+		pmaMgr := stk.PMA()
+		panelMgr := stk.Panel()
 		return status.Show(ctx, status.Deps{
 			UI:     u,
 			Runner: runner,
-			Info:   info,
+			Info:   stk.Info,
 			Env:    *env,
-			Distro: d,
-			Sites:  siteMgr,
+			Distro: stk.Distro,
+			Sites:  stk.Site(),
 			PMAInstalled: func() bool {
 				return pmaMgr.Installed()
 			},
@@ -660,47 +542,39 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, getenv func(str
 			},
 		})
 	case ToolComposerInstall:
-		return composerMgr.Install(ctx, defaultPHP())
+		return stk.Composer().Install(ctx, stk.DefaultPHP())
 	case ToolPMAInstall:
-		return pmaMgr.Install(ctx)
+		return stk.PMA().Install(ctx)
 	case ToolPMARemove:
+		pmaMgr := stk.PMA()
+		pmaMgr.ConfirmRemove = true
 		return pmaMgr.Remove(ctx)
 	case ToolPMAAttach:
-		return pmaMgr.Attach(ctx, a.Domain)
+		return stk.PMA().Attach(ctx, a.Domain)
 	case ToolWPInstall:
 		ver := a.PHP
 		if ver == "" {
-			ver = defaultPHP()
+			ver = stk.DefaultPHP()
 		}
-		wpMgr := &wp.Manager{
-			Root:     root,
-			HTTP:     httpClient,
-			Runner:   runner,
-			UI:       u,
-			Prompter: prompter,
-			Distro:   d,
-			Store:    s.cfg.CredsStore,
-			Sites:    siteMgr,
-			Getenv:   getenv,
+		wpMgr := stk.WP()
+		if a.Admin != nil {
+			wpMgr.Admin = &wp.AdminOptions{
+				User:     a.Admin.User,
+				Email:    a.Admin.Email,
+				Password: a.Admin.Password,
+				Title:    a.Admin.Title,
+			}
+		} else {
+			wpMgr.SkipCoreInstall = true
 		}
 		_, err := wpMgr.Install(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, PMA: a.PMA})
 		return err
 	case ToolLaravelNew:
 		ver := a.PHP
 		if ver == "" {
-			ver = defaultPHP()
+			ver = stk.DefaultPHP()
 		}
-		laravelMgr := &laravel.Manager{
-			Root:     root,
-			Runner:   runner,
-			UI:       u,
-			Prompter: prompter,
-			Distro:   d,
-			Composer: composerMgr,
-			Sites:    siteMgr,
-			DBEngine: env.DB.Engine,
-		}
-		_, err := laravelMgr.New(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, DB: a.DB, PMA: a.PMA})
+		_, err := stk.Laravel().New(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, DB: a.DB, PMA: a.PMA})
 		return err
 	default:
 		return fmt.Errorf("unknown tool %q", a.Tool)

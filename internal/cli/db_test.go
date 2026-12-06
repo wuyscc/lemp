@@ -2,18 +2,17 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
-
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/sys"
-	"meow/internal/core/ui"
 )
 
 type dbFix struct {
@@ -22,30 +21,42 @@ type dbFix struct {
 	ledger string
 }
 
-// withDB points the db commands at a fake runner, a temp ledger holding
-// shop/app and a temp credentials store.
+// withDB points the db commands at a fake runner, a temp root with env.json,
+// a ledger holding shop/app, and a credentials store via WithTestEnv.
 func withDB(t *testing.T) *dbFix {
 	t.Helper()
 	dir := t.TempDir()
-	x := &dbFix{f: sys.NewFake(), ledger: filepath.Join(dir, "db-owned.json")}
-	x.creds = &secrets.Store{Path: filepath.Join(dir, "credentials.enc"), Sealer: &secrets.Sealer{Path: filepath.Join(dir, "key")}}
+	envPath := filepath.Join(dir, "etc/lemp/env.json")
+	if err := os.MkdirAll(filepath.Dir(envPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	envJSON, _ := json.Marshal(map[string]any{
+		"family":         "debian",
+		"os":             "ubuntu 24.04",
+		"nginx_conf_dir": "/etc/nginx",
+		"sites_root":     "/var/www",
+		"web_user":       "www-data",
+		"db": map[string]any{
+			"engine":  "mariadb",
+			"service": "mariadb",
+		},
+	})
+	if err := os.WriteFile(envPath, envJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	x := &dbFix{
+		f:      sys.NewFake(),
+		creds:  openCredsStore(dir),
+		ledger: filepath.Join(dir, db.OwnedFile),
+	}
+	if err := os.MkdirAll(filepath.Dir(x.ledger), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.SaveOwned(x.ledger, db.Owned{DBs: []string{"shop"}, Users: []string{"app@localhost"}}); err != nil {
 		t.Fatal(err)
 	}
-	old := openDB
-	t.Cleanup(func() { openDB = old })
-	openDB = func(cmd *cobra.Command, dry bool) (*dbEnv, error) {
-		u := ui.New(ui.Options{Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr(), DebugDir: "/nonexistent-meow-test", Runner: x.f, DryRun: dry})
-		l, err := db.NewLedger(x.ledger)
-		if err != nil {
-			return nil, err
-		}
-		srv := db.Server{Engine: "mariadb", Service: "mariadb", Runner: x.f, UI: u, Ledger: l, Creds: x.creds}
-		if dry {
-			srv.Ledger = db.NewDryLedger(l)
-		}
-		return &dbEnv{srv: srv, creds: x.creds, in: cmd.InOrStdin(), out: cmd.OutOrStdout(), dry: dry}, nil
-	}
+	t.Cleanup(WithTestEnv(TestEnvOptions{Root: dir, Runner: x.f}))
 	return x
 }
 
@@ -262,7 +273,7 @@ func TestDBHelpAndRootOnly(t *testing.T) {
 	if !strings.Contains(out, "Databases") || !strings.Contains(out, "db ") {
 		t.Errorf("help:\n%s", out)
 	}
-	// the real openDB refuses non-root before touching anything
+	// the real openEnv refuses non-root before touching anything
 	if code, _, e := run("db", "list"); code == 0 || e == "" {
 		t.Errorf("db list as non-root: %d %q", code, e)
 	}

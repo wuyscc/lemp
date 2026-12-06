@@ -327,3 +327,22 @@ func TestAttachAndRemoveWithRollback(t *testing.T) {
 		t.Fatal("expected pma directory removed")
 	}
 }
+
+func TestRemoveConfirmWithoutPrompter(t *testing.T) {
+	runner := &fakeRunner{}
+	m, dir := setupPMA(t, nil, runner, nil)
+	m.Prompter = nil
+	m.ConfirmRemove = true
+
+	pmaDir := filepath.Join(dir, defaultDir)
+	_ = os.MkdirAll(pmaDir, 0o755)
+	_ = os.WriteFile(filepath.Join(pmaDir, "index.php"), []byte("<?php\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, defaultVarDir), 0o755)
+
+	if err := m.Remove(context.Background()); err != nil {
+		t.Fatalf("Remove with ConfirmRemove: %v", err)
+	}
+	if m.Installed() {
+		t.Fatal("expected pma directory removed")
+	}
+}

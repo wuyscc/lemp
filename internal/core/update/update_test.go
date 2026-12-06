@@ -1,0 +1,554 @@
+package update
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"meow/internal/core/prompt"
+	"meow/internal/core/ui"
+)
+
+type tarEntry struct {
+	name     string
+	body     []byte
+	mode     int64
+	typeflag byte
+	linkname string
+}
+
+func buildTarGz(t *testing.T, entries []tarEntry) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, e := range entries {
+		tf := e.typeflag
+		if tf == 0 {
+			tf = tar.TypeReg
+		}
+		mode := e.mode
+		if mode == 0 {
+			mode = 0o755
+		}
+		hdr := &tar.Header{
+			Name:     e.name,
+			Mode:     mode,
+			Size:     int64(len(e.body)),
+			Typeflag: tf,
+			Linkname: e.linkname,
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if tf == tar.TypeReg && len(e.body) > 0 {
+			if _, err := tw.Write(e.body); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	sum := sha256.Sum256(raw)
+	return raw, hex.EncodeToString(sum[:])
+}
+
+func newTestUI() (*ui.UI, *bytes.Buffer, *bytes.Buffer) {
+	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+	u := ui.New(ui.Options{Out: out, Err: errOut})
+	return u, out, errOut
+}
+
+func TestReleaseURL(t *testing.T) {
+	cases := []struct {
+		name    string
+		baseURL string
+		ref     string
+		want    string
+	}{
+		{"default latest empty ref", "", "", DefaultBaseURL + "/permalink/latest/downloads"},
+		{"default latest explicit", "", "latest", DefaultBaseURL + "/permalink/latest/downloads"},
+		{"tagged ref", "", "v1.2.3", DefaultBaseURL + "/v1.2.3/downloads"},
+		{"tagged ref trimmed", "", " /v2.0.0/ ", DefaultBaseURL + "/v2.0.0/downloads"},
+		{"override base", "https://mirror.example.com/dl", "v1.2.3", "https://mirror.example.com/dl"},
+		{"override base trailing slash", "https://mirror.example.com/dl/", "", "https://mirror.example.com/dl"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ReleaseURL(tc.baseURL, tc.ref); got != tc.want {
+				t.Fatalf("ReleaseURL(%q, %q) = %q, want %q", tc.baseURL, tc.ref, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAssetName(t *testing.T) {
+	cases := []struct {
+		edition, arch, want string
+		wantErr             bool
+	}{
+		{"cli", "amd64", "meowlemp-cli-linux-amd64.tar.gz", false},
+		{"cli", "x86_64", "meowlemp-cli-linux-amd64.tar.gz", false},
+		{"cli", "arm64", "meowlemp-cli-linux-arm64.tar.gz", false},
+		{"cli", "aarch64", "meowlemp-cli-linux-arm64.tar.gz", false},
+		{"full", "amd64", "meowlemp-linux-amd64.tar.gz", false},
+		{"full", "aarch64", "meowlemp-linux-arm64.tar.gz", false},
+		{"other", "amd64", "", true},
+		{"cli", "386", "", true},
+		{"cli", "", "", true},
+	}
+	for _, tc := range cases {
+		got, err := AssetName(tc.edition, tc.arch)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("AssetName(%q, %q) err = %v, wantErr=%v", tc.edition, tc.arch, err, tc.wantErr)
+		}
+		if got != tc.want {
+			t.Fatalf("AssetName(%q, %q) = %q, want %q", tc.edition, tc.arch, got, tc.want)
+		}
+	}
+}
+
+func TestDetectEdition(t *testing.T) {
+	dir := t.TempDir()
+	if got := DetectEdition(dir); got != EditionCLI {
+		t.Fatalf("empty dir: got %q, want %q", got, EditionCLI)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "lemp-panel"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := DetectEdition(dir); got != EditionCLI {
+		t.Fatalf("directory named lemp-panel: got %q, want %q", got, EditionCLI)
+	}
+	if err := os.Remove(filepath.Join(dir, "lemp-panel")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lemp-panel"), []byte("panel"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := DetectEdition(dir); got != EditionFull {
+		t.Fatalf("with lemp-panel binary: got %q, want %q", got, EditionFull)
+	}
+}
+
+func TestCheckAndUpToDate(t *testing.T) {
+	ctx := context.Background()
+	tgz, sum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("new-meow")}})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/meowlemp-cli-linux-amd64.tar.gz.sha256":
+			_, _ = w.Write([]byte(sum + "  meowlemp-cli-linux-amd64.tar.gz\n"))
+		case "/meowlemp-cli-linux-amd64.tar.gz":
+			_, _ = w.Write(tgz)
+		case "/releases/permalink/latest/downloads/meowlemp-cli-linux-amd64.tar.gz.sha256":
+			http.Redirect(w, r, "/releases/v1.4.0/downloads/meowlemp-cli-linux-amd64.tar.gz.sha256", http.StatusFound)
+		case "/releases/v1.4.0/downloads/meowlemp-cli-linux-amd64.tar.gz.sha256":
+			_, _ = w.Write([]byte(sum + "  meowlemp-cli-linux-amd64.tar.gz\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Run("up to date via checksum file", func(t *testing.T) {
+		binDir := t.TempDir()
+		sumPath := filepath.Join(t.TempDir(), "release.sha256")
+		if err := os.WriteFile(sumPath, []byte(sum+"  meowlemp-cli-linux-amd64.tar.gz\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		u, out, _ := newTestUI()
+		up := &Updater{
+			HTTP:           srv.Client(),
+			UI:             u,
+			BaseURL:        srv.URL,
+			Arch:           "amd64",
+			Edition:        "cli",
+			BinDir:         binDir,
+			CurrentVersion: "v1.4.0",
+			ChecksumPath:   sumPath,
+		}
+		res, err := up.Check(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.UpdateAvailable {
+			t.Fatalf("expected UpdateAvailable=false, got true (%+v)", res)
+		}
+		if err := up.Run(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "meow-lemp is up to date (v1.4.0)") {
+			t.Fatalf("unexpected output: %q", out.String())
+		}
+	})
+
+	t.Run("up to date via redirect tag version", func(t *testing.T) {
+		u, _, _ := newTestUI()
+		up := &Updater{
+			HTTP:           srv.Client(),
+			UI:             u,
+			BaseURL:        srv.URL + "/releases/permalink/latest/downloads",
+			Arch:           "amd64",
+			Edition:        "cli",
+			BinDir:         t.TempDir(),
+			CurrentVersion: "1.4.0",
+		}
+		res, err := up.Check(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.RemoteVersion != "v1.4.0" {
+			t.Fatalf("RemoteVersion = %q, want v1.4.0", res.RemoteVersion)
+		}
+		if res.UpdateAvailable {
+			t.Fatalf("expected UpdateAvailable=false when versions match")
+		}
+	})
+
+	t.Run("unreachable server fails", func(t *testing.T) {
+		closedSrv := httptest.NewServer(http.NewServeMux())
+		closedSrv.Close()
+		up := &Updater{
+			HTTP:    closedSrv.Client(),
+			BaseURL: closedSrv.URL,
+			Arch:    "amd64",
+			Edition: "cli",
+			BinDir:  t.TempDir(),
+		}
+		if _, err := up.Check(ctx); err == nil {
+			t.Fatal("expected error for unreachable server")
+		}
+	})
+}
+
+func TestRunCheckOnlyDryRunDecline(t *testing.T) {
+	ctx := context.Background()
+	tgz, sum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("new-meow")}})
+
+	var tarDownloads int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/meowlemp-cli-linux-amd64.tar.gz.sha256":
+			_, _ = w.Write([]byte(sum + "  meowlemp-cli-linux-amd64.tar.gz\n"))
+		case "/meowlemp-cli-linux-amd64.tar.gz":
+			tarDownloads++
+			_, _ = w.Write(tgz)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	makeBin := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "meow"), []byte("old-meow"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("checkOnly skips download", func(t *testing.T) {
+		binDir := makeBin(t)
+		u, out, _ := newTestUI()
+		up := &Updater{
+			HTTP:    srv.Client(),
+			UI:      u,
+			BaseURL: srv.URL,
+			Arch:    "amd64",
+			Edition: "cli",
+			BinDir:  binDir,
+		}
+		if err := up.Run(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		if tarDownloads != 0 {
+			t.Fatalf("expected 0 tarball downloads, got %d", tarDownloads)
+		}
+		if !strings.Contains(out.String(), "Update available") || !strings.Contains(out.String(), "meow update") {
+			t.Fatalf("unexpected output: %q", out.String())
+		}
+		got, _ := os.ReadFile(filepath.Join(binDir, "meow"))
+		if string(got) != "old-meow" {
+			t.Fatalf("binary modified during --check: %q", got)
+		}
+	})
+
+	t.Run("dry run skips download and install", func(t *testing.T) {
+		binDir := makeBin(t)
+		u, out, _ := newTestUI()
+		up := &Updater{
+			HTTP:    srv.Client(),
+			UI:      u,
+			BaseURL: srv.URL,
+			Arch:    "amd64",
+			Edition: "cli",
+			BinDir:  binDir,
+			DryRun:  true,
+		}
+		if err := up.Run(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		if tarDownloads != 0 {
+			t.Fatalf("expected 0 tarball downloads, got %d", tarDownloads)
+		}
+		if !strings.Contains(out.String(), "[dry-run]") {
+			t.Fatalf("expected [dry-run] output, got %q", out.String())
+		}
+		got, _ := os.ReadFile(filepath.Join(binDir, "meow"))
+		if string(got) != "old-meow" {
+			t.Fatalf("binary modified during dry-run: %q", got)
+		}
+	})
+
+	t.Run("prompt decline cancels", func(t *testing.T) {
+		binDir := makeBin(t)
+		u, out, _ := newTestUI()
+		p := &prompt.Prompter{
+			UI:     u,
+			In:     strings.NewReader("n\n"),
+			Getenv: func(string) string { return "" },
+		}
+		up := &Updater{
+			HTTP:     srv.Client(),
+			UI:       u,
+			Prompter: p,
+			BaseURL:  srv.URL,
+			Arch:     "amd64",
+			Edition:  "cli",
+			BinDir:   binDir,
+		}
+		if err := up.Run(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		if tarDownloads != 0 {
+			t.Fatalf("expected 0 tarball downloads, got %d", tarDownloads)
+		}
+		if !strings.Contains(out.String(), "Cancelled.") {
+			t.Fatalf("expected Cancelled. in output, got %q", out.String())
+		}
+		got, _ := os.ReadFile(filepath.Join(binDir, "meow"))
+		if string(got) != "old-meow" {
+			t.Fatalf("binary modified after decline: %q", got)
+		}
+	})
+}
+
+func TestRunInstallCLIAndFull(t *testing.T) {
+	ctx := context.Background()
+	cliTgz, cliSum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("new-cli-bin"), mode: 0o644}})
+	fullTgz, fullSum := buildTarGz(t, []tarEntry{
+		{name: "meow", body: []byte("new-full-meow"), mode: 0o644},
+		{name: "lemp-panel", body: []byte("new-full-panel"), mode: 0o644},
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/meowlemp-cli-linux-amd64.tar.gz":
+			_, _ = w.Write(cliTgz)
+		case "/meowlemp-cli-linux-amd64.tar.gz.sha256":
+			_, _ = w.Write([]byte(cliSum + "  meowlemp-cli-linux-amd64.tar.gz\n"))
+		case "/meowlemp-linux-arm64.tar.gz":
+			_, _ = w.Write(fullTgz)
+		case "/meowlemp-linux-arm64.tar.gz.sha256":
+			_, _ = w.Write([]byte(fullSum + "  meowlemp-linux-arm64.tar.gz\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Run("cli edition replaces symlink without writing through target", func(t *testing.T) {
+		root := t.TempDir()
+		binDir := filepath.Join(root, "bin")
+		legacyDir := filepath.Join(root, "opt-meow-lemp")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		legacyTarget := filepath.Join(legacyDir, "meow")
+		if err := os.WriteFile(legacyTarget, []byte("legacy-bash"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		meowPath := filepath.Join(binDir, "meow")
+		if err := os.Symlink(legacyTarget, meowPath); err != nil {
+			t.Fatal(err)
+		}
+
+		sumPath := filepath.Join(root, "state", "release.sha256")
+		u, out, _ := newTestUI()
+		p := &prompt.Prompter{
+			UI:     u,
+			Getenv: func(k string) string { return map[string]string{"MEOW_YES": "1"}[k] },
+		}
+		up := &Updater{
+			HTTP:         srv.Client(),
+			UI:           u,
+			Prompter:     p,
+			BaseURL:      srv.URL,
+			Arch:         "x86_64",
+			BinDir:       binDir,
+			ChecksumPath: sumPath,
+		}
+		if err := up.Run(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "meow-lemp updated") {
+			t.Fatalf("unexpected output: %q", out.String())
+		}
+		info, err := os.Lstat(meowPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("expected %s to be a regular file after atomic rename, still a symlink", meowPath)
+		}
+		if info.Mode().Perm() != 0o755 {
+			t.Fatalf("mode = %o, want 0755", info.Mode().Perm())
+		}
+		got, _ := os.ReadFile(meowPath)
+		if string(got) != "new-cli-bin" {
+			t.Fatalf("meow contents = %q, want new-cli-bin", got)
+		}
+		legacyGot, _ := os.ReadFile(legacyTarget)
+		if string(legacyGot) != "legacy-bash" {
+			t.Fatalf("legacy symlink target was overwritten: %q", legacyGot)
+		}
+		// Subsequent Check should report up to date via ChecksumPath.
+		res, err := up.Check(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.UpdateAvailable {
+			t.Fatalf("expected UpdateAvailable=false after update")
+		}
+	})
+
+	t.Run("full edition auto-detected from lemp-panel", func(t *testing.T) {
+		binDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(binDir, "meow"), []byte("old-meow"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(binDir, "lemp-panel"), []byte("old-panel"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		u, _, _ := newTestUI()
+		p := &prompt.Prompter{
+			UI:     u,
+			Getenv: func(k string) string { return map[string]string{"MEOW_UPDATE": "y"}[k] },
+		}
+		up := &Updater{
+			HTTP:     srv.Client(),
+			UI:       u,
+			Prompter: p,
+			BaseURL:  srv.URL,
+			Arch:     "aarch64",
+			BinDir:   binDir,
+		}
+		if err := up.Run(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		for name, want := range map[string]string{
+			"meow":       "new-full-meow",
+			"lemp-panel": "new-full-panel",
+		} {
+			p := filepath.Join(binDir, name)
+			info, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != 0o755 {
+				t.Fatalf("%s mode = %o, want 0755", name, info.Mode().Perm())
+			}
+			got, _ := os.ReadFile(p)
+			if string(got) != want {
+				t.Fatalf("%s contents = %q, want %q", name, got, want)
+			}
+		}
+	})
+}
+
+func TestRunRejectsBadArchivesAndChecksums(t *testing.T) {
+	ctx := context.Background()
+	goodTgz, _ := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("new-meow")}})
+	symTgz, symSum := buildTarGz(t, []tarEntry{{
+		name:     "meow",
+		typeflag: tar.TypeSymlink,
+		linkname: "/etc/passwd",
+	}})
+	missingTgz, missingSum := buildTarGz(t, []tarEntry{{name: "other", body: []byte("x")}})
+
+	cases := []struct {
+		name    string
+		tgz     []byte
+		sum     string
+		wantErr string
+	}{
+		{"checksum mismatch", goodTgz, strings.Repeat("0", 64), "Checksum mismatch for meowlemp-cli-linux-amd64.tar.gz - not installing."},
+		{"empty checksum", goodTgz, "", "empty checksum"},
+		{"symlink inside archive", symTgz, symSum, "not a regular file"},
+		{"missing binary inside archive", missingTgz, missingSum, "missing or not a regular file"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/meowlemp-cli-linux-amd64.tar.gz":
+					_, _ = w.Write(tc.tgz)
+				case "/meowlemp-cli-linux-amd64.tar.gz.sha256":
+					if tc.sum != "" {
+						_, _ = w.Write([]byte(tc.sum + "  meowlemp-cli-linux-amd64.tar.gz\n"))
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			binDir := t.TempDir()
+			meowPath := filepath.Join(binDir, "meow")
+			if err := os.WriteFile(meowPath, []byte("keep-old"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			u, _, _ := newTestUI()
+			p := &prompt.Prompter{
+				UI:     u,
+				Getenv: func(k string) string { return map[string]string{"MEOW_YES": "1"}[k] },
+			}
+			up := &Updater{
+				HTTP:     srv.Client(),
+				UI:       u,
+				Prompter: p,
+				BaseURL:  srv.URL,
+				Arch:     "amd64",
+				Edition:  "cli",
+				BinDir:   binDir,
+			}
+			err := up.Run(ctx, false)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Run err = %v, want substring %q", err, tc.wantErr)
+			}
+			got, _ := os.ReadFile(meowPath)
+			if string(got) != "keep-old" {
+				t.Fatalf("existing binary modified on failure: %q", got)
+			}
+		})
+	}
+}

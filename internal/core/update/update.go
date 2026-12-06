@@ -1,0 +1,580 @@
+//lint:file-ignore ST1005 error texts match the bash oracle (init/lib/update.sh)
+
+// Package update implements self-update and binary verification against
+// GitLab release tarballs and .sha256 checksums (port of init/lib/update.sh
+// and init/lib/verify.sh).
+package update
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+
+	"meow/internal/core/fsx"
+	"meow/internal/core/prompt"
+	"meow/internal/core/ui"
+)
+
+const (
+	// DefaultBaseURL is the GitLab releases base URL for meow-lemp.
+	DefaultBaseURL = "https://gitlab.com/meow-lemp/meow/-/releases"
+
+	// DefaultBinDir is the default directory containing installed binaries.
+	DefaultBinDir = "/usr/local/bin"
+
+	// EditionCLI installs only the meow binary.
+	EditionCLI = "cli"
+	// EditionFull installs both meow and lemp-panel.
+	EditionFull = "full"
+
+	maxChecksumBytes = 4096
+	maxBinaryBytes   = 256 << 20 // 256 MiB safety cap per extracted binary
+)
+
+// HTTPDoer performs HTTP requests (for example *http.Client).
+type HTTPDoer interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
+var releaseTagRe = regexp.MustCompile(`/releases/([^/]+)/downloads(?:/|$)`)
+
+// ReleaseURL returns the release download base URL. If baseURL is non-empty
+// (for example MEOW_BASE_URL), it is returned with any trailing slash removed.
+// Otherwise, if ref is empty or "latest", the permalink latest downloads URL is
+// returned; else the tagged release downloads URL is returned.
+func ReleaseURL(baseURL, ref string) string {
+	if baseURL != "" {
+		return strings.TrimRight(baseURL, "/")
+	}
+	ref = strings.Trim(strings.TrimSpace(ref), "/")
+	if ref == "" || ref == "latest" {
+		return DefaultBaseURL + "/permalink/latest/downloads"
+	}
+	return DefaultBaseURL + "/" + ref + "/downloads"
+}
+
+// AssetName returns the release tarball filename for edition ("cli" or "full")
+// and architecture (amd64/x86_64 or arm64/aarch64).
+func AssetName(edition, arch string) (string, error) {
+	normArch, err := normalizeArch(arch)
+	if err != nil {
+		return "", err
+	}
+	switch edition {
+	case EditionCLI:
+		return "meowlemp-cli-linux-" + normArch + ".tar.gz", nil
+	case EditionFull:
+		return "meowlemp-linux-" + normArch + ".tar.gz", nil
+	default:
+		return "", fmt.Errorf("unknown edition: %s (use cli or full)", edition)
+	}
+}
+
+// DetectEdition returns EditionFull if <binDir>/lemp-panel exists as a
+// non-directory file, otherwise EditionCLI.
+func DetectEdition(binDir string) string {
+	info, err := os.Stat(filepath.Join(resolveBinDir(binDir), "lemp-panel"))
+	if err == nil && !info.IsDir() {
+		return EditionFull
+	}
+	return EditionCLI
+}
+
+func normalizeArch(arch string) (string, error) {
+	switch arch {
+	case "amd64", "x86_64":
+		return "amd64", nil
+	case "arm64", "aarch64":
+		return "arm64", nil
+	default:
+		return "", fmt.Errorf("unsupported architecture: %s", arch)
+	}
+}
+
+func resolveBinDir(binDir string) string {
+	if binDir != "" {
+		return binDir
+	}
+	return DefaultBinDir
+}
+
+func editionBinaries(edition string) []string {
+	if edition == EditionFull {
+		return []string{"meow", "lemp-panel"}
+	}
+	return []string{"meow"}
+}
+
+// CheckResult describes the outcome of Updater.Check.
+type CheckResult struct {
+	Edition         string
+	Arch            string
+	Asset           string
+	ReleaseURL      string
+	RemoteSHA256    string
+	LocalSHA256     string
+	RemoteVersion   string
+	CurrentVersion  string
+	UpdateAvailable bool
+}
+
+// Updater checks for and installs release updates into BinDir.
+type Updater struct {
+	HTTP           HTTPDoer
+	UI             *ui.UI
+	Prompter       *prompt.Prompter
+	BaseURL        string
+	Ref            string
+	Arch           string
+	Edition        string
+	BinDir         string // default /usr/local/bin
+	CurrentVersion string
+	DryRun         bool
+	LocalSHA256    string // optional expected sha256 of the currently installed release tarball
+	ChecksumPath   string // optional path to read/write the installed release .sha256
+}
+
+func (u *Updater) binDir() string { return resolveBinDir(u.BinDir) }
+
+func (u *Updater) ui() *ui.UI {
+	if u.UI != nil {
+		return u.UI
+	}
+	return ui.New(ui.Options{DryRun: u.DryRun})
+}
+
+func (u *Updater) httpClient() HTTPDoer {
+	if u.HTTP != nil {
+		return u.HTTP
+	}
+	return &http.Client{Timeout: 60 * time.Second}
+}
+
+func (u *Updater) drySkip(what string) bool {
+	ui := u.ui()
+	if ui.DrySkip(what) {
+		return true
+	}
+	if u.DryRun {
+		ui.Info("[dry-run] %s", what)
+		return true
+	}
+	return false
+}
+
+func (u *Updater) resolveTarget() (binDir, edition, arch, asset, releaseURL string, err error) {
+	binDir = u.binDir()
+	edition = u.Edition
+	if edition == "" {
+		edition = DetectEdition(binDir)
+	}
+	arch = u.Arch
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	asset, err = AssetName(edition, arch)
+	if err != nil {
+		return "", "", "", "", "", err
+	}
+	normArch, _ := normalizeArch(arch)
+	return binDir, edition, normArch, asset, ReleaseURL(u.BaseURL, u.Ref), nil
+}
+
+// Check fetches <asset>.sha256 and reports whether an update is available.
+func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
+	binDir, edition, arch, asset, relURL, err := u.resolveTarget()
+	if err != nil {
+		return CheckResult{}, err
+	}
+	sumURL := relURL + "/" + asset + ".sha256"
+	remoteSum, finalURL, err := fetchChecksum(ctx, u.httpClient(), sumURL)
+	if err != nil {
+		return CheckResult{}, fmt.Errorf("Cannot reach %s: %w", relURL, err)
+	}
+	if remoteSum == "" {
+		return CheckResult{}, fmt.Errorf("empty checksum from %s", sumURL)
+	}
+
+	remoteVer := parseRemoteVersion(u.Ref, finalURL)
+	localSum := u.localChecksum(binDir, asset)
+
+	res := CheckResult{
+		Edition:        edition,
+		Arch:           arch,
+		Asset:          asset,
+		ReleaseURL:     relURL,
+		RemoteSHA256:   remoteSum,
+		LocalSHA256:    localSum,
+		RemoteVersion:  remoteVer,
+		CurrentVersion: u.CurrentVersion,
+	}
+
+	switch {
+	case localSum != "":
+		res.UpdateAvailable = !strings.EqualFold(localSum, remoteSum)
+	case remoteVer != "" && u.CurrentVersion != "" && u.CurrentVersion != "dev":
+		res.UpdateAvailable = !sameVersion(u.CurrentVersion, remoteVer)
+	default:
+		res.UpdateAvailable = true
+		if edition == EditionCLI {
+			binPath := filepath.Join(binDir, "meow")
+			if info, statErr := os.Stat(binPath); statErr == nil && info.Mode().IsRegular() {
+				if got, sumErr := fileSum(binPath, "sha256"); sumErr == nil && strings.EqualFold(got, remoteSum) {
+					res.UpdateAvailable = false
+				}
+			}
+		}
+	}
+	return res, nil
+}
+
+// Run checks for an update and, unless checkOnly or DryRun is set or the user
+// declines, downloads, verifies, extracts, and atomically installs it.
+func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
+	ui := u.ui()
+	res, err := u.Check(ctx)
+	if err != nil {
+		return err
+	}
+	if !res.UpdateAvailable {
+		if u.CurrentVersion != "" {
+			ui.OK("meow-lemp is up to date (%s)", u.CurrentVersion)
+		} else {
+			ui.OK("meow-lemp is up to date")
+		}
+		return nil
+	}
+
+	if res.RemoteVersion != "" {
+		ui.Info("Update available: %s (%s)", res.Asset, res.RemoteVersion)
+	} else {
+		ui.Info("Update available: %s", res.Asset)
+	}
+
+	if checkOnly {
+		ui.Info("Run 'meow update' to install it.")
+		return nil
+	}
+	if u.drySkip(fmt.Sprintf("would download and install %s from %s", res.Asset, res.ReleaseURL)) {
+		return nil
+	}
+
+	ok, err := u.askUpdate(ui)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		ui.Info("Cancelled.")
+		return nil
+	}
+
+	tmpDir, err := os.MkdirTemp("", "meow-update-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmpDir)
+
+	client := u.httpClient()
+	tgzPath := filepath.Join(tmpDir, res.Asset)
+	if err := downloadToFile(ctx, client, res.ReleaseURL+"/"+res.Asset, tgzPath); err != nil {
+		return fmt.Errorf("Cannot download %s from %s: %w", res.Asset, res.ReleaseURL, err)
+	}
+	wantSum, _, err := fetchChecksum(ctx, client, res.ReleaseURL+"/"+res.Asset+".sha256")
+	if err != nil {
+		return fmt.Errorf("Cannot download %s.sha256 from %s: %w", res.Asset, res.ReleaseURL, err)
+	}
+	if err := VerifySum(tgzPath, "sha256", wantSum); err != nil {
+		return err
+	}
+
+	extractDir := filepath.Join(tmpDir, "extract")
+	if err := os.MkdirAll(extractDir, 0o755); err != nil {
+		return err
+	}
+	bins := editionBinaries(res.Edition)
+	if err := extractBinaries(tgzPath, extractDir, bins); err != nil {
+		return err
+	}
+	if err := installBinaries(extractDir, u.binDir(), bins); err != nil {
+		return err
+	}
+	if u.ChecksumPath != "" {
+		if err := os.MkdirAll(filepath.Dir(u.ChecksumPath), 0o755); err != nil {
+			return err
+		}
+		if err := fsx.WriteFile(u.ChecksumPath, []byte(strings.ToLower(wantSum)+"  "+res.Asset+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
+
+	ui.OK("meow-lemp updated. Existing sites keep their current vhosts; new sites use the new templates.")
+	return nil
+}
+
+func (u *Updater) askUpdate(ui *ui.UI) (bool, error) {
+	if u.Prompter == nil {
+		return false, prompt.ErrNoInput
+	}
+	p := u.Prompter
+	if p.UI == nil {
+		cp := *p
+		cp.UI = ui
+		p = &cp
+	}
+	return p.AskYN("UPDATE", "Update now?", true)
+}
+
+func (u *Updater) localChecksum(binDir, asset string) string {
+	if u.LocalSHA256 != "" {
+		return strings.TrimSpace(u.LocalSHA256)
+	}
+	candidates := []string{}
+	if u.ChecksumPath != "" {
+		candidates = append(candidates, u.ChecksumPath)
+	}
+	candidates = append(candidates,
+		filepath.Join(binDir, asset+".sha256"),
+		filepath.Join(binDir, "."+asset+".sha256"),
+	)
+	for _, p := range candidates {
+		if b, err := os.ReadFile(p); err == nil {
+			if fields := strings.Fields(string(b)); len(fields) > 0 {
+				return fields[0]
+			}
+		}
+	}
+	return ""
+}
+
+func parseRemoteVersion(ref, finalURL string) string {
+	ref = strings.Trim(strings.TrimSpace(ref), "/")
+	if ref != "" && ref != "latest" {
+		return ref
+	}
+	if m := releaseTagRe.FindStringSubmatch(finalURL); len(m) == 2 && m[1] != "permalink" {
+		return m[1]
+	}
+	return ""
+}
+
+func sameVersion(a, b string) bool {
+	return strings.TrimPrefix(strings.TrimSpace(a), "v") == strings.TrimPrefix(strings.TrimSpace(b), "v")
+}
+
+func fetchChecksum(ctx context.Context, client HTTPDoer, url string) (sum, finalURL string, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, url)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumBytes))
+	if err != nil {
+		return "", "", err
+	}
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+	if fields := strings.Fields(string(b)); len(fields) > 0 {
+		sum = fields[0]
+	}
+	return sum, finalURL, nil
+}
+
+func downloadToFile(ctx context.Context, client HTTPDoer, url, dst string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, url)
+	}
+	f, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(f, resp.Body)
+	closeErr := f.Close()
+	if copyErr != nil {
+		os.Remove(dst)
+		return copyErr
+	}
+	if closeErr != nil {
+		os.Remove(dst)
+		return closeErr
+	}
+	return nil
+}
+
+func extractBinaries(tgzPath, dstDir string, names []string) error {
+	want := make(map[string]bool, len(names))
+	for _, n := range names {
+		want[n] = true
+	}
+	got := make(map[string]bool, len(names))
+
+	f, err := os.Open(tgzPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		clean := path.Clean(hdr.Name)
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+			return fmt.Errorf("bad archive: unsafe path %q", hdr.Name)
+		}
+		base := path.Base(clean)
+		if !want[base] {
+			continue
+		}
+		if got[base] {
+			return fmt.Errorf("bad archive: duplicate entry for %s", base)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			return fmt.Errorf("bad archive: %s is not a regular file", base)
+		}
+		if err := writeExtractedFile(filepath.Join(dstDir, base), tr); err != nil {
+			return err
+		}
+		got[base] = true
+	}
+
+	for _, n := range names {
+		if !got[n] {
+			return fmt.Errorf("bad archive: %s missing or not a regular file", n)
+		}
+		info, err := os.Lstat(filepath.Join(dstDir, n))
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return fmt.Errorf("bad archive: %s missing or not a regular file", n)
+		}
+	}
+	return nil
+}
+
+func writeExtractedFile(dst string, r io.Reader) error {
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	n, copyErr := io.Copy(out, io.LimitReader(r, maxBinaryBytes+1))
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if n > maxBinaryBytes {
+		return fmt.Errorf("bad archive: %s exceeds maximum binary size", filepath.Base(dst))
+	}
+	return nil
+}
+
+// InstallBinary atomically installs src to dst with mode 0755 by staging a
+// temporary file in dst's directory and renaming it into place.
+func InstallBinary(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp, err := stageBinary(src, dst)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func installBinaries(srcDir, binDir string, names []string) error {
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return err
+	}
+	type stagedPair struct{ tmp, dst string }
+	staged := make([]stagedPair, 0, len(names))
+	cleanup := func() {
+		for _, s := range staged {
+			os.Remove(s.tmp)
+		}
+	}
+	for _, n := range names {
+		dst := filepath.Join(binDir, n)
+		tmp, err := stageBinary(filepath.Join(srcDir, n), dst)
+		if err != nil {
+			cleanup()
+			return err
+		}
+		staged = append(staged, stagedPair{tmp: tmp, dst: dst})
+	}
+	for _, s := range staged {
+		if err := os.Rename(s.tmp, s.dst); err != nil {
+			cleanup()
+			return err
+		}
+	}
+	return nil
+}
+
+func stageBinary(src, dst string) (string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+
+	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".new.*")
+	if err != nil {
+		return "", err
+	}
+	tmpName := tmp.Name()
+	_, copyErr := io.Copy(tmp, in)
+	var syncErr error
+	if copyErr == nil {
+		syncErr = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	chmodErr := os.Chmod(tmpName, 0o755)
+	for _, e := range []error{copyErr, syncErr, closeErr, chmodErr} {
+		if e != nil {
+			os.Remove(tmpName)
+			return "", e
+		}
+	}
+	return tmpName, nil
+}

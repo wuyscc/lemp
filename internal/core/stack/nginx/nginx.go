@@ -5,10 +5,10 @@ package nginx
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/effects"
 	"meow/internal/core/state"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -86,10 +86,8 @@ func (i Installer) Install(ctx context.Context) error {
 	if err := i.D.PkgInstall(ctx, "Installing nginx", "nginx"); err != nil {
 		return fmt.Errorf("install nginx: %w", err)
 	}
-	if !i.UI.DryRun() {
-		if err := os.MkdirAll(filepath.Join(i.State.Root, i.State.SitesRoot()), 0o755); err != nil {
-			return fmt.Errorf("create sites root: %w", err)
-		}
+	if err := effects.New(i.UI).MkdirAll(filepath.Join(i.State.Root, i.State.SitesRoot()), 0o755); err != nil {
+		return fmt.Errorf("create sites root: %w", err)
 	}
 	if err := i.D.FirewallOpen(ctx); err != nil {
 		return fmt.Errorf("open firewall: %w", err)

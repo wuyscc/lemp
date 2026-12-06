@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/effects"
 	"meow/internal/core/fsx"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/svc"
@@ -59,8 +60,9 @@ func (i Installer) Install(ctx context.Context, ver string) error {
 		return fmt.Errorf("php repo: %w", err)
 	}
 	service := i.D.PHPFPMService(ver)
+	fx := effects.New(i.UI)
 	// In dry-run the repo was only previewed, so the package cannot be looked up yet.
-	if !i.UI.DryRun() && !i.D.PkgExists(ctx, service) {
+	if !fx.DryRun() && !i.D.PkgExists(ctx, service) {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("check php %s availability: %w", ver, err)
 		}
@@ -70,7 +72,7 @@ func (i Installer) Install(ctx context.Context, ver string) error {
 	if err := i.D.PHPInstall(ctx, ver); err != nil {
 		return fmt.Errorf("install php %s: %w", ver, err)
 	}
-	if !i.UI.DryRun() {
+	if !fx.DryRun() { // the pool file only exists once the package is installed
 		if err := i.editPool(filepath.Join(i.Root, i.D.PHPPoolFile(ver))); err != nil {
 			return fmt.Errorf("edit php-fpm pool: %w", err)
 		}
@@ -81,7 +83,7 @@ func (i Installer) Install(ctx context.Context, ver string) error {
 	if err := i.D.PHPPost(ctx, ver); err != nil {
 		return fmt.Errorf("php post-install: %w", err)
 	}
-	if err := i.UI.Run(ctx, "Testing the PHP-FPM configuration", sys.Cmd{Name: i.D.PHPFPMBin(ver), Args: []string{"-t"}}); err != nil {
+	if err := fx.Run(ctx, "Testing the PHP-FPM configuration", sys.Cmd{Name: i.D.PHPFPMBin(ver), Args: []string{"-t"}}); err != nil {
 		return fmt.Errorf("php-fpm test: %w", err)
 	}
 	if err := i.S.Enable(ctx, service); err != nil {

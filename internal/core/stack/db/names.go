@@ -110,6 +110,17 @@ func ParsePrivileges(s string) (Privileges, error) {
 	return p, nil
 }
 
+// Canonical is the stable text form: the preset name, or the allowlisted
+// privileges in canonical order joined by ", ". ParsePrivileges reads it back.
+func (p Privileges) Canonical() (string, error) {
+	if p.Preset != "" && len(p.List) == 0 {
+		if _, ok := Presets[p.Preset]; ok {
+			return p.Preset, nil
+		}
+	}
+	return p.sql()
+}
+
 // sql is the privilege list for GRANT.
 func (p Privileges) sql() (string, error) {
 	if p.Preset != "" {

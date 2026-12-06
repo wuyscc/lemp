@@ -28,6 +28,8 @@ var (
 	ErrNotManaged = errors.New("object not managed by meow")
 	// ErrExists: the server says the database or account already exists.
 	ErrExists = errors.New("already exists")
+	// ErrNotOnServer: an object to adopt is not on the live server.
+	ErrNotOnServer = errors.New("not found on the database server")
 )
 
 // ClientError is a failed client run. Num and State are the server's error
@@ -388,4 +390,38 @@ func ClientFailure(out []byte, err error) *ClientError {
 		return &ClientError{Num: string(m[1]), State: string(m[2]), Err: err}
 	}
 	return &ClientError{Err: err}
+}
+
+// AdoptDB registers a database that already exists on the server in the
+// ownership ledger, so meow may manage it from now on. The name must pass the
+// same validator as CreateDB (no reserved or system names). It is a no-op for
+// an already managed database.
+func (s Server) AdoptDB(ctx context.Context, name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	l, err := s.List(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(l.Databases, func(d DatabaseInfo) bool { return d.Name == name }) {
+		return ErrNotOnServer
+	}
+	return s.record(ctx, func(o *Owned) { o.Add(&o.DBs, name) }, "")
+}
+
+// AdoptUser registers an existing account in the ownership ledger. Same rules
+// as AdoptDB; the host must be one meow manages.
+func (s Server) AdoptUser(ctx context.Context, user, host string) error {
+	if err := checkUser(user, host); err != nil {
+		return err
+	}
+	l, err := s.List(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(l.Users, func(u UserInfo) bool { return u.User == user && u.Host == host }) {
+		return ErrNotOnServer
+	}
+	return s.record(ctx, func(o *Owned) { o.Add(&o.Users, OwnedUser(user, host)) }, "")
 }

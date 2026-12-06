@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -393,5 +394,76 @@ func TestProvisionRecordsAndValidates(t *testing.T) {
 	}
 	if len(x.f.Lines()) != n {
 		t.Error("exec ran for a rejected name")
+	}
+}
+
+func TestAdopt(t *testing.T) {
+	ctx := context.Background()
+	const listing = "D\tinformation_schema\tutf8\tutf8_general_ci\nD\tmysql\tlatin1\tlatin1_swedish_ci\nD\twordpress\tutf8mb4\tutf8mb4_bin\n" +
+		"U\t'wp'@'localhost'\t\t\nU\t'mysql'@'localhost'\t\t\n"
+	x := newFix(t, false)
+	s, path := mgmt(t, x, "mariadb")
+	x.f.On("mariadb --batch --skip-column-names --default-character-set=utf8mb4", sys.Result{Stdout: []byte(listing)}, nil)
+	if err := s.AdoptDB(ctx, "wordpress"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AdoptDB(ctx, "wordpress"); err != nil { // idempotent
+		t.Fatal(err)
+	}
+	if err := s.AdoptUser(ctx, "wp", "localhost"); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := LoadOwned(path)
+	if !reflect.DeepEqual(o.DBs, []string{"shop", "shop_db", "wordpress"}) || !slices.Contains(o.Users, "wp@localhost") {
+		t.Fatalf("%+v", o)
+	}
+	// refused before any client run: reserved/system, invalid, bad host
+	before := len(x.f.Lines())
+	for _, n := range []string{"mysql", "sys", "information_schema", "performance_schema", "test_x", "Bad", "a`b", ""} {
+		var inv *InvalidError
+		if err := s.AdoptDB(ctx, n); !errors.As(err, &inv) {
+			t.Errorf("AdoptDB(%q) = %v", n, err)
+		}
+	}
+	for _, u := range [][2]string{{"mysql", "localhost"}, {"sys", "localhost"}, {"wp", "%"}, {"wp", "10.0.0.1"}, {"x'", "localhost"}} {
+		var inv *InvalidError
+		if err := s.AdoptUser(ctx, u[0], u[1]); !errors.As(err, &inv) {
+			t.Errorf("AdoptUser(%v) = %v", u, err)
+		}
+	}
+	if len(x.f.Lines()) != before {
+		t.Error("validation must precede any client run")
+	}
+	// valid but not on the server
+	if err := s.AdoptDB(ctx, "ghost"); !errors.Is(err, ErrNotOnServer) {
+		t.Fatal(err)
+	}
+	if err := s.AdoptUser(ctx, "ghost", "localhost"); !errors.Is(err, ErrNotOnServer) {
+		t.Fatal(err)
+	}
+	if o2, _ := LoadOwned(path); !reflect.DeepEqual(o, o2) {
+		t.Fatalf("%+v", o2)
+	}
+	for _, in := range x.f.Stdins() { // only the read-only listing ever ran
+		if string(in) != listSQL {
+			t.Fatalf("%q", in)
+		}
+	}
+}
+
+func TestCanonical(t *testing.T) {
+	for in, want := range map[string]string{"read_only": "read_only", "insert, select": "SELECT, INSERT"} {
+		p, err := ParsePrivileges(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := p.Canonical(); got != want {
+			t.Errorf("%q -> %q", in, got)
+		}
+	}
+	for _, bad := range []string{"", "ALL", "SELECT,GRANT OPTION", "read_only,SELECT", "ALL PRIVILEGES", "SELECT;DROP"} {
+		if _, err := ParsePrivileges(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
 	}
 }

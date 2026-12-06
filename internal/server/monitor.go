@@ -17,7 +17,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/api"
-	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/helper"
 	"meow/internal/sysinfo"
@@ -89,32 +88,40 @@ type result struct {
 	err             string
 }
 
+// AlertNotifier delivers monitoring events to configured notification channels.
+type AlertNotifier interface {
+	Notify(ctx context.Context, ev Event) bool
+}
+
 // Monitor runs the checks, keeps their state and sends alerts.
 type Monitor struct {
-	db     *sql.DB
-	h      Helper
-	env    *state.Env
-	now    func() time.Time
-	notify *notifier
+	db       *sql.DB
+	h        Helper
+	env      *state.Env
+	now      func() time.Time
+	notifier AlertNotifier
 
-	disk   func() (total, free uint64, err error) // sites_root filesystem
-	probe  *http.Client
-	sealer *secrets.Sealer
+	disk  func() (total, free uint64, err error) // sites_root filesystem
+	probe *http.Client
 
-	mu   sync.Mutex // one pass or channel change at a time
+	mu   sync.Mutex // one pass at a time
 	sent []time.Time
 }
 
-// NewMonitor builds the monitor. sealer protects channel secrets.
-func NewMonitor(db *sql.DB, h Helper, e *state.Env, sealer *secrets.Sealer, now func() time.Time) *Monitor {
-	if sealer == nil {
-		sealer = &secrets.Sealer{}
+// NewMonitor builds the monitor. notifier delivers alerts (nil disables outbound alerts).
+func NewMonitor(db *sql.DB, h Helper, e *state.Env, notifier AlertNotifier, now func() time.Time) *Monitor {
+	if now == nil {
+		now = time.Now
 	}
-	m := &Monitor{db: db, h: h, env: e, now: now, sealer: sealer,
-		disk: func() (uint64, uint64, error) { return sysinfo.DiskUsage(e.SitesRoot) }}
-	m.probe = newProbeClient(nil)
-	m.notify = newNotifier(nil)
-	return m
+	return &Monitor{
+		db:       db,
+		h:        h,
+		env:      e,
+		now:      now,
+		notifier: notifier,
+		disk:     func() (uint64, uint64, error) { return sysinfo.DiskUsage(e.SitesRoot) },
+		probe:    newProbeClient(nil),
+	}
 }
 
 // newProbeClient never follows a redirect off the probed host and gives up after probeRedirects.
@@ -137,7 +144,8 @@ var errTooManyRedirects = errors.New("too many redirects")
 
 // ---- settings ----
 
-func (m *Monitor) settings() MonitorSettings {
+// Settings returns the current monitoring thresholds and timing.
+func (m *Monitor) Settings() MonitorSettings {
 	s := MonitorSettings{Enabled: true, IntervalSeconds: 60, Failures: 2, DiskPercent: 85, CertDays: 14, CooldownMinutes: 60}
 	var en int
 	err := m.db.QueryRow(`SELECT enabled, interval_seconds, failures, disk_percent, cert_days, cooldown_minutes FROM monitoring_settings WHERE id = 1`).
@@ -150,18 +158,13 @@ func (m *Monitor) settings() MonitorSettings {
 	return s
 }
 
-func (m *Monitor) getSettings(c fiber.Ctx) error { return api.OK(c, m.settings()) }
-
-func (m *Monitor) putSettings(c fiber.Ctx) error {
-	in, err := api.Bind[MonitorSettings](c)
-	if err != nil {
-		return err
-	}
+// UpdateSettings persists new monitoring thresholds and returns the stored settings.
+func (m *Monitor) UpdateSettings(in MonitorSettings) (MonitorSettings, error) {
 	if _, err := m.db.Exec(`UPDATE monitoring_settings SET enabled = ?, interval_seconds = ?, failures = ?, disk_percent = ?, cert_days = ?, cooldown_minutes = ? WHERE id = 1`,
 		in.Enabled, in.IntervalSeconds, in.Failures, in.DiskPercent, in.CertDays, in.CooldownMinutes); err != nil {
-		return err
+		return MonitorSettings{}, err
 	}
-	return api.OK(c, m.settings())
+	return m.Settings(), nil
 }
 
 // ---- scheduler ----
@@ -173,7 +176,7 @@ func (m *Monitor) RunScheduler(ctx context.Context, tick time.Duration) {
 	defer t.Stop()
 	var last time.Time
 	for {
-		if s := m.settings(); s.Enabled && m.now().Sub(last) >= time.Duration(s.IntervalSeconds)*time.Second {
+		if s := m.Settings(); s.Enabled && m.now().Sub(last) >= time.Duration(s.IntervalSeconds)*time.Second {
 			last = m.now()
 			m.RunOnce(ctx)
 		}
@@ -189,7 +192,7 @@ func (m *Monitor) RunScheduler(ctx context.Context, tick time.Duration) {
 func (m *Monitor) RunOnce(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := m.settings()
+	s := m.Settings()
 	results, scopes := m.collect(ctx, s)
 	if ctx.Err() != nil {
 		return
@@ -498,9 +501,12 @@ func (m *Monitor) applyOne(ctx context.Context, s MonitorSettings, r result, now
 	}
 }
 
-// deliver sends ev to every enabled channel unless the global rate limit is hit.
+// deliver sends ev via notifier unless the global rate limit is hit.
 // It reports whether the alert was sent (to at least one channel).
 func (m *Monitor) deliver(ctx context.Context, ev Event) bool {
+	if m.notifier == nil {
+		return false
+	}
 	cutoff := m.now().Add(-time.Hour)
 	kept := m.sent[:0]
 	for _, t := range m.sent {
@@ -513,33 +519,17 @@ func (m *Monitor) deliver(ctx context.Context, ev Event) bool {
 		log.Printf("monitor: alert rate limit reached, dropping %s", ev.Event)
 		return false
 	}
-	chans, err := m.channels(true)
-	if err != nil || len(chans) == 0 {
+	if !m.notifier.Notify(ctx, ev) {
 		return false
 	}
 	m.sent = append(m.sent, m.now())
-	var wg sync.WaitGroup
-	var okAny sync.Map
-	for _, ch := range chans {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if tok := m.sendTo(ctx, ch, ev); tok != "" {
-				log.Printf("monitor: channel %d (%s): %s", ch.ID, ch.Type, tok)
-			} else {
-				okAny.Store(ch.ID, true)
-			}
-		}()
-	}
-	wg.Wait()
-	sent := false
-	okAny.Range(func(_, _ any) bool { sent = true; return false })
-	return sent
+	return true
 }
 
-// ---- API ----
+// ---- status & HTTP handlers ----
 
-type statusResp struct {
+// MonitorStatus is the current monitoring overview returned by Status.
+type MonitorStatus struct {
 	Enabled  bool         `json:"enabled"`
 	LastRun  *time.Time   `json:"last_run"`
 	Checks   []CheckState `json:"checks"`
@@ -572,12 +562,13 @@ func (m *Monitor) incidents(where string, limit int) ([]Incident, error) {
 	return out, rows.Err()
 }
 
-func (m *Monitor) status(c fiber.Ctx) error {
-	resp := statusResp{Enabled: m.settings().Enabled, Checks: []CheckState{}}
+// Status returns current check states, open incidents, and recent closed incidents.
+func (m *Monitor) Status() (MonitorStatus, error) {
+	resp := MonitorStatus{Enabled: m.Settings().Enabled, Checks: []CheckState{}}
 	rows, err := m.db.Query(`SELECT key, kind, name, status, since, last_checked, last_error FROM check_state ORDER BY
 		CASE status WHEN 'failing' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, kind, name`)
 	if err != nil {
-		return err
+		return resp, err
 	}
 	var last int64
 	for rows.Next() {
@@ -585,7 +576,7 @@ func (m *Monitor) status(c fiber.Ctx) error {
 		var since, checked int64
 		if err := rows.Scan(&s.Key, &s.Kind, &s.Name, &s.Status, &since, &checked, &s.Error); err != nil {
 			rows.Close()
-			return err
+			return resp, err
 		}
 		s.Since, s.LastChecked = time.Unix(since, 0).UTC(), time.Unix(checked, 0).UTC()
 		last = max(last, checked)
@@ -597,11 +588,44 @@ func (m *Monitor) status(c fiber.Ctx) error {
 		resp.LastRun = &t
 	}
 	if resp.Open, err = m.incidents("closed_at IS NULL", 200); err != nil {
-		return err
+		return resp, err
 	}
 	if resp.Recent, err = m.incidents("closed_at IS NOT NULL", recentClosed); err != nil {
+		return resp, err
+	}
+	return resp, nil
+}
+
+type monitorHandler struct {
+	mon *Monitor
+	ntf *Notifier
+}
+
+func (h *monitorHandler) getSettings(c fiber.Ctx) error {
+	return api.OK(c, h.mon.Settings())
+}
+
+func (h *monitorHandler) putSettings(c fiber.Ctx) error {
+	in, err := api.Bind[MonitorSettings](c)
+	if err != nil {
 		return err
 	}
-	m.db.QueryRow(`SELECT COUNT(*) FROM notification_channels WHERE enabled = 1`).Scan(&resp.Channels)
+	out, err := h.mon.UpdateSettings(in)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, out)
+}
+
+func (h *monitorHandler) status(c fiber.Ctx) error {
+	resp, err := h.mon.Status()
+	if err != nil {
+		return err
+	}
+	if h.ntf != nil {
+		if n, err := h.ntf.EnabledCount(); err == nil {
+			resp.Channels = n
+		}
+	}
 	return api.OK(c, resp)
 }

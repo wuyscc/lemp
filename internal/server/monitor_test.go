@@ -68,7 +68,7 @@ type monEnv struct {
 func newMonEnv(t *testing.T) *monEnv {
 	t.Helper()
 	me := &monEnv{siteEnv: newSiteEnv(t), hook: &hook{}, svc: map[string]string{}, diskPC: 10}
-	me.mon.notify = newNotifier(me.hook.rt())
+	me.ntf.client = newNotifyClient(me.hook.rt())
 	me.mon.disk = func() (uint64, uint64, error) { return 100, uint64(100 - me.diskPC), nil }
 	me.h.on = func(action string, args any) (any, bool) {
 		switch action {
@@ -418,6 +418,33 @@ func TestMonitorDisabledSkipsPasses(t *testing.T) {
 	me.mon.RunScheduler(ctx, time.Millisecond)
 	if passes.Load() != 0 {
 		t.Fatal("ran while disabled")
+	}
+}
+
+type stubNotifier struct {
+	mu     sync.Mutex
+	events []Event
+}
+
+func (s *stubNotifier) Notify(_ context.Context, ev Event) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, ev)
+	return true
+}
+
+func TestMonitorWithStubAlertNotifier(t *testing.T) {
+	me := newMonEnv(t)
+	stub := &stubNotifier{}
+	mon := NewMonitor(me.mon.db, me.h, me.env, stub, func() time.Time { return me.clock })
+	mon.disk = func() (uint64, uint64, error) { return 100, 5, nil } // 95% > 85%
+
+	mon.RunOnce(context.Background())
+	me.clock = me.clock.Add(time.Minute)
+	mon.RunOnce(context.Background())
+
+	if len(stub.events) != 1 || stub.events[0].Event != "opened" || stub.events[0].Key != "disk" {
+		t.Fatalf("unexpected stub events: %+v", stub.events)
 	}
 }
 

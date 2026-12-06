@@ -71,10 +71,11 @@ func serve() {
 	sealer := &secrets.Sealer{Path: filepath.Join(*data, "backup.key")}
 	bk := server.NewBackups(db, h, sealer, time.Now)
 	go bk.RunScheduler(ctx, time.Minute)
-	mon := server.NewMonitor(db, h, e, sealer, time.Now)
+	ntf := server.NewNotifier(db, sealer, time.Now)
+	mon := server.NewMonitor(db, h, e, ntf, time.Now)
 	go mon.RunScheduler(ctx, 10*time.Second)
 	go server.RunAuditPruner(ctx, db, 24*time.Hour, time.Now)
-	log.Fatal(server.New(a, e, db, h, server.WithSealer(sealer), server.WithBackups(bk), server.WithMonitor(mon)).Listen(*listen))
+	log.Fatal(server.New(a, e, db, h, server.WithSealer(sealer), server.WithBackups(bk), server.WithMonitor(mon), server.WithNotifier(ntf)).Listen(*listen))
 }
 
 // runHelper runs the root helper daemon. Only root and the panel user may

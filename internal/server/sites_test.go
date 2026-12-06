@@ -71,6 +71,7 @@ type siteEnv struct {
 	cronDir        string
 	bk             *Backups
 	mon            *Monitor
+	ntf            *Notifier
 	clock          time.Time // the fake clock behind bk
 }
 
@@ -117,8 +118,9 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	se.clock = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 	sealer := &secrets.Sealer{Path: filepath.Join(base, "backup.key")}
 	se.bk = NewBackups(db, se.h, sealer, func() time.Time { return se.clock })
-	se.mon = NewMonitor(db, se.h, e, sealer, func() time.Time { return se.clock })
-	se.app = New(a, e, db, se.h, WithSealer(sealer), WithBackups(se.bk), WithMonitor(se.mon))
+	se.ntf = NewNotifier(db, sealer, func() time.Time { return se.clock })
+	se.mon = NewMonitor(db, se.h, e, se.ntf, func() time.Time { return se.clock })
+	se.app = New(a, e, db, se.h, WithSealer(sealer), WithBackups(se.bk), WithMonitor(se.mon), WithNotifier(se.ntf))
 	se.env = e
 	se.tok = loginTok(t, se.app)
 	return se

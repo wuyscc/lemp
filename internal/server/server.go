@@ -22,9 +22,10 @@ import (
 type Option func(*options)
 
 type options struct {
-	sealer  *secrets.Sealer
-	backups *Backups
-	monitor *Monitor
+	sealer   *secrets.Sealer
+	backups  *Backups
+	monitor  *Monitor
+	notifier *Notifier
 }
 
 // WithSealer sets the secrets sealer shared across auth, backups and monitoring.
@@ -36,8 +37,12 @@ func WithSealer(s *secrets.Sealer) Option { return func(o *options) { o.sealer =
 func WithBackups(b *Backups) Option { return func(o *options) { o.backups = b } }
 
 // WithMonitor uses m (also run by the caller's scheduler) for /api/v1/monitoring.
-// Without it New builds one using the shared sealer and the system clock.
+// Without it New builds one using the notifier and the system clock.
 func WithMonitor(m *Monitor) Option { return func(o *options) { o.monitor = m } }
+
+// WithNotifier uses n for /api/v1/monitoring/channels and alert delivery.
+// Without it New builds one using the shared sealer and the system clock.
+func WithNotifier(n *Notifier) Option { return func(o *options) { o.notifier = n } }
 
 // New builds the app. db holds panel state (sites, database registry); h is the root helper client.
 func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *fiber.App {
@@ -51,8 +56,11 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 	if o.backups == nil {
 		o.backups = NewBackups(db, h, o.sealer, time.Now)
 	}
+	if o.notifier == nil {
+		o.notifier = NewNotifier(db, o.sealer, time.Now)
+	}
 	if o.monitor == nil {
-		o.monitor = NewMonitor(db, h, e, o.sealer, time.Now)
+		o.monitor = NewMonitor(db, h, e, o.notifier, time.Now)
 	}
 	a.UseSealer(o.sealer)
 	sec := &security{a: a, h: h, now: time.Now}
@@ -183,15 +191,16 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 	v1.Post("/tools/:tool/run", sessionOnly, tl.run)
 	v1.Get("/tools/jobs", sessionOnly, tl.jobs)
 	v1.Get("/tools/jobs/:id", sessionOnly, tl.job)
-	mo := o.monitor
-	v1.Get("/monitoring/status", mo.status)
-	v1.Get("/monitoring/settings", mo.getSettings)
-	v1.Put("/monitoring/settings", mo.putSettings)
-	v1.Get("/monitoring/channels", mo.listChannels)
-	v1.Post("/monitoring/channels", sessionOnly, mo.createChannel)
-	v1.Put("/monitoring/channels/:id", sessionOnly, mo.updateChannel)
-	v1.Delete("/monitoring/channels/:id", sessionOnly, mo.deleteChannel)
-	v1.Post("/monitoring/channels/:id/test", sessionOnly, mo.testChannel)
+	mh := &monitorHandler{mon: o.monitor, ntf: o.notifier}
+	v1.Get("/monitoring/status", mh.status)
+	v1.Get("/monitoring/settings", mh.getSettings)
+	v1.Put("/monitoring/settings", mh.putSettings)
+	nh := &notifyHandler{ntf: o.notifier}
+	v1.Get("/monitoring/channels", nh.listChannels)
+	v1.Post("/monitoring/channels", sessionOnly, nh.createChannel)
+	v1.Put("/monitoring/channels/:id", sessionOnly, nh.updateChannel)
+	v1.Delete("/monitoring/channels/:id", sessionOnly, nh.deleteChannel)
+	v1.Post("/monitoring/channels/:id/test", sessionOnly, nh.testChannel)
 	build, _ := fs.Sub(web.Build, "build")
 	app.Use(spa(build))
 	return app

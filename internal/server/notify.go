@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -101,9 +102,52 @@ func scanChannel(r scanner) (*Channel, error) {
 	return &c, nil
 }
 
+// Notifier manages notification channels, seals their secrets, and delivers events.
+type Notifier struct {
+	db           *sql.DB
+	sealer       *secrets.Sealer
+	now          func() time.Time
+	client       *http.Client
+	dial         func(ctx context.Context, network, addr string) (net.Conn, error)
+	tlsConf      *tls.Config // base config (tests add root CAs); nil = system roots
+	telegramBase string
+}
+
+// NewNotifier builds a Notifier. sealer protects channel secrets.
+func NewNotifier(db *sql.DB, sealer *secrets.Sealer, now func() time.Time) *Notifier {
+	if sealer == nil {
+		sealer = &secrets.Sealer{}
+	}
+	if now == nil {
+		now = time.Now
+	}
+	d := &net.Dialer{Timeout: 10 * time.Second}
+	return &Notifier{
+		db:           db,
+		sealer:       sealer,
+		now:          now,
+		client:       newNotifyClient(nil),
+		dial:         d.DialContext,
+		telegramBase: telegramBase,
+	}
+}
+
+// newNotifyClient builds the outbound HTTP client. Redirects are never followed,
+// so a channel cannot be bounced to another host.
+func newNotifyClient(rt http.RoundTripper) *http.Client {
+	if rt == nil {
+		rt = &http.Transport{Proxy: nil, TLSHandshakeTimeout: 10 * time.Second, DisableKeepAlives: true}
+	}
+	return &http.Client{
+		Transport:     rt,
+		Timeout:       notifyTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
 // withSecretFlags opens the sealed secrets only to learn which are set.
-func (m *Monitor) withSecretFlags(c *Channel) *Channel {
-	if s, err := m.openSecrets(c); err == nil {
+func (n *Notifier) withSecretFlags(c *Channel) *Channel {
+	if s, err := n.openSecrets(c); err == nil {
 		c.SecretsSet = map[string]bool{}
 		for k, v := range map[string]string{"password": s.Password, "bot_token": s.BotToken, "url": s.URL, "signing_secret": s.SigningSecret} {
 			if v != "" {
@@ -114,24 +158,24 @@ func (m *Monitor) withSecretFlags(c *Channel) *Channel {
 	return c
 }
 
-func (m *Monitor) openSecrets(c *Channel) (channelSecrets, error) {
+func (n *Notifier) openSecrets(c *Channel) (channelSecrets, error) {
 	var s channelSecrets
 	if len(c.secret) == 0 {
 		return s, nil
 	}
-	raw, err := m.sealer.OpenCtxOrLegacy("notify", c.secret)
+	raw, err := n.sealer.OpenCtxOrLegacy("notify", c.secret)
 	if err != nil {
 		return s, err
 	}
 	return s, json.Unmarshal(raw, &s)
 }
 
-func (m *Monitor) channels(onlyEnabled bool) ([]*Channel, error) {
+func (n *Notifier) channels(onlyEnabled bool) ([]*Channel, error) {
 	q := `SELECT ` + channelCols + ` FROM notification_channels`
 	if onlyEnabled {
 		q += ` WHERE enabled = 1`
 	}
-	rows, err := m.db.Query(q + ` ORDER BY name, id`)
+	rows, err := n.db.Query(q + ` ORDER BY name, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -147,27 +191,32 @@ func (m *Monitor) channels(onlyEnabled bool) ([]*Channel, error) {
 	return out, rows.Err()
 }
 
-func (m *Monitor) channel(c fiber.Ctx) (*Channel, error) {
-	id, err := idParam(c, "channel")
-	if err != nil {
-		return nil, err
-	}
-	ch, err := scanChannel(m.db.QueryRow(`SELECT `+channelCols+` FROM notification_channels WHERE id = ?`, id))
+// GetChannel returns a single notification channel by ID.
+func (n *Notifier) GetChannel(id int64) (*Channel, error) {
+	ch, err := scanChannel(n.db.QueryRow(`SELECT `+channelCols+` FROM notification_channels WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, api.Err(fiber.StatusNotFound, "not_found", "channel not found")
 	}
 	return ch, err
 }
 
-func (m *Monitor) listChannels(c fiber.Ctx) error {
-	list, err := m.channels(false)
+// ListChannels returns all notification channels with secret presence flags.
+func (n *Notifier) ListChannels() ([]*Channel, error) {
+	list, err := n.channels(false)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, ch := range list {
-		m.withSecretFlags(ch)
+		n.withSecretFlags(ch)
 	}
-	return api.OK(c, list)
+	return list, nil
+}
+
+// EnabledCount returns the number of enabled notification channels.
+func (n *Notifier) EnabledCount() (int, error) {
+	var count int
+	err := n.db.QueryRow(`SELECT COUNT(*) FROM notification_channels WHERE enabled = 1`).Scan(&count)
+	return count, err
 }
 
 // validWebhookURL: https always; http only for localhost when allowInsecure is set.
@@ -187,10 +236,10 @@ func validWebhookURL(raw string, allowInsecure bool) bool {
 }
 
 // build merges the request with the stored channel (nil on create) and validates the result.
-func (m *Monitor) build(in channelReq, prev *Channel) (channelConfig, channelSecrets, error) {
+func (n *Notifier) build(in channelReq, prev *Channel) (channelConfig, channelSecrets, error) {
 	cfg, sec := in.Config, in.Secrets
 	if prev != nil && prev.Type == in.Type {
-		old, err := m.openSecrets(prev)
+		old, err := n.openSecrets(prev)
 		if err != nil {
 			return cfg, sec, err
 		}
@@ -249,12 +298,12 @@ func (m *Monitor) build(in channelReq, prev *Channel) (channelConfig, channelSec
 	return keepCfg, keepSec, nil
 }
 
-func (m *Monitor) store(in channelReq, prev *Channel) (cfg string, secret []byte, err error) {
+func (n *Notifier) store(in channelReq, prev *Channel) (cfg string, secret []byte, err error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
 		return "", nil, queryErr("name", "is required")
 	}
-	c, s, err := m.build(in, prev)
+	c, s, err := n.build(in, prev)
 	if err != nil {
 		return "", nil, err
 	}
@@ -263,11 +312,11 @@ func (m *Monitor) store(in channelReq, prev *Channel) (cfg string, secret []byte
 		id = prev.ID
 	}
 	var one int
-	if m.db.QueryRow(`SELECT 1 FROM notification_channels WHERE name = ? AND id != ?`, in.Name, id).Scan(&one) == nil {
+	if n.db.QueryRow(`SELECT 1 FROM notification_channels WHERE name = ? AND id != ?`, in.Name, id).Scan(&one) == nil {
 		return "", nil, queryErr("name", "is already used by another channel")
 	}
 	raw, _ := json.Marshal(s)
-	if secret, err = m.sealer.SealCtx("notify", raw); err != nil {
+	if secret, err = n.sealer.SealCtx("notify", raw); err != nil {
 		if errors.Is(err, secrets.ErrNoKey) {
 			return "", nil, api.Err(fiber.StatusServiceUnavailable, "no_key", "storing secrets is not available: no key file is configured")
 		}
@@ -278,62 +327,55 @@ func (m *Monitor) store(in channelReq, prev *Channel) (cfg string, secret []byte
 	return string(cb), secret, nil
 }
 
-func (m *Monitor) createChannel(c fiber.Ctx) error {
-	in, err := api.Bind[channelReq](c)
+// CreateChannel validates, seals secrets, and persists a new notification channel.
+func (n *Notifier) CreateChannel(in channelReq) (*Channel, error) {
+	cfg, secret, err := n.store(in, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	cfg, secret, err := m.store(in, nil)
-	if err != nil {
-		return err
-	}
-	now := m.now().Unix()
-	res, err := m.db.Exec(`INSERT INTO notification_channels (name, type, enabled, config, secret, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	now := n.now().Unix()
+	res, err := n.db.Exec(`INSERT INTO notification_channels (name, type, enabled, config, secret, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		strings.TrimSpace(in.Name), in.Type, in.Enabled == nil || *in.Enabled, cfg, secret, now, now)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id, _ := res.LastInsertId()
-	out, err := scanChannel(m.db.QueryRow(`SELECT `+channelCols+` FROM notification_channels WHERE id = ?`, id))
+	out, err := scanChannel(n.db.QueryRow(`SELECT `+channelCols+` FROM notification_channels WHERE id = ?`, id))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: m.withSecretFlags(out)})
+	return n.withSecretFlags(out), nil
 }
 
-func (m *Monitor) updateChannel(c fiber.Ctx) error {
-	prev, err := m.channel(c)
+// UpdateChannel validates, seals secrets, and updates an existing notification channel.
+func (n *Notifier) UpdateChannel(id int64, in channelReq) (*Channel, error) {
+	prev, err := n.GetChannel(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	in, err := api.Bind[channelReq](c)
+	cfg, secret, err := n.store(in, prev)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	cfg, secret, err := m.store(in, prev)
+	if _, err := n.db.Exec(`UPDATE notification_channels SET name = ?, type = ?, enabled = ?, config = ?, secret = ?, updated_at = ? WHERE id = ?`,
+		strings.TrimSpace(in.Name), in.Type, in.Enabled == nil || *in.Enabled, cfg, secret, n.now().Unix(), prev.ID); err != nil {
+		return nil, err
+	}
+	out, err := scanChannel(n.db.QueryRow(`SELECT `+channelCols+` FROM notification_channels WHERE id = ?`, prev.ID))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := m.db.Exec(`UPDATE notification_channels SET name = ?, type = ?, enabled = ?, config = ?, secret = ?, updated_at = ? WHERE id = ?`,
-		strings.TrimSpace(in.Name), in.Type, in.Enabled == nil || *in.Enabled, cfg, secret, m.now().Unix(), prev.ID); err != nil {
-		return err
-	}
-	out, err := scanChannel(m.db.QueryRow(`SELECT `+channelCols+` FROM notification_channels WHERE id = ?`, prev.ID))
-	if err != nil {
-		return err
-	}
-	return api.OK(c, m.withSecretFlags(out))
+	return n.withSecretFlags(out), nil
 }
 
-func (m *Monitor) deleteChannel(c fiber.Ctx) error {
-	ch, err := m.channel(c)
+// DeleteChannel deletes a notification channel by ID.
+func (n *Notifier) DeleteChannel(id int64) error {
+	ch, err := n.GetChannel(id)
 	if err != nil {
 		return err
 	}
-	if _, err := m.db.Exec(`DELETE FROM notification_channels WHERE id = ?`, ch.ID); err != nil {
-		return err
-	}
-	return api.OK(c, fiber.Map{})
+	_, err = n.db.Exec(`DELETE FROM notification_channels WHERE id = ?`, ch.ID)
+	return err
 }
 
 // ChannelTest is the result of a test send; Error is a fixed token.
@@ -342,45 +384,115 @@ type ChannelTest struct {
 	Error string `json:"error"`
 }
 
-func (m *Monitor) testChannel(c fiber.Ctx) error {
-	ch, err := m.channel(c)
+// TestChannel sends a test notification to the channel with the given ID.
+func (n *Notifier) TestChannel(ctx context.Context, id int64) (ChannelTest, error) {
+	ch, err := n.GetChannel(id)
 	if err != nil {
-		return err
+		return ChannelTest{}, err
 	}
-	tok := m.sendTo(c.Context(), ch, Event{Event: "test", Key: "test", Status: "ok", Message: "Test notification from the panel", TS: m.now()})
+	tok := n.sendTo(ctx, ch, Event{Event: "test", Key: "test", Status: "ok", Message: "Test notification from the panel", TS: n.now()})
 	if tok != "" {
 		log.Printf("monitor: test channel %d (%s): %s", ch.ID, ch.Type, tok)
 	}
-	return api.OK(c, ChannelTest{OK: tok == "", Error: tok})
+	return ChannelTest{OK: tok == "", Error: tok}, nil
+}
+
+// Notify delivers ev to every enabled channel and reports whether at least one succeeded.
+func (n *Notifier) Notify(ctx context.Context, ev Event) bool {
+	chans, err := n.channels(true)
+	if err != nil || len(chans) == 0 {
+		return false
+	}
+	var wg sync.WaitGroup
+	var okAny sync.Map
+	for _, ch := range chans {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if tok := n.sendTo(ctx, ch, ev); tok != "" {
+				log.Printf("monitor: channel %d (%s): %s", ch.ID, ch.Type, tok)
+			} else {
+				okAny.Store(ch.ID, true)
+			}
+		}()
+	}
+	wg.Wait()
+	sent := false
+	okAny.Range(func(_, _ any) bool { sent = true; return false })
+	return sent
+}
+
+// ---- HTTP handlers ----
+
+type notifyHandler struct {
+	ntf *Notifier
+}
+
+func (h *notifyHandler) listChannels(c fiber.Ctx) error {
+	list, err := h.ntf.ListChannels()
+	if err != nil {
+		return err
+	}
+	return api.OK(c, list)
+}
+
+func (h *notifyHandler) createChannel(c fiber.Ctx) error {
+	in, err := api.Bind[channelReq](c)
+	if err != nil {
+		return err
+	}
+	out, err := h.ntf.CreateChannel(in)
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
+}
+
+func (h *notifyHandler) updateChannel(c fiber.Ctx) error {
+	id, err := idParam(c, "channel")
+	if err != nil {
+		return err
+	}
+	in, err := api.Bind[channelReq](c)
+	if err != nil {
+		return err
+	}
+	out, err := h.ntf.UpdateChannel(id, in)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, out)
+}
+
+func (h *notifyHandler) deleteChannel(c fiber.Ctx) error {
+	id, err := idParam(c, "channel")
+	if err != nil {
+		return err
+	}
+	if err := h.ntf.DeleteChannel(id); err != nil {
+		return err
+	}
+	return api.OK(c, fiber.Map{})
+}
+
+func (h *notifyHandler) testChannel(c fiber.Ctx) error {
+	id, err := idParam(c, "channel")
+	if err != nil {
+		return err
+	}
+	res, err := h.ntf.TestChannel(c.Context(), id)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, res)
 }
 
 // ---- delivery ----
 
-type notifier struct {
-	client       *http.Client
-	dial         func(ctx context.Context, network, addr string) (net.Conn, error)
-	tlsConf      *tls.Config // base config (tests add root CAs); nil = system roots
-	telegramBase string
-}
-
-// newNotifier builds the outbound side. Redirects are never followed, so a
-// channel cannot be bounced to another host.
-func newNotifier(rt http.RoundTripper) *notifier {
-	if rt == nil {
-		rt = &http.Transport{Proxy: nil, TLSHandshakeTimeout: 10 * time.Second, DisableKeepAlives: true}
-	}
-	d := &net.Dialer{Timeout: 10 * time.Second}
-	return &notifier{
-		client:       &http.Client{Transport: rt, Timeout: notifyTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		dial:         d.DialContext,
-		telegramBase: telegramBase,
-	}
-}
-
 // sendTo delivers ev and returns "" or a fixed error token (never remote or library text,
 // which could quote a URL or token).
-func (m *Monitor) sendTo(ctx context.Context, ch *Channel, ev Event) string {
-	sec, err := m.openSecrets(ch)
+func (n *Notifier) sendTo(ctx context.Context, ch *Channel, ev Event) string {
+	sec, err := n.openSecrets(ch)
 	if err != nil {
 		if errors.Is(err, secrets.ErrNoKey) {
 			return "no_key"
@@ -391,16 +503,16 @@ func (m *Monitor) sendTo(ctx context.Context, ch *Channel, ev Event) string {
 	defer cancel()
 	switch ch.Type {
 	case channelEmail:
-		return m.notify.email(ctx, ch.Config, sec, ev)
+		return n.email(ctx, ch.Config, sec, ev)
 	case channelTelegram:
-		return m.notify.telegram(ctx, ch.Config, sec, ev)
+		return n.telegram(ctx, ch.Config, sec, ev)
 	case channelWebhook:
-		return m.notify.webhook(ctx, ch.Config, sec, ev)
+		return n.webhook(ctx, ch.Config, sec, ev)
 	}
 	return "unknown_type"
 }
 
-func (n *notifier) post(ctx context.Context, target string, body []byte, hdr map[string]string) string {
+func (n *Notifier) post(ctx context.Context, target string, body []byte, hdr map[string]string) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return "bad_url"
@@ -422,7 +534,7 @@ func (n *notifier) post(ctx context.Context, target string, body []byte, hdr map
 	return ""
 }
 
-func (n *notifier) webhook(ctx context.Context, cfg channelConfig, sec channelSecrets, ev Event) string {
+func (n *Notifier) webhook(ctx context.Context, cfg channelConfig, sec channelSecrets, ev Event) string {
 	if !validWebhookURL(sec.URL, cfg.AllowInsecure) {
 		return "bad_url"
 	}
@@ -437,7 +549,7 @@ func (n *notifier) webhook(ctx context.Context, cfg channelConfig, sec channelSe
 	return n.post(ctx, sec.URL, body, hdr)
 }
 
-func (n *notifier) telegram(ctx context.Context, cfg channelConfig, sec channelSecrets, ev Event) string {
+func (n *Notifier) telegram(ctx context.Context, cfg channelConfig, sec channelSecrets, ev Event) string {
 	if !botTokenRe.MatchString(sec.BotToken) {
 		return "bad_token"
 	}
@@ -445,7 +557,7 @@ func (n *notifier) telegram(ctx context.Context, cfg channelConfig, sec channelS
 	return n.post(ctx, n.telegramBase+"/bot"+sec.BotToken+"/sendMessage", body, nil)
 }
 
-func (n *notifier) email(ctx context.Context, cfg channelConfig, sec channelSecrets, ev Event) string {
+func (n *Notifier) email(ctx context.Context, cfg channelConfig, sec channelSecrets, ev Event) string {
 	tc := &tls.Config{ServerName: cfg.Host, MinVersion: tls.VersionTLS12}
 	if n.tlsConf != nil {
 		tc = n.tlsConf.Clone()

@@ -26,9 +26,20 @@ export type DbServer = {
 	charsets: Record<string, string[]>;
 	hosts: string[];
 	privileges: string[];
+	/** Privileges allowed in a custom grant list. */
+	privilege_list: string[];
 	reserved_names: string[];
 	reserved_db_prefix: string;
 	password: { min: number; max: number };
+};
+
+export type LiveDatabase = { name: string; charset: string; collation: string; registered: boolean; adoptable: boolean };
+export type LiveUser = { user: string; host: string; registered: boolean; adoptable: boolean };
+/** What is really on the database server (GET /db-server/live). */
+export type DbLive = {
+	databases: LiveDatabase[];
+	users: LiveUser[];
+	grants: { database: string; user: string; host: string; privileges: string[] }[];
 };
 
 export const PER_PAGE = 20;
@@ -37,6 +48,13 @@ export const PRIV_LABEL: Record<string, string> = {
 	read_write: 'Read and write',
 	all: 'All on this database'
 };
+
+/** A grant is a preset name or a comma separated list of allowed privileges ("SELECT, INSERT"). */
+export const isPreset = (p: string) => p in PRIV_LABEL;
+export const privLabel = (p: string) => PRIV_LABEL[p] ?? p;
+export const parsePrivList = (p: string) => (p && !isPreset(p) ? p.split(',').map((x) => x.trim()).filter(Boolean) : []);
+/** Canonical order, as the server stores it. */
+export const joinPrivList = (picked: string[], all: string[]) => all.filter((x) => picked.includes(x)).join(', ');
 
 export const NETWORK_ERROR = 'Request failed. Check your connection and try again.';
 

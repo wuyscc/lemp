@@ -1,9 +1,9 @@
 package server
 
 import (
-	"log"
 	"database/sql"
 	"errors"
+	"log"
 	"slices"
 	"strconv"
 	"strings"

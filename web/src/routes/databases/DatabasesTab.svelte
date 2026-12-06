@@ -9,17 +9,19 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import SortHeader from '#lib/components/SortHeader.svelte';
+	import AdoptList from '#lib/components/AdoptList.svelte';
 	import { api } from '#lib/api.js';
 	import { createDbSchema } from '#lib/schemas/databases.js';
-	import { dbFormError, PRIV_LABEL, requestError, type Database, type DbServer } from '#lib/databases.js';
+	import { dbFormError, privLabel, requestError, type Database, type DbLive, type DbServer } from '#lib/databases.js';
 
 	let {
 		rows,
 		info,
+		live,
 		sort,
 		ontoggle,
 		createOpen = $bindable()
-	}: { rows: Database[]; info: DbServer; sort: string; ontoggle: (f: string) => void; createOpen: boolean } = $props();
+	}: { rows: Database[]; info: DbServer; live: DbLive | null; sort: string; ontoggle: (f: string) => void; createOpen: boolean } = $props();
 
 	let formError = $state('');
 	const defaultCharset = 'utf8mb4';
@@ -80,6 +82,16 @@
 	}
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
+
+	const found = $derived(
+		(live?.databases ?? [])
+			.filter((d) => !d.registered && d.adoptable)
+			.map((d) => ({ id: d.name, label: d.name, detail: `${d.charset} ${d.collation}` }))
+	);
+	async function adopt(name: string) {
+		await api('POST', 'db-server/adopt', { type: 'database', name });
+		await invalidateAll();
+	}
 </script>
 
 {#if rows.length > 0}
@@ -101,7 +113,7 @@
 					<td class={td}>{d.charset} <span class="text-muted-foreground">{d.collation}</span></td>
 					<td class={td}>
 						{#if d.grants.length === 0}<span class="text-muted-foreground">none</span>{:else}
-							{d.grants.map((g) => `${g.user}@${g.host} (${PRIV_LABEL[g.privileges] ?? g.privileges})`).join(', ')}
+							{d.grants.map((g) => `${g.user}@${g.host} (${privLabel(g.privileges)})`).join(', ')}
 						{/if}
 					</td>
 					<td class="{td} text-muted-foreground"><span class="md:hidden">Created </span><time datetime={d.created_at}>{d.created_at.slice(0, 10)}</time></td>
@@ -114,6 +126,8 @@
 	</table>
 </div>
 {/if}
+
+<AdoptList title="Found on server, not managed" noun="database" items={found} onadopt={adopt} />
 
 <Modal bind:open={createOpen} title="Create database">
 	<form method="POST" use:enhance novalidate class="grid gap-4">

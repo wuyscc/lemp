@@ -64,3 +64,20 @@ export function setPasswordSchema(pw: Pw) {
 		.object({ generate: z.boolean(), password: z.string() })
 		.superRefine((v, ctx) => checkPassword(v, ctx, pw));
 }
+
+/** A grant: a preset, or a comma separated list from the server's privilege allowlist. */
+export function grantPrivilegesSchema(presets: string[], list: string[]) {
+	return z.string().refine((v) => {
+		if (presets.includes(v)) return true;
+		const parts = v.split(',').map((x) => x.trim().toUpperCase());
+		return parts.length > 0 && parts.every((x) => list.includes(x));
+	}, 'must be a preset or a list of allowed privileges');
+}
+
+/** Body of POST /db-server/adopt. Reserved and system names are refused by the server as well. */
+export function adoptSchema(r: Rules) {
+	return z.discriminatedUnion('type', [
+		z.object({ type: z.literal('database'), name: dbNameSchema(r) }),
+		z.object({ type: z.literal('user'), name: dbUserNameSchema(r), host: z.string() })
+	]);
+}

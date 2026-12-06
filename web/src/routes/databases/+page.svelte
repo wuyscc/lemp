@@ -106,9 +106,9 @@
 		<!-- Always mounted: the dialogs live in the tab components, so they survive an empty list. -->
 		{#key data.tab}
 			{#if data.tab === 'users'}
-				<UsersTab rows={data.users} options={data.options} info={data.info} {sort} ontoggle={toggleSort} bind:createOpen={createUser} />
+				<UsersTab rows={data.users} options={data.options} info={data.info} live={data.live} {sort} ontoggle={toggleSort} bind:createOpen={createUser} />
 			{:else}
-				<DatabasesTab rows={data.databases} info={data.info} {sort} ontoggle={toggleSort} bind:createOpen={createDb} />
+				<DatabasesTab rows={data.databases} info={data.info} live={data.live} {sort} ontoggle={toggleSort} bind:createOpen={createDb} />
 			{/if}
 		{/key}
 		{#if rows.length > 0}

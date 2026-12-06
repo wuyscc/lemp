@@ -10,20 +10,22 @@
 	import Field from '#lib/components/Field.svelte';
 	import SortHeader from '#lib/components/SortHeader.svelte';
 	import PasswordFields from '#lib/components/PasswordFields.svelte';
+	import AdoptList from '#lib/components/AdoptList.svelte';
 	import GrantsEditor from '#lib/components/GrantsEditor.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
 	import { api, ApiError } from '#lib/api.js';
 	import { createUserSchema, setPasswordSchema } from '#lib/schemas/databases.js';
-	import { dbFormError, PRIV_LABEL, requestError, type Database, type DBUser, type DbServer } from '#lib/databases.js';
+	import { dbFormError, privLabel, requestError, type Database, type DBUser, type DbLive, type DbServer } from '#lib/databases.js';
 
 	let {
 		rows,
 		options,
 		info,
+		live,
 		sort,
 		ontoggle,
 		createOpen = $bindable()
-	}: { rows: DBUser[]; options: Database[]; info: DbServer; sort: string; ontoggle: (f: string) => void; createOpen: boolean } = $props();
+	}: { rows: DBUser[]; options: Database[]; info: DbServer; live: DbLive | null; sort: string; ontoggle: (f: string) => void; createOpen: boolean } = $props();
 
 	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
@@ -148,6 +150,19 @@
 		await invalidateAll();
 	}
 
+	// --- adopt ---
+	const found = $derived(
+		(live?.users ?? [])
+			.filter((u) => !u.registered && u.adoptable)
+			.map((u) => ({ id: `${u.user}@${u.host}`, label: `${u.user}@${u.host}`, detail: '', user: u }))
+	);
+	async function adopt(id: string) {
+		const u = found.find((f) => f.id === id)?.user;
+		if (!u) return;
+		await api('POST', 'db-server/adopt', { type: 'user', name: u.user, host: u.host });
+		await invalidateAll();
+	}
+
 	// --- delete ---
 	let toDelete = $state<DBUser | null>(null);
 	let delBusy = $state(false);
@@ -188,7 +203,7 @@
 					<td class={td}><span class="text-muted-foreground md:hidden">Host </span>{u.host}</td>
 					<td class={td}>
 						{#if u.grants.length === 0}<span class="text-muted-foreground">none</span>{:else}
-							{u.grants.map((g) => `${g.database} (${PRIV_LABEL[g.privileges] ?? g.privileges})`).join(', ')}
+							{u.grants.map((g) => `${g.database} (${privLabel(g.privileges)})`).join(', ')}
 						{/if}
 					</td>
 					<td class="{td} text-muted-foreground"><span class="md:hidden">Updated </span><time datetime={u.updated_at}>{u.updated_at.slice(0, 10)}</time></td>
@@ -206,6 +221,8 @@
 </div>
 {/if}
 
+<AdoptList title="Found on server, not managed" noun="user" items={found} onadopt={adopt} />
+
 <Modal bind:open={createOpen} title="Create database user">
 	<form method="POST" use:cenhance novalidate class="grid gap-4">
 		<Field id="user-name" label="Username" error={$ce.name} hint="1-32 characters: lowercase letters, digits and _, starting with a letter. Not a reserved name ({info.reserved_names.join(', ')}).">
@@ -217,7 +234,7 @@
 			</select>
 		</Field>
 		<PasswordFields bind:generate={$cf.generate} bind:password={$cf.password} error={$ce.password} min={info.password.min} max={info.password.max} prefix="new-user" />
-		<GrantsEditor databases={options} bind:value={newGrants} privileges={info.privileges} prefix="new-grant" />
+		<GrantsEditor databases={options} bind:value={newGrants} privileges={info.privileges} privilegeList={info.privilege_list} prefix="new-grant" />
 		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (createOpen = false)} class={btn}>Cancel</Button>
@@ -241,7 +258,7 @@
 <Modal bind:open={() => grantUser !== null, (v) => { if (!v) grantUser = null; }} title="Grants">
 	<div class="grid gap-4">
 		<p class="text-sm">Database access for <strong>{grantUser?.name}@{grantUser?.host}</strong>. Saving replaces all of this user's grants.</p>
-		<GrantsEditor databases={options} bind:value={grants} privileges={info.privileges} prefix="grant-{grantUser?.id}" />
+		<GrantsEditor databases={options} bind:value={grants} privileges={info.privileges} privilegeList={info.privilege_list} prefix="grant-{grantUser?.id}" />
 		{#if grantError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{grantError}</p>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (grantUser = null)} class={btn}>Cancel</Button>

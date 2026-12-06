@@ -1,0 +1,104 @@
+package php
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"meow/internal/core/sys"
+)
+
+const debPool = "[www]\n; Unix user/group of processes\nuser = www-data\ngroup = www-data\nlisten = /run/php/php8.3-fpm.sock\nlisten.owner = www-data\nlisten.group = www-data\n;listen.mode = 0660\npm = dynamic\n"
+const debPoolWant = "[www]\n; Unix user/group of processes\nuser = nginx\ngroup = nginx\nlisten = /run/php/php8.3-fpm.sock\nlisten.owner = nginx\nlisten.group = nginx\n;listen.mode = 0660\npm = dynamic\n"
+const remiPool = "[www]\nuser = apache\ngroup = apache\nlisten = /run/php-fpm/www.sock\nlisten.acl_users = apache,nginx\nlisten.acl_groups = apache\n;listen.owner = nobody\n;listen.group = nobody\n;listen.mode = 0660\n"
+const remiPoolWant = "[www]\nuser = nginx\ngroup = nginx\nlisten = /run/php-fpm/www.sock\n;listen.acl_users = apache,nginx\n;listen.acl_groups = apache\nlisten.owner = nginx\nlisten.group = nginx\n;listen.mode = 0660\n"
+
+const pool = "etc/php/8.3/fpm/pool.d/www.conf"
+
+var installLines = []string{
+	"stub repo", "stub exists php8.3-fpm", "stub install 8.3", "stub post 8.3",
+	"/usr/sbin/php-fpm8.3 -t", "systemctl enable --now php8.3-fpm", "systemctl restart php8.3-fpm",
+}
+
+func TestInstallDebian(t *testing.T) {
+	e := newEnv(t, false)
+	e.write(t, pool, debPool, 0o644)
+	must(t, e.inst.Install(context.Background(), "8.3"))
+	eq(t, "lines", e.f.Lines(), installLines)
+	eq(t, "pool", e.read(t, pool), debPoolWant)
+	eq(t, "orig", e.read(t, pool+".orig"), debPool)
+	eq(t, "install ini", e.read(t, confD+"99-lemp.ini"), "; managed by lemp\nupload_max_filesize = 64M\npost_max_size = 72M\nmax_execution_time = 60\nmax_input_time = 60\nmemory_limit = 256M\n")
+}
+
+func TestInstallRemiACL(t *testing.T) {
+	e := newEnv(t, false)
+	e.write(t, pool, remiPool, 0o640)
+	must(t, e.inst.Install(context.Background(), "8.3"))
+	eq(t, "pool", e.read(t, pool), remiPoolWant)
+	st, _ := os.Stat(e.path(pool))
+	eq(t, "mode kept", st.Mode().Perm(), os.FileMode(0o640))
+}
+
+func TestInstallTwiceIdempotent(t *testing.T) {
+	e := newEnv(t, false)
+	e.write(t, pool, remiPool, 0o644)
+	must(t, e.inst.Install(context.Background(), "8.3"))
+	first := e.read(t, pool)
+	must(t, e.inst.Install(context.Background(), "8.3"))
+	eq(t, "pool unchanged", e.read(t, pool), first)
+	eq(t, "orig is the first-run original", e.read(t, pool+".orig"), remiPool)
+	eq(t, "lines twice", e.f.Lines(), append(append([]string{}, installLines...), installLines...))
+}
+
+func TestInstallBadVersionBeforeAnyCommand(t *testing.T) {
+	e := newEnv(t, false)
+	for _, v := range []string{"", "8", "8.", "8.3.1", "x.3", "../8.3", "8.3\n", "10.1"} {
+		if err := e.inst.Install(context.Background(), v); err == nil || !strings.HasPrefix(err.Error(), "Bad PHP version: ") {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	eq(t, "no commands", e.f.Lines(), []string{})
+}
+
+func TestInstallNotAvailable(t *testing.T) {
+	e := newEnv(t, false)
+	e.d.exists = false
+	e.inst.D = e.d
+	err := e.inst.Install(context.Background(), "9.9")
+	if err == nil || err.Error() != "PHP 9.9 is not available for debian 12." {
+		t.Fatalf("err = %v", err)
+	}
+	eq(t, "stopped after the probe", e.f.Lines(), []string{"stub repo", "stub exists php9.9-fpm"})
+}
+
+func TestInstallFpmTestFailure(t *testing.T) {
+	e := newEnv(t, false)
+	e.write(t, pool, debPool, 0o644)
+	e.f.On("/usr/sbin/php-fpm8.3 -t", sys.Result{}, errors.New("exit 1"))
+	err := e.inst.Install(context.Background(), "8.3")
+	if err == nil || !strings.Contains(err.Error(), "Testing the PHP-FPM configuration") {
+		t.Fatalf("err = %v", err)
+	}
+	eq(t, "no enable", e.f.Lines()[len(e.f.Lines())-1], "/usr/sbin/php-fpm8.3 -t")
+}
+
+func TestInstallMissingPoolNamesStep(t *testing.T) {
+	e := newEnv(t, false)
+	err := e.inst.Install(context.Background(), "8.3")
+	if err == nil || !strings.Contains(err.Error(), "edit php-fpm pool") || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestInstallDryRunTouchesNothing(t *testing.T) {
+	e := newEnv(t, true)
+	must(t, e.inst.Install(context.Background(), "8.3"))
+	eq(t, "no ini", e.exists(confD+"99-lemp.ini"), false)
+}
+
+func TestPoolEditNoTrailingNewline(t *testing.T) {
+	eq(t, "kept", editPoolText("; user = x\nfoo = 1"), "user = nginx\nfoo = 1")
+	eq(t, "not a user line", editPoolText("username = x\n;  group=y\n"), "username = x\ngroup = nginx\n")
+}

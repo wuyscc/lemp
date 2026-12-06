@@ -25,6 +25,8 @@ func init() {
 	ident := fmt.Sprintf("must be 1-%d lowercase letters, digits or '_', start with a letter, and not be a reserved name", db.MaxIdent)
 	api.Register("db_name", db.ValidName, ident+" or start with '"+db.ReservedPrefix+"'")
 	api.Register("db_user", db.ValidUser, ident)
+	api.Register("db_privileges", func(v string) bool { _, err := db.ParsePrivileges(v); return err == nil },
+		"must be read_only, read_write, all, or a comma separated list of allowed privileges")
 	api.Register("db_password", db.ValidPassword, fmt.Sprintf("must be %d-%d printable ASCII characters without spaces, quotes or backslashes",
 		db.MinPassword, db.MaxPassword))
 }
@@ -72,7 +74,7 @@ type dbReq struct {
 
 type grantReq struct {
 	DatabaseID int64  `json:"database_id" validate:"required,min=1"`
-	Privileges string `json:"privileges" validate:"oneof=read_only read_write all"`
+	Privileges string `json:"privileges" validate:"required,max=400,db_privileges"` // preset or privilege list; stored canonical
 }
 
 type dbUserReq struct {
@@ -153,6 +155,7 @@ func parseID(s string) (int64, bool) {
 func (d *dbs) info(c fiber.Ctx) error {
 	return api.OK(c, fiber.Map{"engine": d.env.DB.Engine, "charsets": db.Charsets, "hosts": db.Hosts,
 		"privileges":     []string{"read_only", "read_write", "all"},
+		"privilege_list": db.PrivilegeList,
 		"reserved_names": db.ReservedNames(), "reserved_db_prefix": db.ReservedPrefix,
 		"password": fiber.Map{"min": db.MinPassword, "max": db.MaxPassword}})
 }
@@ -462,6 +465,18 @@ func password(pw string, generate bool) (string, error) {
 	return pw, nil
 }
 
+// canonGrants rewrites each grant's privileges to the canonical form (preset
+// name, or the allowlisted list in fixed order) so equal sets compare equal.
+func canonGrants(gs []grantReq) []grantReq {
+	out := slices.Clone(gs)
+	for i := range out {
+		if p, err := db.ParsePrivileges(out[i].Privileges); err == nil { // validated by Bind
+			out[i].Privileges, _ = p.Canonical()
+		}
+	}
+	return out
+}
+
 // resolveGrants checks that every database exists and appears once; it
 // returns database names by id.
 func (d *dbs) resolveGrants(gs []grantReq) (map[int64]string, error) {
@@ -501,6 +516,7 @@ func (d *dbs) createUser(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	in.Grants = canonGrants(in.Grants)
 	if err := d.needEngine(); err != nil {
 		return err
 	}
@@ -608,6 +624,7 @@ func (d *dbs) putGrants(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	in.Grants = canonGrants(in.Grants)
 	if err := d.needEngine(); err != nil {
 		return err
 	}

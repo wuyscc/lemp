@@ -20,13 +20,14 @@ import (
 type sqlExec struct {
 	argv  [][]string
 	stdin []string
+	out   string // returned by every client run (e.g. a listing)
 }
 
 func (x *sqlExec) Run(context.Context, string, ...string) ([]byte, error) { return nil, nil }
 func (x *sqlExec) RunInput(_ context.Context, in []byte, name string, args ...string) ([]byte, error) {
 	x.argv = append(x.argv, append([]string{name}, args...))
 	x.stdin = append(x.stdin, string(in))
-	return nil, nil
+	return []byte(x.out), nil
 }
 
 type dbEnv struct {

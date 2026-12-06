@@ -129,6 +129,8 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 	v1.Put("/php/:version/ini", st.putIni)
 	d := &dbs{db: db, env: e, h: h}
 	v1.Get("/db-server", d.info)
+	v1.Get("/db-server/live", d.live)
+	v1.Post("/db-server/adopt", d.adopt)
 	v1.Get("/databases", d.listDBs)
 	v1.Post("/databases", d.createDB)
 	v1.Get("/databases/:id", d.showDB)

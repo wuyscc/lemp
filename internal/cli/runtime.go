@@ -96,6 +96,10 @@ var openEnv = func(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
 }
 
 func newCLIEnv(cmd *cobra.Command, root string, getenv func(string) string) (*cliEnv, error) {
+	return newCLIEnvWithRunner(cmd, root, getenv, nil)
+}
+
+func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) string, runner sys.Runner) (*cliEnv, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
@@ -108,7 +112,9 @@ func newCLIEnv(cmd *cobra.Command, root string, getenv func(string) string) (*cl
 	in := cmd.InOrStdin()
 	out := cmd.OutOrStdout()
 	errOut := cmd.ErrOrStderr()
-	runner := sys.Exec{}
+	if runner == nil {
+		runner = sys.Exec{}
+	}
 	tty := func() bool { return isStdoutTTY(out) }
 
 	logPath := filepath.Join(root, "var/log/meow-lemp.log")

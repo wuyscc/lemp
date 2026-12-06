@@ -644,3 +644,45 @@ func TestCreateUserInsertFailureDropsIt(t *testing.T) {
 		t.Fatal(de.h.calls)
 	}
 }
+
+// The registry insert failed and the compensating drop failed too: the
+// database stays on the server, and the user is told the rollback did not
+// finish (status and code are unchanged).
+func TestCreateDatabaseUnfinishedRollbackIsReported(t *testing.T) {
+	de := newDBEnv(t)
+	de.breakWrites(t, "INSERT ON databases")
+	de.h.fail[helper.ActionDBDrop] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	code, out := de.req(t, "POST", "/api/v1/databases", map[string]any{"name": "shop"})
+	c, msg, _ := errOf(out)
+	if code != 500 || c != "internal" || !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "shop") {
+		t.Fatalf("%d %v", code, out)
+	}
+}
+
+// Dropping the database failed and so did restoring a grant: the 502 stays a
+// 502 db_failed and says which grant was not restored.
+func TestDeleteDatabaseUnfinishedRollbackIsReported(t *testing.T) {
+	de := newDBEnv(t)
+	db := de.mustCreate(t, "/api/v1/databases", map[string]any{"name": "shop"})
+	de.mustCreate(t, "/api/v1/db-users", map[string]any{"name": "app1", "generate_password": true,
+		"grants": []any{map[string]any{"database_id": db["id"], "privileges": "all"}}})
+	de.h.fail[helper.ActionDBDrop] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	de.h.fail[helper.ActionDBGrantSet] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	code, out := de.req(t, "DELETE", "/api/v1/databases/"+idOf(db)+"?confirm=shop", nil)
+	c, msg, _ := errOf(out)
+	if code != 502 || c != "db_failed" || !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "app1") {
+		t.Fatalf("%d %v", code, out)
+	}
+}
+
+// The registry insert failed and dropping the user failed too.
+func TestCreateUserUnfinishedRollbackIsReported(t *testing.T) {
+	de := newDBEnv(t)
+	de.breakWrites(t, "INSERT ON db_users")
+	de.h.fail[helper.ActionDBUserDrop] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	code, out := de.req(t, "POST", "/api/v1/db-users", map[string]any{"name": "app", "generate_password": true})
+	c, msg, _ := errOf(out)
+	if code != 500 || c != "internal" || !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "app@localhost") {
+		t.Fatalf("%d %v", code, out)
+	}
+}

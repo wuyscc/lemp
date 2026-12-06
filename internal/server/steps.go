@@ -2,17 +2,29 @@ package server
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log"
 	"slices"
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"meow/internal/api"
 )
+
+// undoTimeout bounds the whole rollback. The inverses run on their own
+// context, so a forward call that timed out does not fail every inverse.
+const undoTimeout = 15 * time.Second
 
 // step is one forward action with an optional inverse. The caller holds
 // whatever lock serialises the sequence; runSteps does no locking.
 type step struct {
-	name string       // for the log line when the inverse fails
+	name string       // for the log line and the error note when the inverse fails
 	do   func() error // forward action; return the error the caller should see
-	undo func() error // inverse, nil when the step needs none
+	// undo is the inverse, nil when the step needs none. It gets the
+	// rollback's own context, not the forward one.
+	undo func(ctx context.Context) error
 	// undoFailed also runs the inverse when do itself fails, for a forward
 	// call that can stop part-way (a grant change, say).
 	undoFailed bool
@@ -20,38 +32,63 @@ type step struct {
 
 // runSteps runs the steps in order. On the first failure it runs the
 // inverses of the completed steps (and of the failed one when it declares
-// undoFailed) in reverse, best effort: an inverse that fails is logged and
-// returned in undoErrs, and the remaining inverses still run. err is the
-// failing step's own error, unchanged.
-func runSteps(steps []step) (undoErrs []error, err error) {
+// undoFailed) in reverse, best effort, on a fresh context bounded by
+// undoTimeout: an inverse that fails is logged and the remaining inverses
+// still run. The result is the failing step's own error; when an inverse
+// failed it is that error with a note naming what was not undone (see
+// unfinished), so the status and code the handlers map are unchanged.
+func runSteps(ctx context.Context, steps []step) error {
 	var done []step
 	for _, s := range steps {
-		if e := s.do(); e != nil {
-			if s.undoFailed {
-				done = append(done, s)
-			}
-			for _, d := range slices.Backward(done) {
-				if d.undo == nil {
-					continue
-				}
-				if ue := d.undo(); ue != nil {
-					log.Printf("undoing %s failed: %v", d.name, ue)
-					undoErrs = append(undoErrs, fmt.Errorf("undo %s: %w", d.name, ue))
-				}
-			}
-			return undoErrs, e
+		e := s.do()
+		if e == nil {
+			done = append(done, s)
+			continue
 		}
-		done = append(done, s)
+		if s.undoFailed {
+			done = append(done, s)
+		}
+		uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
+		defer cancel()
+		var undone []string
+		for _, d := range slices.Backward(done) {
+			if d.undo == nil {
+				continue
+			}
+			if ue := d.undo(uctx); ue != nil {
+				log.Printf("undoing %s failed: %v", d.name, ue)
+				undone = append(undone, d.name)
+			}
+		}
+		return unfinished(e, undone)
 	}
-	return nil, nil
+	return nil
 }
 
-// helperCall adapts one helper call into a step function.
-func helperCall(ctx context.Context, h Helper, action string, args any) func() error {
-	return func() error { return h.Call(ctx, action, args, nil) }
+// unfinished is err, told that the rollback did not finish when an inverse
+// failed (runSteps logged each one). An *api.Error keeps its status and
+// code; any other error becomes a 500 carrying the note.
+func unfinished(err error, undone []string) error {
+	if len(undone) == 0 {
+		return err
+	}
+	note := " The rollback did not finish; not undone: " + strings.Join(undone, ", ") + ". The panel's record and the server may disagree."
+	var ae *api.Error
+	if errors.As(err, &ae) {
+		cp := *ae
+		cp.Message = strings.TrimSpace(cp.Message) + note
+		return &cp
+	}
+	log.Printf("change failed: %v", err)
+	return api.Err(fiber.StatusInternalServerError, "internal", "internal error."+note)
 }
 
-// helperDo is helperCall for a forward action: a failure is passed through
+// helperUndo adapts one helper call into a step's inverse.
+func helperUndo(h Helper, action string, args any) func(context.Context) error {
+	return func(ctx context.Context) error { return h.Call(ctx, action, args, nil) }
+}
+
+// helperDo adapts one helper call into a forward step function: a failure is passed through
 // mapErr, so the step returns the error the API should answer with.
 func helperDo(ctx context.Context, h Helper, mapErr func(error) error, action string, args any) func() error {
 	return func() error {

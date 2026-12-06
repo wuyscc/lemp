@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -176,15 +174,15 @@ func (o *snippetState) enable(ctx context.Context, st *Site, name string, vars m
 	prev := st.Snippets
 	prevIdx := rowIndex(prev, name)
 	// undoFiles puts the snippet files back to the state before this request.
-	undoFiles := helperCall(ctx, o.h, helper.ActionNginxSnippetRemove, helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
+	undoFiles := helperUndo(o.h, helper.ActionNginxSnippetRemove, helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
 	if prevIdx >= 0 {
-		undoFiles = helperCall(ctx, o.h, helper.ActionNginxSnippetApply,
+		undoFiles = helperUndo(o.h, helper.ActionNginxSnippetApply,
 			helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: prev[prevIdx].Vars, Reset: true})
 	}
 	ch := &snippetChange{warning: vhostWarning(st, state)}
 	var list []SiteSnippet
 	label := stepLabel(st.Domain, name)
-	undoErrs, err := runSteps([]step{
+	err = runSteps(ctx, []step{
 		{name: label("apply files"), undo: undoFiles, do: func() error {
 			if err := o.h.Call(ctx, helper.ActionNginxSnippetApply,
 				helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars, Reset: reset}, &ch.res); err != nil {
@@ -201,7 +199,7 @@ func (o *snippetState) enable(ctx context.Context, st *Site, name string, vars m
 				list = append(list, entry)
 			}
 			return o.storeRow(st.ID, list)
-		}, undo: func() error { return o.storeRow(st.ID, prev) }},
+		}, undo: func(context.Context) error { return o.storeRow(st.ID, prev) }},
 		{name: label("re-render vhost"), do: func() (err error) {
 			if ch.rendered, err = o.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
@@ -210,7 +208,7 @@ func (o *snippetState) enable(ctx context.Context, st *Site, name string, vars m
 		}},
 	})
 	if err != nil {
-		return nil, unfinished(err, undoErrs)
+		return nil, err
 	}
 	return ch, nil
 }
@@ -244,14 +242,14 @@ func (o *snippetState) disable(ctx context.Context, st *Site, name string, reset
 		return ch, nil
 	}
 	list := slices.Delete(slices.Clone(prev), i, i+1)
-	restoreVhost := func() error {
+	restoreVhost := func(ctx context.Context) error {
 		if !ch.rendered {
 			return nil
 		}
 		_, err := o.rerender(ctx, st, prev, state)
 		return err
 	}
-	undoErrs, err := runSteps([]step{
+	err = runSteps(ctx, []step{
 		{name: label("re-render vhost"), undo: restoreVhost, do: func() (err error) {
 			if ch.rendered, err = o.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
@@ -259,11 +257,11 @@ func (o *snippetState) disable(ctx context.Context, st *Site, name string, reset
 			return nil
 		}},
 		{name: label("store row"), do: func() error { return o.storeRow(st.ID, list) },
-			undo: func() error { return o.storeRow(st.ID, prev) }},
+			undo: func(context.Context) error { return o.storeRow(st.ID, prev) }},
 		remove,
 	})
 	if err != nil {
-		return nil, unfinished(err, undoErrs)
+		return nil, err
 	}
 	return ch, nil
 }
@@ -271,24 +269,4 @@ func (o *snippetState) disable(ctx context.Context, st *Site, name string, reset
 // stepLabel names a step for runSteps' log line: which snippet of which site.
 func stepLabel(domain, name string) func(string) string {
 	return func(what string) string { return fmt.Sprintf("nginx snippet %s of %s: %s", name, domain, what) }
-}
-
-// unfinishedNote ends the error message when an inverse failed: the row and
-// the files may now disagree, and the snippet list shows how.
-const unfinishedNote = " The rollback did not finish, so the snippet's file and the panel's record may disagree; the site's snippet list shows the drift."
-
-// unfinished is err, told that the rollback did not finish when an inverse
-// failed (runSteps logged each one).
-func unfinished(err error, undoErrs []error) error {
-	if len(undoErrs) == 0 {
-		return err
-	}
-	var ae *api.Error
-	if errors.As(err, &ae) {
-		cp := *ae
-		cp.Message = strings.TrimSpace(cp.Message) + unfinishedNote
-		return &cp
-	}
-	log.Printf("nginx snippet change failed: %v", err)
-	return api.Err(fiber.StatusInternalServerError, "internal", "internal error."+unfinishedNote)
 }

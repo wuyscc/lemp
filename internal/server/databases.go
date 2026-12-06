@@ -288,10 +288,10 @@ func (d *dbs) createDB(c fiber.Ctx) error {
 	ctx, cancel := ctxHelper()
 	defer cancel()
 	var id int64
-	_, err = runSteps([]step{
-		{name: "create database", do: helperDo(ctx, d.h, func(err error) error { return dbHelperErr(err, "name") },
+	err = runSteps(ctx, []step{
+		{name: "create database " + in.Name, do: helperDo(ctx, d.h, func(err error) error { return dbHelperErr(err, "name") },
 			helper.ActionDBCreate, helper.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation}),
-			undo: helperCall(ctx, d.h, helper.ActionDBDrop, helper.DBNameArgs{Name: in.Name})},
+			undo: helperUndo(d.h, helper.ActionDBDrop, helper.DBNameArgs{Name: in.Name})},
 		{name: "insert database row", do: func() error {
 			res, err := d.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`,
 				in.Name, in.Charset, in.Collation, time.Now().Unix())
@@ -333,13 +333,13 @@ func (d *dbs) removeDB(c fiber.Ctx) error {
 	// part-way is restored too.
 	var plan []step
 	for _, g := range x.Grants {
-		plan = append(plan, step{name: "revoke " + g.User, undoFailed: true,
+		plan = append(plan, step{name: "revoke " + x.Name + " from " + g.User + "@" + g.Host, undoFailed: true,
 			do:   helperDo(ctx, d.h, helperErr, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: x.Name, User: g.User, Host: g.Host}),
-			undo: helperCall(ctx, d.h, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})})
+			undo: helperUndo(d.h, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})})
 	}
-	plan = append(plan, step{name: "drop database",
+	plan = append(plan, step{name: "drop database " + x.Name,
 		do: helperDo(ctx, d.h, helperErr, helper.ActionDBDrop, helper.DBNameArgs{Name: x.Name})})
-	if _, err := runSteps(plan); err != nil {
+	if err := runSteps(ctx, plan); err != nil {
 		return err
 	}
 	if _, err := d.db.Exec(`DELETE FROM databases WHERE id = ?`, x.ID); err != nil {
@@ -532,16 +532,16 @@ func (d *dbs) createUser(c fiber.Ctx) error {
 	ctx, cancel := ctxHelper()
 	defer cancel()
 	// Dropping the user also drops whatever grants were applied.
-	plan := []step{{name: "create user", do: helperDo(ctx, d.h, func(err error) error { return dbHelperErr(err, "name") },
+	plan := []step{{name: "create user " + in.Name + "@" + in.Host, do: helperDo(ctx, d.h, func(err error) error { return dbHelperErr(err, "name") },
 		helper.ActionDBUserCreate, helper.DBUserArgs{User: in.Name, Host: in.Host, Password: pw}),
-		undo: helperCall(ctx, d.h, helper.ActionDBUserDrop, helper.DBUserRef{User: in.Name, Host: in.Host})}}
+		undo: helperUndo(d.h, helper.ActionDBUserDrop, helper.DBUserRef{User: in.Name, Host: in.Host})}}
 	for _, g := range in.Grants {
-		plan = append(plan, step{name: "grant", do: helperDo(ctx, d.h, helperErr, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: names[g.DatabaseID], User: in.Name, Host: in.Host,
+		plan = append(plan, step{name: "grant " + names[g.DatabaseID] + " to " + in.Name + "@" + in.Host, do: helperDo(ctx, d.h, helperErr, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: names[g.DatabaseID], User: in.Name, Host: in.Host,
 			Privileges: g.Privileges})})
 	}
 	var id int64
 	plan = append(plan, step{name: "insert user row", do: func() (err error) { id, err = d.insertUser(in); return err }})
-	if _, err := runSteps(plan); err != nil {
+	if err := runSteps(ctx, plan); err != nil {
 		return err
 	}
 	u, err := d.getUser(strconv.FormatInt(id, 10))
@@ -642,11 +642,11 @@ func (d *dbs) putGrants(c fiber.Ctx) error {
 	defer cancel()
 	// Each change's inverse is recorded before its call, so a call that
 	// fails part-way is restored too.
-	restore := func(id int64, name string) func() error {
+	restore := func(id int64, name string) func(context.Context) error {
 		if g, ok := old[id]; ok {
-			return helperCall(ctx, d.h, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges})
+			return helperUndo(d.h, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges})
 		}
-		return helperCall(ctx, d.h, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: name, User: u.Name, Host: u.Host})
+		return helperUndo(d.h, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: name, User: u.Name, Host: u.Host})
 	}
 	var plan []step
 	for _, g := range in.Grants {
@@ -654,18 +654,18 @@ func (d *dbs) putGrants(c fiber.Ctx) error {
 			continue
 		}
 		name := names[g.DatabaseID]
-		plan = append(plan, step{name: "set grant on " + name, undoFailed: true, undo: restore(g.DatabaseID, name),
+		plan = append(plan, step{name: "set grant on " + name + " for " + u.Name + "@" + u.Host, undoFailed: true, undo: restore(g.DatabaseID, name),
 			do: helperDo(ctx, d.h, helperErr, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges})})
 	}
 	for _, g := range u.Grants {
 		if _, keep := want[g.DatabaseID]; keep {
 			continue
 		}
-		plan = append(plan, step{name: "revoke grant on " + g.Database, undoFailed: true, undo: restore(g.DatabaseID, g.Database),
+		plan = append(plan, step{name: "revoke grant on " + g.Database + " for " + u.Name + "@" + u.Host, undoFailed: true, undo: restore(g.DatabaseID, g.Database),
 			do: helperDo(ctx, d.h, helperErr, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: g.Database, User: u.Name, Host: u.Host})})
 	}
 	plan = append(plan, step{name: "replace grant rows", do: func() error { return d.replaceGrants(u.ID, in.Grants) }})
-	if _, err := runSteps(plan); err != nil {
+	if err := runSteps(ctx, plan); err != nil {
 		return err
 	}
 	if u, err = d.getUser(c.Params("id")); err != nil {

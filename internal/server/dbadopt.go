@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"slices"
@@ -115,7 +116,8 @@ func (d *dbs) live(c fiber.Ctx) error {
 // adopt registers an object that already exists on the server: it checks the
 // name against the shared validator, writes the registry row, then records
 // the object in the helper's ownership ledger. If the helper refuses, the row
-// is removed again (best effort, logged). Existing grants between registered
+// is removed again (runSteps: a failed removal is logged and named in the error
+// as an unfinished rollback). Existing grants between registered
 // objects are imported so the registry matches the server.
 func (d *dbs) adopt(c fiber.Ctx) error {
 	in, err := api.Bind[adoptReq](c)
@@ -170,15 +172,15 @@ func (d *dbs) adopt(c fiber.Ctx) error {
 		insertArgs, args = []any{in.Name, in.Host, now, now}, helper.DBAdoptArgs{User: in.Name, Host: in.Host}
 	}
 	var id int64
-	if _, err := runSteps([]step{
-		{name: "insert registry row", do: func() error {
+	if err := runSteps(ctx, []step{
+		{name: "insert registry row for " + in.Name, do: func() error {
 			res, err := d.db.Exec(insert, insertArgs...)
 			if err == nil {
 				id = lastID(res)
 			}
 			return err
-		}, undo: func() error { _, err := d.db.Exec(remove, id); return err }},
-		{name: "adopt on the server", do: helperDo(ctx, d.h, helperErr, helper.ActionDBAdopt, args)},
+		}, undo: func(context.Context) error { _, err := d.db.Exec(remove, id); return err }},
+		{name: "adopt " + in.Name + " on the server", do: helperDo(ctx, d.h, helperErr, helper.ActionDBAdopt, args)},
 	}); err != nil {
 		return err
 	}

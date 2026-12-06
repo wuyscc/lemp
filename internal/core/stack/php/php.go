@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/fsx"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -100,13 +101,13 @@ func (i Installer) editPool(pool string) error {
 		return err
 	}
 	if _, err := os.Stat(pool + ".orig"); os.IsNotExist(err) {
-		if err := writeAtomic(pool+".orig", b, st.Mode().Perm()); err != nil {
+		if err := fsx.WriteFile(pool+".orig", b, st.Mode().Perm()); err != nil {
 			return fmt.Errorf("backup %s: %w", pool, err)
 		}
 	} else if err != nil {
 		return err
 	}
-	return writeAtomic(pool, []byte(editPoolText(string(b))), st.Mode().Perm())
+	return fsx.WriteFile(pool, []byte(editPoolText(string(b))), st.Mode().Perm())
 }
 
 func editPoolText(s string) string {

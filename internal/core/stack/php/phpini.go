@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/fsx"
 )
 
 // IniDefaults are the install-time values of the install layer.
@@ -62,7 +63,7 @@ func (i Ini) WriteInstall(ver string) error {
 	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 		return fmt.Errorf("write install ini: %w", err)
 	}
-	if err := writeAtomic(f, []byte(b.String()), 0o644); err != nil {
+	if err := fsx.WriteFile(f, []byte(b.String()), 0o644); err != nil {
 		return fmt.Errorf("write install ini: %w", err)
 	}
 	return nil
@@ -122,7 +123,7 @@ func (i Ini) Set(ver, key, value string) error {
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 			return fmt.Errorf("create user ini: %w", err)
 		}
-		if err := writeAtomic(f, []byte(userHeader), 0o644); err != nil {
+		if err := fsx.WriteFile(f, []byte(userHeader), 0o644); err != nil {
 			return fmt.Errorf("create user ini: %w", err)
 		}
 	}
@@ -164,34 +165,5 @@ func SetKey(path, key, value string) error {
 	if !done {
 		ls = append(ls, key+" = "+value)
 	}
-	return writeAtomic(path, []byte(strings.Join(ls, "\n")+"\n"), st.Mode().Perm())
-}
-
-// writeAtomic writes data to path through a temp file in the same directory.
-func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".meow-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	merr := os.Chmod(name, mode)
-	for _, e := range []error{werr, cerr, merr} {
-		if e != nil {
-			os.Remove(name)
-			return e
-		}
-	}
-	if err := os.Rename(name, path); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
-}
-
-// WriteAtomic writes data to path through a temp file in the same directory
-// and renames it into place with the given mode.
-func WriteAtomic(path string, data []byte, mode os.FileMode) error {
-	return writeAtomic(path, data, mode)
+	return fsx.WriteFile(path, []byte(strings.Join(ls, "\n")+"\n"), st.Mode().Perm())
 }

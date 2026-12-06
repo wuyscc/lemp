@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"meow/internal/core/fsx"
 	"meow/internal/core/osinfo"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -103,22 +104,7 @@ func (o Options) writeFile(p string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".meow-*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	if err := firstErr(werr, cerr, os.Chmod(name, mode)); err != nil {
-		os.Remove(name)
-		return err
-	}
-	if err := os.Rename(name, p); err != nil {
-		os.Remove(name)
-		return err
-	}
-	return nil
+	return fsx.WriteFile(p, data, mode)
 }
 
 func firstErr(errs ...error) error {

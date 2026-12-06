@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/fsx"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/php"
@@ -92,7 +93,7 @@ long_query_time = 2
 	if err := a.Txn.Begin(cnf); err != nil {
 		return fmt.Errorf("tune database: snapshot config: %w", err)
 	}
-	if err := php.WriteAtomic(cnf, []byte(body), 0o644); err != nil {
+	if err := fsx.WriteFile(cnf, []byte(body), 0o644); err != nil {
 		return fmt.Errorf("tune database: write %s: %w", cnf, errors.Join(err, a.Txn.Rollback()))
 	}
 	if err := a.D.DBConfInclude(ctx, cnf); err != nil {
@@ -216,7 +217,7 @@ session.cookie_httponly=1
 	if err := os.MkdirAll(filepath.Dir(ini), 0o755); err != nil {
 		return fail(err)
 	}
-	if err := php.WriteAtomic(ini, []byte(body), 0o644); err != nil {
+	if err := fsx.WriteFile(ini, []byte(body), 0o644); err != nil {
 		return fail(err)
 	}
 	if err := a.Txn.Commit(ctx, true, "php-fpm:"+v); err != nil {
@@ -311,7 +312,7 @@ func (a Applier) Nginx(ctx context.Context, in Inputs, p Plan) error {
 	if err := os.MkdirAll(filepath.Dir(conf), 0o755); err != nil {
 		return fail(err)
 	}
-	if err := php.WriteAtomic(conf, []byte(nginxTuneConf), 0o644); err != nil {
+	if err := fsx.WriteFile(conf, []byte(nginxTuneConf), 0o644); err != nil {
 		return fail(err)
 	}
 	// main-context settings cannot live in conf.d: adjust the two numbers in nginx.conf itself
@@ -323,7 +324,7 @@ func (a Applier) Nginx(ctx context.Context, in Inputs, p Plan) error {
 	if err != nil {
 		return fail(err)
 	}
-	if err := php.WriteAtomic(main, []byte(editNginxMain(string(b), p.NgxConn)), st.Mode().Perm()); err != nil {
+	if err := fsx.WriteFile(main, []byte(editNginxMain(string(b), p.NgxConn)), st.Mode().Perm()); err != nil {
 		return fail(err)
 	}
 	if err := a.Txn.Commit(ctx, false, "nginx"); err != nil {

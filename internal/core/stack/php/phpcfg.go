@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/fsx"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/svc"
 	"meow/internal/core/txn"
@@ -103,7 +104,7 @@ func (c Cfg) WriteSnippet(ver string) error {
 	data := "# managed by meow: follows 'meow php set' (post_max_size, max_execution_time); included by the site vhosts\n" +
 		"client_max_body_size " + body + ";\n" +
 		"fastcgi_read_timeout " + t + "s;\n"
-	if err := writeAtomic(snip, []byte(data), 0o644); err != nil {
+	if err := fsx.WriteFile(snip, []byte(data), 0o644); err != nil {
 		return fmt.Errorf("write nginx snippet: %w", err)
 	}
 	return nil

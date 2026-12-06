@@ -7,6 +7,7 @@
 	import GeneralTab from './GeneralTab.svelte';
 	import PhpTab from './PhpTab.svelte';
 	import AccessTab from './AccessTab.svelte';
+	import SnippetsTab from './SnippetsTab.svelte';
 	import FileBrowser from '#lib/components/FileBrowser.svelte';
 	import type { Site } from '#lib/sites.js';
 
@@ -15,6 +16,7 @@
 		['general', 'General'],
 		['php', 'PHP'],
 		['access', 'Redirects & access'],
+		['snippets', 'Snippets'],
 		['files', 'Files']
 	] as const;
 	let tab = $state<(typeof tabs)[number][0]>('general');
@@ -75,6 +77,8 @@
 				<GeneralTab site={data.site} {saved} ondelete={() => (toDelete = data.site)} />
 			{:else if tab === 'php'}
 				<PhpTab site={data.site} php={data.php} {saved} />
+			{:else if tab === 'snippets'}
+				<SnippetsTab site={data.site} />
 			{:else if tab === 'files'}
 				<FileBrowser siteId={data.site.id} domain={data.site.domain} />
 			{:else}

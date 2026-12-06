@@ -5,6 +5,7 @@ export const nav = [
 	{ href: '/databases', label: 'Databases' },
 	{ href: '/certificates', label: 'Certificates' },
 	{ href: '/php', label: 'PHP' },
+	{ href: '/nginx', label: 'Nginx' },
 	{ href: '/services', label: 'Services' },
 	{ href: '/backups', label: 'Backups' },
 	{ href: '/tools', label: 'Tools' },

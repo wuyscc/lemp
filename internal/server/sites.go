@@ -53,6 +53,7 @@ type Site struct {
 	BasicAuth   *siteAuth         `json:"basic_auth"`   // null = off
 	Monitor     bool              `json:"monitor"`      // opt-in uptime probe of the site's own domain
 	MonitorPath string            `json:"monitor_path"` // path (and query) the probe requests
+	Snippets    []SiteSnippet     `json:"snippets"`     // enabled nginx snippets; site saves keep them
 	Pool        pool              `json:"pool"`
 	Ini         map[string]int    `json:"ini"`
 	CreatedAt   time.Time         `json:"created_at"`
@@ -104,21 +105,25 @@ type sites struct {
 	mu  sync.Mutex // serialises mutations so DB and helper state stay in step
 }
 
-const siteCols = `id, domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, created_at, updated_at`
+const siteCols = `id, domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at`
 
 var siteSort = []string{"domain", "status", "php_version", "created_at", "updated_at"}
 
 func (s *sites) scan(row interface{ Scan(...any) error }) (*Site, error) {
 	var st Site
-	var redirects, user, ini string
+	var redirects, user, ini, snips string
 	var created, updated int64
 	err := row.Scan(&st.ID, &st.Domain, &st.Status, &st.PHPVersion, &st.Root, &redirects, &user, &st.authHash,
-		&st.Pool.PM, &st.Pool.MaxChildren, &ini, &st.SSL, &st.Imported, &st.Monitor, &st.MonitorPath, &created, &updated)
+		&st.Pool.PM, &st.Pool.MaxChildren, &ini, &st.SSL, &st.Imported, &st.Monitor, &st.MonitorPath, &snips, &created, &updated)
 	if err != nil {
 		return nil, err
 	}
 	json.Unmarshal([]byte(redirects), &st.Redirects)
 	json.Unmarshal([]byte(ini), &st.Ini)
+	json.Unmarshal([]byte(snips), &st.Snippets)
+	if st.Snippets == nil {
+		st.Snippets = []SiteSnippet{}
+	}
 	if user != "" {
 		st.BasicAuth = &siteAuth{User: user}
 	}
@@ -202,7 +207,7 @@ func (s *sites) show(c fiber.Ctx) error {
 func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	var bad []api.FieldError
 	st := &Site{Domain: in.Domain, Status: in.Status, PHPVersion: in.PHPVersion, Root: in.Root, SSL: in.SSL,
-		Monitor: in.Monitor, MonitorPath: in.MonitorPath, Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}}
+		Monitor: in.Monitor, MonitorPath: in.MonitorPath, Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
 	if st.Status == "" {
 		st.Status = "active"
 	}
@@ -211,6 +216,7 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	}
 	if prev != nil {
 		st.ID, st.CreatedAt = prev.ID, prev.CreatedAt
+		st.Snippets = prev.Snippets
 		if in.Domain != prev.Domain {
 			bad = append(bad, api.FieldError{Field: "domain", Message: "cannot be changed"})
 		}
@@ -290,8 +296,8 @@ func (s *sites) create(c fiber.Ctx) error {
 		return err
 	}
 	now := time.Now().Unix()
-	res, err := s.db.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
+	res, err := s.db.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
 	if err != nil {
 		s.revert(ctx, st, nil)
 		return err
@@ -325,7 +331,7 @@ func (s *sites) update(c fiber.Ctx) error {
 		return err
 	}
 	_, err = s.db.Exec(`UPDATE sites SET domain = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
-		pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, updated_at = ? WHERE id = ?`, append(s.values(st), time.Now().Unix(), prev.ID)...)
+		pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, updated_at = ? WHERE id = ?`, append(s.values(st), time.Now().Unix(), prev.ID)...)
 	if err != nil {
 		s.revert(ctx, st, prev)
 		return err
@@ -417,9 +423,9 @@ func (s *sites) importSites(c fiber.Ctx) error {
 	for _, d := range in.Domains {
 		c := byDomain[d]
 		st := &Site{Domain: d, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
-			Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}}
-		if _, err := tx.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
+			Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
+		if _, err := tx.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
 			return err
 		}
 	}
@@ -464,11 +470,12 @@ func (s *sites) remove(c fiber.Ctx) error {
 func (s *sites) values(st *Site) []any {
 	r, _ := json.Marshal(st.Redirects)
 	i, _ := json.Marshal(st.Ini)
+	sn, _ := json.Marshal(st.Snippets)
 	user := ""
 	if st.BasicAuth != nil {
 		user = st.BasicAuth.User
 	}
-	return []any{st.Domain, st.Status, st.PHPVersion, st.Root, string(r), user, st.authHash, st.Pool.PM, st.Pool.MaxChildren, string(i), st.SSL, st.Imported, st.Monitor, st.MonitorPath}
+	return []any{st.Domain, st.Status, st.PHPVersion, st.Root, string(r), user, st.authHash, st.Pool.PM, st.Pool.MaxChildren, string(i), st.SSL, st.Imported, st.Monitor, st.MonitorPath, string(sn)}
 }
 
 // apply moves the helper-managed config from site old to site new (either
@@ -520,7 +527,7 @@ func (s *sites) applyOnce(ctx context.Context, old, new *Site) error {
 		}
 	}
 	if nv {
-		a := helper.VhostArgs{Domain: new.Domain, PHP: np, Root: new.Root, Redirects: new.Redirects, SSL: new.SSL, Adopt: adopt}
+		a := helper.VhostArgs{Domain: new.Domain, PHP: np, Root: new.Root, Redirects: new.Redirects, SSL: new.SSL, Adopt: adopt, Snippets: snippetNames(new.Snippets)}
 		if new.BasicAuth != nil {
 			a.BasicAuth = &helper.BasicAuth{User: new.BasicAuth.User, Hash: new.authHash}
 		}
@@ -567,3 +574,17 @@ func helperErr(err error) error {
 var monitorPathRe = regexp.MustCompile(`^/[A-Za-z0-9._~%/:@!$&'()*+,;=?-]{0,199}$`)
 
 func validMonitorPath(p string) bool { return monitorPathRe.MatchString(p) }
+
+// SiteSnippet is one enabled snippet of a site with its resolved variables.
+type SiteSnippet struct {
+	Name string            `json:"name"`
+	Vars map[string]string `json:"vars"`
+}
+
+func snippetNames(l []SiteSnippet) []string {
+	var out []string
+	for _, s := range l {
+		out = append(out, s.Name)
+	}
+	return out
+}

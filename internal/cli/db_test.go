@@ -137,8 +137,7 @@ func TestDBUserAddGeneratesStoresAndPrintsOnce(t *testing.T) {
 	if len(sql) != 3 || !strings.HasPrefix(sql[0], "CREATE USER 'bloguser'@'localhost' IDENTIFIED BY '") {
 		t.Fatalf("%q", sql)
 	}
-	pw := strings.TrimSuffix(strings.TrimPrefix(strings.SplitN(sql[0], "'", 6)[5], ""), "';\n")
-	pw = strings.TrimSuffix(sql[0][strings.LastIndex(sql[0][:len(sql[0])-3], "'")+1:], "';\n")
+	pw := strings.TrimSuffix(sql[0][strings.LastIndex(sql[0][:len(sql[0])-3], "'")+1:], "';\n")
 	if len(pw) != 24 || !db.ValidPassword(pw) {
 		t.Fatalf("password %q", pw)
 	}

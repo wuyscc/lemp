@@ -685,3 +685,40 @@ func TestSFTPPrivateKeyAuth(t *testing.T) {
 
 var _ = base64.StdEncoding
 var _ = hex.EncodeToString
+
+func TestTargetMergeAndCheckInput(t *testing.T) {
+	// CheckInput maps secret, config, and type fields to request paths.
+	if f, _ := (TargetSpec{Type: "ftp"}).CheckInput(false); f != "type" {
+		t.Fatalf("type field = %q", f)
+	}
+	if f, _ := (TargetSpec{Type: TargetS3, Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AK"}).CheckInput(true); f != "secrets.secret_key" {
+		t.Fatalf("secret field = %q", f)
+	}
+	if f, _ := (TargetSpec{Type: TargetS3, Endpoint: "https://s3.example.com", Bucket: "backups", AccessKey: "AK", SecretKey: "SK"}).CheckInput(true); f != "config.endpoint" {
+		t.Fatalf("config field = %q", f)
+	}
+
+	// MergeTarget strips smuggled secrets from config, preserves same-type secrets, and drops cross-type secrets.
+	spec, sec, err := MergeTarget(TargetS3, TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AK", SecretKey: "smuggled"}, TargetSecrets{}, TargetS3, TargetSecrets{SecretKey: "kept"})
+	if err != nil || spec.SecretKey != "kept" || sec.SecretKey != "kept" {
+		t.Fatalf("s3 merge: spec=%+v sec=%+v err=%v", spec, sec, err)
+	}
+	// Switching SFTP password -> private key drops old password.
+	spec, sec, err = MergeTarget(TargetSFTP, TargetSpec{Host: "nas.example.com", User: "bk", Dir: "/bk"}, TargetSecrets{PrivateKey: "-----BEGIN K"}, TargetSFTP, TargetSecrets{Password: "oldpw"})
+	if err != nil || spec.Password != "" || spec.PrivateKey != "-----BEGIN K" || sec.Password != "" {
+		t.Fatalf("sftp switch: spec=%+v sec=%+v err=%v", spec, sec, err)
+	}
+	// Both password and private_key returns TargetFieldError on secrets.password.
+	if _, _, err := MergeTarget(TargetSFTP, TargetSpec{}, TargetSecrets{Password: "p", PrivateKey: "k"}, "", TargetSecrets{}); err == nil {
+		t.Fatal("expected field error")
+	} else if fe, ok := err.(*TargetFieldError); !ok || fe.Field != "secrets.password" {
+		t.Fatalf("err = %#v", err)
+	}
+	// ErrorToken classifies *helper.Error vs non-helper errors.
+	if tok := ErrorToken(&Error{Code: CodeAuthFailed, Message: "detail"}, "fallback"); tok != CodeAuthFailed {
+		t.Fatalf("tok = %q", tok)
+	}
+	if tok := ErrorToken(errors.New("boom"), "fallback"); tok != "fallback" {
+		t.Fatalf("tok = %q", tok)
+	}
+}

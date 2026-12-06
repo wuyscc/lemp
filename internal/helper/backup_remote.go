@@ -17,11 +17,8 @@ import (
 
 // dial opens the target; nothing but *Error leaves it.
 func (s *Server) dial(ctx context.Context, spec TargetSpec) (Target, error) {
-	if f, _ := spec.Check(true); f != "" {
-		if f == "host_key" && spec.HostKey == "" {
-			return nil, tokenErr(CodeHostKeyMissing)
-		}
-		return nil, errf(CodeInvalidArgs, "invalid target: "+f)
+	if err := spec.validateDial(); err != nil {
+		return nil, err
 	}
 	open := openTarget
 	if s.cfg.OpenTarget != nil {

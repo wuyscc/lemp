@@ -34,6 +34,16 @@ const (
 
 func tokenErr(code string) *Error { return errf(code, code) }
 
+// ErrorToken returns the fixed error code for a helper *Error, or fallback
+// when err is not a *helper.Error.
+func ErrorToken(err error, fallback string) string {
+	var he *Error
+	if errors.As(err, &he) {
+		return he.Code
+	}
+	return fallback
+}
+
 const (
 	TargetS3   = "s3"
 	TargetSFTP = "sftp"
@@ -64,6 +74,59 @@ type TargetSpec struct {
 	PrivateKey string `json:"private_key,omitempty"`
 	Dir        string `json:"dir,omitempty"`
 	HostKey    string `json:"host_key,omitempty"`
+}
+
+// TargetSecrets holds the write-only credential fields of a TargetSpec.
+type TargetSecrets struct {
+	SecretKey  string `json:"secret_key,omitempty"`
+	Password   string `json:"password,omitempty"`
+	PrivateKey string `json:"private_key,omitempty"`
+}
+
+// TargetFieldError reports an invalid request field path and message.
+type TargetFieldError struct {
+	Field   string
+	Message string
+}
+
+func (e *TargetFieldError) Error() string { return e.Field + ": " + e.Message }
+
+// WithoutSecrets returns a copy of t with all credential fields cleared.
+func (t TargetSpec) WithoutSecrets() TargetSpec {
+	t.SecretKey, t.Password, t.PrivateKey = "", "", ""
+	return t
+}
+
+// WithSecrets returns a copy of t with its credential fields populated from s.
+func (t TargetSpec) WithSecrets(s TargetSecrets) TargetSpec {
+	t.SecretKey, t.Password, t.PrivateKey = s.SecretKey, s.Password, s.PrivateKey
+	return t
+}
+
+// MergeTarget combines non-secret config, incoming secrets, and (when of the
+// same type) previously stored secrets into a full TargetSpec and normalized
+// TargetSecrets. Any credential fields smuggled in cfg are ignored.
+func MergeTarget(typ string, cfg TargetSpec, in TargetSecrets, prevType string, prev TargetSecrets) (TargetSpec, TargetSecrets, error) {
+	cfg = cfg.WithoutSecrets()
+	cfg.Type = typ
+	if in.Password != "" && in.PrivateKey != "" {
+		return cfg, in, &TargetFieldError{Field: "secrets.password", Message: "set either a password or a private key, not both"}
+	}
+	out := in
+	if prevType != "" && prevType == typ {
+		if out.SecretKey == "" {
+			out.SecretKey = prev.SecretKey
+		}
+		if in.PrivateKey == "" && in.Password == "" {
+			out.Password, out.PrivateKey = prev.Password, prev.PrivateKey
+		}
+	}
+	if typ == TargetS3 {
+		out.Password, out.PrivateKey = "", ""
+	} else {
+		out.SecretKey = ""
+	}
+	return cfg.WithSecrets(out), out, nil
 }
 
 // RemoteObject is one archive found on a target.
@@ -199,6 +262,33 @@ func (t TargetSpec) Check(requirePin bool) (field, msg string) {
 	return "", ""
 }
 
+// CheckInput validates t and maps the offending field to its request path
+// ("type", "config.<field>", or "secrets.<field>").
+func (t TargetSpec) CheckInput(requirePin bool) (field, msg string) {
+	f, m := t.Check(requirePin)
+	if f == "" {
+		return "", ""
+	}
+	switch f {
+	case "secret_key", "password", "private_key":
+		return "secrets." + f, m
+	case "type":
+		return f, m
+	default:
+		return "config." + f, m
+	}
+}
+
+func (t TargetSpec) validateDial() error {
+	if f, _ := t.Check(true); f != "" {
+		if f == "host_key" && t.Type == TargetSFTP && t.HostKey == "" {
+			return tokenErr(CodeHostKeyMissing)
+		}
+		return errf(CodeInvalidArgs, "invalid target: "+f)
+	}
+	return nil
+}
+
 func hasDotSeg(p string) bool {
 	for _, seg := range strings.Split(p, "/") {
 		if seg == "." || seg == ".." {
@@ -228,11 +318,8 @@ func idOfArchive(name string) (string, bool) {
 
 // openTarget connects to spec using the real network.
 func openTarget(ctx context.Context, spec TargetSpec) (Target, error) {
-	if f, _ := spec.Check(true); f != "" {
-		if f == "host_key" && spec.Type == TargetSFTP && spec.HostKey == "" {
-			return nil, tokenErr(CodeHostKeyMissing)
-		}
-		return nil, errf(CodeInvalidArgs, "invalid target: "+f)
+	if err := spec.validateDial(); err != nil {
+		return nil, err
 	}
 	if spec.Type == TargetS3 {
 		return newS3Target(spec)

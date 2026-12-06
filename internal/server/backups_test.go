@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"meow/internal/api"
 	"meow/internal/core/secrets"
 	"meow/internal/helper"
 )
@@ -546,5 +547,61 @@ func TestBackupsLegacyFallback(t *testing.T) {
 	got, err := be.bk.open(sealed)
 	if err != nil || got != "legacy-target-pass" {
 		t.Fatalf("got=%q err=%v", got, err)
+	}
+}
+
+func TestBackupsDomainOrchestration(t *testing.T) {
+	te := newTgEnv(t)
+	ctx := context.Background()
+
+	// Target lifecycle through Backups domain methods (no HTTP).
+	tg, err := te.bk.CreateTarget(targetReq{
+		Name:    "s3-direct",
+		Type:    helper.TargetS3,
+		Config:  helper.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AKID"},
+		Secrets: helper.TargetSecrets{SecretKey: "SK-1"},
+	})
+	if err != nil || !tg.SecretSet || tg.Type != helper.TargetS3 {
+		t.Fatalf("CreateTarget: tg=%+v err=%v", tg, err)
+	}
+	res, err := te.bk.TestTarget(ctx, targetTestReq{
+		ID:     &tg.ID,
+		Type:   helper.TargetS3,
+		Config: helper.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AKID"},
+	})
+	if err != nil || !res.OK {
+		t.Fatalf("TestTarget: res=%+v err=%v", res, err)
+	}
+
+	// Job creation, manual runs, retention pruning, and busy guard without HTTP.
+	j, err := te.bk.CreateJob(jobReq{SiteID: mustInt(te.siteID), Schedule: "@daily", KeepLast: 1})
+	if err != nil {
+		t.Fatalf("CreateJob: %v", err)
+	}
+	te.bk.busy.Store(true)
+	if _, err := te.bk.RunJob(j.ID); !errors.Is(err, errBusy) {
+		t.Fatalf("expected errBusy, got %v", err)
+	}
+	te.bk.busy.Store(false)
+
+	r1, err := te.bk.RunJob(j.ID)
+	if err != nil || r1.Status != "running" {
+		t.Fatalf("RunJob 1: r=%+v err=%v", r1, err)
+	}
+	te.bk.Wait()
+	te.clock = te.clock.Add(time.Hour)
+	if _, err := te.bk.RunJob(j.ID); err != nil {
+		t.Fatalf("RunJob 2: %v", err)
+	}
+	te.bk.Wait()
+	runs, total, err := te.bk.ListRuns(api.ListQuery{Page: 1, PerPage: 10, Sort: api.Sort{Field: "started_at", Desc: true}})
+	if err != nil || total != 1 || len(runs) != 1 {
+		t.Fatalf("ListRuns after keep_last=1 prune: total=%d runs=%+v err=%v", total, runs, err)
+	}
+	if len(te.deleted) != 1 {
+		t.Fatalf("expected 1 pruned archive, got %v", te.deleted)
+	}
+	if err := te.bk.DeleteTarget(tg.ID); err != nil {
+		t.Fatalf("DeleteTarget: %v", err)
 	}
 }

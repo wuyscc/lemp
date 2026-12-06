@@ -254,14 +254,10 @@ var errBusy = api.Err(fiber.StatusConflict, "busy", "another backup operation is
 
 // errToken reduces a helper failure to a fixed token for the run history.
 func errToken(err error) string {
-	var he *helper.Error
-	if errors.As(err, &he) {
-		return he.Code
-	}
 	if errors.Is(err, errNoKey) {
 		return "no_key"
 	}
-	return "helper_unavailable"
+	return helper.ErrorToken(err, "helper_unavailable")
 }
 
 // begin records a running run for job and takes the single-flight slot; the
@@ -475,7 +471,7 @@ func (b *Backups) spawn(f func()) {
 	}()
 }
 
-// ---- HTTP ----
+// ---- domain operations ----
 
 type jobReq struct {
 	SiteID     int64    `json:"site_id" validate:"required,min=1"`
@@ -504,23 +500,12 @@ var (
 	runStatus = []string{"running", "ok", "failed"}
 )
 
-func idParam(c fiber.Ctx, what string) (int64, error) {
-	n, err := strconv.ParseInt(c.Params("id"), 10, 64)
-	if err != nil {
-		return 0, api.Err(fiber.StatusNotFound, "not_found", what+" not found")
-	}
-	return n, nil
-}
-
 func likeEscape(q string) string {
 	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
 }
 
-func (b *Backups) listJobs(c fiber.Ctx) error {
-	q, err := api.ParseList(c, jobSort, jobFilter, "domain")
-	if err != nil {
-		return err
-	}
+// ListJobs returns a paginated, filtered list of backup jobs and the total count.
+func (b *Backups) ListJobs(q api.ListQuery) ([]*BackupJob, int, error) {
 	where, args := []string{"1=1"}, []any{}
 	if q.Q != "" {
 		where, args = append(where, `s.domain LIKE ? ESCAPE '\'`), append(args, likeEscape(q.Q))
@@ -534,7 +519,7 @@ func (b *Backups) listJobs(c fiber.Ctx) error {
 	w := strings.Join(where, " AND ")
 	var total int
 	if err := b.db.QueryRow(`SELECT COUNT(*) FROM backup_jobs j JOIN sites s ON s.id = j.site_id WHERE `+w, args...).Scan(&total); err != nil {
-		return err
+		return nil, 0, err
 	}
 	col := map[string]string{"domain": "s.domain", "schedule": "j.schedule", "enabled": "j.enabled", "created_at": "j.created_at"}[q.Sort.Field]
 	if q.Sort.Desc {
@@ -543,14 +528,14 @@ func (b *Backups) listJobs(c fiber.Ctx) error {
 	rows, err := b.db.Query(`SELECT `+jobCols+` FROM backup_jobs j JOIN sites s ON s.id = j.site_id WHERE `+w+
 		` ORDER BY `+col+`, j.id LIMIT ? OFFSET ?`, append(args, q.PerPage, q.Offset())...)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	var jobs []*BackupJob
 	for rows.Next() {
 		j, err := b.scanJob(rows)
 		if err != nil {
 			rows.Close()
-			return err
+			return nil, 0, err
 		}
 		jobs = append(jobs, j)
 	}
@@ -561,7 +546,7 @@ func (b *Backups) listJobs(c fiber.Ctx) error {
 	for _, j := range jobs {
 		b.withLastRun(j)
 	}
-	return api.List(c, jobs, q, total)
+	return jobs, total, nil
 }
 
 // build validates what tags cannot. prev is the stored job on update.
@@ -622,69 +607,47 @@ func (b *Backups) build(in jobReq, prev *BackupJob) (secret []byte, dbs string, 
 	return secret, string(raw), nil
 }
 
-func (b *Backups) createJob(c fiber.Ctx) error {
-	in, err := api.Bind[jobReq](c)
-	if err != nil {
-		return err
-	}
+// CreateJob validates and persists a new backup job.
+func (b *Backups) CreateJob(in jobReq) (*BackupJob, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	secret, dbs, err := b.build(in, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	t := b.now().Unix()
 	res, err := b.db.Exec(`INSERT INTO backup_jobs (site_id, schedule, keep_last, keep_days, databases, encrypted, secret, enabled, created_at, updated_at, target_id, keep_local)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, in.SiteID, in.Schedule, in.KeepLast, in.KeepDays, dbs, in.Encrypted, secret,
 		in.Enabled == nil || *in.Enabled, t, t, in.TargetID, in.KeepLocal == nil || *in.KeepLocal)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id, _ := res.LastInsertId()
-	j, err := b.job(id)
-	if err != nil {
-		return err
-	}
-	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: j})
+	return b.job(id)
 }
 
-func (b *Backups) updateJob(c fiber.Ctx) error {
-	id, err := idParam(c, "backup job")
-	if err != nil {
-		return err
-	}
-	in, err := api.Bind[jobReq](c)
-	if err != nil {
-		return err
-	}
+// UpdateJob validates and updates an existing backup job.
+func (b *Backups) UpdateJob(id int64, in jobReq) (*BackupJob, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	prev, err := b.job(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	secret, dbs, err := b.build(in, prev)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := b.db.Exec(`UPDATE backup_jobs SET schedule = ?, keep_last = ?, keep_days = ?, databases = ?, encrypted = ?, secret = ?,
 		enabled = ?, updated_at = ?, target_id = ?, keep_local = ? WHERE id = ?`, in.Schedule, in.KeepLast, in.KeepDays, dbs, in.Encrypted, secret,
 		in.Enabled == nil || *in.Enabled, b.now().Unix(), in.TargetID, in.KeepLocal == nil || *in.KeepLocal, id); err != nil {
-		return err
+		return nil, err
 	}
-	j, err := b.job(id)
-	if err != nil {
-		return err
-	}
-	return api.OK(c, j)
+	return b.job(id)
 }
 
-// deleteJob removes the job only: its archives and run history stay.
-func (b *Backups) deleteJob(c fiber.Ctx) error {
-	id, err := idParam(c, "backup job")
-	if err != nil {
-		return err
-	}
+// DeleteJob removes the job only: its archives and run history stay.
+func (b *Backups) DeleteJob(id int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	res, err := b.db.Exec(`DELETE FROM backup_jobs WHERE id = ?`, id)
@@ -694,32 +657,25 @@ func (b *Backups) deleteJob(c fiber.Ctx) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return api.Err(fiber.StatusNotFound, "not_found", "backup job not found")
 	}
-	return api.OK(c, fiber.Map{})
+	return nil
 }
 
-// runJob starts a manual run in the background and returns the running row.
-func (b *Backups) runJob(c fiber.Ctx) error {
-	id, err := idParam(c, "backup job")
-	if err != nil {
-		return err
-	}
+// RunJob starts a manual run in the background and returns the running row.
+func (b *Backups) RunJob(id int64) (*BackupRun, error) {
 	j, err := b.job(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	r, err := b.begin(j, "manual")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	b.spawn(func() { b.finish(context.Background(), j, r) })
-	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: r})
+	return r, nil
 }
 
-func (b *Backups) listRuns(c fiber.Ctx) error {
-	q, err := api.ParseList(c, runSort, runFilter, "-started_at")
-	if err != nil {
-		return err
-	}
+// ListRuns returns a paginated, filtered list of backup runs and the total count.
+func (b *Backups) ListRuns(q api.ListQuery) ([]*BackupRun, int, error) {
 	where, args := []string{"1=1"}, []any{}
 	if q.Q != "" {
 		where, args = append(where, `domain LIKE ? ESCAPE '\'`), append(args, likeEscape(q.Q))
@@ -728,14 +684,14 @@ func (b *Backups) listRuns(c fiber.Ctx) error {
 		if v, ok := q.Filter[k]; ok {
 			n, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
-				return queryErr("filter["+k+"]", "must be a number")
+				return nil, 0, queryErr("filter["+k+"]", "must be a number")
 			}
 			where, args = append(where, col+" = ?"), append(args, n)
 		}
 	}
 	if v, ok := q.Filter["status"]; ok {
 		if !slices.Contains(runStatus, v) {
-			return queryErr("filter[status]", "must be running, ok or failed")
+			return nil, 0, queryErr("filter[status]", "must be running, ok or failed")
 		}
 		where, args = append(where, "status = ?"), append(args, v)
 	}
@@ -745,7 +701,7 @@ func (b *Backups) listRuns(c fiber.Ctx) error {
 	w := strings.Join(where, " AND ")
 	var total int
 	if err := b.db.QueryRow(`SELECT COUNT(*) FROM backup_runs WHERE `+w, args...).Scan(&total); err != nil {
-		return err
+		return nil, 0, err
 	}
 	order := q.Sort.Field // allowlisted by ParseList
 	if q.Sort.Desc {
@@ -754,45 +710,38 @@ func (b *Backups) listRuns(c fiber.Ctx) error {
 	rows, err := b.db.Query(`SELECT `+runCols+` FROM backup_runs WHERE `+w+` ORDER BY `+order+`, id DESC LIMIT ? OFFSET ?`,
 		append(args, q.PerPage, q.Offset())...)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []*BackupRun{}
 	for rows.Next() {
 		x, err := scanRun(rows)
 		if err != nil {
-			return err
+			return nil, 0, err
 		}
 		out = append(out, x)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, 0, err
 	}
-	return api.List(c, out, q, total)
+	return out, total, nil
 }
 
-func (b *Backups) restore(c fiber.Ctx) error {
-	id, err := idParam(c, "backup run")
-	if err != nil {
-		return err
-	}
-	in, err := api.Bind[restoreReq](c)
-	if err != nil {
-		return err
-	}
+// RestoreRun starts a background restore of run id and returns the updated run.
+func (b *Backups) RestoreRun(id int64, in restoreReq) (*BackupRun, error) {
 	r, err := b.run(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch {
 	case !in.Files && !in.DB:
-		return queryErr("files", "choose files, the database or both")
+		return nil, queryErr("files", "choose files, the database or both")
 	case r.Status != "ok" || r.ArchiveID == "" || (!r.LocalPresent && (r.RemoteStatus != "ok" || r.TargetID == nil)):
-		return api.Err(fiber.StatusUnprocessableEntity, "no_archive", "this run has no archive to restore")
+		return nil, api.Err(fiber.StatusUnprocessableEntity, "no_archive", "this run has no archive to restore")
 	case in.DB && len(r.Databases) == 0:
-		return queryErr("db", "the archive contains no database dump")
+		return nil, queryErr("db", "the archive contains no database dump")
 	case r.RestoreStatus == "running" || r.RemoteStatus == "running":
-		return errBusy
+		return nil, errBusy
 	}
 	pass := in.Passphrase
 	if r.Encrypted && pass == "" && r.JobID != nil {
@@ -803,10 +752,10 @@ func (b *Backups) restore(c fiber.Ctx) error {
 		}
 	}
 	if r.Encrypted && pass == "" {
-		return queryErr("passphrase", "is required to restore an encrypted backup")
+		return nil, queryErr("passphrase", "is required to restore an encrypted backup")
 	}
 	if !b.busy.CompareAndSwap(false, true) {
-		return errBusy
+		return nil, errBusy
 	}
 	b.db.Exec(`UPDATE backup_runs SET restore_status = 'running', restore_error = '', restored_at = 0 WHERE id = ?`, id)
 	b.spawn(func() {
@@ -821,11 +770,7 @@ func (b *Backups) restore(c fiber.Ctx) error {
 		}
 		b.db.Exec(`UPDATE backup_runs SET restore_status = ?, restore_error = ?, restored_at = ? WHERE id = ?`, status, tok, b.now().Unix(), id)
 	})
-	r, err = b.run(id)
-	if err != nil {
-		return err
-	}
-	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: r})
+	return b.run(id)
 }
 
 // restoreArchive restores r, first pulling the archive from its target when
@@ -861,11 +806,8 @@ func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args helper.
 	return err
 }
 
-func (b *Backups) deleteRun(c fiber.Ctx) error {
-	id, err := idParam(c, "backup run")
-	if err != nil {
-		return err
-	}
+// DeleteRun removes the run's local and remote archives and deletes its row.
+func (b *Backups) DeleteRun(ctx context.Context, id int64) error {
 	r, err := b.run(id)
 	if err != nil {
 		return err
@@ -874,13 +816,129 @@ func (b *Backups) deleteRun(c fiber.Ctx) error {
 		return errBusy
 	}
 	if r.ArchiveID != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
+		cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 		defer cancel()
-		if err := b.removeCopies(ctx, r); err != nil {
+		if err := b.removeCopies(cctx, r); err != nil {
 			return helperErr(err)
 		}
 	}
 	if _, err := b.db.Exec(`DELETE FROM backup_runs WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ---- HTTP handlers ----
+
+type backupHandler struct {
+	bk *Backups
+}
+
+func idParam(c fiber.Ctx, what string) (int64, error) {
+	n, err := strconv.ParseInt(c.Params("id"), 10, 64)
+	if err != nil {
+		return 0, api.Err(fiber.StatusNotFound, "not_found", what+" not found")
+	}
+	return n, nil
+}
+
+func (h *backupHandler) listJobs(c fiber.Ctx) error {
+	q, err := api.ParseList(c, jobSort, jobFilter, "domain")
+	if err != nil {
+		return err
+	}
+	jobs, total, err := h.bk.ListJobs(q)
+	if err != nil {
+		return err
+	}
+	return api.List(c, jobs, q, total)
+}
+
+func (h *backupHandler) createJob(c fiber.Ctx) error {
+	in, err := api.Bind[jobReq](c)
+	if err != nil {
+		return err
+	}
+	j, err := h.bk.CreateJob(in)
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: j})
+}
+
+func (h *backupHandler) updateJob(c fiber.Ctx) error {
+	id, err := idParam(c, "backup job")
+	if err != nil {
+		return err
+	}
+	in, err := api.Bind[jobReq](c)
+	if err != nil {
+		return err
+	}
+	j, err := h.bk.UpdateJob(id, in)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, j)
+}
+
+func (h *backupHandler) deleteJob(c fiber.Ctx) error {
+	id, err := idParam(c, "backup job")
+	if err != nil {
+		return err
+	}
+	if err := h.bk.DeleteJob(id); err != nil {
+		return err
+	}
+	return api.OK(c, fiber.Map{})
+}
+
+func (h *backupHandler) runJob(c fiber.Ctx) error {
+	id, err := idParam(c, "backup job")
+	if err != nil {
+		return err
+	}
+	r, err := h.bk.RunJob(id)
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: r})
+}
+
+func (h *backupHandler) listRuns(c fiber.Ctx) error {
+	q, err := api.ParseList(c, runSort, runFilter, "-started_at")
+	if err != nil {
+		return err
+	}
+	out, total, err := h.bk.ListRuns(q)
+	if err != nil {
+		return err
+	}
+	return api.List(c, out, q, total)
+}
+
+func (h *backupHandler) restore(c fiber.Ctx) error {
+	id, err := idParam(c, "backup run")
+	if err != nil {
+		return err
+	}
+	in, err := api.Bind[restoreReq](c)
+	if err != nil {
+		return err
+	}
+	r, err := h.bk.RestoreRun(id, in)
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: r})
+}
+
+func (h *backupHandler) deleteRun(c fiber.Ctx) error {
+	id, err := idParam(c, "backup run")
+	if err != nil {
+		return err
+	}
+	if err := h.bk.DeleteRun(context.Background(), id); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{})

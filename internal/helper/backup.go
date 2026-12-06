@@ -303,10 +303,11 @@ func (s *Server) backupRun(ctx context.Context, raw json.RawMessage) (any, error
 		return nil, err
 	}
 	defer dir.Close()
-	if !s.backupRunning.CompareAndSwap(false, true) {
-		return nil, errf(CodeBusy, "another backup operation is still running")
+	release, err := s.takeBackupSlot()
+	if err != nil {
+		return nil, err
 	}
-	defer s.backupRunning.Store(false)
+	defer release()
 
 	info, err := s.writeArchive(ctx, a, site, dir)
 	if err != nil {
@@ -615,10 +616,11 @@ func (s *Server) backupRestore(ctx context.Context, raw json.RawMessage) (any, e
 			return nil, err
 		}
 	}
-	if !s.backupRunning.CompareAndSwap(false, true) {
-		return nil, errf(CodeBusy, "another backup operation is still running")
+	release, err := s.takeBackupSlot()
+	if err != nil {
+		return nil, err
 	}
-	defer s.backupRunning.Store(false)
+	defer release()
 
 	f, err := dir.Open(name)
 	if err != nil {

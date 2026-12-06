@@ -21,6 +21,9 @@ type Option struct{ Value, Label string }
 
 // Prompter asks questions. In nil means any interactive read fails with
 // ErrNoInput. Getenv supplies MEOW_<NAME> presets and MEOW_YES.
+//
+// A Prompter is not goroutine-safe. In is read through one buffered reader
+// created on first use, so reassigning In after the first read has no effect.
 type Prompter struct {
 	UI     *ui.UI
 	In     io.Reader
@@ -55,7 +58,8 @@ func (p *Prompter) read(prompt string) (string, error) {
 	if err != nil && line == "" {
 		return "", ErrNoInput
 	}
-	return strings.TrimRight(line, "\r\n"), nil
+	// like bash `read -r`: strip the newline and surrounding blanks
+	return strings.Trim(strings.TrimRight(line, "\r\n"), " \t"), nil
 }
 
 // Ask returns the preset, or the typed line, or def when empty.

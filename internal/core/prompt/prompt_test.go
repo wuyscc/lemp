@@ -3,6 +3,7 @@ package prompt
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -46,7 +47,7 @@ func TestAskReadsLineAndDefault(t *testing.T) {
 }
 
 func TestYesReturnsDefaultsWithoutReading(t *testing.T) {
-	p, _, _ := newP("n\n", map[string]string{"MEOW_YES": "1"})
+	p, out, _ := newP("n\n", map[string]string{"MEOW_YES": "1"})
 	if v, err := p.Ask("A", "Q", "d"); v != "d" || err != nil {
 		t.Fatal(v, err)
 	}
@@ -56,11 +57,13 @@ func TestYesReturnsDefaultsWithoutReading(t *testing.T) {
 	if v, err := p.Choose("C", "Q", "b", opts); v != "b" || err != nil {
 		t.Fatal(v, err)
 	}
-	if rest := new(bytes.Buffer); true {
-		_, _ = rest.ReadFrom(p.In)
-		if rest.String() != "n\n" {
-			t.Fatalf("input consumed: %q", rest.String())
-		}
+	rest, _ := io.ReadAll(p.In)
+	if string(rest) != "n\n" {
+		t.Fatalf("input consumed: %q", rest)
+	}
+	// bash prints nothing for Ask/AskYN under MEOW_YES, only Choose's menu.
+	if want := "\n  Q\n    1) Alpha\n    2) Beta\n    3) Gamma\n"; out.String() != want {
+		t.Fatalf("MEOW_YES printed %q want %q", out.String(), want)
 	}
 }
 
@@ -81,8 +84,8 @@ func TestAskYN(t *testing.T) {
 	_, _ = p.AskYN("X", "Q", true)
 	_, _ = p.AskYN("X", "Q", false)
 	_, _ = p.AskYN("X", "Q", false)
-	if !strings.Contains(out.String(), "  ? Q [Y/n]: ") || !strings.Contains(out.String(), "[y/N]") {
-		t.Fatalf("hints: %q", out.String())
+	if want := "  ? Q [Y/n]: " + "  ? Q [y/N]: " + "  ? Q [y/N]: "; out.String() != want {
+		t.Fatalf("out %q want %q", out.String(), want)
 	}
 }
 
@@ -164,5 +167,43 @@ func TestColourStyling(t *testing.T) {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("missing %q in %q", s, out.String())
 		}
+	}
+}
+
+func TestAskYNPresets(t *testing.T) {
+	for v, want := range map[string]bool{"y": true, "no": false} {
+		p, _, _ := newP("", map[string]string{"MEOW_X": v})
+		if got, err := p.AskYN("X", "Q", !want); err != nil || got != want {
+			t.Errorf("preset %q: %v %v", v, got, err)
+		}
+	}
+	p, _, _ := newP("y\n", map[string]string{"MEOW_X": ""})
+	if got, err := p.AskYN("X", "Q", false); err != nil || !got {
+		t.Errorf("empty preset should read input: %v %v", got, err)
+	}
+}
+
+func TestCRLFAndBlanks(t *testing.T) {
+	p, _, _ := newP("y\r\n", nil)
+	if got, err := p.AskYN("X", "Q", false); err != nil || !got {
+		t.Fatal(got, err)
+	}
+	p, _, _ = newP(" 2 \n", nil)
+	if got, err := p.Choose("C", "Q", "a", opts); err != nil || got != "b" {
+		t.Fatal(got, err)
+	}
+	p, _, _ = newP(" \t \n", nil)
+	if got, _ := p.Ask("A", "Q", "def"); got != "def" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestUnterminatedFinalLine(t *testing.T) {
+	p, _, _ := newP("bob", nil)
+	if got, err := p.Ask("A", "Q", ""); err != nil || got != "bob" {
+		t.Fatal(got, err)
+	}
+	if _, err := p.Ask("A", "Q", ""); !errors.Is(err, ErrNoInput) {
+		t.Fatalf("err %v", err)
 	}
 }

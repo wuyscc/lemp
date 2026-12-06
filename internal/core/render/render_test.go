@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"meow/templates"
 )
 
 var v = map[string]string{
@@ -43,7 +45,55 @@ func TestGolden(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.golden, func(t *testing.T) {
-			got, err := File(tpl(c.tpl), c.vars)
+			want, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "golden", c.golden))
+			if err != nil {
+				t.Fatal(err)
+			}
+			gotFile, err := File(tpl(c.tpl), c.vars)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gotFile != string(want) {
+				t.Errorf("File mismatch for %s\n got: %q\nwant: %q", c.golden, gotFile, want)
+			}
+			gotFS, err := FS(templates.FS, c.tpl, c.vars)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if gotFS != string(want) {
+				t.Errorf("FS mismatch for %s\n got: %q\nwant: %q", c.golden, gotFS, want)
+			}
+		})
+	}
+}
+
+func TestGoldenPanelFS(t *testing.T) {
+	cases := []struct {
+		golden, tpl string
+		vars        map[string]string
+	}{
+		{
+			"lemp-panel.service",
+			"panel/lemp-panel.service",
+			map[string]string{"BIN": "/opt/meow-lemp/panel/lemp-panel"},
+		},
+		{
+			"lemp-panel-helper.service",
+			"panel/lemp-panel-helper.service",
+			map[string]string{"BIN": "/opt/meow-lemp/panel/lemp-panel"},
+		},
+		{
+			"panel-vhost.conf",
+			"panel/panel-vhost.conf",
+			map[string]string{
+				"DOMAIN":   "panel.example.com",
+				"HTPASSWD": "/etc/nginx/.htpasswd-panel",
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.golden, func(t *testing.T) {
+			got, err := FS(templates.FS, c.tpl, c.vars)
 			if err != nil {
 				t.Fatal(err)
 			}

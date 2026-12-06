@@ -3,6 +3,7 @@ package render
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
 	"strings"
@@ -31,6 +32,20 @@ func File(path string, vars map[string]string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return renderBytes(b, vars)
+}
+
+// FS reads the template named name from fsys and renders it. Trailing newlines
+// are normalised so the result ends with exactly one "\n", matching File.
+func FS(fsys fs.FS, name string, vars map[string]string) (string, error) {
+	b, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return "", err
+	}
+	return renderBytes(b, vars)
+}
+
+func renderBytes(b []byte, vars map[string]string) (string, error) {
 	out, err := Render(strings.TrimRight(string(b), "\n"), vars)
 	if err != nil {
 		return "", err

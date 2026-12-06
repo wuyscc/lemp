@@ -1,0 +1,427 @@
+package panel
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"meow/internal/core/prompt"
+	"meow/internal/core/secrets"
+	"meow/internal/core/stack/certbot"
+	"meow/internal/core/stack/login"
+	"meow/internal/core/stack/nginx"
+	"meow/internal/core/stack/site"
+	"meow/internal/core/state"
+	"meow/internal/core/svc"
+	"meow/internal/core/sys"
+	"meow/internal/core/txn"
+	"meow/internal/core/ui"
+)
+
+type fakeDistro struct {
+	selinuxProxyCalled bool
+}
+
+func (f *fakeDistro) SELinuxProxy(context.Context) error {
+	f.selinuxProxyCalled = true
+	return nil
+}
+
+func (f *fakeDistro) NginxFixLabels(context.Context) error { return nil }
+func (f *fakeDistro) PHPFPMBin(string) string              { return "" }
+func (f *fakeDistro) PHPFPMService(string) string          { return "" }
+func (f *fakeDistro) CertbotInstall(context.Context) error { return nil }
+func (f *fakeDistro) CertbotTimer() string                 { return "certbot.timer" }
+
+type testEnv struct {
+	root   string
+	runner *sys.Fake
+	out    *bytes.Buffer
+	errOut *bytes.Buffer
+	ui     *ui.UI
+	distro *fakeDistro
+	creds  *secrets.Store
+	mgr    *Manager
+}
+
+func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
+	t.Helper()
+	root := t.TempDir()
+	r := sys.NewFake()
+	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+	u := ui.New(ui.Options{
+		Out:    out,
+		Err:    errOut,
+		DryRun: dryRun,
+		Runner: r,
+	})
+	d := &fakeDistro{}
+	layout := nginx.At(root)
+	if err := os.MkdirAll(layout.VhostDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if envMap == nil {
+		envMap = map[string]string{
+			"MEOW_SSL_EMAIL": "a@example.com",
+			"MEOW_REMOVE":    "y",
+		}
+	}
+	p := &prompt.Prompter{
+		UI:     u,
+		Getenv: func(k string) string { return envMap[k] },
+	}
+	credsPath := filepath.Join(root, "creds")
+	creds := &secrets.Store{
+		Path:   credsPath,
+		Sealer: &secrets.Sealer{Path: filepath.Join(root, "creds.key")},
+	}
+	svcs := svc.Manager{UI: u, Runner: r}
+	tx := txn.New(r, u, d, svcs)
+	st := state.Store{Root: root}
+	cb := &certbot.Manager{
+		Runner:   r,
+		UI:       u,
+		Prompter: p,
+		LookupHost: func(context.Context, string) ([]string, error) {
+			return []string{"1.2.3.4"}, nil
+		},
+		LookPath: func(string) (string, error) { return "/usr/bin/certbot", nil },
+		Distro:   d,
+		Layout:   layout,
+		State:    st,
+		Svc:      svcs,
+		Email:    "a@example.com",
+		Yes:      true,
+		Root:     root,
+	}
+	mgr := &Manager{
+		BinPath:   filepath.Join(root, "opt", "lemp-panel"),
+		DataDir:   filepath.Join(root, "var", "lib", "lemp-panel"),
+		UnitDir:   filepath.Join(root, "units"),
+		Arch:      "x86_64",
+		Runner:    r,
+		UI:        u,
+		Prompter:  p,
+		Distro:    d,
+		Layout:    layout,
+		Vhosts:    site.Vhosts{Dir: layout.VhostDir(), SitesRoot: filepath.Join(root, "www")},
+		Txn:       tx,
+		Svc:       svcs,
+		Login:     &login.Manager{Layout: layout, Store: creds},
+		Certbot:   cb,
+		State:     st,
+		CredsPath: credsPath,
+	}
+	return &testEnv{
+		root:   root,
+		runner: r,
+		out:    out,
+		errOut: errOut,
+		ui:     u,
+		distro: d,
+		creds:  creds,
+		mgr:    mgr,
+	}
+}
+
+func writeEnvJSON(t *testing.T, st state.Store) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(st.EnvFile()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.EnvFile(), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeFakeBin(t *testing.T, dir string) string {
+	t.Helper()
+	p := filepath.Join(dir, "fake-bin")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho fake-panel\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func stubSuccessCommands(r *sys.Fake) {
+	r.On("id lemp-panel", sys.Result{}, errors.New("no such user"))
+	r.On("nginx -t", sys.Result{}, nil)
+}
+
+func TestPanelInstallValidationAndDryRun(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, nil)
+	fakeBin := writeFakeBin(t, e.root)
+
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "bad_domain", Binary: fakeBin}); err == nil {
+		t.Fatal("expected bad domain rejected")
+	}
+	if err := e.mgr.Install(ctx, InstallOptions{Binary: fakeBin}); err == nil {
+		t.Fatal("expected missing domain rejected")
+	}
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com", Binary: fakeBin}); err == nil {
+		t.Fatal("expected error without env.json")
+	}
+	writeEnvJSON(t, e.mgr.State)
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com", Binary: filepath.Join(e.root, "nope")}); err == nil {
+		t.Fatal("expected missing binary file rejected")
+	}
+
+	// Foreign vhost not overwritten.
+	conf := e.mgr.Layout.Vhost("panel.example.com")
+	if err := os.WriteFile(conf, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com", Binary: fakeBin}); err == nil {
+		t.Fatal("expected foreign vhost not overwritten")
+	}
+	_ = os.Remove(conf)
+
+	// Dry-run writes nothing.
+	dry := newTestEnv(t, true, nil)
+	writeEnvJSON(t, dry.mgr.State)
+	dryBin := writeFakeBin(t, dry.root)
+	if err := dry.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com", Binary: dryBin}); err != nil {
+		t.Fatalf("dry-run install failed: %v", err)
+	}
+	if _, err := os.Stat(dry.mgr.Layout.Vhost("panel.example.com")); !os.IsNotExist(err) {
+		t.Fatal("dry-run must not write vhost")
+	}
+	if _, err := os.Stat(dry.mgr.UnitDir); !os.IsNotExist(err) {
+		t.Fatal("dry-run must not write units")
+	}
+}
+
+func TestPanelInstallReinstallPasswdRemove(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	fakeBin := writeFakeBin(t, e.root)
+	stubSuccessCommands(e.runner)
+
+	if d, err := e.mgr.Domain(); err != nil || d != "" {
+		t.Fatalf("Domain() before install = (%q, %v), want (\"\", nil)", d, err)
+	}
+
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "Panel.Example.com", Binary: fakeBin}); err != nil {
+		t.Fatalf("Install failed: %v", err)
+	}
+
+	if d, err := e.mgr.Domain(); err != nil || d != "panel.example.com" {
+		t.Fatalf("Domain() = (%q, %v), want panel.example.com", d, err)
+	}
+
+	st, err := os.Stat(e.mgr.BinPath)
+	if err != nil {
+		t.Fatalf("stat binary: %v", err)
+	}
+	if st.Mode().Perm() != 0o755 {
+		t.Fatalf("binary mode = %o, want 755", st.Mode().Perm())
+	}
+
+	for _, unit := range []string{"lemp-panel.service", "lemp-panel-helper.service"} {
+		b, err := os.ReadFile(filepath.Join(e.mgr.UnitDir, unit))
+		if err != nil {
+			t.Fatalf("read unit %s: %v", unit, err)
+		}
+		if !strings.Contains(string(b), "ExecStart="+e.mgr.BinPath) {
+			t.Fatalf("%s missing ExecStart=%s:\n%s", unit, e.mgr.BinPath, string(b))
+		}
+	}
+
+	conf := e.mgr.Layout.Vhost("panel.example.com")
+	vhostBytes, err := os.ReadFile(conf)
+	if err != nil {
+		t.Fatalf("read vhost: %v", err)
+	}
+	vhostStr := string(vhostBytes)
+	if !strings.HasPrefix(vhostStr, "# meow-lemp: type=panel php=-\n") {
+		t.Fatalf("unexpected vhost header:\n%s", vhostStr)
+	}
+	ht := e.mgr.Layout.Htpasswd("panel")
+	if !strings.Contains(vhostStr, "auth_basic_user_file "+ht+";") {
+		t.Fatalf("vhost missing auth_basic_user_file:\n%s", vhostStr)
+	}
+
+	ht1, err := os.ReadFile(ht)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(ht1), "panel:") {
+		t.Fatalf("unexpected htpasswd content: %q", string(ht1))
+	}
+	pass1, ok, err := e.creds.Get("panel_htpasswd_password")
+	if err != nil || !ok || pass1 == "" {
+		t.Fatalf("expected panel_htpasswd_password in creds, got (%q, %v, %v)", pass1, ok, err)
+	}
+	if !e.distro.selinuxProxyCalled {
+		t.Fatal("expected SELinuxProxy to be called")
+	}
+
+	// Re-install keeps existing htpasswd.
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com", Binary: fakeBin}); err != nil {
+		t.Fatalf("re-install failed: %v", err)
+	}
+	ht2, err := os.ReadFile(ht)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(ht1, ht2) {
+		t.Fatal("re-install must keep existing htpasswd")
+	}
+
+	// Passwd rotates htpasswd and saves a second password.
+	newPass, err := e.mgr.Passwd(ctx)
+	if err != nil {
+		t.Fatalf("Passwd failed: %v", err)
+	}
+	if newPass == "" {
+		t.Fatal("expected non-empty rotated password")
+	}
+	ht3, err := os.ReadFile(ht)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(ht1, ht3) {
+		t.Fatal("expected htpasswd to change after Passwd")
+	}
+	pass2, ok, err := e.creds.Get("panel_htpasswd_password")
+	if err != nil || !ok || pass2 != newPass || pass2 == pass1 {
+		t.Fatalf("expected rotated password %q != %q in creds, got (%q, %v, %v)", newPass, pass1, pass2, ok, err)
+	}
+
+	// Remove fails on bad nginx config and rolls back.
+	e.runner.On("nginx -t", sys.Result{}, errors.New("nginx -t failed"))
+	if err := e.mgr.Remove(ctx); err == nil {
+		t.Fatal("expected Remove to fail when nginx -t fails")
+	}
+	for _, p := range []string{conf, ht, e.mgr.BinPath} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected %s kept after rollback: %v", p, err)
+		}
+	}
+	for _, line := range e.runner.Lines() {
+		if strings.Contains(line, "disable --now") {
+			t.Fatalf("services should not be stopped on rollback, got %q", line)
+		}
+	}
+
+	// Remove succeeds and cleans up.
+	e.runner.On("nginx -t", sys.Result{}, nil)
+	if err := e.mgr.Remove(ctx); err != nil {
+		t.Fatalf("Remove failed: %v", err)
+	}
+	for _, p := range []string{
+		conf,
+		ht,
+		e.mgr.BinPath,
+		filepath.Join(e.mgr.UnitDir, "lemp-panel.service"),
+		filepath.Join(e.mgr.UnitDir, "lemp-panel-helper.service"),
+	} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("expected %s removed after Remove", p)
+		}
+	}
+	if _, err := e.mgr.Passwd(ctx); err == nil {
+		t.Fatal("expected Passwd after Remove to fail")
+	}
+
+	// Install fails on bad nginx config and rolls back new vhost.
+	e.runner.On("nginx -t", sys.Result{}, errors.New("nginx -t failed"))
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com", Binary: fakeBin}); err == nil {
+		t.Fatal("expected Install to fail when nginx -t fails")
+	}
+	if _, err := os.Stat(conf); !os.IsNotExist(err) {
+		t.Fatal("expected new vhost rolled back on nginx -t failure")
+	}
+}
+
+func makePanelTarGz(t *testing.T, content []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	hdr := &tar.Header{
+		Name: "lemp-panel",
+		Mode: 0o755,
+		Size: int64(len(content)),
+	}
+	if err := tw.WriteHeader(hdr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestPanelInstallFetchTarball(t *testing.T) {
+	ctx := context.Background()
+	wantBin := []byte("#!/bin/sh\necho fetched-panel\n")
+	tgz := makePanelTarGz(t, wantBin)
+	sum := sha256.Sum256(tgz)
+	sumHex := hex.EncodeToString(sum[:])
+
+	badSum := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/meowlemp-linux-amd64.tar.gz":
+			_, _ = w.Write(tgz)
+		case "/meowlemp-linux-amd64.tar.gz.sha256":
+			if badSum {
+				_, _ = w.Write([]byte("0000000000000000000000000000000000000000000000000000000000000000  meowlemp-linux-amd64.tar.gz\n"))
+				return
+			}
+			_, _ = fmt.Fprintf(w, "%s  meowlemp-linux-amd64.tar.gz\n", sumHex)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Checksum mismatch fails cleanly.
+	badSum = true
+	eBad := newTestEnv(t, false, nil)
+	writeEnvJSON(t, eBad.mgr.State)
+	eBad.mgr.PanelURL = srv.URL
+	eBad.mgr.HTTP = srv.Client()
+	stubSuccessCommands(eBad.runner)
+	if err := eBad.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com"}); err == nil {
+		t.Fatal("expected checksum mismatch error")
+	}
+
+	// Valid checksum downloads, verifies, extracts, and installs.
+	badSum = false
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	e.mgr.PanelURL = srv.URL
+	e.mgr.HTTP = srv.Client()
+	stubSuccessCommands(e.runner)
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com"}); err != nil {
+		t.Fatalf("Install with fetch failed: %v", err)
+	}
+	gotBin, err := os.ReadFile(e.mgr.BinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBin, wantBin) {
+		t.Fatalf("installed binary = %q, want %q", gotBin, wantBin)
+	}
+}

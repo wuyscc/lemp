@@ -1,0 +1,231 @@
+package certbot
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"meow/internal/core/prompt"
+	"meow/internal/core/stack/nginx"
+	"meow/internal/core/state"
+	"meow/internal/core/svc"
+	"meow/internal/core/sys"
+	"meow/internal/core/ui"
+)
+
+type fakeDistro struct {
+	installed bool
+	installFn func(ctx context.Context) error
+	timer     string
+}
+
+func (f *fakeDistro) CertbotInstall(ctx context.Context) error {
+	f.installed = true
+	if f.installFn != nil {
+		return f.installFn(ctx)
+	}
+	return nil
+}
+
+func (f *fakeDistro) CertbotTimer() string { return f.timer }
+
+type fakeHTTP struct {
+	resp map[string]string
+}
+
+func (f fakeHTTP) Do(req *http.Request) (*http.Response, error) {
+	body, ok := f.resp[req.URL.String()]
+	if !ok {
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}, nil
+}
+
+type testEnv struct {
+	root   string
+	runner *sys.Fake
+	out    *bytes.Buffer
+	errOut *bytes.Buffer
+	ui     *ui.UI
+	distro *fakeDistro
+	mgr    *Manager
+}
+
+func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
+	t.Helper()
+	root := t.TempDir()
+	r := sys.NewFake()
+	out, errOut := &bytes.Buffer{}, &bytes.Buffer{}
+	u := ui.New(ui.Options{
+		Out:    out,
+		Err:    errOut,
+		DryRun: dryRun,
+		Runner: r,
+	})
+	d := &fakeDistro{timer: "certbot.timer"}
+	layout := nginx.At(root)
+	if err := os.MkdirAll(layout.VhostDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if envMap == nil {
+		envMap = map[string]string{}
+	}
+	p := &prompt.Prompter{
+		UI:     u,
+		Getenv: func(k string) string { return envMap[k] },
+	}
+	mgr := &Manager{
+		Runner:   r,
+		UI:       u,
+		Prompter: p,
+		HTTP: fakeHTTP{resp: map[string]string{
+			"https://api.ipify.org":  "1.2.3.4\n",
+			"https://api6.ipify.org": "2001:db8::1\n",
+		}},
+		LookupHost: func(_ context.Context, host string) ([]string, error) {
+			return []string{"1.2.3.4", "2001:db8::1"}, nil
+		},
+		LookPath: func(string) (string, error) { return "/usr/bin/certbot", nil },
+		Distro:   d,
+		Layout:   layout,
+		State:    state.Store{Root: root},
+		Svc:      svc.Manager{UI: u, Runner: r},
+		Email:    "admin@example.com",
+		Root:     root,
+	}
+	return &testEnv{root: root, runner: r, out: out, errOut: errOut, ui: u, distro: d, mgr: mgr}
+}
+
+func writeVhost(t *testing.T, layout nginx.Layout, domain string) {
+	t.Helper()
+	if err := os.WriteFile(layout.Vhost(domain), []byte("server {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSSLValidation(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	ctx := context.Background()
+
+	if err := e.mgr.SSL(ctx, Options{Domain: "bad_domain"}); err == nil {
+		t.Fatal("expected error for invalid domain")
+	}
+	if err := e.mgr.SSL(ctx, Options{Domain: "example.com"}); err == nil {
+		t.Fatal("expected error when vhost is missing")
+	}
+}
+
+func TestSSLSuccessAndHook(t *testing.T) {
+	e := newTestEnv(t, false, map[string]string{"MEOW_SSL_EMAIL": "a@example.com"})
+	writeVhost(t, e.mgr.Layout, "example.com")
+	e.mgr.Email = ""
+	e.mgr.Staging = true
+	e.mgr.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+	e.runner.On("certbot --nginx -d example.com -d www.example.com --redirect --non-interactive --agree-tos -m a@example.com --staging", sys.Result{}, nil)
+	e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
+	e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, nil)
+
+	if err := e.mgr.SSL(context.Background(), Options{Domain: "Example.COM", WWW: true}); err != nil {
+		t.Fatalf("SSL failed: %v", err)
+	}
+	if !e.distro.installed {
+		t.Fatal("expected CertbotInstall to be called when certbot is not on PATH")
+	}
+	hook := filepath.Join(e.root, defaultHookPath)
+	b, err := os.ReadFile(hook)
+	if err != nil {
+		t.Fatalf("read hook: %v", err)
+	}
+	if string(b) != "#!/bin/sh\nsystemctl reload nginx\n" {
+		t.Fatalf("hook content = %q", string(b))
+	}
+	st, err := os.Stat(hook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o755 {
+		t.Fatalf("hook mode = %o, want 755", st.Mode().Perm())
+	}
+	if got := e.mgr.State.Get("acme_email"); got != "a@example.com" {
+		t.Fatalf("state acme_email = %q, want a@example.com", got)
+	}
+}
+
+func TestSSLDNSCheckMismatchAbortAndContinue(t *testing.T) {
+	t.Run("abort on mismatch", func(t *testing.T) {
+		e := newTestEnv(t, false, map[string]string{
+			"MEOW_SSL_EMAIL":    "a@example.com",
+			"MEOW_SSL_CONTINUE": "n",
+		})
+		writeVhost(t, e.mgr.Layout, "example.com")
+		e.mgr.LookupHost = func(context.Context, string) ([]string, error) {
+			return []string{"9.9.9.9"}, nil
+		}
+		err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"})
+		if err == nil {
+			t.Fatal("expected DNS mismatch abort error")
+		}
+		if len(e.runner.Calls()) != 0 {
+			t.Fatalf("expected no commands run on abort, got %v", e.runner.Lines())
+		}
+	})
+
+	t.Run("warn and continue when Yes=true", func(t *testing.T) {
+		e := newTestEnv(t, false, map[string]string{
+			"MEOW_SSL_EMAIL": "a@example.com",
+		})
+		writeVhost(t, e.mgr.Layout, "example.com")
+		e.mgr.Yes = true
+		e.mgr.LookupHost = func(context.Context, string) ([]string, error) {
+			return nil, nil
+		}
+		e.runner.On("certbot --nginx -d example.com --redirect --non-interactive --agree-tos -m a@example.com", sys.Result{}, nil)
+		e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
+		e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, errors.New("disabled"))
+
+		if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
+			t.Fatalf("expected continue with Yes=true, got: %v", err)
+		}
+		if !strings.Contains(e.errOut.String(), "does not resolve yet") {
+			t.Fatalf("expected DNS warning in stderr, got %q", e.errOut.String())
+		}
+		if !strings.Contains(e.errOut.String(), "Could not enable certbot.timer") {
+			t.Fatalf("expected timer warning in stderr, got %q", e.errOut.String())
+		}
+	})
+}
+
+func TestSSLDryRun(t *testing.T) {
+	e := newTestEnv(t, true, nil)
+	writeVhost(t, e.mgr.Layout, "example.com")
+	e.mgr.Email = ""
+	e.mgr.LookPath = func(string) (string, error) { return "", errors.New("missing") }
+
+	if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
+		t.Fatalf("dry-run SSL failed: %v", err)
+	}
+	if e.distro.installed {
+		t.Fatal("dry-run must not install certbot")
+	}
+	if len(e.runner.Calls()) != 0 {
+		t.Fatalf("dry-run must not run commands, got %v", e.runner.Lines())
+	}
+	if _, err := os.Stat(filepath.Join(e.root, defaultHookPath)); !os.IsNotExist(err) {
+		t.Fatal("dry-run must not write hook")
+	}
+	if e.mgr.State.Get("acme_email") != "" {
+		t.Fatal("dry-run must not write state")
+	}
+}

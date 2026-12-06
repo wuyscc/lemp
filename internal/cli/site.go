@@ -1,0 +1,117 @@
+package cli
+
+import (
+	"fmt"
+	"text/tabwriter"
+
+	"github.com/spf13/cobra"
+
+	"meow/internal/core/stack/site"
+)
+
+func newSiteCmd() *cobra.Command {
+	root := &cobra.Command{
+		Use:     "site",
+		Short:   "add | list | remove | fix | root",
+		GroupID: groupSites,
+	}
+	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
+
+	add := &cobra.Command{
+		Use:   "add DOMAIN",
+		Short: "create a site and nginx vhost",
+		Args:  cobra.ExactArgs(1),
+	}
+	typ := add.Flags().String("type", "php", "site type: php, static, wordpress, or laravel")
+	phpVer := add.Flags().String("php", "", "PHP version (default: installed PHP)")
+	withDB := add.Flags().Bool("db", false, "create a database and user for the site")
+	withPMA := add.Flags().Bool("pma", false, "attach phpMyAdmin at /pma")
+	rootPath := add.Flags().String("root", "", "site base directory (default: sites root / DOMAIN)")
+	add.RunE = cliRun(func(e *cliEnv, args []string) error {
+		if _, err := e.loadInstalled(); err != nil {
+			return err
+		}
+		_, err := e.siteMgr().Add(e.ctx, site.AddOptions{
+			Domain: args[0],
+			Type:   *typ,
+			PHP:    *phpVer,
+			Root:   *rootPath,
+			DB:     *withDB,
+			PMA:    *withPMA,
+		})
+		return err
+	})
+
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "list configured sites",
+		Args:  cobra.NoArgs,
+		RunE: cliRun(func(e *cliEnv, _ []string) error {
+			if _, err := e.loadInstalled(); err != nil {
+				return err
+			}
+			entries, err := e.siteMgr().List()
+			if err != nil {
+				return err
+			}
+			w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
+			fmt.Fprintln(w, "DOMAIN\tTYPE\tPHP\tROOT")
+			for _, s := range entries {
+				phpCol := s.PHP
+				if phpCol == "" {
+					phpCol = "-"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Domain, s.Type, phpCol, s.Root)
+			}
+			return w.Flush()
+		}),
+	}
+
+	remove := &cobra.Command{
+		Use:   "remove DOMAIN",
+		Short: "remove a site",
+		Args:  cobra.ExactArgs(1),
+		RunE: cliRun(func(e *cliEnv, args []string) error {
+			if _, err := e.loadInstalled(); err != nil {
+				return err
+			}
+			return e.siteMgr().Remove(e.ctx, args[0])
+		}),
+	}
+
+	fix := &cobra.Command{
+		Use:   "fix [DOMAIN]",
+		Short: "reset owner and permissions of one site or all sites",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: cliRun(func(e *cliEnv, args []string) error {
+			if _, err := e.loadInstalled(); err != nil {
+				return err
+			}
+			domain := ""
+			if len(args) == 1 {
+				domain = args[0]
+			}
+			return e.siteMgr().Fix(e.ctx, domain)
+		}),
+	}
+
+	siteRoot := &cobra.Command{
+		Use:   "root [PATH]",
+		Short: "show or set the default sites root directory",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: cliRun(func(e *cliEnv, args []string) error {
+			if _, err := e.loadInstalled(); err != nil {
+				return err
+			}
+			mgr := e.siteMgr()
+			if len(args) == 0 {
+				fmt.Fprintln(e.out, mgr.GetRoot())
+				return nil
+			}
+			return mgr.SetRoot(e.ctx, args[0])
+		}),
+	}
+
+	root.AddCommand(add, list, remove, fix, siteRoot)
+	return root
+}

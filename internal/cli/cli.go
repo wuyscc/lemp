@@ -4,6 +4,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 )
@@ -18,26 +19,6 @@ const (
 	groupInfo  = "info"
 )
 
-// stub describes a command that exists in the bash CLI and is ported in a later milestone.
-type stub struct{ use, short, group string }
-
-var stubs = []stub{
-	{"install", "install nginx, a database (MariaDB or MySQL) and PHP-FPM", groupSetup},
-	{"tune", "size DB, PHP-FPM and nginx for this server's RAM/CPU", groupSetup},
-	{"php", "show | set KEY=VALUE...   change PHP settings", groupSetup},
-	{"site", "add | list | remove | fix | root", groupSites},
-	{"pma", "install | remove | attach DOMAIN", groupApps},
-	{"composer", "install", groupApps},
-	{"wp", "install DOMAIN", groupApps},
-	{"laravel", "new DOMAIN", groupApps},
-	{"ssl", "DOMAIN   free HTTPS certificate (Let's Encrypt)", groupApps},
-	{"panel", "install | remove | passwd", groupApps},
-	{"versions", "list installable versions with LTS/EOL status", groupInfo},
-	{"update", "fetch the latest meow-lemp", groupInfo},
-	{"verify", "check installed files against manifest.txt", groupInfo},
-	{"status", "OS, services, sites and extras", groupInfo},
-}
-
 // NewRoot builds the command tree. Output goes to stdout/stderr; cobra's own error
 // and usage printing is silenced so Run decides what reaches which stream.
 func NewRoot(stdout, stderr io.Writer) *cobra.Command {
@@ -47,6 +28,18 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 		Version:       Version,
 		SilenceErrors: true,
 		SilenceUsage:  true,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+			}
+			return nil
+		},
+		RunE: cliRun(func(e *cliEnv, _ []string) error {
+			if _, err := os.Stat(e.state.File()); err == nil {
+				return e.runStatus()
+			}
+			return e.runWelcome()
+		}),
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
@@ -59,19 +52,26 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 		&cobra.Group{ID: groupDB, Title: "Databases"},
 		&cobra.Group{ID: groupInfo, Title: "Info"},
 	)
-	for _, s := range stubs {
-		name := s.use
-		root.AddCommand(&cobra.Command{
-			Use:     name,
-			Short:   s.short,
-			GroupID: s.group,
-			Args:    cobra.ArbitraryArgs,
-			RunE: func(*cobra.Command, []string) error {
-				return fmt.Errorf("%s: not yet implemented in this build", name)
-			},
-		})
-	}
-	root.AddCommand(newDBCmd())
+
+	root.AddCommand(
+		newInstallCmd(),
+		newTuneCmd(),
+		newPHPCmd(),
+		newSiteCmd(),
+		newPMACmd(),
+		newComposerCmd(),
+		newWPCmd(),
+		newLaravelCmd(),
+		newSSLCmd(),
+		newPanelCmd(),
+		newDBCmd(),
+		newSecretCmd(),
+		newVersionsCmd(),
+		newUpdateCmd(),
+		newVerifyCmd(),
+		newStatusCmd(),
+	)
+
 	root.AddCommand(&cobra.Command{
 		Use:     "version",
 		Short:   "print the installed version",

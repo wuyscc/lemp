@@ -57,7 +57,7 @@ const (
 )
 
 // ErrNoKey is returned when no key file path is configured.
-var ErrNoKey = errors.New("backup encryption key not configured")
+var ErrNoKey = errors.New("encryption key not configured")
 
 var errCorrupt = errors.New("corrupt secret")
 
@@ -260,6 +260,17 @@ func (s *Sealer) OpenCtx(ctx string, sealed []byte) ([]byte, error) {
 		}
 	}
 	return nil, errCorrupt
+}
+
+// OpenCtxOrLegacy opens a version 1 value sealed with ctx, falling back to
+// Open (empty context and legacy v0 format) when ctx is non-empty and
+// decryption with ctx fails. Use this only when migrating pre-context values.
+func (s *Sealer) OpenCtxOrLegacy(ctx string, sealed []byte) ([]byte, error) {
+	out, err := s.OpenCtx(ctx, sealed)
+	if errors.Is(err, errCorrupt) && ctx != "" {
+		return s.Open(sealed)
+	}
+	return out, err
 }
 
 // isWrapped reports whether a key file holds a systemd-creds wrapped key. A

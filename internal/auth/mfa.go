@@ -87,10 +87,7 @@ func (s *Service) secret(userID int64) (secret []byte, enabled bool, err error) 
 	if len(sealed) == 0 || s.sealer == nil {
 		return nil, enabled, nil
 	}
-	secret, err = s.sealer.OpenCtx("totp", sealed)
-	if err != nil {
-		secret, err = s.sealer.Open(sealed)
-	}
+	secret, err = s.sealer.OpenCtxOrLegacy("totp", sealed)
 	return secret, enabled, err
 }
 

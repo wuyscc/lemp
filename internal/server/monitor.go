@@ -105,8 +105,11 @@ type Monitor struct {
 	sent []time.Time
 }
 
-// NewMonitor builds the monitor. sealer protects channel secrets (shared with backups).
+// NewMonitor builds the monitor. sealer protects channel secrets.
 func NewMonitor(db *sql.DB, h Helper, e *state.Env, sealer *secrets.Sealer, now func() time.Time) *Monitor {
+	if sealer == nil {
+		sealer = &secrets.Sealer{}
+	}
 	m := &Monitor{db: db, h: h, env: e, now: now, sealer: sealer,
 		disk: func() (uint64, uint64, error) { return sysinfo.DiskUsage(e.SitesRoot) }}
 	m.probe = newProbeClient(nil)

@@ -302,6 +302,36 @@ func TestNoKeyPath(t *testing.T) {
 	if _, err := s.OpenCtx("c", []byte("x")); !errors.Is(err, ErrNoKey) {
 		t.Fatalf("OpenCtx err = %v", err)
 	}
+	if _, err := s.OpenCtxOrLegacy("c", []byte("x")); !errors.Is(err, ErrNoKey) {
+		t.Fatalf("OpenCtxOrLegacy err = %v", err)
+	}
+}
+
+func TestOpenCtxOrLegacy(t *testing.T) {
+	ls := &Sealer{Path: legacyKeyPath(t)}
+	if got, err := ls.OpenCtxOrLegacy("totp", legacySealed(t)); err != nil || string(got) != legacyPlain {
+		t.Fatalf("OpenCtxOrLegacy(legacy) = %q, %v", got, err)
+	}
+
+	s := newSealer(t)
+	v1Ctx, err := s.SealCtx("totp", []byte("ctx-val"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.OpenCtxOrLegacy("totp", v1Ctx); err != nil || string(got) != "ctx-val" {
+		t.Fatalf("OpenCtxOrLegacy(same ctx) = %q, %v", got, err)
+	}
+	if got, err := s.OpenCtxOrLegacy("other", v1Ctx); err == nil || got != nil {
+		t.Fatalf("OpenCtxOrLegacy(other ctx) = %q, %v; want error", got, err)
+	}
+
+	v1Empty, err := s.Seal([]byte("empty-ctx-val"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.OpenCtxOrLegacy("totp", v1Empty); err != nil || string(got) != "empty-ctx-val" {
+		t.Fatalf("OpenCtxOrLegacy(empty ctx fallback) = %q, %v", got, err)
+	}
 }
 
 func TestKeyCreatedInMissingDir(t *testing.T) {

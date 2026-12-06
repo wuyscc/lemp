@@ -119,10 +119,7 @@ func (m *Monitor) openSecrets(c *Channel) (channelSecrets, error) {
 	if len(c.secret) == 0 {
 		return s, nil
 	}
-	raw, err := m.sealer.OpenCtx("notify", c.secret)
-	if err != nil {
-		raw, err = m.sealer.Open(c.secret)
-	}
+	raw, err := m.sealer.OpenCtxOrLegacy("notify", c.secret)
 	if err != nil {
 		return s, err
 	}

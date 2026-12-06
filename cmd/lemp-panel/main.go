@@ -67,12 +67,13 @@ func serve() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go server.RunRenewer(ctx, h, 24*time.Hour, server.RenewWindow, time.Now)
-	bk := server.NewBackups(db, h, filepath.Join(*data, "backup.key"), time.Now)
+	sealer := &secrets.Sealer{Path: filepath.Join(*data, "backup.key")}
+	bk := server.NewBackups(db, h, sealer, time.Now)
 	go bk.RunScheduler(ctx, time.Minute)
-	mon := server.NewMonitor(db, h, e, bk.Sealer(), time.Now)
+	mon := server.NewMonitor(db, h, e, sealer, time.Now)
 	go mon.RunScheduler(ctx, 10*time.Second)
 	go server.RunAuditPruner(ctx, db, 24*time.Hour, time.Now)
-	log.Fatal(server.New(a, e, db, h, server.WithBackups(bk), server.WithMonitor(mon)).Listen(*listen))
+	log.Fatal(server.New(a, e, db, h, server.WithSealer(sealer), server.WithBackups(bk), server.WithMonitor(mon)).Listen(*listen))
 }
 
 // runHelper runs the root helper daemon. Only root and the panel user may

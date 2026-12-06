@@ -95,12 +95,10 @@ type BackupJob struct {
 // API never returns it. A restore uses a passphrase from the request, or the
 // job's stored one when the request has none.
 type Backups struct {
-	db      *sql.DB
-	h       Helper
-	now     func() time.Time
-	keyPath string // "" = encryption unavailable
-
-	sealer *secrets.Sealer // shared with 2FA secrets
+	db     *sql.DB
+	h      Helper
+	now    func() time.Time
+	sealer *secrets.Sealer
 
 	mu   sync.Mutex     // serialises job mutations
 	busy atomic.Bool    // a run or restore started by this process is in flight
@@ -108,9 +106,12 @@ type Backups struct {
 }
 
 // NewBackups marks runs and restores left "running" by a previous process as
-// failed and returns the service. keyPath is the sealing key file.
-func NewBackups(db *sql.DB, h Helper, keyPath string, now func() time.Time) *Backups {
-	b := &Backups{db: db, h: h, now: now, keyPath: keyPath, sealer: &secrets.Sealer{Path: keyPath}}
+// failed and returns the service.
+func NewBackups(db *sql.DB, h Helper, sealer *secrets.Sealer, now func() time.Time) *Backups {
+	if sealer == nil {
+		sealer = &secrets.Sealer{}
+	}
+	b := &Backups{db: db, h: h, now: now, sealer: sealer}
 	t := now().Unix()
 	for _, q := range []string{
 		`UPDATE backup_runs SET status = 'failed', error = 'interrupted', finished_at = ? WHERE status = 'running'`,
@@ -126,9 +127,6 @@ func NewBackups(db *sql.DB, h Helper, keyPath string, now func() time.Time) *Bac
 	return b
 }
 
-// Sealer is the key-file sealer shared with other secrets (monitoring channels).
-func (b *Backups) Sealer() *secrets.Sealer { return b.sealer }
-
 // Wait blocks until background runs and restores finish (tests, shutdown).
 func (b *Backups) Wait() { b.wg.Wait() }
 
@@ -141,10 +139,7 @@ func (b *Backups) seal(pass string) ([]byte, error) {
 }
 
 func (b *Backups) open(sealed []byte) (string, error) {
-	p, err := b.sealer.OpenCtx("backup-target", sealed)
-	if err != nil {
-		p, err = b.sealer.Open(sealed)
-	}
+	p, err := b.sealer.OpenCtxOrLegacy("backup-target", sealed)
 	return string(p), err
 }
 

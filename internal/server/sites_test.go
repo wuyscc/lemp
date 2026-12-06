@@ -16,6 +16,7 @@ import (
 
 	"meow/internal/auth"
 	"meow/internal/certtest"
+	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/helper"
 	"meow/internal/store"
@@ -114,9 +115,10 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	db.Exec(`INSERT INTO users (username, hash, must_change, created_at) VALUES ('bob', ?, 0, 0)`, h)
 	se.h = &fakeHelper{srv: srv, fail: map[string]error{}}
 	se.clock = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
-	se.bk = NewBackups(db, se.h, filepath.Join(base, "backup.key"), func() time.Time { return se.clock })
-	se.mon = NewMonitor(db, se.h, e, se.bk.Sealer(), func() time.Time { return se.clock })
-	se.app = New(a, e, db, se.h, WithBackups(se.bk), WithMonitor(se.mon))
+	sealer := &secrets.Sealer{Path: filepath.Join(base, "backup.key")}
+	se.bk = NewBackups(db, se.h, sealer, func() time.Time { return se.clock })
+	se.mon = NewMonitor(db, se.h, e, sealer, func() time.Time { return se.clock })
+	se.app = New(a, e, db, se.h, WithSealer(sealer), WithBackups(se.bk), WithMonitor(se.mon))
 	se.env = e
 	se.tok = loginTok(t, se.app)
 	return se

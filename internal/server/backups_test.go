@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"meow/internal/core/secrets"
 	"meow/internal/helper"
 )
 
@@ -264,7 +265,7 @@ func TestBackupEncryptedJob(t *testing.T) {
 	if strings.Contains(fmt.Sprint(j), pass) {
 		t.Fatal("passphrase echoed")
 	}
-	if fi, err := os.Stat(be.bk.keyPath); err != nil || fi.Mode().Perm() != 0o600 || fi.Size() != 32 {
+	if fi, err := os.Stat(be.bk.sealer.Path); err != nil || fi.Mode().Perm() != 0o600 || fi.Size() != 32 {
 		t.Fatalf("key file %v %v", fi, err)
 	}
 	// Not in the database in the clear.
@@ -326,14 +327,14 @@ func TestBackupEncryptedJob(t *testing.T) {
 
 func TestBackupEncryptedNeedsKey(t *testing.T) {
 	be := newBkEnv(t)
-	b := NewBackups(be.bk.db, be.h, "", time.Now)
+	b := NewBackups(be.bk.db, be.h, nil, time.Now)
 	if _, err := b.seal("x"); !errors.Is(err, errNoKey) {
 		t.Fatal(err)
 	}
 	// A wrongly protected key file is refused.
 	p := t.TempDir() + "/k"
 	os.WriteFile(p, make([]byte, 32), 0o644)
-	if _, err := NewBackups(be.bk.db, be.h, p, time.Now).seal("x"); err == nil {
+	if _, err := NewBackups(be.bk.db, be.h, &secrets.Sealer{Path: p}, time.Now).seal("x"); err == nil {
 		t.Fatal("accepted a world-readable key")
 	}
 }
@@ -528,7 +529,7 @@ func TestBackupRecoversInterruptedRuns(t *testing.T) {
 	be := newBkEnv(t)
 	j := be.job(t, nil)
 	be.bk.db.Exec(`INSERT INTO backup_runs (job_id, domain, source, status, started_at, restore_status) VALUES (?, 'example.com', 'manual', 'running', 1, 'running')`, j["id"])
-	NewBackups(be.bk.db, be.h, "", func() time.Time { return be.clock })
+	NewBackups(be.bk.db, be.h, nil, func() time.Time { return be.clock })
 	_, out := be.req(t, "GET", "/api/v1/backups/runs", nil)
 	r := out["data"].([]any)[0].(map[string]any)
 	if r["status"] != "failed" || r["error"] != "interrupted" || r["restore_status"] != "failed" {

@@ -12,6 +12,7 @@ import (
 
 	"meow/internal/api"
 	"meow/internal/auth"
+	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/sysinfo"
 	"meow/web"
@@ -21,16 +22,21 @@ import (
 type Option func(*options)
 
 type options struct {
+	sealer  *secrets.Sealer
 	backups *Backups
 	monitor *Monitor
 }
 
+// WithSealer sets the secrets sealer shared across auth, backups and monitoring.
+// Without it New uses a sealer with no key path (encryption unavailable).
+func WithSealer(s *secrets.Sealer) Option { return func(o *options) { o.sealer = s } }
+
 // WithBackups uses b (also run by the caller's scheduler) for /api/v1/backups.
-// Without it New builds one with no encryption key and the system clock.
+// Without it New builds one using the shared sealer and the system clock.
 func WithBackups(b *Backups) Option { return func(o *options) { o.backups = b } }
 
 // WithMonitor uses m (also run by the caller's scheduler) for /api/v1/monitoring.
-// Without it New builds one on the system clock.
+// Without it New builds one using the shared sealer and the system clock.
 func WithMonitor(m *Monitor) Option { return func(o *options) { o.monitor = m } }
 
 // New builds the app. db holds panel state (sites, database registry); h is the root helper client.
@@ -39,13 +45,16 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 	for _, f := range opts {
 		f(&o)
 	}
+	if o.sealer == nil {
+		o.sealer = &secrets.Sealer{}
+	}
 	if o.backups == nil {
-		o.backups = NewBackups(db, h, "", time.Now)
+		o.backups = NewBackups(db, h, o.sealer, time.Now)
 	}
 	if o.monitor == nil {
-		o.monitor = NewMonitor(db, h, e, o.backups.sealer, time.Now)
+		o.monitor = NewMonitor(db, h, e, o.sealer, time.Now)
 	}
-	a.UseSealer(o.backups.sealer)
+	a.UseSealer(o.sealer)
 	sec := &security{a: a, h: h, now: time.Now}
 	app := fiber.New(fiber.Config{ErrorHandler: api.ErrorHandler, BodyLimit: 2 << 20, // 1 MiB uploads plus multipart framing; the files handler enforces the real caps
 		// nginx on loopback sets X-Real-IP; trust it only from loopback peers so clients cannot spoof their IP.

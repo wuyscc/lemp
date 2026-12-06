@@ -1,10 +1,25 @@
 # VM test checklist
 
-Nothing in the panel has run on real Linux yet; every item below is currently covered only by fakes or a macOS dev stack. Run this on a **throwaway** server, one per family if possible: Debian/Ubuntu and Rocky/Alma (SELinux on). Ordered by risk: stop at the first section that fails, because later ones depend on it.
+Apart from the container checks in "Real-server checks" (nginx config staging, snippets and the DB module against real servers), nothing in the panel has run on real Linux yet; every numbered item below is currently covered only by fakes or a macOS dev stack. Run this on a **throwaway** server, one per family if possible: Debian/Ubuntu and Rocky/Alma (SELinux on). Ordered by risk: stop at the first section that fails, because later ones depend on it.
 
 Prerequisites: a public IP, a domain whose A record points at the VM (for HTTPS and certificates), a second throwaway domain for a site, root SSH. For backups: an S3-compatible bucket (or local MinIO) and an SFTP account you can destroy.
 
 Legend: **expect** = what a pass looks like. If it fails, note the exact output and the journal (`journalctl -u lemp-panel-helper -u lemp-panel --since "5 min ago"`).
+
+## Real-server checks (containers, before the VM)
+
+`tests/real/run.sh [nginx] [mariadb] [mysql]` runs the `TestReal*` integration tests against a real nginx, MariaDB and MySQL, each in a throwaway Docker container (`--network none`, no published ports, removed on exit). The test binaries are cross-compiled for the Docker host's architecture and run inside the containers against the worktree mounted read-only. They skip unless `MEOW_REAL_NGINX=1`, `MEOW_REAL_DB=mariadb|mysql` or `MEOW_REAL_LEDGER=1` is set, so `go test ./...` stays offline; never set those on a machine you care about (the nginx tests write under `/etc/nginx` and `/var/www`, the DB tests create and drop `mv_*` objects as root). Images: `NGINX_IMAGE` (default `nginx:stable`, nginx.org's package and layout), `MARIADB_IMAGE` (`mariadb:11.8`), `MYSQL_IMAGE` (`mysql:8.4`).
+
+What they cover:
+
+- `nginx.Stage`: a valid candidate passes; unknown directive, missing brace, include of a missing file and a missing certificate fail with nginx's text naming the real path; absolute, quoted, relative, glob and mid-line (`location /x { include ...; }`) includes read the candidate, not the live file; the live tree is byte-identical afterwards and no staging dir is left; the installer's golden vhosts pass.
+- Helper actions with the real `nginx -t` and reload: every catalogue snippet (defaults and custom values) previews and applies; a template vhost including all ten (rate-limit's http part, redirects, basic auth) passes, also over HTTPS with a certificate uploaded through `cert.upload`; the running nginx answers a CORS preflight; removing an included snippet fails and rolls back; the file editor's test/save reject a broken vhost or snippet with nginx's text, a valid save marks the vhost user-edited and reset re-renders it.
+- DB module on both engines: every statement of create/drop database, create/drop user, set password, grant (presets, custom lists, all of the allowlist), revoke and adopt runs; `SHOW GRANTS` and `List`/`ClassifyLive` agree; `_` in a name is escaped (the grant does not reach `shopxa`); ERROR 1007/1396 map to "exists", 1141 is tolerated on revoke; GRANT never creates an account (MariaDB 1133, MySQL 1410); GRANT OPTION of an adopted account is removed; a password using the whole allowed alphabet works and is never in the client's argv or environment (read from `/proc` while the client waits on stdin), also with the helper's argv.
+- The ledger's directory flock: six processes and two goroutines race read-modify-writes on one file on a Linux filesystem; with the lock nothing is lost or resurrected (a control run without it loses most entries).
+
+Last run (arm64): nginx 1.30.8 and 1.31.10, MariaDB 10.11.20, 11.8.10 and 12.3.4, MySQL 8.4.13 and 9.7.4: all pass.
+
+Still needs the VM: systemd units and `systemctl reload` (the containers run `nginx -s reload`), SELinux labels on Rocky/Alma (`restorecon` of `/run/nginx.pid`, contexts of written files), the helper socket's peer-credential check and file modes, certbot and real certificates, the distro packages' paths (Debian/RHEL sockets, `/root/.my.cnf` on RHEL MySQL), the panel's REST layer and the browser UI end to end.
 
 ## 0. Install
 
@@ -36,6 +51,25 @@ Legend: **expect** = what a pass looks like. If it fails, note the exact output 
 - [ ] Redirects, rate limit, basic auth, open_basedir: request each with curl and confirm behaviour.
 - [ ] **Rocky/Alma only**: SELinux denials: `ausearch -m avc -ts recent` is empty after creating, editing and deleting a site.
 
+### nginx file editor
+
+- [ ] `/nginx` lists `conf.d/*.conf` and `conf.d/snippets/*.conf` with their state (managed, installer, user-edited, snippet); `00-lemp.conf` and the panel's own vhost are not listed or editable.
+- [ ] Open a site's vhost, add `bogus_directive on;`, **Test**. **expect** 422 with nginx's own text naming `/etc/nginx/conf.d/<domain>.conf:<line>` (no `/tmp/meow-nginx-stage-*` path); **Save** of the same content is refused the same way and the file on disk is unchanged (`sha256sum` before/after).
+- [ ] Break a snippet a vhost includes (`gzip maybe;` in `snippets/<domain>--gzip.conf`), Test. **expect** 422 naming the snippet file.
+- [ ] Valid edit of a panel-managed vhost: Test, then Save. **expect** nginx reloaded, the file now carries the user-edited mark, the site page warns that the panel no longer re-renders it, and saving the site from the panel is refused (409) until **Reset to template**, which re-renders it and drops the edits.
+- [ ] Deleting the `# meow-lemp:` header line of a managed vhost in the editor is refused with a message to keep it.
+- [ ] **Rocky/Alma only**: after Test and Save, `ausearch -m avc -ts recent` is empty and `/run/nginx.pid` keeps its label.
+
+### Snippet library
+
+- [ ] Site page, **Snippets**: preview each of the ten with defaults and with changed values. **expect** the rendered files and nginx's "test is successful"; nothing is written by a preview (`ls conf.d/snippets`).
+- [ ] Enable security-headers, cors (with a specific origin), rate-limit and gzip on a live site. **expect** `curl -sI https://<domain>/` shows the security headers and `Access-Control-Allow-Origin`; `curl -si -X OPTIONS -H 'Origin: https://app.example.org' https://<domain>/` answers 204 with `Access-Control-Allow-Methods` and `Access-Control-Max-Age` (those two are absent on a plain GET); hammering the site gets 429 past the burst; `curl -sI -H 'Accept-Encoding: gzip'` on a large text file is gzipped.
+- [ ] Enable rate-limit on two sites. **expect** two zones (`limit_req_zone ... zone=meow_<domain>`), `nginx -t` passes.
+- [ ] Disable each snippet. **expect** the include goes from the vhost first, then the files go; `nginx -t` passes at every step.
+- [ ] Drift `row_without_file`: enable gzip, delete its file by hand (`rm conf.d/snippets/<domain>--gzip.conf`), reload the page. **expect** the drift message; saving the snippet's settings writes the file again. Then edit the file by hand (drop the header line): saving and disabling are refused until the edit is undone.
+- [ ] Drift `file_without_row`: copy a snippet file of the panel's format into `conf.d/snippets/` for a snippet that is not enabled. **expect** the drift message; **Disable** removes the file and answers 200 (it used to answer 404); a second Disable with neither row nor file answers 404.
+- [ ] Failed rollback: make an undo step fail (e.g. `chattr +i` the snippet file, then disable a snippet whose include removal must be undone). **expect** the error says "The rollback did not finish; not undone: ..." naming the steps, and the snippet list shows the resulting drift.
+
 ## 3. PHP config
 
 - [ ] `/php` shows installed versions. Change `upload_max_filesize`, save; `php-fpm -t` passes; `php -i | grep upload_max` via a test script reflects it; reloading does not break other sites.
@@ -56,6 +90,14 @@ Legend: **expect** = what a pass looks like. If it fails, note the exact output 
 - [ ] Reserved/system names (`mysql`, `test_*`) are refused; the helper only drops DBs it created.
 - [ ] Import a small `.sql` and export one; check file integrity and that a large file fails cleanly with a size error.
 - [ ] Deleting a database needs the typed confirmation and the `?confirm=` check.
+- [ ] `meow db list` on a server with an installer-provisioned site (`wp`/`laravel`): databases, users and grants match `SHOW DATABASES` / `SHOW GRANTS`; the managed ones are flagged. **expect** a database with `_` in its name shows its grants under that name (not `shop\_a`).
+- [ ] `meow db create shop_a`, `meow db user add app --db shop_a --priv read_only` (password printed once, also in the credentials store), `meow db grant app shop_a --priv select,insert,create view`, `meow db user passwd app`, `meow db revoke app shop_a`, `meow db user drop app`, `meow db drop shop_a`. **expect** each matches `SHOW GRANTS FOR 'app'@'localhost'`; `--dry-run` previews and changes nothing; `/var/lib/lemp/db-owned.json` (0600 root) lists exactly what exists.
+- [ ] `meow db drop mysql`, `meow db drop test_x`, `meow db drop <a database meow did not create>`: refused before any SQL. `ps -ef | grep -E 'mariadb|mysql'` while a `meow db user add` runs never shows the password.
+- [ ] **RHEL + MySQL only**: the commands work through `/root/.my.cnf` (`--defaults-extra-file`); move the file away and expect a clean `db client failed: ERROR 1045` with no client output.
+- [ ] Panel **Databases**: the live list (`/api/v1/db-server/live`) shows databases and accounts created outside the panel as unmanaged; **Adopt** one database and one account, then manage them (grant, password, drop). **expect** an account whose live privileges are outside the allowlist (MariaDB `DELETE HISTORY` only, say) shows as not expressible and cannot be silently rewritten.
+- [ ] Adopt an account created with `GRANT ALL ON db.* ... WITH GRANT OPTION`, set its grant to read_write in the panel. **expect** `SHOW GRANTS` has no `WITH GRANT OPTION` afterwards; the same after a revoke.
+- [ ] Custom privileges: pick a list (e.g. SELECT, INSERT, TRIGGER); the panel shows it back in canonical order; one equal to a preset shows as that preset; `GRANT OPTION`, `FILE`, `SUPER` cannot be chosen and are refused by the API.
+- [ ] Panel and CLI at once: create a database in the panel while `meow db create` runs in a shell. **expect** both end up in `db-owned.json` (the ledger lock), nothing lost.
 
 ## 6. Services and logs
 

@@ -362,3 +362,79 @@ func TestVhostResetNotFoundAndImported(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func (se *siteEnv) enableGzip(t *testing.T) string {
+	t.Helper()
+	id := se.siteWithID(t)
+	if code, out := se.req(t, "PUT", "/api/v1/sites/"+id+"/snippets/gzip", map[string]any{}); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	se.h.calls = nil
+	return id
+}
+
+func (se *siteEnv) vhostIncludesGzip(t *testing.T) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(se.nginx, "example.com.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Contains(string(b), "--gzip.conf")
+}
+
+// Removing the snippet files fails last: the row and the vhost include come back.
+func TestSnippetDisableRemoveFailureRestoresRowAndVhost(t *testing.T) {
+	se := newSiteEnv(t)
+	id := se.enableGzip(t)
+	se.h.fail[helper.ActionNginxSnippetRemove] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "x"}
+	if code, _ := se.req(t, "DELETE", "/api/v1/sites/"+id+"/snippets/gzip", nil); code < 400 {
+		t.Fatal(code)
+	}
+	delete(se.h.fail, helper.ActionNginxSnippetRemove)
+	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxWriteVhost, helper.ActionNginxSnippetRemove, helper.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls %v", se.h.calls)
+	}
+	if len(se.enabled(t, id)) != 1 || !se.vhostIncludesGzip(t) {
+		t.Fatal("row or vhost include not restored")
+	}
+	if _, err := os.Stat(filepath.Join(se.nginx, "snippets", "example.com--gzip.conf")); err != nil {
+		t.Fatal("snippet file lost:", err)
+	}
+}
+
+// Storing the row fails after the vhost was re-rendered: the vhost goes back
+// and the snippet files are never removed.
+func TestSnippetDisableRowFailureRestoresVhost(t *testing.T) {
+	se := newSiteEnv(t)
+	id := se.enableGzip(t)
+	se.breakWrites(t, "UPDATE OF snippets ON sites")
+	if code, _ := se.req(t, "DELETE", "/api/v1/sites/"+id+"/snippets/gzip", nil); code != 500 {
+		t.Fatal(code)
+	}
+	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxWriteVhost, helper.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls %v", se.h.calls)
+	}
+	if !se.vhostIncludesGzip(t) {
+		t.Fatal("vhost include not restored")
+	}
+	if _, err := os.Stat(filepath.Join(se.nginx, "snippets", "example.com--gzip.conf")); err != nil {
+		t.Fatal("snippet file lost:", err)
+	}
+}
+
+// The first vhost render fails: nothing else is touched.
+func TestSnippetDisableRenderFailureTouchesNothing(t *testing.T) {
+	se := newSiteEnv(t)
+	id := se.enableGzip(t)
+	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "x"}
+	if code, _ := se.req(t, "DELETE", "/api/v1/sites/"+id+"/snippets/gzip", nil); code != 422 {
+		t.Fatal(code)
+	}
+	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls %v", se.h.calls)
+	}
+	delete(se.h.fail, helper.ActionNginxWriteVhost)
+	if len(se.enabled(t, id)) != 1 {
+		t.Fatal("row removed")
+	}
+}

@@ -14,6 +14,7 @@ import (
 	dbm "meow/internal/core/stack/db"
 	"meow/internal/core/state"
 	"meow/internal/helper"
+	"meow/internal/store"
 )
 
 // sqlExec records what the real helper would feed the DB client.
@@ -508,5 +509,121 @@ func TestDBListQuery(t *testing.T) {
 	}
 	if code, _ := de.req(t, "GET", "/api/v1/db-users?per_page=101", nil); code != 422 {
 		t.Fatal(code)
+	}
+}
+
+// breakWrites makes every write matching event ("INSERT ON databases",
+// "UPDATE OF snippets ON sites") fail inside the registry, so the step after
+// a helper call fails without touching the helper fake.
+func (se *siteEnv) breakWrites(t *testing.T, event string) {
+	t.Helper()
+	conn, err := store.Open(se.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Exec("CREATE TRIGGER break_writes BEFORE " + event + " BEGIN SELECT RAISE(ABORT, 'registry write refused'); END"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// grantUsers records the user of every grant_set/grant_revoke call, in order.
+func (de *dbEnv) grantUsers() *[]string {
+	var seen []string
+	de.h.on = func(action string, args any) (any, bool) {
+		switch a := args.(type) {
+		case helper.DBGrantArgs:
+			seen = append(seen, action+":"+a.User)
+		case helper.DBGrantRef:
+			seen = append(seen, action+":"+a.User)
+		}
+		return nil, false
+	}
+	return &seen
+}
+
+// A database whose grants were revoked but whose drop failed gets every grant
+// back, last revoked first.
+func TestDeleteDatabaseDropFailureRestoresAllGrantsInReverse(t *testing.T) {
+	de := newDBEnv(t)
+	db := de.mustCreate(t, "/api/v1/databases", map[string]any{"name": "shop"})
+	for _, n := range []string{"app1", "app2"} {
+		de.mustCreate(t, "/api/v1/db-users", map[string]any{"name": n, "generate_password": true,
+			"grants": []any{map[string]any{"database_id": db["id"], "privileges": "all"}}})
+	}
+	seen := de.grantUsers()
+	de.h.fail[helper.ActionDBDrop] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	if code, _ := de.req(t, "DELETE", "/api/v1/databases/"+idOf(db)+"?confirm=shop", nil); code != 502 {
+		t.Fatal(code)
+	}
+	if got := strings.Join(*seen, " "); got != helper.ActionDBGrantRevoke+":app1 "+helper.ActionDBGrantRevoke+":app2 "+
+		helper.ActionDBGrantSet+":app2 "+helper.ActionDBGrantSet+":app1" {
+		t.Fatal(got)
+	}
+	if _, out := de.req(t, "GET", "/api/v1/databases/"+idOf(db), nil); len(out["data"].(map[string]any)["grants"].([]any)) != 2 {
+		t.Fatalf("registry grants lost: %v", out)
+	}
+}
+
+// A revoke that fails part-way is itself restored, as well as the revokes
+// that went through.
+func TestDeleteDatabaseRevokeFailureRestoresAttempted(t *testing.T) {
+	de := newDBEnv(t)
+	db := de.mustCreate(t, "/api/v1/databases", map[string]any{"name": "shop"})
+	for _, n := range []string{"app1", "app2"} {
+		de.mustCreate(t, "/api/v1/db-users", map[string]any{"name": n, "generate_password": true,
+			"grants": []any{map[string]any{"database_id": db["id"], "privileges": "all"}}})
+	}
+	seen := de.grantUsers()
+	inner := de.h.on
+	de.h.on = func(action string, args any) (any, bool) { // the second revoke fails
+		if r, ok := inner(action, args); ok {
+			return r, ok
+		}
+		if action == helper.ActionDBGrantRevoke {
+			de.h.fail[action] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+		}
+		return nil, false
+	}
+	if code, _ := de.req(t, "DELETE", "/api/v1/databases/"+idOf(db)+"?confirm=shop", nil); code != 502 {
+		t.Fatal(code)
+	}
+	if got := strings.Join(*seen, " "); got != helper.ActionDBGrantRevoke+":app1 "+helper.ActionDBGrantSet+":app2 "+helper.ActionDBGrantSet+":app1" { // the failing revoke is not recorded by the fake's hook
+		t.Fatal(got)
+	}
+	if want := []string{helper.ActionDBGrantRevoke, helper.ActionDBGrantRevoke, helper.ActionDBGrantSet, helper.ActionDBGrantSet}; !reflect.DeepEqual(de.h.calls, want) {
+		t.Fatal(de.h.calls)
+	}
+	if code, _ := de.req(t, "GET", "/api/v1/databases/"+idOf(db), nil); code != 200 {
+		t.Fatal("database row lost")
+	}
+}
+
+// The server database was created but the registry insert failed: it is
+// dropped again.
+func TestCreateDatabaseInsertFailureDropsIt(t *testing.T) {
+	de := newDBEnv(t)
+	de.breakWrites(t, "INSERT ON databases")
+	if code, _ := de.req(t, "POST", "/api/v1/databases", map[string]any{"name": "shop"}); code != 500 {
+		t.Fatal(code)
+	}
+	if want := []string{helper.ActionDBCreate, helper.ActionDBDrop}; !reflect.DeepEqual(de.h.calls, want) {
+		t.Fatal(de.h.calls)
+	}
+}
+
+// User and grants were created on the server but the registry insert failed:
+// the user (and with it the grants) is dropped.
+func TestCreateUserInsertFailureDropsIt(t *testing.T) {
+	de := newDBEnv(t)
+	db := de.mustCreate(t, "/api/v1/databases", map[string]any{"name": "shop"})
+	de.h.calls = nil
+	de.breakWrites(t, "INSERT ON db_users")
+	if code, _ := de.req(t, "POST", "/api/v1/db-users", map[string]any{"name": "app", "generate_password": true,
+		"grants": []any{map[string]any{"database_id": db["id"], "privileges": "all"}}}); code != 500 {
+		t.Fatal(code)
+	}
+	if want := []string{helper.ActionDBUserCreate, helper.ActionDBGrantSet, helper.ActionDBUserDrop}; !reflect.DeepEqual(de.h.calls, want) {
+		t.Fatal(de.h.calls)
 	}
 }

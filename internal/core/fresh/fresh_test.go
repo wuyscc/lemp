@@ -1,0 +1,287 @@
+package fresh
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"meow/internal/core/distro"
+	"meow/internal/core/state"
+	"meow/internal/core/svc"
+	"meow/internal/core/sys"
+)
+
+type stubDistro struct {
+	distro.Distro
+	pkg string
+}
+
+func (s stubDistro) PkgInstalled(_ context.Context, p string) bool { return s.pkg != "" && s.pkg == p }
+
+// stubRunner answers systemctl and ss like the bash PATH stubs.
+type stubRunner struct {
+	svcName string
+	port    string
+	ssErr   error
+	ssOut   string // overrides the default ss output when set
+}
+
+func (r stubRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
+	switch c.Name {
+	case "systemctl":
+		if len(c.Args) == 3 && c.Args[1] == "--quiet" && c.Args[2] == r.svcName && r.svcName != "" && c.Args[0] == "is-active" {
+			return sys.Result{}, nil
+		}
+		return sys.Result{ExitCode: 3}, &sys.ExitError{Cmd: c, Code: 3}
+	case "ss":
+		if r.ssErr != nil {
+			return sys.Result{}, r.ssErr
+		}
+		out := r.ssOut
+		if out == "" {
+			out = "State Recv-Q Send-Q Local Peer\n"
+			if r.port != "" {
+				out += "LISTEN 0 511 0.0.0.0:" + r.port + " 0.0.0.0:*\n"
+			}
+		}
+		return sys.Result{Stdout: []byte(out)}, nil
+	}
+	return sys.Result{}, nil
+}
+
+func setup(t *testing.T, pkg string, r stubRunner) (Checker, string) {
+	t.Helper()
+	root := t.TempDir()
+	write(t, root, "/var/www/html/index.nginx-debian.html", "hi")
+	return mk(root, pkg, r), root
+}
+
+func mk(root, pkg string, r stubRunner) Checker {
+	return Checker{
+		Distro: stubDistro{pkg: pkg},
+		Svc:    svc.Manager{Runner: r},
+		State:  state.Store{Root: root},
+		Runner: r,
+		Root:   root,
+	}
+}
+
+func write(t *testing.T, root, p, s string) {
+	t.Helper()
+	full := filepath.Join(root, p)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantErr(t *testing.T, c Checker, reasons ...string) {
+	t.Helper()
+	err := c.Check(context.Background())
+	want := "meow install needs a fresh server. Found:"
+	for _, r := range reasons {
+		want += "\n    - " + r
+	}
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v\nwant %q", err, want)
+	}
+	if got := c.Reasons(context.Background()); !reflect.DeepEqual(got, reasons) {
+		t.Fatalf("reasons %q want %q", got, reasons)
+	}
+}
+
+func TestCleanServerPasses(t *testing.T) {
+	c, _ := setup(t, "", stubRunner{})
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r := c.Reasons(context.Background()); len(r) != 0 {
+		t.Fatal(r)
+	}
+}
+
+func TestPackages(t *testing.T) {
+	for _, p := range []string{"nginx", "apache2", "httpd", "mariadb*", "mysql*", "percona*", "php*"} {
+		c, _ := setup(t, p, stubRunner{})
+		wantErr(t, c, "package installed: "+p)
+	}
+}
+
+func TestServiceActive(t *testing.T) {
+	c, _ := setup(t, "", stubRunner{svcName: "apache2"})
+	wantErr(t, c, "service active or enabled: apache2")
+}
+
+func TestServiceEnabledOnly(t *testing.T) {
+	r := enabledOnly{}
+	c, root := setup(t, "", stubRunner{})
+	c.Svc = svc.Manager{Runner: r}
+	_ = root
+	wantErr(t, c, "service active or enabled: mysqld")
+}
+
+type enabledOnly struct{}
+
+func (enabledOnly) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
+	if c.Name == "systemctl" && c.Args[0] == "is-enabled" && c.Args[2] == "mysqld" {
+		return sys.Result{}, nil
+	}
+	if c.Name == "systemctl" {
+		return sys.Result{}, &sys.ExitError{Cmd: c, Code: 1}
+	}
+	return sys.Result{Stdout: []byte("State\n")}, nil
+}
+
+func TestPorts(t *testing.T) {
+	c, _ := setup(t, "", stubRunner{port: "443"})
+	wantErr(t, c, "port 443 is listening")
+	c, _ = setup(t, "", stubRunner{port: "80"})
+	wantErr(t, c, "port 80 is listening")
+}
+
+func TestOtherPortOK(t *testing.T) {
+	c, _ := setup(t, "", stubRunner{port: "8080"})
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListenerForms(t *testing.T) {
+	hdr := "State Recv-Q Send-Q Local Peer\n"
+	cases := []struct {
+		name, out string
+		want      []string
+	}{
+		{"v6", hdr + "LISTEN 0 511 [::]:80 [::]:*\n", []string{"port 80 is listening"}},
+		{"star", hdr + "LISTEN 0 511 *:443 *:*\n", []string{"port 443 is listening"}},
+		{"both", hdr + "LISTEN 0 1 0.0.0.0:443 x\nLISTEN 0 1 [::]:80 x\n", []string{"port 80 is listening", "port 443 is listening"}},
+		{"8080", hdr + "LISTEN 0 1 0.0.0.0:8080 x\nLISTEN 0 1 0.0.0.0:1443 x\nLISTEN 0 1 0.0.0.0:180 x\n", nil},
+		{"header only matches skipped", "LISTEN 0 1 0.0.0.0:80 x\n", nil},
+		{"short line", hdr + "LISTEN 0 80\n", nil},
+	}
+	for _, tc := range cases {
+		c, _ := setup(t, "", stubRunner{ssOut: tc.out})
+		got := c.Reasons(context.Background())
+		if len(got) != len(tc.want) || (len(got) > 0 && !reflect.DeepEqual(got, tc.want)) {
+			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestSsMissingOrFailing(t *testing.T) {
+	c, _ := setup(t, "", stubRunner{ssErr: errors.New("exec: ss: not found")})
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSsCommand(t *testing.T) {
+	f := sys.NewFake()
+	c, _ := setup(t, "", stubRunner{})
+	c.Runner = f
+	c.Reasons(context.Background())
+	if got := f.Lines(); !reflect.DeepEqual(got, []string{"ss -ltn"}) {
+		t.Fatal(got)
+	}
+}
+
+func TestSiteContent(t *testing.T) {
+	c, root := setup(t, "", stubRunner{})
+	write(t, root, "/var/www/site.php", "x")
+	wantErr(t, c, "/var/www holds site content")
+}
+
+func TestNginxHtmlContent(t *testing.T) {
+	c, root := setup(t, "", stubRunner{})
+	write(t, root, "/usr/share/nginx/html/app/index.php", "x")
+	wantErr(t, c, "/usr/share/nginx/html holds site content")
+}
+
+func TestDefaultPagesIgnored(t *testing.T) {
+	c, root := setup(t, "", stubRunner{})
+	write(t, root, "/var/www/html/index.html", "")
+	write(t, root, "/var/www/html/deep/index.debian.html", "")
+	write(t, root, "/usr/share/nginx/html/404.html", "")
+	write(t, root, "/usr/share/nginx/html/50x.html", "")
+	write(t, root, "/usr/share/nginx/html/img/logo.png", "")
+	write(t, root, "/usr/share/nginx/html/.hidden.png", "")
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHiddenAndNearMissesFlagged(t *testing.T) {
+	for _, f := range []string{".htaccess", "index.php", "index.htm", "404.htm", "x.PNG", "index.html.bak"} {
+		c, root := setup(t, "", stubRunner{})
+		write(t, root, "/var/www/html/"+f, "x")
+		wantErr(t, c, "/var/www holds site content")
+	}
+}
+
+func TestEmptyDirsAndSymlinksIgnored(t *testing.T) {
+	c, root := setup(t, "", stubRunner{})
+	if err := os.MkdirAll(filepath.Join(root, "/var/www/empty/sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", filepath.Join(root, "/var/www/link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStateFile(t *testing.T) {
+	c, root := setup(t, "", stubRunner{})
+	write(t, root, "/etc/meow-lemp/state", "")
+	wantErr(t, c, root+"/etc/meow-lemp/state exists (meow-lemp already installed)")
+}
+
+func TestEnvJSON(t *testing.T) {
+	c, root := setup(t, "", stubRunner{})
+	write(t, root, "/etc/lemp/env.json", "")
+	wantErr(t, c, "/etc/lemp/env.json exists")
+}
+
+func TestMultipleReasonsStableOrder(t *testing.T) {
+	c, root := setup(t, "nginx", stubRunner{svcName: "nginx", port: "80"})
+	write(t, root, "/var/www/a.php", "x")
+	write(t, root, "/usr/share/nginx/html/b.php", "x")
+	write(t, root, "/etc/meow-lemp/state", "")
+	write(t, root, "/etc/lemp/env.json", "{}")
+	wantErr(t, c,
+		"package installed: nginx",
+		"service active or enabled: nginx",
+		"port 80 is listening",
+		"/var/www holds site content",
+		"/usr/share/nginx/html holds site content",
+		root+"/etc/meow-lemp/state exists (meow-lemp already installed)",
+		"/etc/lemp/env.json exists",
+	)
+	if n := strings.Count(c.Check(context.Background()).Error(), "\n    - "); n != 7 {
+		t.Fatal(n)
+	}
+}
+
+func TestPkgAndPortTwoReasons(t *testing.T) {
+	c, _ := setup(t, "nginx", stubRunner{port: "80"})
+	wantErr(t, c, "package installed: nginx", "port 80 is listening")
+}
+
+func TestRequireInstalled(t *testing.T) {
+	c, root := setup(t, "", stubRunner{})
+	err := c.RequireInstalled()
+	if err == nil || err.Error() != "meow has not set up this server yet. Run: meow install" {
+		t.Fatal(err)
+	}
+	write(t, root, "/etc/meow-lemp/state", "installed=x\n")
+	if err := c.RequireInstalled(); err != nil {
+		t.Fatal(err)
+	}
+}

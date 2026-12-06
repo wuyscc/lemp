@@ -68,11 +68,11 @@ func (d *rhel) selinuxMode(ctx context.Context) string {
 // --- packages ---
 
 func (d *rhel) PkgInstall(ctx context.Context, desc string, pkgs ...string) error {
-	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "dnf", Args: append([]string{"-q", "install", "-y"}, pkgs...)})
+	return d.o.fx().Run(ctx, desc, sys.Cmd{Name: "dnf", Args: append([]string{"-q", "install", "-y"}, pkgs...)})
 }
 
 func (d *rhel) PkgRefresh(ctx context.Context) error {
-	return d.o.UI.Run(ctx, "Refreshing package metadata", sys.Cmd{Name: "dnf", Args: []string{"-q", "makecache"}})
+	return d.o.fx().Run(ctx, "Refreshing package metadata", sys.Cmd{Name: "dnf", Args: []string{"-q", "makecache"}})
 }
 
 // PkgExists reports false when the lookup fails, including on a cancelled context.
@@ -256,8 +256,7 @@ func (d *rhel) MySQLRoot(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("setting the MySQL root password: %w", err)
 	}
 	const desc = "Setting the MySQL root password"
-	if d.o.UI.DryRun() {
-		d.o.UI.DrySkip(desc + ": mysql --defaults-extra-file=<temp> --connect-expired-password")
+	if d.o.fx().Skip(desc + ": mysql --defaults-extra-file=<temp> --connect-expired-password") {
 		return "", nil
 	}
 	//lint:ignore ST1005 message text is mandated by the brief (matches bash)
@@ -294,7 +293,7 @@ func (d *rhel) MySQLRoot(ctx context.Context) (string, error) {
 	if err := firstErr(werr, f.Close()); err != nil {
 		return "", fmt.Errorf("%s: %w", desc, err)
 	}
-	err = d.o.UI.Run(ctx, desc, sys.Cmd{
+	err = d.o.fx().Run(ctx, desc, sys.Cmd{
 		Name:  "mysql",
 		Args:  []string{"--defaults-extra-file=" + f.Name(), "--connect-expired-password"},
 		Stdin: strings.NewReader("ALTER USER 'root'@'localhost' IDENTIFIED BY '" + pw + "';\n"),
@@ -382,7 +381,7 @@ func (d *rhel) SELinux(ctx context.Context, sitesRoot string) error {
 	if err := d.PkgInstall(ctx, "Installing SELinux management tools", "policycoreutils-python-utils"); err != nil {
 		return err
 	}
-	if err := d.o.UI.Run(ctx, "Allowing PHP to connect to the database over TCP", sys.Cmd{Name: "setsebool", Args: []string{"-P", "httpd_can_network_connect_db", "1"}}); err != nil {
+	if err := d.o.fx().Run(ctx, "Allowing PHP to connect to the database over TCP", sys.Cmd{Name: "setsebool", Args: []string{"-P", "httpd_can_network_connect_db", "1"}}); err != nil {
 		return err
 	}
 	return d.SELinuxPath(ctx, sitesRoot, "")
@@ -409,7 +408,7 @@ func (d *rhel) SELinuxPath(ctx context.Context, dir, typ string) error {
 	}
 	// type and directory travel as positional arguments, never inside the script text
 	const script = `semanage fcontext -a -t "$1" "$2(/.*)?" || semanage fcontext -m -t "$1" "$2(/.*)?"; restorecon -R "$2"`
-	return d.o.UI.Run(ctx, "Labeling "+dir+" for nginx/PHP", sys.Cmd{Name: "sh", Args: []string{"-c", script, "sh", typ, dir}})
+	return d.o.fx().Run(ctx, "Labeling "+dir+" for nginx/PHP", sys.Cmd{Name: "sh", Args: []string{"-c", script, "sh", typ, dir}})
 }
 
 // SELinuxProxy: nginx may not connect to a local port (the panel) by default.
@@ -429,7 +428,7 @@ func (d *rhel) SELinuxProxy(ctx context.Context) error {
 		}
 		return nil
 	}
-	return d.o.UI.Run(ctx, "Allowing nginx to proxy to the panel", sys.Cmd{Name: "setsebool", Args: []string{"-P", "httpd_can_network_connect", "1"}})
+	return d.o.fx().Run(ctx, "Allowing nginx to proxy to the panel", sys.Cmd{Name: "setsebool", Args: []string{"-P", "httpd_can_network_connect", "1"}})
 }
 
 func (d *rhel) FirewallOpen(ctx context.Context) error {
@@ -440,10 +439,10 @@ func (d *rhel) FirewallOpen(ctx context.Context) error {
 	if err != nil {
 		return nil // not running
 	}
-	if err := d.o.UI.Run(ctx, "Opening HTTP and HTTPS in firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--permanent", "--add-service=http", "--add-service=https"}}); err != nil {
+	if err := d.o.fx().Run(ctx, "Opening HTTP and HTTPS in firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--permanent", "--add-service=http", "--add-service=https"}}); err != nil {
 		return err
 	}
-	return d.o.UI.Run(ctx, "Reloading firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--reload"}})
+	return d.o.fx().Run(ctx, "Reloading firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--reload"}})
 }
 
 func (d *rhel) CertbotInstall(ctx context.Context) error {

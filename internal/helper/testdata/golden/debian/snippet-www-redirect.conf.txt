@@ -1,0 +1,7 @@
+# meow-snippet: www-redirect domain=example.com
+# Written by the meow panel. Applying or removing the snippet there rewrites or deletes this file.
+
+
+if ($host = www.example.com) {
+    return 301 $scheme://example.com$request_uri;
+}

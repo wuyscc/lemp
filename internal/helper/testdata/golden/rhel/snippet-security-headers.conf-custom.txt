@@ -1,0 +1,10 @@
+# meow-snippet: security-headers domain=example.com
+# Written by the meow panel. Applying or removing the snippet there rewrites or deletes this file.
+
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-Frame-Options "DENY" always;
+add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+add_header Strict-Transport-Security "max-age=15552000; includeSubDomains" always;
+
+# Note: a location that sets its own add_header does not inherit these.

@@ -1,0 +1,19 @@
+# meow-snippet: wordpress-hardening domain=example.com
+# Written by the meow panel. Applying or removing the snippet there rewrites or deletes this file.
+
+# Hardening for WordPress sites. Included last in the server block; exact and
+# ^~ locations win over the regex locations of the vhost whatever their order.
+
+# never run PHP from uploads
+location ^~ /wp-content/uploads/ {
+    location ~* \.(?:php|phtml|phar)(?:/|$) { deny all; }
+}
+
+# files that should not be public
+location = /wp-config.php        { deny all; }
+location = /wp-config-sample.php { deny all; }
+location = /readme.html          { deny all; }
+location = /license.txt          { deny all; }
+
+# XML-RPC is a common brute-force and amplification target
+location = /xmlrpc.php { deny all; }

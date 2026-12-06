@@ -22,10 +22,16 @@ const (
 	ActionNginxFileRead    = "nginx.file.read"
 	ActionNginxFileTest    = "nginx.file.test"
 	ActionNginxFileSave    = "nginx.file.save"
-	ActionSiteScan         = "site.scan"
-	ActionPHPWritePool     = "php.write_pool"
-	ActionPHPDeletePool    = "php.delete_pool"
-	ActionPHPWriteIni      = "php.write_ini"
+
+	ActionNginxSnippetList    = "nginx.snippet.list"
+	ActionNginxSnippetPreview = "nginx.snippet.preview"
+	ActionNginxSnippetApply   = "nginx.snippet.apply"
+	ActionNginxSnippetRemove  = "nginx.snippet.remove"
+
+	ActionSiteScan      = "site.scan"
+	ActionPHPWritePool  = "php.write_pool"
+	ActionPHPDeletePool = "php.delete_pool"
+	ActionPHPWriteIni   = "php.write_ini"
 
 	ActionDBCreate          = "db.create"
 	ActionDBDrop            = "db.drop"
@@ -169,6 +175,76 @@ type VhostArgs struct {
 	// ResetEdited re-renders a vhost whose file carries the user-edited mark,
 	// discarding the hand edits (the user chose "reset to template").
 	ResetEdited bool `json:"reset_edited,omitempty"`
+	// Snippets are names of the site's enabled snippets (nginx.snippet.apply
+	// wrote their files first): the vhost includes them. A name that is not in
+	// the catalogue is CodeInvalidArgs; a missing file fails nginx -t and rolls back.
+	Snippets []string `json:"snippets,omitempty"`
+}
+
+// nginx.snippet.*: the snippet library (internal/core/stack/nginx/snippets).
+// A snippet renders to conf.d/snippets/<domain>--<name>.conf (inside the
+// server block) and, for http-level parts, <domain>--<name>.http.conf. Enable:
+// snippet.apply, then write_vhost with the name in Snippets. Disable:
+// write_vhost without it, then snippet.remove (removing a file a live vhost
+// still includes fails nginx -t and is rolled back).
+
+// NginxSnippetListArgs: Domain is optional; when set, Applied is filled.
+type NginxSnippetListArgs struct {
+	Domain string `json:"domain,omitempty"`
+}
+
+// NginxSnippetVar is one variable of a catalogue entry.
+type NginxSnippetVar struct {
+	Name     string   `json:"name"`
+	Label    string   `json:"label"`
+	Help     string   `json:"help,omitempty"`
+	Kind     string   `json:"kind"` // int bool enum size duration path upstream origin
+	Default  string   `json:"default"`
+	Options  []string `json:"options,omitempty"`
+	Min      int      `json:"min,omitempty"`
+	Max      int      `json:"max,omitempty"`
+	Required bool     `json:"required,omitempty"`
+}
+
+// NginxSnippetInfo is one catalogue entry; Applied: its file exists for Domain.
+type NginxSnippetInfo struct {
+	Name        string            `json:"name"`
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	HTTP        bool              `json:"http"`
+	Vars        []NginxSnippetVar `json:"vars"`
+	Applied     bool              `json:"applied"`
+}
+
+// NginxSnippetListResult is nginx.snippet.list.
+type NginxSnippetListResult struct {
+	Snippets []NginxSnippetInfo `json:"snippets"`
+}
+
+// NginxSnippetArgs: Vars are string values (missing ones take the default).
+// Reset (apply, remove) acts on a file that lacks the snippet header (edited
+// by hand) instead of refusing with CodeConflict.
+type NginxSnippetArgs struct {
+	Domain string            `json:"domain"`
+	Name   string            `json:"name"`
+	Vars   map[string]string `json:"vars,omitempty"`
+	Reset  bool              `json:"reset,omitempty"`
+}
+
+// NginxSnippetFile is a rendered file; Name is relative to conf.d.
+type NginxSnippetFile struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
+}
+
+// NginxSnippetResult is nginx.snippet.preview and .apply: the files, the
+// resolved variables (defaults filled in; store these) and nginx's output of
+// the staged test. A bad variable is CodeInvalidArgs naming it; nginx
+// rejecting the result is CodeNginxTestFailed with nginx's text.
+type NginxSnippetResult struct {
+	Files  []NginxSnippetFile `json:"files"`
+	Vars   map[string]string  `json:"vars"`
+	Output string             `json:"output"`
 }
 
 // nginx.file.*: a raw editor for conf.d/*.conf and conf.d/snippets/*.conf
@@ -191,7 +267,7 @@ type NginxFileSaveArgs struct {
 
 // NginxFile is one editable file. State: "managed" (the panel renders it),
 // "user-edited" (rendered once, hand-edited since), "installer" (the
-// installer's vhost) or "" (anything else).
+// installer's vhost), "snippet" (written by nginx.snippet.apply) or "" (anything else).
 type NginxFile struct {
 	Name  string `json:"name"`
 	Size  int64  `json:"size"`

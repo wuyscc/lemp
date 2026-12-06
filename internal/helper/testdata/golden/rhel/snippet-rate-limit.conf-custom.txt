@@ -1,0 +1,5 @@
+# meow-snippet: rate-limit domain=example.com
+# Written by the meow panel. Applying or removing the snippet there rewrites or deletes this file.
+
+limit_req zone=meow_example_d_com;
+limit_req_status 429;

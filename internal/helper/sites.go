@@ -80,11 +80,13 @@ func (s *Server) renderVhost(a VhostArgs, prev site.Vhost, certDir string) (stri
 	v := struct {
 		VhostArgs
 		Header, Base, Names, DocRoot, Sock, LogDir, CertDir, Htpasswd, Snippet string
+		Snippets, HTTPSnippets                                                 []string
 	}{VhostArgs: a, Header: site.Header(site.TypeFor(a.PHP, prev), a.PHP, base), Base: base, Names: names, DocRoot: path.Join(base, a.Root), LogDir: LogDir,
 		CertDir: certDir, Htpasswd: s.cfg.HtpasswdDir + "/" + a.Domain, Snippet: s.vhosts().Snippet()}
 	if a.PHP != "" {
 		v.Sock = s.sock(a.PHP, a.Domain)
 	}
+	v.Snippets, v.HTTPSnippets = s.snippetIncludes(a.Domain, a.Snippets)
 	return render("vhost.conf.tmpl", v)
 }
 

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"meow/internal/core/svc"
-	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/core/ui"
 )
@@ -30,5 +29,4 @@ func TestHostForwards(t *testing.T) {
 		t.Fatal(err)
 	}
 	eqLines(t, e.f.Lines(), []string{"systemctl reload nginx", "systemctl restart nginx"})
-	_ = sys.Cmd{}
 }

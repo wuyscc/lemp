@@ -163,15 +163,143 @@ func TestNginxRepo(t *testing.T) {
 	}
 }
 
-func TestNginxRepoGPGInput(t *testing.T) {
-	e := newEnv(t, "debian", "bookworm")
-	// the fake curl writes nothing, so stdin is the (empty) downloaded key; stdout of gpg becomes the keyring
-	e.f.On("gpg --dearmor", sys.Result{Stdout: []byte("BINKEY")}, nil)
-	if err := e.d.NginxRepo(context.Background()); err != nil {
+// curlWriter makes the fake curl write known bytes into the -o file.
+type curlWriter struct {
+	*sys.Fake
+	data string
+}
+
+func (c curlWriter) Run(ctx context.Context, cmd sys.Cmd) (sys.Result, error) {
+	if cmd.Name == "curl" {
+		for i, a := range cmd.Args {
+			if a == "-o" {
+				if err := os.WriteFile(cmd.Args[i+1], []byte(c.data), 0o600); err != nil {
+					return sys.Result{}, err
+				}
+			}
+		}
+	}
+	return c.Fake.Run(ctx, cmd)
+}
+
+func envWith(t *testing.T, r func(*sys.Fake) sys.Runner, id, cn string) (Distro, *sys.Fake, string) {
+	t.Helper()
+	f := sys.NewFake()
+	rn := r(f)
+	u := ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, DebugDir: "/nonexistent-meow-test", Runner: rn})
+	root := t.TempDir()
+	d, err := New(Options{Info: osinfo.Info{ID: id, Codename: cn, Family: "debian"}, Root: root, Runner: rn, UI: u})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := e.read(t, "usr/share/keyrings/nginx-archive-keyring.gpg"); got != "BINKEY" {
-		t.Fatalf("keyring %q", got)
+	return d, f, root
+}
+
+func fileMode(t *testing.T, root, p string) os.FileMode {
+	t.Helper()
+	st, err := os.Stat(filepath.Join(root, p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Mode().Perm()
+}
+
+func TestNginxRepoGPGInput(t *testing.T) {
+	d, f, root := envWith(t, func(f *sys.Fake) sys.Runner { return curlWriter{f, "ARMORED-KEY"} }, "debian", "bookworm")
+	f.On("gpg --dearmor", sys.Result{Stdout: []byte("BINKEY")}, nil)
+	if err := d.NginxRepo(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var stdin []byte
+	for i, c := range f.Calls() {
+		if c.String() == "gpg --dearmor" {
+			stdin = f.Stdins()[i]
+		}
+	}
+	if string(stdin) != "ARMORED-KEY" {
+		t.Fatalf("gpg stdin %q", stdin)
+	}
+	kr := "usr/share/keyrings/nginx-archive-keyring.gpg"
+	if b, _ := os.ReadFile(filepath.Join(root, kr)); string(b) != "BINKEY" {
+		t.Fatalf("keyring %q", b)
+	}
+	for _, p := range []string{kr, "etc/apt/sources.list.d/nginx.list", "etc/apt/preferences.d/99nginx"} {
+		if m := fileMode(t, root, p); m != 0o644 {
+			t.Fatalf("%s mode %v", p, m)
+		}
+	}
+}
+
+func TestRepoKeyBytesAndModes(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, id, cn string
+		run          func(Distro) error
+		key, list    string
+	}{
+		{"sury", "debian", "bookworm", func(d Distro) error { return d.PHPRepo(ctx) }, "usr/share/keyrings/deb.sury.org-php.gpg", "etc/apt/sources.list.d/php.list"},
+		{"mariadb", "debian", "bookworm", func(d Distro) error { return d.MariaDBRepo(ctx, "11.4") }, "etc/apt/keyrings/mariadb-keyring.pgp", "etc/apt/sources.list.d/mariadb.list"},
+		{"mysql", "ubuntu", "noble", func(d Distro) error { return d.MySQLRepo(ctx, "8.4") }, "etc/apt/keyrings/mysql.asc", "etc/apt/sources.list.d/mysql.list"},
+	} {
+		name := tc.name
+		d, _, root := envWith(t, func(f *sys.Fake) sys.Runner { return curlWriter{f, "KEY-" + name} }, tc.id, tc.cn)
+		if err := tc.run(d); err != nil {
+			t.Fatal(name, err)
+		}
+		if b, _ := os.ReadFile(filepath.Join(root, tc.key)); string(b) != "KEY-"+name {
+			t.Fatalf("%s key %q", name, b)
+		}
+		for _, p := range []string{tc.key, tc.list} {
+			if m := fileMode(t, root, p); m != 0o644 {
+				t.Fatalf("%s mode %v", p, m)
+			}
+		}
+	}
+}
+
+func TestDryRunWritesNothing(t *testing.T) {
+	f := sys.NewFake()
+	u := ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, DebugDir: "/nonexistent-meow-test", Runner: f, DryRun: true})
+	root := t.TempDir()
+	ctx := context.Background()
+	for _, id := range []string{"debian", "ubuntu"} {
+		d, err := New(Options{Info: osinfo.Info{ID: id, Codename: "x", Family: "debian"}, Root: root, Runner: f, UI: u})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range []error{d.NginxRepo(ctx), d.PHPRepo(ctx), d.MariaDBRepo(ctx, "11.4"), d.MySQLRepo(ctx, "8.4"), d.Base(ctx), d.CertbotInstall(ctx)} {
+			if e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	if l := f.Lines(); len(l) != 0 {
+		t.Fatalf("commands ran in dry-run: %q", l)
+	}
+	if ents, _ := os.ReadDir(root); len(ents) != 0 {
+		t.Fatalf("files written in dry-run: %v", ents)
+	}
+}
+
+func TestCancelledContext(t *testing.T) {
+	e := newEnv(t, "debian", "bookworm")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.f.On("apt-get update -qq", sys.Result{}, context.Canceled)
+	if err := e.d.PkgRefresh(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PkgRefresh err=%v", err)
+	}
+	e.f.On("ufw status", sys.Result{}, context.Canceled)
+	if err := e.d.FirewallOpen(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("FirewallOpen err=%v", err)
+	}
+}
+
+func TestMySQLRootDebian(t *testing.T) {
+	e := newEnv(t, "debian", "bookworm")
+	pw, err := e.d.MySQLRoot(context.Background())
+	if pw != "" || err != nil {
+		t.Fatal(pw, err)
 	}
 }
 
@@ -286,7 +414,7 @@ func TestPHPPostAndNoops(t *testing.T) {
 	ctx := context.Background()
 	for _, err := range []error{
 		e.d.PHPPost(ctx, "8.3"), e.d.NginxFixLabels(ctx), e.d.SELinux(ctx, "/var/www"),
-		e.d.SELinuxPath(ctx, "/x", ""), e.d.SELinuxProxy(ctx), e.d.MySQLRoot(ctx), e.d.DBConfInclude(ctx, "/x"),
+		e.d.SELinuxPath(ctx, "/x", ""), e.d.SELinuxProxy(ctx), e.d.DBConfInclude(ctx, "/x"),
 	} {
 		if err != nil {
 			t.Fatal(err)

@@ -44,12 +44,16 @@ func (d *debian) PkgRefresh(ctx context.Context) error {
 	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "apt-get", Args: []string{"update", "-qq"}})
 	u.LogOutput(res.Stdout)
 	u.LogOutput(res.Stderr)
+	if cerr := ctx.Err(); cerr != nil {
+		return fmt.Errorf("refreshing the package index: %w", cerr)
+	}
 	if err != nil {
 		u.Warn("apt-get update reported errors (see %s); continuing", u.LogPath())
 	}
 	return nil
 }
 
+// PkgExists reports false when the lookup fails, including on a cancelled context.
 func (d *debian) PkgExists(ctx context.Context, pkg string) bool {
 	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "apt-cache", Args: []string{"policy", pkg}})
 	if err != nil {
@@ -59,6 +63,7 @@ func (d *debian) PkgExists(ctx context.Context, pkg string) bool {
 	return strings.Contains(out, "Candidate: ") && !strings.Contains(out, "Candidate: (none)")
 }
 
+// PkgInstalled reports false when the lookup fails, including on a cancelled context.
 func (d *debian) PkgInstalled(ctx context.Context, pattern string) bool {
 	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "dpkg-query", Args: []string{"-W", `-f=${db:Status-Abbrev} ${Package}\n`, pattern}})
 	if err != nil {
@@ -105,14 +110,15 @@ func (d *debian) NginxRepo(ctx context.Context) error {
 			return fmt.Errorf("writing the nginx keyring: %w", err)
 		}
 	}
+	// nginx.list is written before the pin file; both precede the refresh.
 	list := fmt.Sprintf("deb [signed-by=%s] https://nginx.org/packages/%s %s nginx\n", nginxKeyring, d.o.Info.ID, d.o.Info.Codename)
 	if err := d.o.writeFile("/etc/apt/sources.list.d/nginx.list", []byte(list), 0o644); err != nil {
-		return err
+		return fmt.Errorf("writing nginx.list: %w", err)
 	}
 	// prefer nginx.org over the distro's nginx package
 	pin := "Package: *\nPin: origin nginx.org\nPin: release o=nginx\nPin-Priority: 900\n"
 	if err := d.o.writeFile("/etc/apt/preferences.d/99nginx", []byte(pin), 0o644); err != nil {
-		return err
+		return fmt.Errorf("writing the nginx apt pin: %w", err)
 	}
 	return d.PkgRefresh(ctx)
 }
@@ -198,8 +204,8 @@ func (d *debian) MySQLInstall(ctx context.Context) error {
 }
 
 func (d *debian) MySQLService() string                        { return "mysql" }
-func (d *debian) MySQLRoot(context.Context) error             { return nil } // root logs in with auth_socket
-func (d *debian) DBConfInclude(context.Context, string) error { return nil } // /etc/mysql/my.cnf already includes these dirs
+func (d *debian) MySQLRoot(context.Context) (string, error)   { return "", nil } // root logs in with auth_socket
+func (d *debian) DBConfInclude(context.Context, string) error { return nil }     // /etc/mysql/my.cnf already includes these dirs
 
 func (d *debian) DBConfFile(engine string) string {
 	if engine == "mariadb" {
@@ -216,6 +222,9 @@ func (d *debian) SELinuxProxy(context.Context) error                { return nil
 
 func (d *debian) FirewallOpen(ctx context.Context) error {
 	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "ufw", Args: []string{"status"}})
+	if cerr := ctx.Err(); cerr != nil {
+		return fmt.Errorf("checking ufw: %w", cerr)
+	}
 	if err != nil {
 		return nil // ufw missing or unusable
 	}

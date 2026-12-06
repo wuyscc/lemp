@@ -5,6 +5,7 @@ package distro
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -47,7 +48,7 @@ type Distro interface {
 	MySQLRepo(ctx context.Context, ver string) error
 	MySQLInstall(ctx context.Context) error
 	MySQLService() string
-	MySQLRoot(ctx context.Context) error
+	MySQLRoot(ctx context.Context) (newPassword string, err error) // EL: sets and returns a new root password; Debian: "", nil
 	DBConfFile(engine string) string
 	DBConfInclude(ctx context.Context, cnf string) error
 
@@ -66,12 +67,15 @@ type Distro interface {
 
 // Options configures New. Root prefixes every file the Go code writes
 // (apt sources, keyrings, preferences); command paths stay unprefixed.
+// Runner and UI are required for every method that runs commands or writes
+// files; Rand is the entropy source for generated secrets (nil = crypto/rand).
 type Options struct {
 	Info   osinfo.Info
 	Root   string
 	Runner sys.Runner
 	UI     *ui.UI
 	Svc    svc.Manager
+	Rand   io.Reader
 }
 
 // New returns the Distro for o.Info.Family.
@@ -91,7 +95,7 @@ func (o Options) path(p string) string { return filepath.Join(o.Root, p) }
 // writeFile writes data to p atomically (temp file + rename), creating parents.
 // It does nothing in dry-run.
 func (o Options) writeFile(p string, data []byte, mode os.FileMode) error {
-	if o.UI != nil && o.UI.DryRun() {
+	if o.UI.DryRun() {
 		return nil
 	}
 	p = o.path(p)

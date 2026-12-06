@@ -184,6 +184,12 @@ type Ownership interface {
 	Update(change func(*Owned)) error
 }
 
+// Assumer is the dry-run capability of an Ownership: record changes a dry-run
+// pretends to have made, in memory only. Server requires it in dry-run.
+type Assumer interface {
+	Assume(change func(*Owned))
+}
+
 // DryLedger is the ledger of a dry-run: reads see the persisted content plus
 // the changes the run pretends to have made, which live in memory only, so a
 // later step of the same run (create user, then grant) previews cleanly.

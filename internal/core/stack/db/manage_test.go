@@ -234,6 +234,7 @@ func TestManageDryRunRunsNothing(t *testing.T) {
 	ctx := context.Background()
 	x := newFix(t, true)
 	s, path := mgmt(t, x, "mariadb")
+	s.Ledger = NewDryLedger(s.Ledger.(*Ledger))
 	before, _ := os.ReadFile(path)
 	for _, err := range []error{
 		s.CreateDB(ctx, "blog", "utf8mb4", "utf8mb4_bin"),
@@ -465,5 +466,35 @@ func TestCanonical(t *testing.T) {
 		if _, err := ParsePrivileges(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// In one dry run a later step sees what an earlier one pretended to create:
+// create user then grant previews cleanly, with nothing written.
+func TestManageDryRunChainsThroughDryLedger(t *testing.T) {
+	ctx := context.Background()
+	x := newFix(t, true)
+	s, path := mgmt(t, x, "mariadb")
+	before, _ := os.ReadFile(path)
+	if err := s.Grant(ctx, "shop", "newbie", "localhost", Privileges{Preset: "all"}); !errors.Is(err, ErrNotManaged) {
+		t.Fatalf("grant to an unknown user must be refused, got %v", err)
+	}
+	s.Ledger = NewDryLedger(s.Ledger.(*Ledger))
+	if err := s.CreateUser(ctx, "newbie", "localhost", testPass); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Grant(ctx, "shop", "newbie", "localhost", Privileges{Preset: "all"}); err != nil {
+		t.Fatalf("chained grant did not preview: %v", err)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatalf("ledger changed in dry-run: %s", after)
+	}
+}
+
+func TestManageDryRunRefusesPersistedLedger(t *testing.T) {
+	x := newFix(t, true)
+	s, _ := mgmt(t, x, "mariadb")
+	if err := s.CreateUser(context.Background(), "newbie", "localhost", testPass); err == nil {
+		t.Fatal("dry-run with a persisted Ledger must fail loudly")
 	}
 }

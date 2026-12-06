@@ -120,9 +120,11 @@ func (s Server) record(ctx context.Context, change func(*Owned), undoSQL string)
 		return nil
 	}
 	if s.dry() {
-		if a, ok := s.Ledger.(interface{ Assume(func(*Owned)) }); ok {
-			a.Assume(change)
+		a, ok := s.Ledger.(Assumer)
+		if !ok { // a persisted Ledger here would silently drop the overlay
+			return errors.New("db: dry-run needs a DryLedger")
 		}
+		a.Assume(change)
 		return nil
 	}
 	err := s.Ledger.Update(change)

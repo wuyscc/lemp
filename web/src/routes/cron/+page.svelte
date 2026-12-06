@@ -13,7 +13,7 @@
 	import { api } from '#lib/api.js';
 	import { CUSTOM, KIND_LABEL, PRESETS, describeSchedule, type CronEntry } from '#lib/cron.js';
 	import { MAX_CRON_ENTRIES, cronSchema, validSchedule } from '#lib/schemas/cron.js';
-	import { dbFormError, requestError } from '#lib/databases.js';
+	import { formError as mapFormError, requestError } from '#lib/errors.js';
 
 	let { data } = $props();
 	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
@@ -46,7 +46,7 @@
 				if (editing) await api('PUT', `sites/${data.site.id}/cron/${editing.id}`, body);
 				else await api('POST', `sites/${data.site.id}/cron`, body);
 			} catch (e) {
-				formError = dbFormError(form, e);
+				formError = mapFormError(form, e);
 				return;
 			}
 			editOpen = false;

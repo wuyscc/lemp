@@ -15,7 +15,8 @@
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
 	import { api, ApiError } from '#lib/api.js';
 	import { createUserSchema, setPasswordSchema } from '#lib/schemas/databases.js';
-	import { dbFormError, privLabel, requestError, type Database, type DBUser, type DbLive, type DbServer } from '#lib/databases.js';
+	import { privLabel, type Database, type DBUser, type DbLive, type DbServer } from '#lib/databases.js';
+	import { formError as mapFormError, requestError } from '#lib/errors.js';
 
 	let {
 		rows,
@@ -61,7 +62,7 @@
 					grants: grantsBody(newGrants)
 				});
 			} catch (e) {
-				formError = dbFormError(form, e);
+				formError = mapFormError(form, e);
 				return;
 			}
 			create.form.update((f) => ({ ...f, password: '' }), { taint: false });
@@ -101,7 +102,7 @@
 			try {
 				u = await api<DBUser>('POST', `db-users/${pwUser.id}/password`, d.generate ? { generate_password: true } : { password: d.password });
 			} catch (e) {
-				pwError = dbFormError(form, e);
+				pwError = mapFormError(form, e);
 				return;
 			}
 			pw.form.update((f) => ({ ...f, password: '' }), { taint: false });

@@ -10,7 +10,7 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
 	import { api, ApiError } from '#lib/api.js';
-	import { requestError } from '#lib/databases.js';
+	import { requestError } from '#lib/errors.js';
 	import { fmtSize } from '#lib/files.js';
 	import { initialValues, STATE_LABEL, type NginxFile, type NginxFileContent, type SnippetPreview } from '#lib/nginx.js';
 	import { checkSnippetVars, MAX_NGINX_BYTES, newNginxFileSchema, nginxContentSchema } from '#lib/schemas/nginx.js';
@@ -121,7 +121,7 @@
 			testOutput = r.output;
 		} catch (e) {
 			tested = null;
-			testError = e instanceof ApiError ? e.message : requestError(e);
+			testError = requestError(e);
 		} finally {
 			testing = false;
 		}
@@ -141,7 +141,7 @@
 			notice = `Saved ${current.name}; nginx was reloaded.`;
 			await reload();
 		} catch (e) {
-			saveError = e instanceof ApiError ? e.message : requestError(e);
+			saveError = requestError(e);
 			tested = null;
 		} finally {
 			saving = false;
@@ -181,7 +181,7 @@
 			preview = await api<SnippetPreview>('POST', 'nginx/snippets/preview', { domain: pickDomain, name: picked.name, vars });
 		} catch (e) {
 			preview = null;
-			pickError = e instanceof ApiError ? e.message : requestError(e);
+			pickError = requestError(e);
 		} finally {
 			previewing = false;
 		}

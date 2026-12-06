@@ -7,7 +7,7 @@
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import { api } from '#lib/api.js';
 	import { accessSchema } from '#lib/schemas/sites.js';
-	import { applyApiError, authBody, siteBody, type Site } from '#lib/sites.js';
+	import { authBody, siteBody, siteFormError, type Site } from '#lib/sites.js';
 
 	let { site, saved }: { site: Site; saved: () => Promise<void> } = $props();
 	let formError = $state('');
@@ -33,7 +33,7 @@
 			try {
 				await api('PUT', `sites/${site.id}`, siteBody(site, { redirects: form.data.redirects, basic_auth: authBody(form.data) }));
 			} catch (e) {
-				formError = applyApiError(form, e);
+				formError = siteFormError(form, e);
 				return;
 			}
 			await saved();

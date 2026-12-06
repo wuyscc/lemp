@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Download } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { requestError } from '#lib/databases.js';
+	import { requestError } from '#lib/errors.js';
 
 	/** Objects found on the server that the panel does not manage yet. onadopt throws on failure. */
 	let {

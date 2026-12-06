@@ -1,6 +1,3 @@
-import { ApiError } from '#lib/api.js';
-import { applyApiError } from '#lib/sites.js';
-
 export type Grant = { user_id: number; user: string; host: string; privileges: string };
 export type Database = {
 	id: number;
@@ -59,16 +56,3 @@ export const privLabel = (p: string) => PRIV_LABEL[p] ?? p;
 export const parsePrivList = (p: string, presets: string[]) => (p && !isPreset(p, presets) ? p.split(',').map((x) => x.trim()).filter(Boolean) : []);
 /** Canonical order, as the server stores it. */
 export const joinPrivList = (picked: string[], all: string[]) => all.filter((x) => picked.includes(x)).join(', ');
-
-export const NETWORK_ERROR = 'Request failed. Check your connection and try again.';
-
-/** Message for a failed request in a dialog; non-API failures (network) get a generic text. */
-export const requestError = (e: unknown) => (e instanceof ApiError ? e.message : NETWORK_ERROR);
-
-/** Like applyApiError, but also lists messages of field errors that have no input in the form. */
-export function dbFormError(form: Parameters<typeof applyApiError>[0], e: unknown): string {
-	if (!(e instanceof ApiError)) return NETWORK_ERROR;
-	const msg = applyApiError(form, e);
-	if (!msg || e.fields.length === 0) return msg;
-	return `${e.message}: ${e.fields.map((f) => `${f.field} ${f.message}`).join('; ')}`;
-}

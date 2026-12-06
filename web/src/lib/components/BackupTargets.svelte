@@ -9,8 +9,8 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { ApiError, api } from '#lib/api.js';
-	import { dbFormError, requestError } from '#lib/databases.js';
+	import { api } from '#lib/api.js';
+	import { formError as mapFormError, requestError } from '#lib/errors.js';
 	import { targetBody, targetSchema, type TargetForm } from '#lib/schemas/backups.js';
 	import { TARGET_LABEL, errorText, type BackupTarget, type TargetTest, type TargetType } from '#lib/backups.js';
 
@@ -36,12 +36,7 @@
 	};
 
 	/** The API reports config.<field> / secrets.<field>; the form is flat. */
-	function formError_(form: Parameters<typeof dbFormError>[0], e: unknown): string {
-		if (e instanceof ApiError) {
-			e = new ApiError(e.status, e.code, e.message, e.fields.map((f) => ({ ...f, field: f.field.replace(/^(config|secrets)\./, '') })));
-		}
-		return dbFormError(form, e);
-	}
+	const stripPrefix = (f: string) => f.replace(/^(config|secrets)\./, '');
 
 	const tf = superForm(defaults(initial, zod4(targetSchema)), {
 		SPA: true,
@@ -62,7 +57,7 @@
 				if (editing) await api('PUT', `backup-targets/${editing.id}`, targetBody(d));
 				else await api('POST', 'backup-targets', targetBody(d));
 			} catch (e) {
-				formError = formError_(form, e);
+				formError = mapFormError(form, e, { rename: stripPrefix });
 				return;
 			}
 			open = false;
@@ -116,7 +111,7 @@
 			else if (r.fingerprint && !r.pinned && $form.type === 'sftp') fingerprint = r.fingerprint;
 			else result = { ok: r.ok, text: 'Connection works: a test file was written and removed.' };
 		} catch (e) {
-			formError = e instanceof ApiError ? `${e.message}${e.fields.length ? ': ' : ''}${e.fields.map((f) => `${f.field} ${f.message}`).join('; ')}` : requestError(e);
+			formError = requestError(e, true);
 		} finally {
 			testing = false;
 		}

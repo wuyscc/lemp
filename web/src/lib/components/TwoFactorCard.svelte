@@ -12,7 +12,7 @@
 	import QrCode from '#lib/components/QrCode.svelte';
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
 	import { api } from '#lib/api.js';
-	import { dbFormError, requestError } from '#lib/databases.js';
+	import { formError, requestError } from '#lib/errors.js';
 	import { disableSchema, enableSchema, regenSchema } from '#lib/schemas/security.js';
 	import type { TotpStatus } from '#lib/security.js';
 
@@ -36,7 +36,7 @@
 				const r = await api<{ recovery_codes: string[] }>('POST', 'auth/2fa/enable', form.data);
 				codes = r.recovery_codes;
 			} catch (e) {
-				setupError = dbFormError(form, e);
+				setupError = formError(form, e);
 				return;
 			}
 			setupOpen = false;
@@ -70,7 +70,7 @@
 			try {
 				await api('POST', 'auth/2fa/disable', form.data);
 			} catch (e) {
-				disableError = dbFormError(form, e);
+				disableError = formError(form, e);
 				return;
 			}
 			disableOpen = false;
@@ -93,7 +93,7 @@
 				const r = await api<{ recovery_codes: string[] }>('POST', 'auth/2fa/recovery/regenerate', form.data);
 				codes = r.recovery_codes;
 			} catch (e) {
-				regenError = dbFormError(form, e);
+				regenError = formError(form, e);
 				return;
 			}
 			regenOpen = false;

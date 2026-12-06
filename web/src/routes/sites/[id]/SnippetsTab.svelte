@@ -4,8 +4,8 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Chip from '#lib/components/Chip.svelte';
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
-	import { api, ApiError } from '#lib/api.js';
-	import { requestError } from '#lib/databases.js';
+	import { api } from '#lib/api.js';
+	import { requestError } from '#lib/errors.js';
 	import { initialValues, type SiteSnippetInfo, type SiteSnippets, type SnippetApplied, type SnippetPreview } from '#lib/nginx.js';
 	import { checkSnippetVars } from '#lib/schemas/nginx.js';
 	import type { Site } from '#lib/sites.js';
@@ -59,15 +59,13 @@
 		errors = checkSnippetVars(s.vars, values);
 		return Object.keys(errors).length === 0;
 	}
-	const fail = (e: unknown) => (e instanceof ApiError ? e.message : requestError(e));
-
 	async function run(fn: () => Promise<void>) {
 		busy = true;
 		actionError = notice = '';
 		try {
 			await fn();
 		} catch (e) {
-			actionError = fail(e);
+			actionError = requestError(e);
 		} finally {
 			busy = false;
 		}

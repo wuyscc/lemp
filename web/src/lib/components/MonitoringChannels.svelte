@@ -8,8 +8,8 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { ApiError, api } from '#lib/api.js';
-	import { dbFormError, requestError } from '#lib/databases.js';
+	import { api } from '#lib/api.js';
+	import { formError as mapFormError, requestError } from '#lib/errors.js';
 	import { channelBody, channelSchema, type ChannelForm } from '#lib/schemas/monitoring.js';
 	import { CHANNEL_LABEL, testErrorText, type Channel, type ChannelTest, type ChannelType } from '#lib/monitoring.js';
 
@@ -31,12 +31,7 @@
 	};
 
 	/** The API reports config.<field> / secrets.<field>; the form is flat. */
-	function mapError(form: Parameters<typeof dbFormError>[0], e: unknown): string {
-		if (e instanceof ApiError) {
-			e = new ApiError(e.status, e.code, e.message, e.fields.map((f) => ({ ...f, field: f.field.replace(/^(config|secrets)\./, '') })));
-		}
-		return dbFormError(form, e);
-	}
+	const stripPrefix = (f: string) => f.replace(/^(config|secrets)\./, '');
 
 	const secretField = (t: ChannelType) => (t === 'telegram' ? 'bot_token' : t === 'webhook' ? 'url' : null);
 
@@ -63,7 +58,7 @@
 				if (editing) await api('PUT', `monitoring/channels/${editing.id}`, channelBody(d));
 				else await api('POST', 'monitoring/channels', channelBody(d));
 			} catch (e) {
-				formError = mapError(form, e);
+				formError = mapFormError(form, e, { rename: stripPrefix });
 				return;
 			}
 			open = false;

@@ -7,7 +7,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import { api } from '#lib/api.js';
 	import { generalSchema } from '#lib/schemas/sites.js';
-	import { applyApiError, siteBody, type Site } from '#lib/sites.js';
+	import { siteBody, siteFormError, type Site } from '#lib/sites.js';
 
 	let { site, saved, ondelete }: { site: Site; saved: () => Promise<void>; ondelete: () => void } = $props();
 	let formError = $state('');
@@ -24,7 +24,7 @@
 			try {
 				await api('PUT', `sites/${site.id}`, siteBody(site, { status: form.data.status, root: form.data.root, ssl: form.data.ssl, monitor: form.data.monitor, monitor_path: form.data.monitor_path || '/' }));
 			} catch (e) {
-				formError = applyApiError(form, e);
+				formError = siteFormError(form, e);
 				return;
 			}
 			await saved();

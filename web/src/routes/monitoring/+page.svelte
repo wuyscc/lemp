@@ -16,7 +16,7 @@
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import MonitoringChannels from '#lib/components/MonitoringChannels.svelte';
 	import { api } from '#lib/api.js';
-	import { dbFormError } from '#lib/databases.js';
+	import { formError as mapFormError } from '#lib/errors.js';
 	import { settingsSchema } from '#lib/schemas/monitoring.js';
 	import { KIND_LABEL, STATUS_DOT, STATUS_LABEL, ago, duration, errorText, stamp } from '#lib/monitoring.js';
 
@@ -62,7 +62,7 @@
 			try {
 				await api('PUT', 'monitoring/settings', form.data);
 			} catch (e) {
-				formError = dbFormError(form, e);
+				formError = mapFormError(form, e);
 				return;
 			}
 			saved = true;

@@ -11,7 +11,7 @@
 	import { api, ApiError } from '#lib/api.js';
 	import { crumbs, fmtDate, fmtSize, join, type FileContent, type FileEntry, type FileListing } from '#lib/files.js';
 	import { newFolderSchema, renameSchema, MAX_EDIT_BYTES, MAX_UPLOAD_BYTES } from '#lib/schemas/files.js';
-	import { dbFormError, requestError } from '#lib/databases.js';
+	import { formError, requestError } from '#lib/errors.js';
 
 	let { siteId, domain }: { siteId: number; domain: string } = $props();
 
@@ -127,7 +127,7 @@
 			try {
 				await api('POST', `${base}/dir`, { path: join(path, form.data.name) });
 			} catch (e) {
-				folderError = dbFormError(form, e);
+				folderError = formError(form, e);
 				return;
 			}
 			folderOpen = false;
@@ -155,7 +155,7 @@
 			try {
 				await api('POST', `${base}/rename`, { from: join(path, renaming.name), to: join(path, form.data.name) });
 			} catch (e) {
-				renameError = dbFormError(form, e);
+				renameError = formError(form, e);
 				return;
 			}
 			renaming = null;

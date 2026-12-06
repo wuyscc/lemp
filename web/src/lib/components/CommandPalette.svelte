@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { api } from '#lib/api.js';
-	import { requestError } from '#lib/databases.js';
+	import { requestError } from '#lib/errors.js';
 	import { nav } from '#lib/nav.js';
 
 	type Hit = { type: string; id: number; title: string; subtitle: string; href: string };

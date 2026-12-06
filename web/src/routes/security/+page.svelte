@@ -14,7 +14,7 @@
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import TwoFactorCard from '#lib/components/TwoFactorCard.svelte';
 	import { api } from '#lib/api.js';
-	import { dbFormError, requestError } from '#lib/databases.js';
+	import { formError, requestError } from '#lib/errors.js';
 	import { stamp } from '#lib/backups.js';
 	import { tokenSchema } from '#lib/schemas/security.js';
 	import { copyText, EXPIRY_CHOICES, SCOPE_LABEL, statusDot, tokenState, type ApiToken, type CreatedToken, type SessionInfo } from '#lib/security.js';
@@ -85,7 +85,7 @@
 			try {
 				created = await api<CreatedToken>('POST', 'security/tokens', form.data);
 			} catch (e) {
-				createError = dbFormError(form, e);
+				createError = formError(form, e);
 				return;
 			}
 			copied = copyFailed = false;

@@ -8,7 +8,7 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import ServiceBadge from '#lib/components/ServiceBadge.svelte';
 	import { api } from '#lib/api.js';
-	import { requestError } from '#lib/databases.js';
+	import { requestError } from '#lib/errors.js';
 	import type { Service, ServiceAction } from '#lib/system.js';
 
 	let { data } = $props();

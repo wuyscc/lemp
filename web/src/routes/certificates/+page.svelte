@@ -17,7 +17,7 @@
 	import { api } from '#lib/api.js';
 	import { daysText, meterValue, SOURCE_LABEL, STATUS_DOT, STATUS_LABEL, type Cert } from '#lib/certs.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
-	import { dbFormError, requestError } from '#lib/databases.js';
+	import { formError, requestError } from '#lib/errors.js';
 
 	let { data } = $props();
 	const params = $derived(page.url.searchParams);
@@ -55,7 +55,7 @@
 			try {
 				await api('POST', 'certificates', { domain: form.data.domain, email: form.data.email });
 			} catch (e) {
-				issueError = dbFormError(form, e);
+				issueError = formError(form, e);
 				return;
 			}
 			issueOpen = false;
@@ -73,7 +73,7 @@
 			try {
 				await api('POST', 'certificates/upload', { domain: form.data.domain, cert: form.data.cert, key: form.data.key });
 			} catch (e) {
-				uploadError = dbFormError(form, e);
+				uploadError = formError(form, e);
 				return;
 			}
 			uploadOpen = false;

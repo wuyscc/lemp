@@ -15,7 +15,7 @@
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
 	import { api, ApiError } from '#lib/api.js';
 	import { createSiteSchema, domainSchema, MAX_DOMAIN } from '#lib/schemas/sites.js';
-	import { applyApiError, authBody, type Site } from '#lib/sites.js';
+	import { authBody, siteFormError, type Site } from '#lib/sites.js';
 	import ImportSites from '#lib/components/ImportSites.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 
@@ -65,7 +65,7 @@
 					basic_auth: authBody(d)
 				});
 			} catch (e) {
-				formError = applyApiError(form, e);
+				formError = siteFormError(form, e);
 				return;
 			}
 			createOpen = false;

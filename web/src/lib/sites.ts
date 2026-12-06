@@ -1,5 +1,4 @@
-import { setError } from 'sveltekit-superforms';
-import { ApiError } from '#lib/api.js';
+import { applyApiError, type SuperForm } from '#lib/errors.js';
 import type { Redirect } from '#lib/schemas/sites.js';
 
 export type Site = {
@@ -61,25 +60,14 @@ export function siteBody(s: Site, patch: Record<string, unknown>) {
 export const authBody = (v: { auth_enabled: boolean; auth_user: string; auth_password: string }) =>
 	v.auth_enabled ? { user: v.auth_user, password: v.auth_password } : null;
 
-const renamed: Record<string, string> = {
+export const SITE_FIELD_RENAMES: Record<string, string> = {
 	'basic_auth.user': 'auth_user',
 	'basic_auth.password': 'auth_password',
 	'pool.pm': 'pm',
 	'pool.max_children': 'max_children'
 };
 
-/**
- * Puts API field errors onto the form. Returns the message to show in the
- * non-field alert block (all of it when no field is mapped).
- */
-export function applyApiError(form: Parameters<typeof setError>[0], e: unknown): string {
-	if (!(e instanceof ApiError)) throw e;
-	let unmapped = e.fields.length === 0;
-	for (const f of e.fields) {
-		const name = renamed[f.field] ?? f.field;
-		// A field this form has no input for would be swallowed; surface the API message instead.
-		if (name.split(/[.[]/)[0] in form.data) setError(form, name as never, f.message);
-		else unmapped = true;
-	}
-	return unmapped ? e.message : '';
+/** Maps site API field errors onto a site form using `SITE_FIELD_RENAMES`. */
+export function siteFormError(form: SuperForm, e: unknown): string {
+	return applyApiError(form, e, SITE_FIELD_RENAMES);
 }

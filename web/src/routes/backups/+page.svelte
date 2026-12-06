@@ -14,7 +14,7 @@
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import BackupTargets from '#lib/components/BackupTargets.svelte';
 	import { api } from '#lib/api.js';
-	import { dbFormError, requestError } from '#lib/databases.js';
+	import { formError, requestError } from '#lib/errors.js';
 	import { CUSTOM, PRESETS, describeSchedule } from '#lib/cron.js';
 	import { validSchedule } from '#lib/schemas/cron.js';
 	import { jobSchema, restoreSchema } from '#lib/schemas/backups.js';
@@ -71,7 +71,7 @@
 				if (editing) await api('PUT', `backups/jobs/${editing.id}`, form.data);
 				else await api('POST', 'backups/jobs', form.data);
 			} catch (e) {
-				jobError = dbFormError(form, e);
+				jobError = formError(form, e);
 				return;
 			}
 			jobOpen = false;
@@ -169,7 +169,7 @@
 			try {
 				await api('POST', `backups/runs/${restoring.id}/restore`, form.data);
 			} catch (e) {
-				restoreError = dbFormError(form, e);
+				restoreError = formError(form, e);
 				return;
 			}
 			restoring = null;

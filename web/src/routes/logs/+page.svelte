@@ -6,7 +6,7 @@
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import { api } from '#lib/api.js';
-	import { requestError } from '#lib/databases.js';
+	import { requestError } from '#lib/errors.js';
 	import { GROUP_LABEL, LINE_CHOICES, MAX_BUFFER, MAX_QUERY, type LogFile } from '#lib/system.js';
 
 	let { data } = $props();

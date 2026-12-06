@@ -9,7 +9,7 @@
 	import { api } from '#lib/api.js';
 	import { iniFromApi, iniToApi } from '#lib/schemas/php.js';
 	import { MAX_CHILDREN, PMS, poolSchema } from '#lib/schemas/sites.js';
-	import { applyApiError, siteBody, type PhpInfo, type Site } from '#lib/sites.js';
+	import { siteBody, siteFormError, type PhpInfo, type Site } from '#lib/sites.js';
 
 	let { site, php, saved }: { site: Site; php: PhpInfo; saved: () => Promise<void> } = $props();
 	let formError = $state('');
@@ -38,7 +38,7 @@
 					siteBody(site, { php_version: d.php_version, pool: { pm: d.pm, max_children: d.max_children }, ini: iniToApi(d.ini) })
 				);
 			} catch (e) {
-				formError = applyApiError(form, e);
+				formError = siteFormError(form, e);
 				return;
 			}
 			await saved();

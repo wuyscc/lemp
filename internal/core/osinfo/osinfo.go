@@ -1,3 +1,5 @@
+//lint:file-ignore ST1005 error texts are mandated verbatim by the bash oracle (init/lib/os.sh)
+
 // Package osinfo detects the host distribution (port of init/lib/os.sh).
 package osinfo
 
@@ -24,7 +26,7 @@ type Info struct {
 func Detect(root string, r sys.Runner) (Info, error) {
 	b, err := os.ReadFile(filepath.Join(root, "etc/os-release"))
 	if err != nil {
-		return Info{}, errors.New("Cannot read /etc/os-release.") //lint:ignore ST1005 message mandated by bash oracle
+		return Info{}, errors.New("Cannot read /etc/os-release.")
 	}
 	in, err := Parse(string(b))
 	if err != nil {
@@ -37,7 +39,7 @@ func Detect(root string, r sys.Runner) (Info, error) {
 	}
 	in.Arch = strings.TrimSpace(string(res.Stdout))
 	if _, err := r.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"--version"}}); err != nil {
-		return Info{}, errors.New("systemd is required.") //lint:ignore ST1005 message mandated by bash oracle
+		return Info{}, errors.New("systemd is required.")
 	}
 	return in, nil
 }
@@ -70,20 +72,19 @@ func Parse(osRelease string) (Info, error) {
 	case "ubuntu":
 		in.Family = "debian"
 		if in.Major < 22 {
-			return Info{}, errors.New("Ubuntu 22.04+ required.") //lint:ignore ST1005 message mandated by bash oracle
+			return Info{}, errors.New("Ubuntu 22.04+ required.")
 		}
 	case "debian":
 		in.Family = "debian"
 		if in.Major < 11 {
-			return Info{}, errors.New("Debian 11+ required.") //lint:ignore ST1005 message mandated by bash oracle
+			return Info{}, errors.New("Debian 11+ required.")
 		}
 	case "rocky", "almalinux", "rhel", "centos":
 		in.Family = "rhel"
 		if in.Major < 8 {
-			return Info{}, errors.New("EL 8+ required.") //lint:ignore ST1005 message mandated by bash oracle
+			return Info{}, errors.New("EL 8+ required.")
 		}
 	default:
-		//lint:ignore ST1005 message mandated by bash oracle
 		return Info{}, fmt.Errorf("Unsupported OS: %s %s (supported: Ubuntu, Debian, Rocky, AlmaLinux).", in.ID, in.Version)
 	}
 	return in, nil

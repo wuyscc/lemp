@@ -1,11 +1,9 @@
 package osinfo
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"meow/internal/core/sys"
@@ -27,17 +25,18 @@ func TestParse(t *testing.T) {
 		{"alma8", "ID=\"almalinux\"\nVERSION_ID=\"8.9\"\n", Info{ID: "almalinux", Version: "8.9", Family: "rhel", Major: 8}, ""},
 		{"rhel9", "ID=\"rhel\"\nVERSION_ID=\"9.2\"\n", Info{ID: "rhel", Version: "9.2", Family: "rhel", Major: 9}, ""},
 		{"centos8", "ID=\"centos\"\nVERSION_ID=\"8\"\n", Info{ID: "centos", Version: "8", Family: "rhel", Major: 8}, ""},
+		{"ubuntu2110", "ID=ubuntu\nVERSION_ID=\"21.10\"\n", Info{}, "Ubuntu 22.04+ required."},
 		{"el7", "ID=\"centos\"\nVERSION_ID=\"7\"\n", Info{}, "EL 8+ required."},
 		{"fedora", "ID=fedora\nVERSION_ID=40\n", Info{}, "Unsupported OS: fedora 40 (supported: Ubuntu, Debian, Rocky, AlmaLinux)."},
 		{"noversion", "ID=ubuntu\n", Info{}, "Ubuntu 22.04+ required."},
-		{"noid", "VERSION_ID=1\n", Info{}, "Unsupported OS: unknown 1"},
+		{"noid", "VERSION_ID=1\n", Info{}, "Unsupported OS: unknown 1 (supported: Ubuntu, Debian, Rocky, AlmaLinux)."},
 		{"comments", "# c\n\nID=debian\nVERSION_ID=\"12\"\n", Info{ID: "debian", Version: "12", Family: "debian", Major: 12}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := Parse(c.in)
 			if c.err != "" {
-				if err == nil || !strings.Contains(err.Error(), c.err) {
+				if err == nil || err.Error() != c.err {
 					t.Fatalf("err %v want %q", err, c.err)
 				}
 				return
@@ -94,12 +93,11 @@ func TestDetectNoSystemd(t *testing.T) {
 
 func TestDetectErrors(t *testing.T) {
 	_, err := Detect(root(t, ""), sys.NewFake())
-	if err == nil || !strings.Contains(err.Error(), "Cannot read /etc/os-release.") {
+	if err == nil || err.Error() != "Cannot read /etc/os-release." {
 		t.Fatalf("%v", err)
 	}
 	_, err = Detect(root(t, "ID=fedora\nVERSION_ID=40\n"), sys.NewFake())
-	if err == nil || !strings.Contains(err.Error(), "Unsupported OS") {
+	if err == nil || err.Error() != "Unsupported OS: fedora 40 (supported: Ubuntu, Debian, Rocky, AlmaLinux)." {
 		t.Fatalf("%v", err)
 	}
-	_ = context.Background
 }

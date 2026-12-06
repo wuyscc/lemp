@@ -63,6 +63,9 @@ var openDB = func(cmd *cobra.Command, dry bool) (*dbEnv, error) {
 	dir := filepath.Join(home, ".meow-lemp")
 	u := ui.New(ui.Options{Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr(), Runner: sys.Exec{}, DryRun: dry})
 	srv := db.Server{Engine: env.DB.Engine, Service: env.DB.Service, Runner: sys.Exec{}, UI: u, Ledger: ledger}
+	if dry { // pretend changes stay in memory, off the persisted ledger
+		srv.Ledger = db.NewDryLedger(ledger)
+	}
 	if env.DB.DefaultsFile != "" { // --defaults-extra-file must come first
 		srv.Args = append([]string{"--defaults-extra-file=" + env.DB.DefaultsFile},
 			"--batch", "--skip-column-names", "--default-character-set=utf8mb4")

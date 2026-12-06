@@ -105,7 +105,12 @@ func (s Server) exec(ctx context.Context, desc, script, existsErr, okErr string)
 }
 
 // owns refuses (before any exec) an object meow did not create.
-func (s Server) owns(db, user, host string) error { return s.Ledger.Owns(db, user, host) }
+func (s Server) owns(db, user, host string) error {
+	if s.Ledger == nil {
+		return ErrNotManaged
+	}
+	return s.Ledger.Owns(db, user, host)
+}
 
 // record applies change to the ledger after the SQL succeeded. If saving
 // fails, undoSQL (if any) removes the object just created so nothing unowned
@@ -115,7 +120,9 @@ func (s Server) record(ctx context.Context, change func(*Owned), undoSQL string)
 		return nil
 	}
 	if s.dry() {
-		s.Ledger.Assume(change)
+		if a, ok := s.Ledger.(interface{ Assume(func(*Owned)) }); ok {
+			a.Assume(change)
+		}
 		return nil
 	}
 	err := s.Ledger.Update(change)

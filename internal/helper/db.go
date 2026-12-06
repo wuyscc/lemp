@@ -37,8 +37,12 @@ func (r dbRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
 
 // dbServer is the db module bound to this helper's config.
 func (s *Server) dbServer() db.Server {
-	return db.Server{Engine: s.cfg.DB.Engine, Runner: dbRunner{s.cfg.Exec}, ClientPath: s.cfg.DB.Client,
-		Args: s.dbArgv(), Ledger: s.ledger}
+	srv := db.Server{Engine: s.cfg.DB.Engine, Runner: dbRunner{s.cfg.Exec}, ClientPath: s.cfg.DB.Client,
+		Args: s.dbArgv()}
+	if s.ledger != nil { // keep a nil *Ledger out of the interface
+		srv.Ledger = s.ledger
+	}
+	return srv
 }
 
 // dbErr maps a db module error to the helper's protocol errors.

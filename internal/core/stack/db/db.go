@@ -24,9 +24,9 @@ type Server struct {
 	Creds   *secrets.Store
 
 	// Management (manage.go). All optional.
-	Ledger     *Ledger  // managed databases/accounts; nil = nothing is managed (mutations of existing objects are refused)
-	ClientPath string   // client binary override (the helper pins an absolute path)
-	Args       []string // client argv after the binary; nil = batch output over the local socket
+	Ledger     Ownership // managed databases/accounts; nil = nothing is managed (mutations of existing objects are refused)
+	ClientPath string    // client binary override (the helper pins an absolute path)
+	Args       []string  // client argv after the binary; nil = batch output over the local socket
 }
 
 // Client is the client binary for the engine.

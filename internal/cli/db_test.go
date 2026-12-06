@@ -41,6 +41,9 @@ func withDB(t *testing.T) *dbFix {
 			return nil, err
 		}
 		srv := db.Server{Engine: "mariadb", Service: "mariadb", Runner: x.f, UI: u, Ledger: l, Creds: x.creds}
+		if dry {
+			srv.Ledger = db.NewDryLedger(l)
+		}
 		return &dbEnv{srv: srv, creds: x.creds, in: cmd.InOrStdin(), out: cmd.OutOrStdout(), dry: dry}, nil
 	}
 	return x

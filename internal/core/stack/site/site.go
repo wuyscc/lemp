@@ -209,8 +209,12 @@ func ValidSetting(key, val string) bool {
 // ErrNotRegular is returned by Read when the vhost is not a regular file.
 var ErrNotRegular = errors.New("vhost is not a regular file")
 
-// Vhosts is a vhost directory (conf.d).
-type Vhosts struct{ Dir string }
+// Vhosts is a vhost directory (conf.d). SitesRoot is the default base dir
+// returned by Get(domain, "root") when a vhost has no "# root:" header line.
+type Vhosts struct {
+	Dir       string
+	SitesRoot string
+}
 
 // In is the vhost directory of an nginx layout.
 func In(l nginx.Layout) Vhosts { return Vhosts{Dir: l.VhostDir()} }

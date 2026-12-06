@@ -100,6 +100,218 @@ func (c Cfg) WriteSnippet(ver string) error {
 	return nil
 }
 
+// EnsureSnippet ensures the nginx PHP snippet exists, writing it from
+// defaultPHPVer (or install defaults if empty/unset) when absent.
+func (c Cfg) EnsureSnippet(defaultPHPVer string) error {
+	if st, err := os.Stat(c.Snippet()); err == nil && st.Mode().IsRegular() {
+		return nil
+	}
+	return c.WriteSnippet(defaultPHPVer)
+}
+
+func vhostMeowType(s string) (typ string, ok bool) {
+	line1, _, _ := strings.Cut(s, "\n")
+	rest, hasPrefix := strings.CutPrefix(line1, "# meow-lemp:")
+	if !hasPrefix {
+		return "", false
+	}
+	for _, w := range strings.Fields(rest) {
+		if k, val, _ := strings.Cut(w, "="); k == "type" {
+			return val, true
+		}
+	}
+	return "", true
+}
+
+func vhostHasInclude(s, inc string) bool {
+	target := inc + ";"
+	for _, line := range strings.Split(s, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "include" && fields[1] == target {
+			return true
+		}
+	}
+	return false
+}
+
+// OldVhosts lists meow-managed PHP vhosts (type php|wordpress|laravel) that do
+// not yet include the PHP snippet.
+func (c Cfg) OldVhosts() ([]string, error) {
+	vhostDir := filepath.FromSlash(c.Layout.VhostDir())
+	ents, err := os.ReadDir(vhostDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	snip := c.Snippet()
+	var out []string
+	for _, e := range ents {
+		domain, ok := strings.CutSuffix(e.Name(), ".conf")
+		if !ok {
+			continue
+		}
+		p := filepath.Join(vhostDir, e.Name())
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		s := string(b)
+		typ, ours := vhostMeowType(s)
+		if !ours {
+			continue
+		}
+		switch typ {
+		case "php", "wordpress", "laravel":
+		default:
+			continue
+		}
+		if !vhostHasInclude(s, snip) {
+			out = append(out, domain)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func hasFastcgiTimeoutLine(s string) bool {
+	for _, line := range strings.Split(s, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "fastcgi_read_timeout" {
+			return true
+		}
+	}
+	return false
+}
+
+// OldPMA lists snippets/pma*.conf files containing a fastcgi_read_timeout directive.
+func (c Cfg) OldPMA() ([]string, error) {
+	snipDir := filepath.FromSlash(c.Layout.Snippets())
+	ents, err := os.ReadDir(snipDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []string
+	for _, e := range ents {
+		name := e.Name()
+		if !strings.HasPrefix(name, "pma") || !strings.HasSuffix(name, ".conf") {
+			continue
+		}
+		p := filepath.Join(snipDir, name)
+		st, err := os.Stat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if hasFastcgiTimeoutLine(string(b)) {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// UpgradeFiles returns the vhost paths for OldVhosts followed by OldPMA paths,
+// so Set can snapshot them in Txn.Begin before upgrading.
+func (c Cfg) UpgradeFiles() ([]string, error) {
+	vhosts, err := c.OldVhosts()
+	if err != nil {
+		return nil, err
+	}
+	pmas, err := c.OldPMA()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(vhosts)+len(pmas))
+	for _, d := range vhosts {
+		out = append(out, filepath.FromSlash(c.Layout.Vhost(d)))
+	}
+	out = append(out, pmas...)
+	return out, nil
+}
+
+// Upgrade migrates pre-snippet PHP vhosts (inserting the snippet include after
+// server_name and dropping hardcoded client_max_body_size/fastcgi_read_timeout)
+// and strips fastcgi_read_timeout from pma*.conf snippets.
+func (c Cfg) Upgrade() error {
+	vhosts, err := c.OldVhosts()
+	if err != nil {
+		return err
+	}
+	snip := c.Snippet()
+	for _, d := range vhosts {
+		p := filepath.FromSlash(c.Layout.Vhost(d))
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		s := string(b)
+		hasNL := strings.HasSuffix(s, "\n")
+		lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+		out := make([]string, 0, len(lines)+1)
+		done := false
+		for _, line := range lines {
+			fields := strings.Fields(line)
+			if len(fields) > 0 && (fields[0] == "client_max_body_size" || fields[0] == "fastcgi_read_timeout") {
+				continue
+			}
+			out = append(out, line)
+			if !done && len(fields) > 0 && fields[0] == "server_name" {
+				out = append(out, "    include "+snip+";")
+				done = true
+			}
+		}
+		res := strings.Join(out, "\n")
+		if hasNL {
+			res += "\n"
+		}
+		if err := fsx.WriteFile(p, []byte(res), 0o644); err != nil {
+			return err
+		}
+	}
+
+	pmas, err := c.OldPMA()
+	if err != nil {
+		return err
+	}
+	for _, p := range pmas {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		s := string(b)
+		hasNL := strings.HasSuffix(s, "\n")
+		lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+		out := make([]string, 0, len(lines))
+		for _, line := range lines {
+			fields := strings.Fields(line)
+			if len(fields) >= 2 && fields[0] == "fastcgi_read_timeout" {
+				continue
+			}
+			out = append(out, line)
+		}
+		res := strings.Join(out, "\n")
+		if hasNL {
+			res += "\n"
+		}
+		if err := fsx.WriteFile(p, []byte(res), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Set validates every key and value first (nothing is touched when one is
 // bad), then in one transaction writes the user layer and, when a limit nginx
 // follows changed, the snippet, and commits php-fpm:ver and nginx.
@@ -143,7 +355,17 @@ func (c Cfg) Set(ctx context.Context, ver string, kv map[string]string) error {
 	}
 
 	snip := c.Snippet()
-	if err := c.Txn.Begin(c.Ini.File(ver, "user"), snip); err != nil {
+	snap := []string{c.Ini.File(ver, "user"), snip}
+	var upgrade []string
+	if nginxChanged {
+		var err error
+		upgrade, err = c.UpgradeFiles()
+		if err != nil {
+			return fmt.Errorf("list upgrade files: %w", err)
+		}
+		snap = append(snap, upgrade...)
+	}
+	if err := c.Txn.Begin(snap...); err != nil {
 		return fmt.Errorf("snapshot config: %w", err)
 	}
 	for _, k := range CfgKeys {
@@ -160,6 +382,11 @@ func (c Cfg) Set(ctx context.Context, ver string, kv map[string]string) error {
 	if nginxChanged {
 		if err := c.WriteSnippet(ver); err != nil {
 			return errors.Join(err, c.Txn.Rollback())
+		}
+		if len(upgrade) > 0 {
+			if err := c.Upgrade(); err != nil {
+				return errors.Join(err, c.Txn.Rollback())
+			}
 		}
 		return c.Txn.Commit(ctx, false, "nginx", "php-fpm:"+ver)
 	}

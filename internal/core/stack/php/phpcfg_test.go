@@ -208,3 +208,83 @@ func TestSetUnknownKeysDeterministic(t *testing.T) {
 	}
 	eq(t, "nothing written", e.exists(userIni), false)
 }
+
+func TestEnsureSnippet(t *testing.T) {
+	e := newEnv(t, false)
+	must(t, e.ini.WriteInstall("8.3"))
+	must(t, setCfg(t, e, "8.3", map[string]string{"post_max_size": "200M"}))
+	if err := os.Remove(e.path(snip)); err != nil {
+		t.Fatal(err)
+	}
+	must(t, e.cfg.EnsureSnippet("8.3"))
+	eq(t, "default snippet created", strings.Contains(e.read(t, snip), "client_max_body_size 200M;"), true)
+
+	// Does not overwrite an existing snippet
+	e.write(t, snip, "# custom\n", 0o644)
+	must(t, e.cfg.EnsureSnippet("8.3"))
+	eq(t, "existing snippet kept", e.read(t, snip), "# custom\n")
+}
+
+func TestUpgradePreSnippetSetupsAndRollback(t *testing.T) {
+	const (
+		oldVhost    = "etc/nginx/conf.d/old.example.com.conf"
+		staticVhost = "etc/nginx/conf.d/st.example.com.conf"
+		panelVhost  = "etc/nginx/conf.d/pn.example.com.conf"
+		pmaSnip     = "etc/nginx/conf.d/snippets/pma.conf"
+	)
+	oldBody := "# meow-lemp: type=php php=8.3\nserver {\n    server_name old.example.com;\n    error_log /x;\n    client_max_body_size 64m;\n    location ~ \\.php$ {\n        fastcgi_read_timeout 60s;\n    }\n}\n"
+	staticBody := "# meow-lemp: type=static php=8.3\nserver {\n    server_name st.example.com;\n}\n"
+	panelBody := "# meow-lemp: type=panel php=-\nserver {\n    server_name pn.example.com;\n}\n"
+	pmaBody := "location /pma {\n    fastcgi_read_timeout 60s;\n}\n"
+
+	setupOld := func(e *env) {
+		_ = os.Remove(e.path(snip))
+		e.write(t, oldVhost, oldBody, 0o644)
+		e.write(t, staticVhost, staticBody, 0o644)
+		e.write(t, panelVhost, panelBody, 0o644)
+		e.write(t, pmaSnip, pmaBody, 0o644)
+	}
+
+	// 1. Rollback when nginx -t fails
+	e := newEnv(t, false)
+	must(t, e.ini.WriteInstall("8.3"))
+	setupOld(e)
+	e.f.On("nginx -t", sys.Result{}, errors.New("exit 1"))
+	if err := setCfg(t, e, "8.3", map[string]string{"post_max_size": "100M"}); err == nil {
+		t.Fatal("expected error when nginx -t fails")
+	}
+	eq(t, "rollback: old vhost restored", e.read(t, oldVhost), oldBody)
+	eq(t, "rollback: pma snippet restored", e.read(t, pmaSnip), pmaBody)
+	eq(t, "rollback: new snippet removed", e.exists(snip), false)
+
+	// 2. Unrelated key leaves nginx alone, then post_max_size upgrades
+	e = newEnv(t, false)
+	must(t, e.ini.WriteInstall("8.3"))
+	setupOld(e)
+	must(t, setCfg(t, e, "8.3", map[string]string{"memory_limit": "256M"}))
+	eq(t, "memory_limit leaves old vhost untouched", e.read(t, oldVhost), oldBody)
+	eq(t, "memory_limit leaves pma untouched", e.read(t, pmaSnip), pmaBody)
+	eq(t, "memory_limit creates no snippet", e.exists(snip), false)
+
+	nBefore := len(e.f.Lines())
+	must(t, setCfg(t, e, "8.3", map[string]string{"post_max_size": "100M"}))
+	gotOld := e.read(t, oldVhost)
+	eq(t, "hardcoded client_max_body_size gone", strings.Contains(gotOld, "client_max_body_size"), false)
+	eq(t, "hardcoded fastcgi_read_timeout gone", strings.Contains(gotOld, "fastcgi_read_timeout"), false)
+	linesOld := strings.Split(gotOld, "\n")
+	eq(t, "snippet included after server_name", linesOld[3], "    include "+e.cfg.Snippet()+";")
+	eq(t, "pma timeout dropped", strings.Contains(e.read(t, pmaSnip), "fastcgi_read_timeout"), false)
+	eq(t, "static vhost untouched", e.read(t, staticVhost), staticBody)
+	eq(t, "panel vhost untouched", e.read(t, panelVhost), panelBody)
+	nginxReloads := 0
+	for _, l := range e.f.Lines()[nBefore:] {
+		if l == "systemctl reload nginx" {
+			nginxReloads++
+		}
+	}
+	eq(t, "nginx reloaded once", nginxReloads, 1)
+
+	// 3. Idempotent on re-run
+	must(t, setCfg(t, e, "8.3", map[string]string{"post_max_size": "110M"}))
+	eq(t, "include once", strings.Count(e.read(t, oldVhost), "snippets/meow-php.conf"), 1)
+}

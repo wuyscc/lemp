@@ -111,7 +111,7 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := mayReplace(prev, exists, a.Adopt); err != nil {
+	if err := mayReplace(prev, exists, a.Adopt, a.ResetEdited); err != nil {
 		return nil, err
 	}
 	certDir := ""
@@ -157,7 +157,7 @@ func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	if err := mayReplace(prev, exists, a.Adopt); err != nil {
+	if err := mayDelete(prev, exists, a.Adopt); err != nil {
 		return nil, err
 	}
 	steps := []step{
@@ -323,13 +323,37 @@ func (s *Server) transact(ctx context.Context, steps []step, testCode string, te
 	if !changed {
 		return nil
 	}
-	if _, err := s.run(ctx, testCode, test[0], test[1:]...); err != nil {
+	_, err := s.run(ctx, testCode, test[0], test[1:]...)
+	if unit == "nginx" {
+		s.fixNginxLabels(ctx)
+	}
+	if err != nil {
 		return fail(err)
 	}
 	if _, err := s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", unit); err != nil {
-		return fail(err)
+		fail(err)
+		// The unit may have half-applied the new config; reload the restored one.
+		if _, rerr := s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", unit); rerr != nil {
+			log.Printf("helper: reload %s after rollback: %v", unit, rerr)
+		}
+		return err
 	}
 	return nil
+}
+
+// fixNginxLabels repairs the SELinux label of /run/nginx.pid, which `nginx -t`
+// run as root can leave wrong (the confined service then cannot open it). Only
+// on the rhel family; best effort.
+func (s *Server) fixNginxLabels(ctx context.Context) {
+	if !s.cfg.SELinux {
+		return
+	}
+	if _, err := os.Stat("/run/nginx.pid"); err != nil {
+		return
+	}
+	if _, err := s.cfg.Exec.Run(ctx, "restorecon", "-F", "/run/nginx.pid"); err != nil {
+		log.Printf("helper: restorecon /run/nginx.pid: %v", err)
+	}
 }
 
 // take records the current state of dir/base. An existing entry must be a

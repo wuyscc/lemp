@@ -18,6 +18,10 @@ const (
 
 	ActionNginxWriteVhost  = "nginx.write_vhost"
 	ActionNginxDeleteVhost = "nginx.delete_vhost"
+	ActionNginxFileList    = "nginx.file.list"
+	ActionNginxFileRead    = "nginx.file.read"
+	ActionNginxFileTest    = "nginx.file.test"
+	ActionNginxFileSave    = "nginx.file.save"
 	ActionSiteScan         = "site.scan"
 	ActionPHPWritePool     = "php.write_pool"
 	ActionPHPDeletePool    = "php.delete_pool"
@@ -162,6 +166,53 @@ type VhostArgs struct {
 	BasicAuth *BasicAuth `json:"basic_auth,omitempty"`
 	SSL       bool       `json:"ssl,omitempty"`
 	Adopt     bool       `json:"adopt,omitempty"`
+	// ResetEdited re-renders a vhost whose file carries the user-edited mark,
+	// discarding the hand edits (the user chose "reset to template").
+	ResetEdited bool `json:"reset_edited,omitempty"`
+}
+
+// nginx.file.*: a raw editor for conf.d/*.conf and conf.d/snippets/*.conf
+// (never nginx.conf, 00-lemp.conf or the panel's own vhost). Name is relative
+// to conf.d: "site.conf" or "snippets/x.conf". Content is capped at
+// MaxContentBytes. test stages the file in a copy of the nginx tree and runs
+// `nginx -t` there; save does that, then writes it for real (nginx -t, reload,
+// restore on failure). A failed test is CodeNginxTestFailed with nginx's text.
+
+// NginxFileArgs names one editable file (nginx.file.read).
+type NginxFileArgs struct {
+	Name string `json:"name"`
+}
+
+// NginxFileSaveArgs is the new content of Name (nginx.file.test, nginx.file.save).
+type NginxFileSaveArgs struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
+}
+
+// NginxFile is one editable file. State: "managed" (the panel renders it),
+// "user-edited" (rendered once, hand-edited since), "installer" (the
+// installer's vhost) or "" (anything else).
+type NginxFile struct {
+	Name  string `json:"name"`
+	Size  int64  `json:"size"`
+	State string `json:"state"`
+}
+
+// NginxFileListResult is nginx.file.list.
+type NginxFileListResult struct {
+	Files []NginxFile `json:"files"`
+}
+
+// NginxFileReadResult is nginx.file.read.
+type NginxFileReadResult struct {
+	Name    string `json:"name"`
+	Content string `json:"content"`
+	State   string `json:"state"`
+}
+
+// NginxFileTestResult is nginx.file.test on success: nginx's own output.
+type NginxFileTestResult struct {
+	Output string `json:"output"`
 }
 
 // DeleteVhostArgs: Adopt as in VhostArgs (deleting an imported installer vhost).

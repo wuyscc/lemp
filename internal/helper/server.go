@@ -50,6 +50,7 @@ type Config struct {
 	ToolTimeout   time.Duration // bound on one tools job; default 30m
 	CredsFile     string        // the installer's credentials file (mode 0600); only the values a job just generated are read from it
 	OwnedFile     string        // DBs/accounts the helper created (see owned.go); required with a DB engine
+	SELinux       bool          // rhel family: repair /run/nginx.pid's label after `nginx -t`
 	Exec          Executor      // runs systemctl / nginx / php-fpm
 	Timeout       time.Duration // per-request action timeout; default 60s
 
@@ -82,6 +83,7 @@ func ConfigFor(e *state.Env) Config {
 		CronDir:     CronDir,
 		BackupDir:   BackupDir,
 		Logs:        LogsFor(e),
+		SELinux:     e.Family == "rhel",
 	}
 }
 
@@ -222,6 +224,10 @@ func New(cfg Config) (*Server, error) {
 
 		ActionNginxWriteVhost:  s.writeVhost,
 		ActionNginxDeleteVhost: s.deleteVhost,
+		ActionNginxFileList:    s.nginxFileList,
+		ActionNginxFileRead:    s.nginxFileRead,
+		ActionNginxFileTest:    s.nginxFileTest,
+		ActionNginxFileSave:    s.nginxFileSave,
 		ActionSiteScan:         s.siteScan,
 		ActionPHPWritePool:     s.writePool,
 		ActionPHPDeletePool:    s.deletePool,

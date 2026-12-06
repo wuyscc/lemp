@@ -37,13 +37,31 @@ func (s *Server) existing(domain string) (site.Vhost, bool, error) {
 	return site.Parse(conf), true, nil
 }
 
-// mayReplace refuses to change an existing vhost that is not the panel's:
-// foreign files never, installer vhosts only when the caller adopts them.
-func mayReplace(v site.Vhost, exists, adopt bool) error {
-	if !exists || v.Managed || (adopt && v.Meow) {
+// mayReplace refuses to re-render an existing vhost that is not the panel's:
+// foreign files never, installer vhosts only when the caller adopts them, and
+// files a person edited by hand (the user-edited mark) only on an explicit reset.
+func mayReplace(v site.Vhost, exists, adopt, reset bool) error {
+	switch {
+	case !exists:
+		return nil
+	case v.UserEdited:
+		if reset {
+			return nil
+		}
+		return errf(CodeConflict, "vhost was edited by hand; reset it to the template to let the panel manage it again")
+	case v.Managed || (adopt && v.Meow):
 		return nil
 	}
 	return errf(CodeConflict, "vhost exists and is not managed by the panel")
+}
+
+// mayDelete is mayReplace for removing a site: a hand-edited vhost of a site
+// the user deletes goes too.
+func mayDelete(v site.Vhost, exists, adopt bool) error {
+	if v.UserEdited {
+		return nil
+	}
+	return mayReplace(v, exists, adopt, false)
 }
 
 // siteScan lists installer vhosts in conf.d that the panel does not manage.

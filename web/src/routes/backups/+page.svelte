@@ -185,7 +185,7 @@
 	}
 </script>
 
-<svelte:head><title>Backups · meow-lemp</title></svelte:head>
+<svelte:head><title>Backups · meow</title></svelte:head>
 
 <PageHeader title="Backups" subtitle="Scheduled site and database archives, kept in the helper's root-only directory and optionally copied to S3 or SFTP">
 	{#if tab === 'jobs'}<Button onclick={() => openJob(null)} disabled={data.sites.length === 0} class="h-9 {btn}"><Plus />Add job</Button>{/if}

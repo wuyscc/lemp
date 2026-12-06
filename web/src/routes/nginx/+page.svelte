@@ -205,7 +205,7 @@
 	});
 </script>
 
-<svelte:head><title>Nginx · meow-lemp</title></svelte:head>
+<svelte:head><title>Nginx · meow</title></svelte:head>
 
 <PageHeader title="Nginx" subtitle="Edit site and snippet configs. Every change is tested in a copy first; nginx's own errors are shown here." />
 

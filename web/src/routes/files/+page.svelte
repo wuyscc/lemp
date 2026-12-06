@@ -17,7 +17,7 @@
 	}
 </script>
 
-<svelte:head><title>Files · meow-lemp</title></svelte:head>
+<svelte:head><title>Files · meow</title></svelte:head>
 
 <PageHeader title="Files" subtitle="Browse and edit site files; access is limited to each site's folder" />
 

@@ -23,7 +23,7 @@
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 </script>
 
-<svelte:head><title>Tools · meow-lemp</title></svelte:head>
+<svelte:head><title>Tools · meow</title></svelte:head>
 
 <PageHeader title="Tools" subtitle="Installer commands (meow), run as background jobs" />
 

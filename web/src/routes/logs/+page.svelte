@@ -95,7 +95,7 @@
 	const label = 'text-[10px] tracking-[0.14em] text-muted-foreground uppercase';
 </script>
 
-<svelte:head><title>Logs · meow-lemp</title></svelte:head>
+<svelte:head><title>Logs · meow</title></svelte:head>
 
 <PageHeader title="Logs" subtitle="nginx, site, PHP-FPM and database logs">
 	<Button variant={follow ? 'default' : 'outline'} aria-pressed={follow} disabled={!id} onclick={() => (follow = !follow)} class="h-9 text-[11px] tracking-[0.14em] uppercase">

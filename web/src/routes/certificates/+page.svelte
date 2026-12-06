@@ -117,7 +117,7 @@
 	const fmt = (iso: string) => iso.slice(0, 10);
 </script>
 
-<svelte:head><title>Certificates · meow-lemp</title></svelte:head>
+<svelte:head><title>Certificates · meow</title></svelte:head>
 
 <PageHeader title="Certificates" subtitle="Let's Encrypt and uploaded TLS certificates">
 	<Button variant="outline" onclick={openUpload} class="h-9 {btn}"><Upload />Upload</Button>

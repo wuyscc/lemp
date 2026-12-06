@@ -118,7 +118,7 @@
 	}
 </script>
 
-<svelte:head><title>{job ? toolLabel(data.tools, job.tool) : 'Job'} · Tools · meow-lemp</title></svelte:head>
+<svelte:head><title>{job ? toolLabel(data.tools, job.tool) : 'Job'} · Tools · meow</title></svelte:head>
 
 <PageHeader title={job ? toolLabel(data.tools, job.tool) : 'Tool job'} subtitle={job?.domain}>
 	<Button variant="outline" href="/tools" class="h-9 text-[11px] tracking-[0.14em] uppercase"><ArrowLeft />Tools</Button>

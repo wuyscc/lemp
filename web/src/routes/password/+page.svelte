@@ -34,7 +34,7 @@
 	});
 </script>
 
-<svelte:head><title>Change password · meow-lemp</title></svelte:head>
+<svelte:head><title>Change password · meow</title></svelte:head>
 
 <PageHeader title="Change password" subtitle="Choose a new password for your account" />
 <form method="POST" use:enhance novalidate class="w-full max-w-sm border bg-card">

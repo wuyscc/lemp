@@ -101,7 +101,7 @@
 	}
 </script>
 
-<svelte:head><title>Cron · meow-lemp</title></svelte:head>
+<svelte:head><title>Cron · meow</title></svelte:head>
 
 <PageHeader title="Cron" subtitle="Scheduled PHP scripts per site, run as the web user">
 	{#if data.site}<Button onclick={() => openEdit(null)} disabled={data.entries.length >= MAX_CRON_ENTRIES} class="h-9 {btn}"><Plus />Add job</Button>{/if}

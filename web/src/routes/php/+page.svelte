@@ -5,7 +5,7 @@
 	let { data } = $props();
 </script>
 
-<svelte:head><title>PHP · meow-lemp</title></svelte:head>
+<svelte:head><title>PHP · meow</title></svelte:head>
 
 <PageHeader title="PHP" subtitle="Overrides apply to every site on that PHP version; individual sites can set their own on the site's PHP tab" />
 {#if data.error}

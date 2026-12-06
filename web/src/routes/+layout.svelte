@@ -33,7 +33,7 @@
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
-	<title>meow-lemp</title>
+	<title>meow</title>
 </svelte:head>
 <ModeWatcher />
 
@@ -43,7 +43,7 @@
 	<header class="border-b bg-card">
 		<div class="mx-auto flex h-12 max-w-7xl items-stretch border-x">
 			<a href="/" class="flex shrink-0 items-center gap-2 px-4 text-xs font-semibold tracking-[0.2em] whitespace-nowrap uppercase">
-				<span class="size-3 bg-primary" aria-hidden="true"></span>meow-lemp
+				<span class="size-3 bg-primary" aria-hidden="true"></span>meow
 			</a>
 
 			<nav aria-label="Main" class="hidden min-w-0 flex-1 items-stretch border-l xl:flex">

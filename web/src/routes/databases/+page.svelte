@@ -46,7 +46,7 @@
 	}
 </script>
 
-<svelte:head><title>Databases · meow-lemp</title></svelte:head>
+<svelte:head><title>Databases · meow</title></svelte:head>
 
 <PageHeader title="Databases" subtitle="Databases and users on the local database server">
 	{#if data.info.engine}

@@ -122,7 +122,7 @@
 	}
 </script>
 
-<svelte:head><title>Security · meow-lemp</title></svelte:head>
+<svelte:head><title>Security · meow</title></svelte:head>
 
 <PageHeader title="Security" subtitle="Two-factor sign-in, sessions, API tokens and an audit trail of every change">
 	{#if data.tab === 'tokens'}<Button onclick={openCreate} class="h-9 {btn}"><Plus />Create token</Button>{/if}

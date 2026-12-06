@@ -64,13 +64,13 @@
 	const { form: mForm, errors: mErrors, enhance: mEnhance, submitting: mSubmitting, reset: mReset } = mf;
 </script>
 
-<svelte:head><title>Sign in · meow-lemp</title></svelte:head>
+<svelte:head><title>Sign in · meow</title></svelte:head>
 
 <div class="grid min-h-dvh place-items-center p-4">
 	{#if mfaToken === null}
 		<form method="POST" use:enhance novalidate class="w-full max-w-sm border bg-card">
 			<div class="flex items-center gap-2 border-b px-4 py-3 text-xs font-semibold tracking-[0.2em] uppercase">
-				<span class="size-2 bg-primary" aria-hidden="true"></span>meow-lemp
+				<span class="size-2 bg-primary" aria-hidden="true"></span>meow
 			</div>
 			<div class="grid gap-4 p-4">
 				{#each [['username', 'Username', 'username', 'text'], ['password', 'Password', 'current-password', 'password']] as const as [name, label, ac, type]}

@@ -46,7 +46,7 @@
 	const isBusy = (s: Service) => busy?.startsWith(`${s.unit} `) ?? false;
 </script>
 
-<svelte:head><title>Services · meow-lemp</title></svelte:head>
+<svelte:head><title>Services · meow</title></svelte:head>
 
 <PageHeader title="Services" subtitle="nginx, PHP-FPM and the database server">
 	<Button variant="outline" onclick={refresh} disabled={refreshing} class="h-9 {btn}"><RefreshCw />Refresh</Button>

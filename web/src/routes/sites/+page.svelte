@@ -142,7 +142,7 @@
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 </script>
 
-<svelte:head><title>Sites · meow-lemp</title></svelte:head>
+<svelte:head><title>Sites · meow</title></svelte:head>
 
 <PageHeader title="Sites" subtitle="Nginx virtual hosts with their PHP version and TLS">
 	<Button onclick={openCreate} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Plus />Add site</Button>

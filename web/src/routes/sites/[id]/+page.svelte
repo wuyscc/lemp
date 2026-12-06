@@ -40,7 +40,7 @@
 	}
 </script>
 
-<svelte:head><title>{data.site.domain} · meow-lemp</title></svelte:head>
+<svelte:head><title>{data.site.domain} · meow</title></svelte:head>
 
 <a href="/sites" class="mb-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ChevronLeft class="size-3.5" />Sites</a>
 <PageHeader title={data.site.domain} subtitle="PHP {data.site.php_version || 'none'}">

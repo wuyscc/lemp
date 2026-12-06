@@ -5,6 +5,7 @@ package fresh
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -32,21 +33,35 @@ type Checker struct {
 var defaultPages = []string{"index*.html", "404.html", "50x.html", "*.png"}
 
 // Reasons lists why the server is not fresh, in the order bash reports them.
+// It stops probing once ctx is done and then returns what it has so far, which
+// is incomplete: callers must check ctx.Err() after Reasons (Check does).
 func (c Checker) Reasons(ctx context.Context) []string {
 	var why []string
 	for _, p := range []string{"nginx", "apache2", "httpd", "mariadb*", "mysql*", "percona*", "php*"} {
+		if ctx.Err() != nil {
+			return why
+		}
 		if c.Distro.PkgInstalled(ctx, p) {
 			why = append(why, "package installed: "+p)
 		}
 	}
 	for _, s := range []string{"nginx", "apache2", "httpd", "mariadb", "mysql", "mysqld", "php-fpm"} {
+		if ctx.Err() != nil {
+			return why
+		}
 		if c.Svc.Active(ctx, s) || c.Svc.Enabled(ctx, s) {
 			why = append(why, "service active or enabled: "+s)
 		}
 	}
 	// bash pipes ss into awk and ignores ss's own status: a failing or missing
 	// ss simply yields no listeners.
+	if ctx.Err() != nil {
+		return why
+	}
 	res, _ := c.Runner.Run(ctx, sys.Cmd{Name: "ss", Args: []string{"-ltn"}})
+	if ctx.Err() != nil {
+		return why
+	}
 	for _, port := range []int{80, 443} {
 		if listening(string(res.Stdout), port) {
 			why = append(why, "port "+strconv.Itoa(port)+" is listening")
@@ -67,8 +82,15 @@ func (c Checker) Reasons(ctx context.Context) []string {
 }
 
 // Check returns nil on a fresh server, else an error listing every reason.
+// A done ctx is an error, never "fresh": the probes fail open when cancelled.
 func (c Checker) Check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("checking the server: %w", err)
+	}
 	why := c.Reasons(ctx)
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("checking the server: %w", err)
+	}
 	if len(why) == 0 {
 		return nil
 	}

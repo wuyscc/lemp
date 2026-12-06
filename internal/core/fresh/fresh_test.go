@@ -24,7 +24,8 @@ func (s stubDistro) PkgInstalled(_ context.Context, p string) bool { return s.pk
 
 // stubRunner answers systemctl and ss like the bash PATH stubs.
 type stubRunner struct {
-	svcName string
+	svcName string // active service
+	enabled string // enabled service
 	port    string
 	ssErr   error
 	ssOut   string // overrides the default ss output when set
@@ -33,8 +34,11 @@ type stubRunner struct {
 func (r stubRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 	switch c.Name {
 	case "systemctl":
-		if len(c.Args) == 3 && c.Args[1] == "--quiet" && c.Args[2] == r.svcName && r.svcName != "" && c.Args[0] == "is-active" {
-			return sys.Result{}, nil
+		if len(c.Args) == 3 && c.Args[1] == "--quiet" {
+			if (c.Args[0] == "is-active" && c.Args[2] == r.svcName && r.svcName != "") ||
+				(c.Args[0] == "is-enabled" && c.Args[2] == r.enabled && r.enabled != "") {
+				return sys.Result{}, nil
+			}
 		}
 		return sys.Result{ExitCode: 3}, &sys.ExitError{Cmd: c, Code: 3}
 	case "ss":
@@ -118,24 +122,13 @@ func TestServiceActive(t *testing.T) {
 	wantErr(t, c, "service active or enabled: apache2")
 }
 
-func TestServiceEnabledOnly(t *testing.T) {
-	r := enabledOnly{}
-	c, root := setup(t, "", stubRunner{})
-	c.Svc = svc.Manager{Runner: r}
-	_ = root
-	wantErr(t, c, "service active or enabled: mysqld")
-}
-
-type enabledOnly struct{}
-
-func (enabledOnly) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
-	if c.Name == "systemctl" && c.Args[0] == "is-enabled" && c.Args[2] == "mysqld" {
-		return sys.Result{}, nil
+func TestEachServiceAloneActiveOrEnabled(t *testing.T) {
+	for _, s := range []string{"nginx", "apache2", "httpd", "mariadb", "mysql", "mysqld", "php-fpm"} {
+		for _, r := range []stubRunner{{svcName: s}, {enabled: s}} {
+			c, _ := setup(t, "", r)
+			wantErr(t, c, "service active or enabled: "+s)
+		}
 	}
-	if c.Name == "systemctl" {
-		return sys.Result{}, &sys.ExitError{Cmd: c, Code: 1}
-	}
-	return sys.Result{Stdout: []byte("State\n")}, nil
 }
 
 func TestPorts(t *testing.T) {
@@ -282,6 +275,64 @@ func TestRequireInstalled(t *testing.T) {
 	}
 	write(t, root, "/etc/meow-lemp/state", "installed=x\n")
 	if err := c.RequireInstalled(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type cancelRunner struct {
+	cancel context.CancelFunc
+	after  string
+}
+
+func (r cancelRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
+	if c.Name == r.after {
+		r.cancel()
+	}
+	return sys.Result{}, &sys.ExitError{Cmd: c, Code: 1}
+}
+
+func TestPreCancelledFailsClosed(t *testing.T) {
+	c, _ := setup(t, "", stubRunner{})
+	c.Runner = sys.NewFake()
+	c.Svc = svc.Manager{Runner: c.Runner}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Check(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestCancelledMidwayFailsClosed(t *testing.T) {
+	for _, after := range []string{"systemctl", "ss"} {
+		c, _ := setup(t, "", stubRunner{})
+		ctx, cancel := context.WithCancel(context.Background())
+		r := cancelRunner{cancel: cancel, after: after}
+		c.Runner, c.Svc = r, svc.Manager{Runner: r}
+		if err := c.Check(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s: got %v", after, err)
+		}
+		cancel()
+	}
+}
+
+func TestSitesRootPlainFileOrSymlink(t *testing.T) {
+	c, root := setup(t, "", stubRunner{})
+	if err := os.RemoveAll(filepath.Join(root, "var/www")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "/var/www", "i am a file")
+	if err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// find does not descend a symlinked root, so a symlink to a populated dir yields nothing.
+	if err := os.Remove(filepath.Join(root, "var/www")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "/srv/real/a.php", "x")
+	if err := os.Symlink(filepath.Join(root, "srv/real"), filepath.Join(root, "var/www")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }

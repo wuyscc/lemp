@@ -142,11 +142,8 @@ func toolErr(err error) error {
 	case helper.CodeConflict:
 		return api.Err(fiber.StatusConflict, "site_exists", "a site for this domain already exists; the installer only creates new sites")
 	case helper.CodeInvalidArgs:
-		switch he.Message {
-		case "domain has no managed vhost":
+		if he.Message == "domain has no managed vhost" {
 			return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no site yet")
-		case "tools not configured":
-			return api.Err(fiber.StatusServiceUnavailable, "tools_unavailable", "the helper has no installer configured (-meow-bin)")
 		}
 		if m := toolFieldRe.FindStringSubmatch(he.Message); m != nil {
 			return queryErr(m[1], m[2])

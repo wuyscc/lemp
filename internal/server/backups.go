@@ -136,10 +136,12 @@ func (b *Backups) Wait() { b.wg.Wait() }
 
 var errNoKey = secrets.ErrNoKey
 
-func (b *Backups) seal(pass string) ([]byte, error) { return b.sealer.Seal([]byte(pass)) }
+func (b *Backups) seal(pass string) ([]byte, error) {
+	return b.sealer.SealCtx("backup-target", []byte(pass))
+}
 
 func (b *Backups) open(sealed []byte) (string, error) {
-	p, err := b.sealer.Open(sealed)
+	p, err := b.sealer.OpenCtx("backup-target", sealed)
 	return string(p), err
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"meow/internal/auth"
+	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/helper"
 	"meow/internal/server"
@@ -82,7 +83,6 @@ func runHelper() {
 	envPath := fs.String("env", "/etc/lemp/env.json", "path to env.json")
 	group := fs.String("group", "lemp-panel", "socket group")
 	panelUser := fs.String("panel-user", "lemp-panel", "user the panel runs as")
-	meowBin := fs.String("meow-bin", helper.MeowBin, "installer script the Tools page runs ('' disables tools)")
 	fs.Parse(os.Args[2:])
 
 	e, err := state.Load(*envPath)
@@ -106,7 +106,10 @@ func runHelper() {
 		log.Fatal(err)
 	}
 	cfg := helper.ConfigFor(e)
-	cfg.MeowBin = *meowBin
+	cfg.CredsStore = &secrets.Store{
+		Path:   "/root/.meow-lemp/credentials.enc",
+		Sealer: &secrets.Sealer{Path: "/etc/meow-lemp/credentials.key"},
+	}
 	// Vhosts are written to <nginx_conf_dir>/conf.d, which the installer's nginx.conf includes.
 	// /var/lib/lemp holds the sessions dir and the DB ownership file (root-owned, 0755).
 	for _, d := range []string{filepath.Dir(cfg.SessionDir), filepath.Dir(cfg.OwnedFile)} {
@@ -144,7 +147,7 @@ func runHelper() {
 		log.Fatal(err)
 	}
 	log.Printf("helper listening on %s", *sock)
-	// On SIGTERM/SIGINT stop a running tools job (killing meow's process group) before exiting.
+	// On SIGTERM/SIGINT stop a running tools job before exiting.
 	go func() {
 		c := make(chan os.Signal, 1)
 		signal.Notify(c, syscall.SIGTERM, syscall.SIGINT)

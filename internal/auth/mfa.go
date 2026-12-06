@@ -87,7 +87,7 @@ func (s *Service) secret(userID int64) (secret []byte, enabled bool, err error) 
 	if len(sealed) == 0 || s.sealer == nil {
 		return nil, enabled, nil
 	}
-	secret, err = s.sealer.Open(sealed)
+	secret, err = s.sealer.OpenCtx("totp", sealed)
 	return secret, enabled, err
 }
 
@@ -185,7 +185,7 @@ func (s *Service) SetupTOTP(userID int64) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	sealed, err := s.sealer.Seal(secret)
+	sealed, err := s.sealer.SealCtx("totp", secret)
 	if err != nil {
 		return nil, "", err
 	}

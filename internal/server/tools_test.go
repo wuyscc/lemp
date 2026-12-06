@@ -131,7 +131,6 @@ func TestToolsRunErrors(t *testing.T) {
 		{&helper.Error{Code: helper.CodeBusy, Message: "another tool is still running"}, 409, "busy"},
 		{&helper.Error{Code: helper.CodeConflict, Message: "a vhost for this domain already exists"}, 409, "site_exists"},
 		{&helper.Error{Code: helper.CodeInvalidArgs, Message: "domain has no managed vhost"}, 422, "no_site"},
-		{&helper.Error{Code: helper.CodeInvalidArgs, Message: "tools not configured"}, 503, "tools_unavailable"},
 		{&helper.Error{Code: helper.CodeInvalidArgs, Message: "php: version not installed"}, 422, "validation_failed"},
 		{errors.New("dial unix: no such file"), 502, "helper_unavailable"},
 	}

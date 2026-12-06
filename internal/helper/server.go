@@ -19,8 +19,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
+	"meow/internal/core/sys"
 )
 
 var unitRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$`)
@@ -47,9 +49,11 @@ type Config struct {
 	Logs          []LogFile     // fixed allowlisted logs (see LogsFor); log.* reads only these and LogDir's site logs
 	BackupDir     string        // root-only dir for backup archives; "" disables backup.*
 	BackupTimeout time.Duration // bound on one backup.run / restore / push / pull; default 2h
-	MeowBin       string        // the installer's `meow` script; "" disables tools.*
+	CredsStore    *secrets.Store
 	ToolTimeout   time.Duration // bound on one tools job; default 30m
-	CredsFile     string        // the installer's credentials file (mode 0600); only the values a job just generated are read from it
+	Root          string        // optional root prefix for core packages (tests)
+	ToolRunner    func(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error
+	CoreRunner    sys.Runner    // optional sys.Runner for core packages (tests; nil = sys.Exec{})
 	OwnedFile     string        // DBs/accounts the helper created (see owned.go); required with a DB engine
 	SELinux       bool          // rhel family: repair /run/nginx.pid's label after `nginx -t`
 	Exec          Executor      // runs systemctl / nginx / php-fpm
@@ -78,8 +82,6 @@ func ConfigFor(e *state.Env) Config {
 		PHP:         e.PHP,
 		DB:          e.DB,
 		OwnedFile:   db.OwnedFile,
-		MeowBin:     MeowBin,
-		CredsFile:   CredsFile,
 		LogDir:      LogDir,
 		CronDir:     CronDir,
 		BackupDir:   BackupDir,
@@ -93,11 +95,6 @@ func ConfigFor(e *state.Env) Config {
 const (
 	LetsEncryptDir = "/etc/letsencrypt"
 	StateFile      = "/etc/meow-lemp/state"
-	// MeowBin is where install.sh puts the installer (MEOW_DIR=/opt/meow-lemp);
-	// /usr/local/bin/meow is a symlink to it. The helper flag -meow-bin overrides.
-	MeowBin = "/opt/meow-lemp/meow"
-	// CredsFile is lib/creds.sh's MEOW_CREDS.
-	CredsFile = "/root/.meow-lemp/credentials"
 )
 
 // safeRe: config values interpolated into templates (env.json is validated
@@ -147,12 +144,6 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.ToolTimeout <= 0 {
 		cfg.ToolTimeout = 30 * time.Minute
-	}
-	if cfg.MeowBin != "" && !cleanAbs(cfg.MeowBin) {
-		return nil, fmt.Errorf("helper: invalid MeowBin %q", cfg.MeowBin)
-	}
-	if cfg.CredsFile != "" && !cleanAbs(cfg.CredsFile) {
-		return nil, fmt.Errorf("helper: invalid CredsFile %q", cfg.CredsFile)
 	}
 	s := &Server{cfg: cfg, units: map[string]bool{}, ioTimeout: 5 * time.Second, tools: newToolState()}
 	for _, u := range cfg.Units {

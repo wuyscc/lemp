@@ -8,7 +8,11 @@ RuntimeDirectory=lemp
 RuntimeDirectoryMode=0755
 Restart=on-failure
 PrivateTmp=yes
-# No ProtectHome: Tools jobs run `meow` (HOME=/root), which keeps its credentials in /root/.meow-lemp.
+ProtectSystem=strict
+ReadWritePaths=/etc/nginx /etc/lemp /etc/meow-lemp /var/lib/lemp /var/backups/lemp /var/www
+# /root/.meow-lemp/credentials.enc is read/written by Tools jobs; /etc/meow-lemp/credentials.key seals it.
+ProtectHome=tmpfs
+BindPaths=/root/.meow-lemp
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 

@@ -7,24 +7,49 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
+	"text/tabwriter"
 	"time"
 	"unicode"
 
+	"meow/internal/core/distro"
+	"meow/internal/core/osinfo"
+	"meow/internal/core/prompt"
+	"meow/internal/core/stack/composer"
+	"meow/internal/core/stack/db"
+	"meow/internal/core/stack/laravel"
+	"meow/internal/core/stack/login"
+	"meow/internal/core/stack/nginx"
+	"meow/internal/core/stack/panel"
+	"meow/internal/core/stack/php"
+	"meow/internal/core/stack/pma"
 	"meow/internal/core/stack/site"
+	"meow/internal/core/stack/wp"
+	"meow/internal/core/state"
+	"meow/internal/core/status"
+	"meow/internal/core/svc"
+	"meow/internal/core/sys"
+	"meow/internal/core/tune"
+	"meow/internal/core/txn"
+	"meow/internal/core/ui"
+	coreupdate "meow/internal/core/update"
+	"meow/internal/core/versions"
 )
 
-// Tools run a fixed allowlist of `meow` subcommands (docs/INIT-CONTRACT.md) as
-// background jobs. argv is built here from validated fields, the environment is
-// minimal, and output is kept in memory only (jobs do not survive a helper
-// restart). One job runs at a time.
+// Tools run a fixed allowlist of core operations as in-process background jobs.
+// Output is kept in memory only (jobs do not survive a helper restart). One
+// job runs at a time.
 
 const (
 	toolOutputCap = 256 << 10 // retained output bytes (trimmed to this once a quarter over)
@@ -39,69 +64,30 @@ var (
 )
 
 type toolSpec struct {
-	domain   string // "" = takes none; "new" = its vhost must not exist (meow creates it); "site" = its vhost must exist
+	domain   string // "" = takes none; "new" = its vhost must not exist; "site" = its vhost must exist
 	php      bool
 	db       bool
 	pma      bool
 	admin    bool
 	settings bool
-	argv     func(ToolRunArgs) []string
-	env      []string // fixed extra environment
 }
 
-func flagsTail(a ToolRunArgs) []string {
-	var t []string
-	if a.PHP != "" {
-		t = append(t, "--php", a.PHP)
-	}
-	if a.DB {
-		t = append(t, "--db")
-	}
-	if a.PMA {
-		t = append(t, "--pma")
-	}
-	return t
-}
-
-func fixed(args ...string) func(ToolRunArgs) []string {
-	return func(ToolRunArgs) []string { return args }
-}
-
-// toolSpecs is the whole allowlist. wp_install and laravel_new are `meow site
-// add` in disguise and refuse an existing vhost, so they require the domain
-// to be free; the panel imports the site afterwards (site.scan).
+// toolSpecs is the whole allowlist. wp_install and laravel_new create a new
+// site and refuse an existing vhost, so they require the domain to be free;
+// the panel imports the site afterwards (site.scan).
 var toolSpecs = map[string]toolSpec{
-	ToolWPInstall: {domain: "new", php: true, pma: true, admin: true,
-		argv: func(a ToolRunArgs) []string { return append([]string{"wp", "install", a.Domain}, flagsTail(a)...) }},
-	ToolLaravelNew: {domain: "new", php: true, db: true, pma: true,
-		argv: func(a ToolRunArgs) []string { return append([]string{"laravel", "new", a.Domain}, flagsTail(a)...) }},
-	ToolPMAInstall: {argv: fixed("pma", "install")},
-	// meow pma remove asks "Remove phpMyAdmin?" with default n; MEOW_YES would answer n, so preset the answer.
-	ToolPMARemove:       {argv: fixed("pma", "remove"), env: []string{"MEOW_REMOVE=y"}},
-	ToolPMAAttach:       {domain: "site", argv: func(a ToolRunArgs) []string { return []string{"pma", "attach", a.Domain} }},
-	ToolComposerInstall: {argv: fixed("composer", "install")},
-	ToolPHPSet: {php: true, settings: true, argv: func(a ToolRunArgs) []string {
-		argv := []string{"php", "set"}
-		for _, k := range slices.Sorted(mapsKeys(a.Settings)) {
-			argv = append(argv, k+"="+a.Settings[k])
-		}
-		return append(argv, flagsTail(a)...)
-	}},
-	ToolPHPShow:  {php: true, argv: func(a ToolRunArgs) []string { return append([]string{"php", "show"}, flagsTail(a)...) }},
-	ToolTuneShow: {argv: fixed("tune", "--show")},
-	ToolStatus:   {argv: fixed("status")},
-	ToolVerify:   {argv: fixed("verify")},
-	ToolVersions: {argv: fixed("versions")},
-}
-
-func mapsKeys(m map[string]string) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
+	ToolWPInstall:       {domain: "new", php: true, pma: true, admin: true},
+	ToolLaravelNew:      {domain: "new", php: true, db: true, pma: true},
+	ToolPMAInstall:      {},
+	ToolPMARemove:       {},
+	ToolPMAAttach:       {domain: "site"},
+	ToolComposerInstall: {},
+	ToolPHPSet:          {php: true, settings: true},
+	ToolPHPShow:         {php: true},
+	ToolTuneShow:        {},
+	ToolStatus:          {},
+	ToolVerify:          {},
+	ToolVersions:        {},
 }
 
 // ToolIDs lists the tool ids tools.run accepts.
@@ -126,66 +112,76 @@ func printable(s string) bool {
 	return true
 }
 
-// checkTool validates a request against its spec and returns the argv after
-// the meow binary and the environment additions carrying the admin fields.
-func (s *Server) checkTool(a ToolRunArgs) (toolSpec, []string, []string, error) {
+// checkTool validates a request against its spec and returns a Getenv function
+// carrying the per-tool presets and admin fields without mutating os.Environ.
+func (s *Server) checkTool(a ToolRunArgs) (toolSpec, func(string) string, error) {
 	sp, ok := toolSpecs[a.Tool]
 	if !ok {
-		return sp, nil, nil, toolErr("tool", "unknown tool")
+		return sp, nil, toolErr("tool", "unknown tool")
 	}
 	switch {
 	case sp.domain == "" && a.Domain != "":
-		return sp, nil, nil, toolErr("domain", "not used by this tool")
+		return sp, nil, toolErr("domain", "not used by this tool")
 	case sp.domain != "" && !ValidDomain(a.Domain):
-		return sp, nil, nil, toolErr("domain", "must be a valid domain")
+		return sp, nil, toolErr("domain", "must be a valid domain")
 	case !sp.php && a.PHP != "":
-		return sp, nil, nil, toolErr("php", "not used by this tool")
+		return sp, nil, toolErr("php", "not used by this tool")
 	case a.PHP != "" && s.php[a.PHP] == nil:
-		return sp, nil, nil, toolErr("php", "version not installed")
+		return sp, nil, toolErr("php", "version not installed")
 	case !sp.db && a.DB:
-		return sp, nil, nil, toolErr("db", "not used by this tool")
+		return sp, nil, toolErr("db", "not used by this tool")
 	case a.DB && s.cfg.DB.Engine == "":
-		return sp, nil, nil, toolErr("db", "no database server is installed")
+		return sp, nil, toolErr("db", "no database server is installed")
 	case !sp.pma && a.PMA:
-		return sp, nil, nil, toolErr("pma", "not used by this tool")
+		return sp, nil, toolErr("pma", "not used by this tool")
 	case !sp.admin && a.Admin != nil:
-		return sp, nil, nil, toolErr("admin", "not used by this tool")
+		return sp, nil, toolErr("admin", "not used by this tool")
 	case !sp.settings && a.Settings != nil:
-		return sp, nil, nil, toolErr("settings", "not used by this tool")
+		return sp, nil, toolErr("settings", "not used by this tool")
 	case sp.settings && len(a.Settings) == 0:
-		return sp, nil, nil, toolErr("settings", "at least one setting is required")
+		return sp, nil, toolErr("settings", "at least one setting is required")
 	}
 	for k, v := range a.Settings {
 		if !site.ValidSetting(k, v) {
-			return sp, nil, nil, toolErr("settings."+k, "not an allowed setting or value")
+			return sp, nil, toolErr("settings."+k, "not an allowed setting or value")
 		}
 	}
-	var extra []string
+	env := map[string]string{
+		"MEOW_YES": "1",
+	}
+	if a.Tool == ToolPMARemove {
+		// pma.Manager.Remove asks "Remove phpMyAdmin?" with default n; MEOW_YES answers n, so preset MEOW_REMOVE=y.
+		env["MEOW_REMOVE"] = "y"
+	}
 	if ad := a.Admin; ad != nil {
 		switch {
 		case !adminUser.MatchString(ad.User):
-			return sp, nil, nil, toolErr("admin.user", "1-60 characters: letters, digits and . _ @ -")
+			return sp, nil, toolErr("admin.user", "1-60 characters: letters, digits and . _ @ -")
 		case ad.Email != "" && !ValidEmail(ad.Email):
-			return sp, nil, nil, toolErr("admin.email", "must be a valid email address")
+			return sp, nil, toolErr("admin.email", "must be a valid email address")
 		case ad.Password != "" && (len(ad.Password) < 8 || len(ad.Password) > 128 || !printable(ad.Password)):
-			return sp, nil, nil, toolErr("admin.password", "8-128 printable characters")
+			return sp, nil, toolErr("admin.password", "8-128 printable characters")
 		case len(ad.Title) > 100 || !printable(ad.Title):
-			return sp, nil, nil, toolErr("admin.title", "at most 100 printable characters")
+			return sp, nil, toolErr("admin.title", "at most 100 printable characters")
 		}
-		extra = append(extra, "MEOW_WP_ADMIN_USER="+ad.User)
-		for _, kv := range [][2]string{{"MEOW_WP_ADMIN_EMAIL", ad.Email}, {"MEOW_WP_ADMIN_PASSWORD", ad.Password}, {"MEOW_WP_TITLE", ad.Title}} {
-			if kv[1] != "" {
-				extra = append(extra, kv[0]+"="+kv[1])
-			}
+		env["MEOW_WP_ADMIN_USER"] = ad.User
+		if ad.Email != "" {
+			env["MEOW_WP_ADMIN_EMAIL"] = ad.Email
+		}
+		if ad.Password != "" {
+			env["MEOW_WP_ADMIN_PASSWORD"] = ad.Password
+		}
+		if ad.Title != "" {
+			env["MEOW_WP_TITLE"] = ad.Title
 		}
 	}
-	return sp, sp.argv(a), append(slices.Clone(sp.env), extra...), nil
+	return sp, func(k string) string { return env[k] }, nil
 }
 
 // vhostExists: <NginxDir>/<domain>.conf exists (domain is validated).
 func (s *Server) vhostExists(domain string) (bool, error) {
 	if s.cfg.NginxDir == "" {
-		return false, errf(CodeInvalidArgs, "tools not configured")
+		return false, errf(CodeInvalidArgs, "nginx dir not configured")
 	}
 	_, err := os.Lstat(filepath.Join(s.cfg.NginxDir, domain+".conf"))
 	switch {
@@ -200,14 +196,14 @@ func (s *Server) vhostExists(domain string) (bool, error) {
 // ---- job state ----
 
 type toolJob struct {
-	mu         sync.Mutex
-	info       ToolJob
-	data       []byte // retained output
-	base       int64  // stream offset of data[0]
-	masks      []string
-	secrets    []ToolSecret // not yet handed out
-	credKeys   []credWant
-	credsStart int64 // size of the credentials file before the job
+	mu        sync.Mutex
+	info      ToolJob
+	data      []byte // retained output
+	base      int64  // stream offset of data[0]
+	masks     []string
+	secrets   []ToolSecret // not yet handed out
+	credKeys  []credWant
+	prevCreds map[string]string
 }
 
 type credWant struct{ key, label string }
@@ -226,8 +222,7 @@ func newToolState() *toolState {
 	return &toolState{ctx: ctx, cancel: cancel}
 }
 
-// Close cancels a running tools job (killing meow's process group) and waits
-// for it. Call on helper shutdown.
+// Close cancels a running tools job and waits for it. Call on helper shutdown.
 func (s *Server) Close() {
 	s.tools.cancel()
 	s.tools.wg.Wait()
@@ -283,8 +278,8 @@ func credKeyOf(domain string) string {
 	}, domain)
 }
 
-// wantedCreds are the values this tool may have generated into the
-// credentials file (lib/creds.sh cred_save keys), and nothing else.
+// wantedCreds are the values this tool may have generated into the encrypted
+// credentials store, and nothing else.
 func wantedCreds(a ToolRunArgs) []credWant {
 	n := credKeyOf(a.Domain)
 	db := []credWant{{n + "_db_name", "Database name"}, {n + "_db_user", "Database user"}, {n + "_db_password", "Database password"}}
@@ -305,59 +300,39 @@ func wantedCreds(a ToolRunArgs) []credWant {
 	return nil
 }
 
-// credsSize is the credentials file's size, 0 when absent or not trustworthy.
-func (s *Server) credsSize() int64 {
-	if s.cfg.CredsFile == "" {
-		return 0
-	}
-	fi, err := os.Lstat(s.cfg.CredsFile)
-	if err != nil || !credsOK(fi) {
-		return 0
-	}
-	return fi.Size()
-}
-
-func credsOK(fi fs.FileInfo) bool {
-	st, _ := fi.Sys().(*syscall.Stat_t)
-	return fi.Mode().IsRegular() && fi.Mode().Perm()&0o077 == 0 && st != nil && int(st.Uid) == os.Geteuid()
-}
-
-// harvest reads the values the job just appended to the credentials file
-// (only the wanted keys, only bytes written after the job started) so they can
-// be shown once. The file is never returned otherwise.
-func (s *Server) harvest(j *toolJob) {
-	if s.cfg.CredsFile == "" || len(j.credKeys) == 0 {
+// snapshotCreds records existing values for wanted keys before the job starts,
+// so harvest only surfaces credentials created or updated by this job.
+func (s *Server) snapshotCreds(j *toolJob) {
+	if s.cfg.CredsStore == nil || len(j.credKeys) == 0 {
 		return
 	}
-	f, err := os.Open(s.cfg.CredsFile)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !credsOK(fi) || fi.Size() < j.credsStart || fi.Size()-j.credsStart > 1<<20 {
-		return
-	}
-	buf := make([]byte, 0, 4096)
-	b := bytes.NewBuffer(buf)
-	if _, err := f.Seek(j.credsStart, 0); err != nil {
-		return
-	}
-	if _, err := b.ReadFrom(f); err != nil {
-		return
-	}
-	vals := map[string]string{}
-	for _, line := range strings.Split(b.String(), "\n") {
-		if k, v, ok := strings.Cut(line, "="); ok && v != "" && len(v) <= 256 && printable(v) {
-			vals[k] = v
+	prev := make(map[string]string, len(j.credKeys))
+	for _, w := range j.credKeys {
+		if v, ok, err := s.cfg.CredsStore.Get(w.key); err == nil && ok {
+			prev[w.key] = v
 		}
+	}
+	j.prevCreds = prev
+}
+
+// harvest reads newly generated or updated values from CredsStore (only the
+// wanted keys) so they can be shown once.
+func (s *Server) harvest(j *toolJob) {
+	if s.cfg.CredsStore == nil || len(j.credKeys) == 0 {
+		return
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	for _, w := range j.credKeys {
-		if v, ok := vals[w.key]; ok {
-			j.secrets = append(j.secrets, ToolSecret{Label: w.label, Value: v})
-			j.masks = append(j.masks, v)
+		v, ok, err := s.cfg.CredsStore.Get(w.key)
+		if err != nil || !ok || v == "" || len(v) > 256 || !printable(v) {
+			continue
 		}
+		if prev, had := j.prevCreds[w.key]; had && prev == v {
+			continue
+		}
+		j.secrets = append(j.secrets, ToolSecret{Label: w.label, Value: v})
+		j.masks = append(j.masks, v)
 	}
 	// Mask in what was already captured (same length, so offsets hold).
 	for _, sec := range j.secrets {
@@ -380,11 +355,7 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	te, ok := s.cfg.Exec.(ToolExecutor)
-	if s.cfg.MeowBin == "" || !ok {
-		return nil, errf(CodeInvalidArgs, "tools not configured")
-	}
-	sp, argv, extra, err := s.checkTool(a)
+	sp, getenv, err := s.checkTool(a)
 	if err != nil {
 		return nil, err
 	}
@@ -405,10 +376,12 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, errf(CodeInternal, err.Error())
 	}
-	env := append([]string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LC_ALL=C", "NO_COLOR=1", "MEOW_YES=1"}, extra...)
-	j := &toolJob{info: ToolJob{ID: id, Tool: a.Tool, Domain: a.Domain, State: ToolRunning, ExitCode: -1, StartedAt: time.Now().UTC()},
-		credKeys: wantedCreds(a), credsStart: s.credsSize()}
-	if a.Admin != nil && a.Admin.Password != "" { // the only secret passed in env
+	j := &toolJob{
+		info:     ToolJob{ID: id, Tool: a.Tool, Domain: a.Domain, State: ToolRunning, ExitCode: -1, StartedAt: time.Now().UTC()},
+		credKeys: wantedCreds(a),
+	}
+	s.snapshotCreds(j)
+	if a.Admin != nil && a.Admin.Password != "" {
 		j.masks = append(j.masks, a.Admin.Password)
 	}
 
@@ -430,13 +403,25 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 		defer t.wg.Done()
 		ctx, cancel := context.WithTimeout(t.ctx, s.cfg.ToolTimeout)
 		defer cancel()
-		code, err := te.RunTool(ctx, env, j.addLine, s.cfg.MeowBin, argv...)
+		w := &lineWriter{on: j.addLine}
+		err := s.runTool(ctx, a, getenv, w)
+		if err != nil {
+			fmt.Fprintf(w, "%v\n", err)
+		}
+		w.Flush()
 		state := ToolOK
+		code := 0
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			state = ToolTimeout
+			code = -1
 		case err != nil:
 			state = ToolFailed
+			code = 1
+			var ee *sys.ExitError
+			if errors.As(err, &ee) && ee.Code >= 0 {
+				code = ee.Code
+			}
 		}
 		if state == ToolOK {
 			s.harvest(j)
@@ -450,6 +435,264 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 		t.mu.Unlock()
 	}()
 	return ToolRunResult{Job: id}, nil
+}
+
+func (s *Server) runTool(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error {
+	if s.cfg.ToolRunner != nil {
+		return s.cfg.ToolRunner(ctx, a, getenv, out)
+	}
+	return s.runCoreTool(ctx, a, getenv, out)
+}
+
+func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error {
+	runner := s.cfg.CoreRunner
+	if runner == nil {
+		runner = sys.Exec{}
+	}
+	u := ui.New(ui.Options{
+		Out:    out,
+		Err:    out,
+		Runner: runner,
+		Colour: false,
+	})
+	root := s.cfg.Root
+	httpClient := &http.Client{Timeout: 30 * time.Second}
+	prompter := &prompt.Prompter{UI: u, In: strings.NewReader(""), Getenv: getenv}
+	st := state.Store{Root: root}
+	layout := nginx.At(root)
+	svcMgr := svc.Manager{UI: u, Runner: runner}
+
+	if a.Tool == ToolVerify {
+		return coreupdate.VerifyBinary(ctx, coreupdate.VerifyOptions{
+			HTTP:   httpClient,
+			UI:     u,
+			Arch:   runtime.GOARCH,
+			BinDir: filepath.Join(root, "usr/local/bin"),
+		})
+	}
+
+	if a.Tool == ToolVersions {
+		info, err := osinfo.Detect(root, runner)
+		if err != nil {
+			return err
+		}
+		d, err := distro.New(distro.Options{Info: info, Root: root, Runner: runner, UI: u})
+		if err != nil {
+			return err
+		}
+		f := &versions.Finder{
+			HTTP:     httpClient,
+			Distro:   d,
+			UI:       u,
+			CacheDir: filepath.Join(root, "var/cache/meow-lemp"),
+			Now:      time.Now,
+		}
+		return f.Show(ctx, out)
+	}
+
+	env, err := st.LoadEnv()
+	if err != nil {
+		return err
+	}
+	defaultPHP := func() string {
+		if len(env.PHP) > 0 {
+			return env.PHP[0].Ver
+		}
+		return ""
+	}
+
+	if a.Tool == ToolTuneShow {
+		ramMB, cpus := tune.Detect(
+			func(p string) ([]byte, error) {
+				if root != "" {
+					return os.ReadFile(filepath.Join(root, p))
+				}
+				return os.ReadFile(p)
+			},
+			runtime.NumCPU,
+			0, 0,
+		)
+		haveDB := env.DB.Engine != ""
+		role := "web"
+		if haveDB {
+			role = "shared"
+		}
+		in := tune.Inputs{
+			RAMMB:   ramMB,
+			CPUs:    cpus,
+			Role:    role,
+			AvgMB:   64,
+			HavePHP: len(env.PHP) > 0,
+			HaveDB:  haveDB,
+			Engine:  env.DB.Engine,
+		}
+		plan := tune.Calc(in)
+		plan.Report(in, out)
+		return nil
+	}
+
+	info, err := osinfo.Detect(root, runner)
+	if err != nil {
+		return err
+	}
+	d, err := distro.New(distro.Options{Info: info, Root: root, Runner: runner, UI: u})
+	if err != nil {
+		return err
+	}
+	txnMgr := txn.New(runner, u, d, svcMgr)
+	phpCfg := php.Cfg{Ini: php.Ini{D: d, Root: root}, Layout: layout, Txn: txnMgr}
+	loginMgr := &login.Manager{Layout: layout, Store: s.cfg.CredsStore}
+	pmaMgr := &pma.Manager{
+		Root:       root,
+		Version:    getenv("MEOW_PMA_VERSION"),
+		HTTP:       httpClient,
+		Runner:     runner,
+		UI:         u,
+		Prompter:   prompter,
+		Distro:     d,
+		Layout:     layout,
+		Vhosts:     site.In(layout),
+		Txn:        txnMgr,
+		Login:      loginMgr,
+		DefaultPHP: defaultPHP(),
+	}
+	composerMgr := &composer.Manager{
+		Root:       root,
+		HTTP:       httpClient,
+		Runner:     runner,
+		UI:         u,
+		Distro:     d,
+		DefaultPHP: defaultPHP(),
+		LookPath:   exec.LookPath,
+	}
+
+	var dbSrv *db.Server
+	if env.DB.Engine != "" {
+		ownedPath := filepath.Join(root, db.OwnedFile)
+		ledger, _ := db.NewLedger(ownedPath)
+		dbSrv = &db.Server{
+			Engine:  env.DB.Engine,
+			Service: env.DB.Service,
+			Runner:  runner,
+			UI:      u,
+			Creds:   s.cfg.CredsStore,
+			Ledger:  ledger,
+		}
+		if env.DB.DefaultsFile != "" {
+			dbSrv.Args = []string{"--defaults-extra-file=" + env.DB.DefaultsFile, "--batch", "--skip-column-names", "--default-character-set=utf8mb4"}
+		}
+	}
+	var dbProv site.DBProvisioner
+	var dbOwned db.Ownership
+	if dbSrv != nil {
+		dbProv = dbSrv
+		dbOwned = dbSrv.Ledger
+	}
+	siteMgr := &site.Manager{
+		Runner:   runner,
+		UI:       u,
+		Prompter: prompter,
+		Distro:   d,
+		Layout:   layout,
+		State:    st,
+		Txn:      txnMgr,
+		Env:      *env,
+		PHPCfg:   phpCfg,
+		DB:       dbProv,
+		DBOwned:  dbOwned,
+		Creds:    s.cfg.CredsStore,
+		PMA:      pmaMgr,
+	}
+
+	switch a.Tool {
+	case ToolPHPShow:
+		ver := a.PHP
+		if ver == "" {
+			ver = defaultPHP()
+		}
+		if ver == "" {
+			return fmt.Errorf("no PHP version installed")
+		}
+		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		for _, r := range phpCfg.Show(ver) {
+			fmt.Fprintf(tw, "%s\t%s\n", r.Key, r.Value)
+		}
+		return tw.Flush()
+	case ToolPHPSet:
+		ver := a.PHP
+		if ver == "" {
+			ver = defaultPHP()
+		}
+		if ver == "" {
+			return fmt.Errorf("no PHP version installed")
+		}
+		return phpCfg.Set(ctx, ver, a.Settings)
+	case ToolStatus:
+		panelMgr := &panel.Manager{Vhosts: site.In(layout)}
+		return status.Show(ctx, status.Deps{
+			UI:     u,
+			Runner: runner,
+			Info:   info,
+			Env:    *env,
+			Distro: d,
+			Sites:  siteMgr,
+			PMAInstalled: func() bool {
+				return pmaMgr.Installed()
+			},
+			PanelDomain: func() (string, error) {
+				return panelMgr.Domain()
+			},
+			CertbotInstalled: func() bool {
+				_, err := exec.LookPath("certbot")
+				return err == nil
+			},
+		})
+	case ToolComposerInstall:
+		return composerMgr.Install(ctx, defaultPHP())
+	case ToolPMAInstall:
+		return pmaMgr.Install(ctx)
+	case ToolPMARemove:
+		return pmaMgr.Remove(ctx)
+	case ToolPMAAttach:
+		return pmaMgr.Attach(ctx, a.Domain)
+	case ToolWPInstall:
+		ver := a.PHP
+		if ver == "" {
+			ver = defaultPHP()
+		}
+		wpMgr := &wp.Manager{
+			Root:     root,
+			HTTP:     httpClient,
+			Runner:   runner,
+			UI:       u,
+			Prompter: prompter,
+			Distro:   d,
+			Store:    s.cfg.CredsStore,
+			Sites:    siteMgr,
+			Getenv:   getenv,
+		}
+		_, err := wpMgr.Install(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, PMA: a.PMA})
+		return err
+	case ToolLaravelNew:
+		ver := a.PHP
+		if ver == "" {
+			ver = defaultPHP()
+		}
+		laravelMgr := &laravel.Manager{
+			Root:     root,
+			Runner:   runner,
+			UI:       u,
+			Prompter: prompter,
+			Distro:   d,
+			Composer: composerMgr,
+			Sites:    siteMgr,
+			DBEngine: env.DB.Engine,
+		}
+		_, err := laravelMgr.New(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, DB: a.DB, PMA: a.PMA})
+		return err
+	default:
+		return fmt.Errorf("unknown tool %q", a.Tool)
+	}
 }
 
 func (t *toolState) find(id string) *toolJob {

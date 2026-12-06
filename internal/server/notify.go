@@ -119,7 +119,7 @@ func (m *Monitor) openSecrets(c *Channel) (channelSecrets, error) {
 	if len(c.secret) == 0 {
 		return s, nil
 	}
-	raw, err := m.sealer.Open(c.secret)
+	raw, err := m.sealer.OpenCtx("notify", c.secret)
 	if err != nil {
 		return s, err
 	}
@@ -267,7 +267,7 @@ func (m *Monitor) store(in channelReq, prev *Channel) (cfg string, secret []byte
 		return "", nil, queryErr("name", "is already used by another channel")
 	}
 	raw, _ := json.Marshal(s)
-	if secret, err = m.sealer.Seal(raw); err != nil {
+	if secret, err = m.sealer.SealCtx("notify", raw); err != nil {
 		if errors.Is(err, secrets.ErrNoKey) {
 			return "", nil, api.Err(fiber.StatusServiceUnavailable, "no_key", "storing secrets is not available: no key file is configured")
 		}

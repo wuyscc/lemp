@@ -5,8 +5,6 @@ import (
 	"context"
 	"io"
 	"os/exec"
-	"syscall"
-	"time"
 )
 
 // Executor runs a program with argv (never through a shell).
@@ -64,15 +62,6 @@ func (OSExecutor) RunStream(ctx context.Context, stdin io.Reader, stdout io.Writ
 	return stderr.b, err
 }
 
-// ToolExecutor runs a long job (a `meow` subcommand) with an explicit,
-// complete environment, feeding every line of its combined stdout and stderr
-// to onLine as it appears. It returns the exit code (-1 if the program did
-// not run to an exit) and an error for any non-zero or abnormal end. tools.run
-// needs it; an Executor without it disables tools.
-type ToolExecutor interface {
-	RunTool(ctx context.Context, env []string, onLine func(string), name string, args ...string) (int, error)
-}
-
 // lineWriter splits what is written to it into lines. A carriage return
 // ends a line too (progress output), a final partial line is flushed by Flush.
 type lineWriter struct {
@@ -98,25 +87,4 @@ func (w *lineWriter) Flush() {
 		w.on(string(w.buf))
 		w.buf = w.buf[:0]
 	}
-}
-
-// RunTool starts the program in its own process group and kills the whole
-// group when ctx ends, so a cancelled job leaves no stray children.
-func (OSExecutor) RunTool(ctx context.Context, env []string, onLine func(string), name string, args ...string) (int, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 5 * time.Second
-	w := &lineWriter{on: onLine}
-	cmd.Stdout, cmd.Stderr = w, w // one writer: exec uses a single pipe, so lines keep their order
-	err := cmd.Run()
-	w.Flush()
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() >= 0 {
-			return ee.ExitCode(), err
-		}
-		return -1, err
-	}
-	return 0, nil
 }

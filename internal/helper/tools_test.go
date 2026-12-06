@@ -3,6 +3,8 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,59 +13,85 @@ import (
 	"testing"
 	"time"
 
+	"meow/internal/core/secrets"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
+	"meow/internal/core/sys"
 )
 
-// toolExec fakes RunTool: it records argv and env, prints lines and can block.
-type toolExec struct {
-	fakeExec
+// toolRunnerFake fakes ToolRunner: it records the ToolRunArgs and Getenv values,
+// writes lines to out, and can block.
+type toolRunnerFake struct {
 	mu    sync.Mutex
-	argv  []string
-	env   []string
+	calls []ToolRunArgs
+	env   map[string]string
 	lines []string
-	code  int
 	err   error
 	block chan struct{} // if set, wait for close or ctx
 	after func()        // runs before returning (writes creds)
 }
 
-func (x *toolExec) RunTool(ctx context.Context, env []string, on func(string), name string, args ...string) (int, error) {
+func (x *toolRunnerFake) run(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error {
 	x.mu.Lock()
-	x.argv, x.env = append([]string{name}, args...), env
+	x.calls = append(x.calls, a)
+	x.env = map[string]string{
+		"MEOW_YES":               getenv("MEOW_YES"),
+		"MEOW_REMOVE":            getenv("MEOW_REMOVE"),
+		"MEOW_WP_ADMIN_USER":     getenv("MEOW_WP_ADMIN_USER"),
+		"MEOW_WP_ADMIN_EMAIL":    getenv("MEOW_WP_ADMIN_EMAIL"),
+		"MEOW_WP_ADMIN_PASSWORD": getenv("MEOW_WP_ADMIN_PASSWORD"),
+		"MEOW_WP_TITLE":          getenv("MEOW_WP_TITLE"),
+	}
 	x.mu.Unlock()
 	for _, l := range x.lines {
-		on(l)
+		fmt.Fprintln(out, l)
 	}
 	if x.block != nil {
 		select {
 		case <-x.block:
 		case <-ctx.Done():
-			return -1, ctx.Err()
+			return ctx.Err()
 		}
 	}
 	if x.after != nil {
 		x.after()
 	}
-	return x.code, x.err
+	return x.err
 }
 
 type toolFix struct {
 	s     *Server
-	x     *toolExec
+	x     *toolRunnerFake
+	exec  *fakeExec
 	nginx string
-	creds string
+	store *secrets.Store
 }
 
 func newToolFix(t *testing.T, mod func(*Config)) *toolFix {
 	t.Helper()
 	base := t.TempDir()
-	f := &toolFix{x: &toolExec{fakeExec: fakeExec{out: map[string][]byte{}, fail: map[string]error{}}},
-		nginx: filepath.Join(base, "conf.d"), creds: filepath.Join(base, "credentials")}
+	store := &secrets.Store{
+		Path:   filepath.Join(base, "credentials.enc"),
+		Sealer: &secrets.Sealer{Path: filepath.Join(base, "credentials.key")},
+	}
+	f := &toolFix{
+		x:     &toolRunnerFake{},
+		exec:  &fakeExec{out: map[string][]byte{}, fail: map[string]error{}},
+		nginx: filepath.Join(base, "conf.d"),
+		store: store,
+	}
 	os.MkdirAll(f.nginx, 0o755)
-	cfg := Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, NginxDir: f.nginx, MeowBin: "/opt/meow-lemp/meow", CredsFile: f.creds,
-		PHP: []state.PHP{{Ver: "8.3"}, {Ver: "8.2"}}, DB: state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"}, OwnedFile: filepath.Join(base, "owned.json"),
-		Exec: f.x, ToolTimeout: 5 * time.Second}
+	cfg := Config{
+		AllowedUIDs: []uint32{uint32(os.Getuid())},
+		NginxDir:    f.nginx,
+		CredsStore:  store,
+		PHP:         []state.PHP{{Ver: "8.3"}, {Ver: "8.2"}},
+		DB:          state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"},
+		OwnedFile:   filepath.Join(base, "owned.json"),
+		Exec:        f.exec,
+		ToolRunner:  f.x.run,
+		ToolTimeout: 5 * time.Second,
+	}
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -114,25 +142,23 @@ func (f *toolFix) vhost(domain string) {
 	os.WriteFile(filepath.Join(f.nginx, domain+".conf"), []byte("# meow-lemp: type=php php=8.3\n"), 0o644)
 }
 
-func TestToolsArgvAndEnv(t *testing.T) {
+func TestToolsDispatchAndEnv(t *testing.T) {
 	cases := []struct {
 		a     ToolRunArgs
 		vhost bool
-		argv  []string
 	}{
-		{ToolRunArgs{Tool: ToolWPInstall, Domain: "wp.example.com", PHP: "8.2", PMA: true}, false, []string{"wp", "install", "wp.example.com", "--php", "8.2", "--pma"}},
-		{ToolRunArgs{Tool: ToolLaravelNew, Domain: "app.example.com", DB: true}, false, []string{"laravel", "new", "app.example.com", "--db"}},
-		{ToolRunArgs{Tool: ToolPMAInstall}, false, []string{"pma", "install"}},
-		{ToolRunArgs{Tool: ToolPMARemove}, false, []string{"pma", "remove"}},
-		{ToolRunArgs{Tool: ToolPMAAttach, Domain: "a.example.com"}, true, []string{"pma", "attach", "a.example.com"}},
-		{ToolRunArgs{Tool: ToolComposerInstall}, false, []string{"composer", "install"}},
-		{ToolRunArgs{Tool: ToolPHPSet, PHP: "8.3", Settings: map[string]string{"upload_max_filesize": "128M", "display_errors": "Off", "date.timezone": "Europe/Berlin"}}, false,
-			[]string{"php", "set", "date.timezone=Europe/Berlin", "display_errors=Off", "upload_max_filesize=128M", "--php", "8.3"}},
-		{ToolRunArgs{Tool: ToolPHPShow}, false, []string{"php", "show"}},
-		{ToolRunArgs{Tool: ToolTuneShow}, false, []string{"tune", "--show"}},
-		{ToolRunArgs{Tool: ToolStatus}, false, []string{"status"}},
-		{ToolRunArgs{Tool: ToolVerify}, false, []string{"verify"}},
-		{ToolRunArgs{Tool: ToolVersions}, false, []string{"versions"}},
+		{ToolRunArgs{Tool: ToolWPInstall, Domain: "wp.example.com", PHP: "8.2", PMA: true}, false},
+		{ToolRunArgs{Tool: ToolLaravelNew, Domain: "app.example.com", DB: true}, false},
+		{ToolRunArgs{Tool: ToolPMAInstall}, false},
+		{ToolRunArgs{Tool: ToolPMARemove}, false},
+		{ToolRunArgs{Tool: ToolPMAAttach, Domain: "a.example.com"}, true},
+		{ToolRunArgs{Tool: ToolComposerInstall}, false},
+		{ToolRunArgs{Tool: ToolPHPSet, PHP: "8.3", Settings: map[string]string{"upload_max_filesize": "128M", "display_errors": "Off", "date.timezone": "Europe/Berlin"}}, false},
+		{ToolRunArgs{Tool: ToolPHPShow}, false},
+		{ToolRunArgs{Tool: ToolTuneShow}, false},
+		{ToolRunArgs{Tool: ToolStatus}, false},
+		{ToolRunArgs{Tool: ToolVerify}, false},
+		{ToolRunArgs{Tool: ToolVersions}, false},
 	}
 	for _, c := range cases {
 		f := newToolFix(t, nil)
@@ -143,30 +169,37 @@ func TestToolsArgvAndEnv(t *testing.T) {
 		if st.State != ToolOK || st.ExitCode != 0 {
 			t.Fatalf("%s: %+v", c.a.Tool, st)
 		}
-		if want := append([]string{"/opt/meow-lemp/meow"}, c.argv...); !reflect.DeepEqual(f.x.argv, want) {
-			t.Errorf("%s argv %v want %v", c.a.Tool, f.x.argv, want)
+		if len(f.x.calls) != 1 || !reflect.DeepEqual(f.x.calls[0], c.a) {
+			t.Errorf("%s calls %+v want %+v", c.a.Tool, f.x.calls, c.a)
 		}
-		if c.a.Tool == ToolPMARemove != slicesHas(f.x.env, "MEOW_REMOVE=y") {
-			t.Errorf("%s env %v", c.a.Tool, f.x.env)
+		if f.x.env["MEOW_YES"] != "1" {
+			t.Errorf("%s MEOW_YES=%q", c.a.Tool, f.x.env["MEOW_YES"])
 		}
-		for _, e := range f.x.env {
-			if !strings.HasPrefix(e, "MEOW_") && !strings.HasPrefix(e, "PATH=") && !strings.HasPrefix(e, "HOME=") && !strings.HasPrefix(e, "LC_ALL=") && !strings.HasPrefix(e, "NO_COLOR=") {
-				t.Errorf("unexpected env %q", e)
-			}
-		}
-		if !slicesHas(f.x.env, "MEOW_YES=1") || !slicesHas(f.x.env, "HOME=/root") {
-			t.Errorf("env %v", f.x.env)
+		if (c.a.Tool == ToolPMARemove) != (f.x.env["MEOW_REMOVE"] == "y") {
+			t.Errorf("%s MEOW_REMOVE=%q", c.a.Tool, f.x.env["MEOW_REMOVE"])
 		}
 	}
 }
 
-func slicesHas(l []string, v string) bool {
-	for _, x := range l {
-		if x == v {
-			return true
-		}
+func TestToolsDirectCoreExecution(t *testing.T) {
+	root := t.TempDir()
+	envDir := filepath.Join(root, "etc/lemp")
+	if err := os.MkdirAll(envDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	return false
+	envJSON := `{"os":"ubuntu","family":"debian","version":"24.04","web_user":"www-data","nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","php":[{"ver":"8.3","ini_dir":"/etc/php/8.3/fpm/conf.d","pool_dir":"/etc/php/8.3/fpm/pool.d","sock_dir":"/run/php","fpm_service":"php8.3-fpm"}]}`
+	if err := os.WriteFile(filepath.Join(envDir, "env.json"), []byte(envJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newToolFix(t, func(c *Config) {
+		c.Root = root
+		c.ToolRunner = nil // exercise real runCoreTool
+		c.CoreRunner = &sys.Fake{}
+	})
+	st := f.wait(t, f.run(t, ToolRunArgs{Tool: ToolTuneShow}, ""))
+	if st.State != ToolOK || st.ExitCode != 0 || !strings.Contains(st.Output, "PHP-FPM") {
+		t.Fatalf("tune_show: %+v", st)
+	}
 }
 
 func TestToolsValidation(t *testing.T) {
@@ -219,7 +252,7 @@ func TestToolsValidation(t *testing.T) {
 			t.Errorf("%v rejected", kv)
 		}
 	}
-	if len(f.x.calls) != 0 || f.x.argv != nil {
+	if len(f.x.calls) != 0 {
 		t.Fatal("nothing may have run")
 	}
 	// unknown fields and trailing data are refused by the strict decoder
@@ -231,22 +264,12 @@ func TestToolsValidation(t *testing.T) {
 func TestToolsVhostRules(t *testing.T) {
 	f := newToolFix(t, nil)
 	f.vhost("have.example.com")
-	// meow wp install / laravel new create the vhost: it must not exist yet
+	// wp_install / laravel_new create the vhost: it must not exist yet
 	f.run(t, ToolRunArgs{Tool: ToolWPInstall, Domain: "have.example.com"}, CodeConflict)
 	f.run(t, ToolRunArgs{Tool: ToolLaravelNew, Domain: "have.example.com"}, CodeConflict)
-	// pma attach edits an existing vhost: it must exist
+	// pma_attach edits an existing vhost: it must exist
 	f.run(t, ToolRunArgs{Tool: ToolPMAAttach, Domain: "none.example.com"}, CodeInvalidArgs)
 	f.wait(t, f.run(t, ToolRunArgs{Tool: ToolPMAAttach, Domain: "have.example.com"}, ""))
-}
-
-func TestToolsDisabled(t *testing.T) {
-	f := newToolFix(t, func(c *Config) { c.MeowBin = "" })
-	f.run(t, ToolRunArgs{Tool: ToolStatus}, CodeInvalidArgs)
-	g := newToolFix(t, func(c *Config) { c.Exec = &fakeExec{} }) // no ToolExecutor
-	g.run(t, ToolRunArgs{Tool: ToolStatus}, CodeInvalidArgs)
-	if _, err := New(Config{MeowBin: "meow", Exec: &fakeExec{}}); err == nil {
-		t.Fatal("relative MeowBin accepted")
-	}
 }
 
 func TestToolsOutputOffsetAndStates(t *testing.T) {
@@ -298,7 +321,7 @@ func TestToolsOutputOffsetAndStates(t *testing.T) {
 
 func TestToolsFailedAndTimeout(t *testing.T) {
 	f := newToolFix(t, nil)
-	f.x.code, f.x.err = 3, os.ErrInvalid
+	f.x.err = &sys.ExitError{Cmd: sys.Cmd{Name: "verify"}, Code: 3}
 	f.x.lines = []string{"x Failed: something"}
 	st := f.wait(t, f.run(t, ToolRunArgs{Tool: ToolVerify}, ""))
 	if st.State != ToolFailed || st.ExitCode != 3 || !strings.Contains(st.Output, "Failed") {
@@ -344,15 +367,17 @@ func TestToolsOutputCap(t *testing.T) {
 
 func TestToolsSecretsMaskedAndSurfacedOnce(t *testing.T) {
 	f := newToolFix(t, nil)
-	os.WriteFile(f.creds, []byte("old_db_password=OLDOLDOLD\nother_secret=KEEPOUT\n"), 0o600)
+	_ = f.store.Set("old_db_password", "OLDOLDOLD")
+	_ = f.store.Set("other_secret", "KEEPOUT")
 	pw := "Sup3r-secret-pw"
 	f.x.lines = []string{"creating admin with " + pw, "plain line"}
-	// helper-side domain key: dots become underscores; "wp.example.com" -> wp_example_com
 	a := ToolRunArgs{Tool: ToolWPInstall, Domain: "wp.example.com", Admin: &WPAdmin{User: "admin"}}
 	f.x.after = func() {
-		fh, _ := os.OpenFile(f.creds, os.O_APPEND|os.O_WRONLY, 0o600)
-		defer fh.Close()
-		fh.WriteString("wp_example_com_db_password=DBPASS1234\nwp_example_com_db_user=wpuser\nwp_example_com_db_name=wpdb\nwp_wp_example_com_admin_password=GENADMINPW1\nunrelated=NOPE\n")
+		_ = f.store.Set("wp_example_com_db_password", "DBPASS1234")
+		_ = f.store.Set("wp_example_com_db_user", "wpuser")
+		_ = f.store.Set("wp_example_com_db_name", "wpdb")
+		_ = f.store.Set("wp_wp_example_com_admin_password", "GENADMINPW1")
+		_ = f.store.Set("unrelated", "NOPE")
 	}
 	st := f.wait(t, f.run(t, a, ""))
 	got := map[string]string{}
@@ -370,19 +395,19 @@ func TestToolsSecretsMaskedAndSurfacedOnce(t *testing.T) {
 		t.Fatal("other credentials leaked")
 	}
 
-	// password passed by the caller goes via env, never argv, and is masked in output
+	// password passed by the caller goes via Getenv, and is masked in output
 	g := newToolFix(t, nil)
 	g.x.lines = []string{"creating admin with " + pw, "plain line"}
 	st = g.wait(t, g.run(t, ToolRunArgs{Tool: ToolWPInstall, Domain: "wp.example.com",
 		Admin: &WPAdmin{User: "admin", Email: "a@example.com", Password: pw, Title: "My Blog"}}, ""))
-	for _, a := range g.x.argv {
-		if strings.Contains(a, pw) || strings.Contains(a, "My Blog") {
-			t.Fatalf("argv leaks: %v", g.x.argv)
-		}
-	}
-	for _, e := range []string{"MEOW_WP_ADMIN_USER=admin", "MEOW_WP_ADMIN_EMAIL=a@example.com", "MEOW_WP_ADMIN_PASSWORD=" + pw, "MEOW_WP_TITLE=My Blog"} {
-		if !slicesHas(g.x.env, e) {
-			t.Errorf("env missing %s", e)
+	for k, v := range map[string]string{
+		"MEOW_WP_ADMIN_USER":     "admin",
+		"MEOW_WP_ADMIN_EMAIL":    "a@example.com",
+		"MEOW_WP_ADMIN_PASSWORD": pw,
+		"MEOW_WP_TITLE":          "My Blog",
+	} {
+		if g.x.env[k] != v {
+			t.Errorf("env[%s]=%q want %q", k, g.x.env[k], v)
 		}
 	}
 	if strings.Contains(st.Output, pw) || !strings.Contains(st.Output, "creating admin with "+strings.Repeat("*", len(pw))) {
@@ -393,46 +418,31 @@ func TestToolsSecretsMaskedAndSurfacedOnce(t *testing.T) {
 	}
 }
 
-func TestToolsCredsIgnoredWhenUnsafeOrFailed(t *testing.T) {
+func TestToolsCredsIgnoredWhenUnchangedOrFailed(t *testing.T) {
+	// Pre-existing unchanged credentials are not re-surfaced.
 	f := newToolFix(t, nil)
-	f.x.after = func() {
-		os.WriteFile(f.creds, []byte("pma_htpasswd_user=pma\npma_htpasswd_password=PMAPASS99\n"), 0o644)
-	}
+	_ = f.store.Set("pma_htpasswd_user", "pma")
+	_ = f.store.Set("pma_htpasswd_password", "PMAPASS99")
 	if st := f.wait(t, f.run(t, ToolRunArgs{Tool: ToolPMAInstall}, "")); len(st.Secrets) != 0 {
-		t.Fatalf("group/world readable file used: %+v", st.Secrets)
+		t.Fatalf("unchanged creds surfaced: %+v", st.Secrets)
 	}
+
+	// Newly written credentials are surfaced once.
 	g := newToolFix(t, nil)
 	g.x.after = func() {
-		os.WriteFile(g.creds, []byte("pma_htpasswd_user=pma\npma_htpasswd_password=PMAPASS99\n"), 0o600)
+		_ = g.store.Set("pma_htpasswd_user", "pma")
+		_ = g.store.Set("pma_htpasswd_password", "PMAPASS99")
 	}
 	st := g.wait(t, g.run(t, ToolRunArgs{Tool: ToolPMAInstall}, ""))
 	if len(st.Secrets) != 2 {
 		t.Fatalf("%+v", st.Secrets)
 	}
+
+	// Failed job never surfaces credentials.
 	h := newToolFix(t, nil)
-	h.x.code, h.x.err = 1, os.ErrInvalid
-	h.x.after = func() { os.WriteFile(h.creds, []byte("pma_htpasswd_password=PMAPASS99\n"), 0o600) }
+	h.x.err = os.ErrInvalid
+	h.x.after = func() { _ = h.store.Set("pma_htpasswd_password", "PMAPASS99") }
 	if st := h.wait(t, h.run(t, ToolRunArgs{Tool: ToolPMAInstall}, "")); st.State != ToolFailed || len(st.Secrets) != 0 {
 		t.Fatalf("%+v", st)
-	}
-}
-
-func TestOSExecutorRunTool(t *testing.T) {
-	var lines []string
-	code, err := OSExecutor{}.RunTool(context.Background(), []string{"PATH=/usr/bin:/bin", "FOO=bar"}, func(l string) { lines = append(lines, l) },
-		"/bin/sh", "-c", `printf 'a\r50%%\rdone\nb\n'; echo "err $FOO $HOME" >&2; exit 3`)
-	if code != 3 || err == nil {
-		t.Fatalf("code %d err %v", code, err)
-	}
-	if want := []string{"a", "50%", "done", "b", "err bar "}; !reflect.DeepEqual(lines, want) {
-		t.Fatalf("%q", lines)
-	}
-	// cancelling kills the whole process group, including grandchildren
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	code, err = OSExecutor{}.RunTool(ctx, []string{"PATH=/usr/bin:/bin"}, func(string) {}, "/bin/sh", "-c", "sleep 30 & sleep 30; wait")
-	if err == nil || code == 0 || time.Since(start) > 10*time.Second {
-		t.Fatalf("code %d err %v after %v", code, err, time.Since(start))
 	}
 }

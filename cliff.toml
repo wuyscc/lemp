@@ -1,0 +1,51 @@
+# git-cliff config: release notes and the next version come from Conventional
+# Commits. See AGENTS.md for the commit rules this relies on.
+
+[changelog]
+header = "# Changelog\n"
+body = """
+{% if version %}\
+## {{ version }} - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else %}\
+## Unreleased
+{% endif %}\
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim | upper_first }}
+{% for commit in commits %}\
+- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}\
+{% if commit.breaking %}**BREAKING** {% endif %}\
+{{ commit.message | upper_first }}
+{% endfor %}
+{% endfor %}
+"""
+footer = ""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+protect_breaking_commits = true
+topo_order = false
+sort_commits = "oldest"
+tag_pattern = "v[0-9]*"
+# Merge commits and the like are dropped by filter_unconventional; types
+# below marked skip never appear in notes and do not by themselves justify a
+# release.
+commit_parsers = [
+  { message = "^Merge", skip = true },
+  { message = "^feat", group = "<!-- 0 -->Features" },
+  { message = "^fix", group = "<!-- 1 -->Fixes" },
+  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { message = "^refactor", group = "<!-- 3 -->Refactoring" },
+  { message = "^docs", group = "<!-- 4 -->Documentation" },
+  { message = "^(test|ci|build|style|chore)", skip = true },
+  # Anything else is not a type AGENTS.md allows.
+  { message = ".*", skip = true },
+]
+
+[bump]
+initial_tag = "v0.1.0"
+# Below 1.0: a feature or breaking change bumps the minor, anything else the patch.
+breaking_always_bump_major = false
+features_always_bump_minor = true

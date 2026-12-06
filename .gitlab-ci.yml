@@ -71,6 +71,27 @@ scripts:
 
 # ---- tags only ----
 
+# Release notes for this tag, from the Conventional Commits since the previous
+# tag (cliff.toml). The release job publishes the file as the description.
+notes:
+  stage: build
+  image:
+    name: orhunp/git-cliff:latest
+    entrypoint: [""]
+  interruptible: false
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
+  script:
+    - git-cliff --current --strip header --output RELEASE_NOTES.md
+    - test -s RELEASE_NOTES.md
+    - cat RELEASE_NOTES.md
+  artifacts:
+    paths:
+      - RELEASE_NOTES.md
+    expire_in: 1 day
+
 web:
   stage: build
   image: node:22
@@ -133,6 +154,45 @@ upload:
         done
       done
 
+# Manual job on the default branch: picks the next version from the commits
+# since the last tag (git-cliff --bumped-version, see cliff.toml) and pushes
+# it, which starts the tag pipeline above. Needs RELEASE_TOKEN, a masked CI/CD
+# variable holding a project access token with the write_repository scope and
+# a role allowed to create protected tags; CI_JOB_TOKEN cannot push tags.
+# Change `when: manual` to `on_success` to tag every green default-branch
+# pipeline automatically.
+tag:
+  stage: release
+  image:
+    name: orhunp/git-cliff:latest
+    entrypoint: [""]
+  interruptible: false
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+      allow_failure: true
+  script:
+    - |
+      set -eu
+      : "${RELEASE_TOKEN:?set RELEASE_TOKEN (project access token, write_repository)}"
+      if git describe --exact-match --tags HEAD >/dev/null 2>&1; then
+        echo "HEAD is already tagged: $(git describe --exact-match --tags HEAD)"
+        exit 0
+      fi
+      next=$(git-cliff --bumped-version)
+      if git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
+        echo "$next already exists and nothing new is releasable since it"
+        exit 0
+      fi
+      echo "Tagging $next"
+      git-cliff --unreleased --tag "$next" --strip header
+      git config user.name "$GITLAB_USER_NAME"
+      git config user.email "$GITLAB_USER_EMAIL"
+      git tag -a "$next" -m "$next"
+      git push "https://release:${RELEASE_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" "refs/tags/$next"
+
 # direct_asset_path makes /-/releases/permalink/latest/downloads/<file> resolve
 # to the package registry file of the same name.
 release:
@@ -141,13 +201,13 @@ release:
   interruptible: false
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+/
-  needs: [upload]
+  needs: [upload, notes]
   script:
     - echo "Releasing $CI_COMMIT_TAG"
   release:
     tag_name: $CI_COMMIT_TAG
     name: $CI_COMMIT_TAG
-    description: "meow $CI_COMMIT_TAG"
+    description: RELEASE_NOTES.md
     assets:
       links:
         - name: meowlemp-cli-linux-amd64.tar.gz

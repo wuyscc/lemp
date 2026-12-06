@@ -1,0 +1,13 @@
+# meow-snippet: cors domain=example.com
+# Written by the meow panel. Applying or removing the snippet there rewrites or deletes this file.
+
+add_header Access-Control-Allow-Origin * always;
+
+if ($request_method = OPTIONS) {
+    add_header Access-Control-Allow-Origin * always;
+    add_header Access-Control-Allow-Methods GET,HEAD,OPTIONS always;
+    add_header Access-Control-Allow-Headers Content-Type,Authorization,X-Requested-With always;
+    add_header Access-Control-Max-Age 600 always;
+    add_header Content-Length 0;
+    return 204;
+}

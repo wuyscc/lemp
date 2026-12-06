@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"meow/internal/core/stack/nginx"
+	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/sys"
 )
@@ -45,6 +46,9 @@ func (s *Server) nginxName(name string) error {
 
 // stateOf classifies a file by its header.
 func stateOf(conf string) string {
+	if snippets.Owned(conf) {
+		return "snippet"
+	}
 	switch v := site.Parse(conf); {
 	case v.UserEdited:
 		return "user-edited"
@@ -231,19 +235,33 @@ func (s *Server) prepareNginx(ctx context.Context, a NginxFileSaveArgs) (string,
 		}
 		conf = site.MarkUserEdited(conf)
 	}
+	out, err := s.stage(ctx, map[string]string{a.Name: conf})
+	if err != nil {
+		return "", "", err
+	}
+	return conf, out, nil
+}
+
+// stage runs nginx -t on a copy of the tree with files (names relative to
+// conf.d) placed in it, mapping failures to helper errors.
+func (s *Server) stage(ctx context.Context, files map[string]string) (string, error) {
 	layout := nginx.Layout{Dir: filepath.Dir(s.cfg.NginxDir)}
-	out, err := nginx.Stage(ctx, execRunner{s.cfg.Exec}, layout, filepath.Join(filepath.Base(s.cfg.NginxDir), a.Name), conf)
+	rel := make(map[string]string, len(files))
+	for n, c := range files {
+		rel[filepath.Join(filepath.Base(s.cfg.NginxDir), n)] = c
+	}
+	out, err := nginx.StageFiles(ctx, execRunner{s.cfg.Exec}, layout, rel)
 	if err != nil {
 		var te *nginx.TestError
 		switch {
 		case ctx.Err() != nil:
-			return "", "", errf(CodeTimeout, ctx.Err().Error())
+			return "", errf(CodeTimeout, ctx.Err().Error())
 		case errors.As(err, &te):
-			return "", "", errf(CodeNginxTestFailed, te.Output)
+			return "", errf(CodeNginxTestFailed, te.Output)
 		}
-		return "", "", errf(CodeIO, err.Error())
+		return "", errf(CodeIO, err.Error())
 	}
-	return conf, out, nil
+	return out, nil
 }
 
 // ensureSnippetsDir creates conf.d/snippets (as a real directory) when missing.

@@ -1,0 +1,2 @@
+limit_req zone=meow_{{.Zone}}{{if ne .V.burst "0"}} burst={{.V.burst}} nodelay{{end}};
+limit_req_status 429;

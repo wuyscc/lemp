@@ -35,9 +35,20 @@ var skipDirs = map[string]bool{"lemp-certs": true, "lemp-htpasswd": true}
 //
 // A rejection is a *TestError; on success the returned text is nginx's.
 func Stage(ctx context.Context, run sys.Runner, l Layout, rel, content string) (string, error) {
-	rel = filepath.Clean(rel)
-	if rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", fmt.Errorf("stage: invalid path %q", rel)
+	return StageFiles(ctx, run, l, map[string]string{rel: content})
+}
+
+// StageFiles is Stage for several candidate files at once (path relative to
+// the nginx directory -> content), e.g. a snippet together with a vhost that
+// includes it.
+func StageFiles(ctx context.Context, run sys.Runner, l Layout, files map[string]string) (string, error) {
+	clean := make(map[string]string, len(files))
+	for rel, content := range files {
+		rel = filepath.Clean(rel)
+		if rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
+			return "", fmt.Errorf("stage: invalid path %q", rel)
+		}
+		clean[rel] = content
 	}
 	live := l.dir()
 	tmp, err := os.MkdirTemp("", "meow-nginx-stage-")
@@ -48,15 +59,17 @@ func Stage(ctx context.Context, run sys.Runner, l Layout, rel, content string) (
 	if err := copyTree(live, tmp, live, tmp, ""); err != nil {
 		return "", fmt.Errorf("stage: copy nginx tree: %w", err)
 	}
-	dst := filepath.Join(tmp, rel)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return "", err
-	}
-	if fi, err := os.Lstat(dst); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		os.Remove(dst)
-	}
-	if err := os.WriteFile(dst, []byte(rewriteIncludes(content, live, tmp)), 0o600); err != nil {
-		return "", err
+	for rel, content := range clean {
+		dst := filepath.Join(tmp, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return "", err
+		}
+		if fi, err := os.Lstat(dst); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+			os.Remove(dst)
+		}
+		if err := os.WriteFile(dst, []byte(rewriteIncludes(content, live, tmp)), 0o600); err != nil {
+			return "", err
+		}
 	}
 	res, err := run.Run(ctx, sys.Cmd{Name: "nginx", Args: []string{"-t", "-c", filepath.Join(tmp, "nginx.conf")}})
 	out := strings.TrimSpace(strings.ReplaceAll(string(res.Stdout)+string(res.Stderr), tmp, live))

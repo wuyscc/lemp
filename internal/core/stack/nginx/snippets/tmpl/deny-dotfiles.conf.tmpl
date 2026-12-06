@@ -1,0 +1,11 @@
+# hidden files and folders (.git, .env, .htaccess, ...)
+location ~ /\.{{if eq .V.allow_well_known "true"}}(?!well-known){{end}} {
+    deny all;
+}
+{{- if eq .V.deny_backups "true"}}
+
+# editor and database leftovers
+location ~* (?:\.(?:bak|old|orig|save|swp|sql)|~)$ {
+    deny all;
+}
+{{- end}}

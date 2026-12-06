@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"meow/internal/core/stack/nginx/snippets"
 )
 
 // Allowlist validators shared by the helper (authoritative) and the panel
@@ -114,6 +116,13 @@ func (s *Server) checkVhost(a VhostArgs) error {
 		return errf(CodeInvalidArgs, "too many redirects")
 	case a.BasicAuth != nil && (!ValidAuthUser(a.BasicAuth.User) || !bcryptRe.MatchString(a.BasicAuth.Hash)):
 		return errf(CodeInvalidArgs, "invalid basic auth user or hash")
+	}
+	seenSnip := map[string]bool{}
+	for _, n := range a.Snippets {
+		if _, ok := snippets.Lookup(n); !ok || seenSnip[n] {
+			return errf(CodeInvalidArgs, "unknown or duplicate snippet "+n)
+		}
+		seenSnip[n] = true
 	}
 	seen := map[string]bool{}
 	for _, r := range a.Redirects {

@@ -1,4 +1,6 @@
-{{.Header}}server {
+{{.Header}}{{if .HTTPSnippets}}{{range .HTTPSnippets}}include {{.}};
+{{end}}
+{{end}}server {
     listen 80;
     listen [::]:80;
     server_name {{.Names}};
@@ -64,4 +66,8 @@ server {
     location ~ /\.(?!well-known) {
         deny all;
     }
+{{- range .Snippets}}
+
+    include {{.}};
+{{- end}}
 }

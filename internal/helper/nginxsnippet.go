@@ -163,7 +163,7 @@ func (s *Server) nginxSnippetApply(ctx context.Context, raw json.RawMessage) (an
 		content := f.Content
 		steps = append(steps, func() (snapshot, error) { return s.put(dir, base, content, 0o644, -1) })
 	}
-	if err := s.transact(ctx, steps, CodeNginxTestFailed, []string{"nginx", "-t"}, "nginx"); err != nil {
+	if err := s.transact(ctx, steps, nginxTarget()); err != nil {
 		return nil, err
 	}
 	return NginxSnippetResult{Files: p.files, Vars: p.r.Vars, Output: out}, nil
@@ -194,5 +194,5 @@ func (s *Server) nginxSnippetRemove(ctx context.Context, raw json.RawMessage) (a
 		base := path.Base(n)
 		steps = append(steps, func() (snapshot, error) { return s.remove(dir, base) })
 	}
-	return struct{}{}, s.transact(ctx, steps, CodeNginxTestFailed, []string{"nginx", "-t"}, "nginx")
+	return struct{}{}, s.transact(ctx, steps, nginxTarget())
 }

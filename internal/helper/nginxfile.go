@@ -207,7 +207,7 @@ func (s *Server) saveNginx(ctx context.Context, a NginxFileSaveArgs) error {
 		}
 	}
 	write := func() (snapshot, error) { return s.put(dir, base, conf, 0o644, -1) }
-	return s.transact(ctx, []step{write}, CodeNginxTestFailed, []string{"nginx", "-t"}, "nginx")
+	return s.transact(ctx, []step{write}, nginxTarget())
 }
 
 // prepareNginx validates a request, applies the ownership policy and stages the

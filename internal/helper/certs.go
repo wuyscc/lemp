@@ -335,7 +335,7 @@ func (s *Server) install(ctx context.Context, domain, source string, chain []*x5
 		func() (snapshot, error) { return s.put(dir, certChainFile, cb.String(), 0o644, -1) },
 		func() (snapshot, error) { return s.put(dir, certSourceFile, source+"\n", 0o644, -1) },
 	}
-	if err := s.transact(ctx, steps, CodeNginxTestFailed, []string{"nginx", "-t"}, "nginx"); err != nil {
+	if err := s.transact(ctx, steps, nginxTarget()); err != nil {
 		return CertInfo{}, err
 	}
 	return certInfo(domain, source, chain[0]), nil
@@ -615,7 +615,7 @@ func (s *Server) certRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	for _, f := range []string{certKeyFile, certChainFile, certSourceFile} {
 		steps = append(steps, func() (snapshot, error) { return s.remove(dir, f) })
 	}
-	if err := s.transact(ctx, steps, CodeNginxTestFailed, []string{"nginx", "-t"}, "nginx"); err != nil {
+	if err := s.transact(ctx, steps, nginxTarget()); err != nil {
 		return nil, err
 	}
 	s.removeCertDir(a.Domain)

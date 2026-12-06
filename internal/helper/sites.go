@@ -144,7 +144,7 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 		auth = func() (snapshot, error) { return s.put(s.cfg.HtpasswdDir, a.Domain, line, 0o640, s.cfg.WebGID) }
 	}
 	vhost := func() (snapshot, error) { return s.put(s.cfg.NginxDir, a.Domain+".conf", conf, 0o644, -1) }
-	return struct{}{}, s.transact(ctx, []step{auth, vhost}, CodeNginxTestFailed, []string{"nginx", "-t"}, "nginx")
+	return struct{}{}, s.transact(ctx, []step{auth, vhost}, nginxTarget())
 }
 
 func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -166,7 +166,7 @@ func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, err
 		func() (snapshot, error) { return s.remove(s.cfg.NginxDir, a.Domain+".conf") },
 		func() (snapshot, error) { return s.remove(s.cfg.HtpasswdDir, a.Domain) },
 	}
-	return struct{}{}, s.transact(ctx, steps, CodeNginxTestFailed, []string{"nginx", "-t"}, "nginx")
+	return struct{}{}, s.transact(ctx, steps, nginxTarget())
 }
 
 func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -186,7 +186,7 @@ func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error
 	}
 	p := s.php[a.PHP]
 	st := func() (snapshot, error) { return s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1) }
-	return struct{}{}, s.transact(ctx, []step{st}, CodePHPTestFailed, []string{p.FPMBin, "-t"}, p.FPMService)
+	return struct{}{}, s.transact(ctx, []step{st}, phpTarget(p))
 }
 
 func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -199,7 +199,7 @@ func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, erro
 	}
 	p := s.php[a.PHP]
 	st := func() (snapshot, error) { return s.remove(p.PoolDir, poolFile(a.Domain)) }
-	return struct{}{}, s.transact(ctx, []step{st}, CodePHPTestFailed, []string{p.FPMBin, "-t"}, p.FPMService)
+	return struct{}{}, s.transact(ctx, []step{st}, phpTarget(p))
 }
 
 func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -222,7 +222,7 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 		}
 		st = func() (snapshot, error) { return s.put(p.IniDir, IniFile, conf, 0o644, -1) }
 	}
-	return struct{}{}, s.transact(ctx, []step{st}, CodePHPTestFailed, []string{p.FPMBin, "-t"}, p.FPMService)
+	return struct{}{}, s.transact(ctx, []step{st}, phpTarget(p))
 }
 
 // ensureDocRoot creates <sites_root>/<domain>[/<root>] (0755, web user) via
@@ -301,9 +301,27 @@ type snapshot struct {
 	perm      fs.FileMode
 }
 
-// transact runs steps; if any changed a file it runs test then reloads unit.
-// Any failure restores every file touched so far.
-func (s *Server) transact(ctx context.Context, steps []step, testCode string, test []string, unit string) error {
+// target is the service a transaction validates and then reloads.
+type target struct {
+	testCode  string   // protocol code when the test rejects the change
+	test      []string // validation argv
+	unit      string   // systemd unit to reload
+	fixLabels bool     // repair SELinux labels after the test (nginx -t as root)
+}
+
+func nginxTarget() target {
+	return target{testCode: CodeNginxTestFailed, test: []string{"nginx", "-t"}, unit: "nginx", fixLabels: true}
+}
+
+func phpTarget(p *state.PHP) target {
+	return target{testCode: CodePHPTestFailed, test: []string{p.FPMBin, "-t"}, unit: p.FPMService}
+}
+
+// transact runs steps; if any changed a file it runs tg's test then reloads
+// its unit. Any failure restores every file touched so far. It is not
+// core/txn on purpose: steps write through os.Root with fixed ownership,
+// failures carry protocol codes, and there is no UI.
+func (s *Server) transact(ctx context.Context, steps []step, tg target) error {
 	var done []snapshot
 	fail := func(err error) error {
 		for i := len(done) - 1; i >= 0; i-- {
@@ -325,18 +343,18 @@ func (s *Server) transact(ctx context.Context, steps []step, testCode string, te
 	if !changed {
 		return nil
 	}
-	_, err := s.run(ctx, testCode, test[0], test[1:]...)
-	if unit == "nginx" {
+	_, err := s.run(ctx, tg.testCode, tg.test[0], tg.test[1:]...)
+	if tg.fixLabels {
 		s.fixNginxLabels(ctx)
 	}
 	if err != nil {
 		return fail(err)
 	}
-	if _, err := s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", unit); err != nil {
+	if _, err := s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", tg.unit); err != nil {
 		fail(err)
 		// The unit may have half-applied the new config; reload the restored one.
-		if _, rerr := s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", unit); rerr != nil {
-			log.Printf("helper: reload %s after rollback: %v", unit, rerr)
+		if _, rerr := s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", tg.unit); rerr != nil {
+			log.Printf("helper: reload %s after rollback: %v", tg.unit, rerr)
 		}
 		return err
 	}

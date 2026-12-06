@@ -44,7 +44,11 @@ type Finder struct {
 	EOLURL   string        // default https://endoflife.date/api; file:// reads <dir>/<product>.json
 	TTL      time.Duration // default 24h
 	Now      func() time.Time
-	Refresh  bool // MEOW_REFRESH: ignore a fresh cache
+	Refresh  bool          // MEOW_REFRESH: ignore a fresh cache
+	Timeout  time.Duration // per request; default 20s
+	// Sleep waits before the single retry of a transient failure; default a
+	// 2s context-aware timer.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 // Result is the rows (newest first) and where they came from:
@@ -166,6 +170,8 @@ func readCache(path string) []Row {
 	return rows
 }
 
+// writeCache writes atomically (temp file in the same dir, fsync, rename);
+// the temp file is removed on every error path.
 func writeCache(dir, path string, rows []Row) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -174,7 +180,32 @@ func writeCache(dir, path string, rows []Row) error {
 	for _, r := range rows {
 		sb.WriteString(formatRow(r) + "\n")
 	}
-	return os.WriteFile(path, []byte(sb.String()), 0o644)
+	tmp, err := os.CreateTemp(dir, ".rows-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	_, werr := tmp.WriteString(sb.String())
+	var serr error
+	if werr == nil {
+		serr = tmp.Sync()
+	}
+	cerr := tmp.Close()
+	var merr error
+	if werr == nil && serr == nil && cerr == nil {
+		merr = os.Chmod(name, 0o644)
+	}
+	for _, e := range []error{werr, serr, cerr, merr} {
+		if e != nil {
+			os.Remove(name)
+			return e
+		}
+	}
+	if err := os.Rename(name, path); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 // Load returns the rows for product (mariadb|mysql|php), newest first.
@@ -203,6 +234,9 @@ func (f *Finder) Load(ctx context.Context, product string) (Result, error) {
 				c.Verified = true
 				rows = append(rows, c)
 			}
+		}
+		if len(rows) == 0 && st.transient {
+			return Result{}, fmt.Errorf("Could not reach the official %s repository (network error). Try again later.", product)
 		}
 		if len(rows) == 0 {
 			return Result{}, fmt.Errorf("The official %s repository has no packages for %s %s on %s. Choose another engine/version.",
@@ -332,14 +366,14 @@ func (f *Finder) Pick(ctx context.Context, p *prompt.Prompter, name, product, qu
 
 // Show prints the `meow versions` table for every product.
 func (f *Finder) Show(ctx context.Context, w io.Writer) error {
-	_, dim, _, rst := f.UI.Styles()
+	b, dim, _, rst := f.UI.Styles()
 	today := f.now()
 	for _, p := range []string{"mariadb", "mysql", "php"} {
 		res, err := f.Load(ctx, p)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "\n%s (source: %s)\n", p, dim+res.Source+rst)
+		fmt.Fprintf(w, "\n%s%s %s(source: %s)%s%s\n", b, p, dim, res.Source, rst, rst)
 		fmt.Fprintf(w, "  %-8s %-5s %-12s %-12s %s\n", "VERSION", "LTS", "EOL", "STATUS", "RELEASED")
 		for _, r := range res.Rows {
 			lts, eol := "-", r.EOL

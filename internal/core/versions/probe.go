@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const probeTimeout = 20 * time.Second
+const (
+	probeTimeout = 20 * time.Second
+	retryDelay   = 2 * time.Second
+)
 
 // HTTPDoer is the only way this package touches the network. The client
 // must follow redirects (like curl -L).
@@ -26,32 +29,61 @@ type probeState struct {
 	phpTried  bool
 }
 
-// headOK reports whether url answers 200. Connection errors, timeouts and
-// 5xx set transient so an incomplete result is never cached.
+// headOnce probes url once. transient: connection error, timeout or 5xx.
+func (f *Finder) headOnce(ctx context.Context, url string) (ok, transient bool) {
+	ctx, cancel := context.WithTimeout(ctx, f.timeout())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return false, false
+	}
+	resp, err := f.HTTP.Do(req)
+	if err != nil {
+		return false, true
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode == http.StatusOK, resp.StatusCode >= 500
+}
+
+// headOK reports whether url answers 200. A transient outcome (connection
+// error, timeout, 5xx) is retried once; if it persists it sets st.transient
+// so an incomplete result is never cached.
 func (f *Finder) headOK(ctx context.Context, st *probeState, url string) bool {
 	if url == "" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
-	if err != nil {
-		return false
+	ok, tr := f.headOnce(ctx, url)
+	if tr {
+		if f.sleep(ctx) == nil {
+			ok, tr = f.headOnce(ctx, url)
+		}
+		if tr {
+			st.transient = true
+		}
 	}
-	resp, err := f.HTTP.Do(req)
-	if err != nil {
-		st.transient = true
-		return false
+	return ok
+}
+
+func (f *Finder) timeout() time.Duration {
+	if f.Timeout <= 0 {
+		return probeTimeout
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode == http.StatusOK {
-		return true
+	return f.Timeout
+}
+
+func (f *Finder) sleep(ctx context.Context) error {
+	if f.Sleep != nil {
+		return f.Sleep(ctx, retryDelay)
 	}
-	if resp.StatusCode >= 500 {
-		st.transient = true
+	t := time.NewTimer(retryDelay)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	return false
 }
 
 // repoOK reports whether the vendor repo has product version v.
@@ -96,21 +128,31 @@ func (f *Finder) fetchPHPIndex(ctx context.Context, st *probeState, url string) 
 	return pkgs
 }
 
-// get fetches url (http(s) via HTTPDoer) with the probe timeout; non-200 is an error.
-func (f *Finder) get(ctx context.Context, url string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+// getOnce fetches url once; transient is true for network errors and 5xx.
+func (f *Finder) getOnce(ctx context.Context, url string) (body []byte, transient bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, f.timeout())
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	resp, err := f.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GET %s: HTTP %d", url, resp.StatusCode)
+		return nil, resp.StatusCode >= 500, fmt.Errorf("GET %s: HTTP %d", url, resp.StatusCode)
 	}
-	return io.ReadAll(resp.Body)
+	body, err = io.ReadAll(resp.Body)
+	return body, err != nil, err
+}
+
+// get fetches url via HTTPDoer, retrying once on a transient failure.
+func (f *Finder) get(ctx context.Context, url string) ([]byte, error) {
+	body, tr, err := f.getOnce(ctx, url)
+	if err != nil && tr && f.sleep(ctx) == nil {
+		body, _, err = f.getOnce(ctx, url)
+	}
+	return body, err
 }

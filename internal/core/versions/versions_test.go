@@ -46,6 +46,10 @@ type env struct {
 	eolDown  atomic.Bool
 	transErr atomic.Bool // 11.4 answers 503
 	idxGets  atomic.Int32
+	eolGets  atomic.Int32
+	idxDown  atomic.Bool  // index answers 503
+	flaky    atomic.Int32 // /probe/flaky/*: 503 for the first N requests
+	sleeps   atomic.Int32
 	cache    string
 }
 
@@ -53,6 +57,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, out: &bytes.Buffer{}, errb: &bytes.Buffer{}, cache: t.TempDir()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		e.eolGets.Add(1)
 		if e.eolDown.Load() {
 			http.Error(w, "down", 500)
 			return
@@ -71,6 +76,12 @@ func newEnv(t *testing.T) *env {
 			w.WriteHeader(503)
 		case v == "11.4" || v == "8.5":
 			w.WriteHeader(404)
+		case v == "flaky":
+			if e.flaky.Add(-1) >= 0 {
+				w.WriteHeader(503)
+				return
+			}
+			w.WriteHeader(200)
 		case v == "redir":
 			http.Redirect(w, r, "/probe/x/ok", http.StatusFound)
 		default:
@@ -79,6 +90,10 @@ func newEnv(t *testing.T) *env {
 	})
 	mux.HandleFunc("/php/Packages.gz", func(w http.ResponseWriter, r *http.Request) {
 		e.idxGets.Add(1)
+		if e.idxDown.Load() {
+			w.WriteHeader(503)
+			return
+		}
 		var sb strings.Builder
 		for _, v := range []string{"8.6", "8.4", "8.3", "8.2", "8.1", "8.0", "7.4"} { // no 8.5
 			sb.WriteString("Package: php" + v + "-fpm\nVersion: 1\n\nPackage: php" + v + "-cli\n\n")
@@ -95,7 +110,8 @@ func newEnv(t *testing.T) *env {
 	e.f = &Finder{
 		HTTP: e.srv.Client(), Distro: fakeDistro{base: e.srv.URL}, UI: u,
 		CacheDir: e.cache, EOLURL: e.srv.URL + "/api", TTL: 24 * time.Hour,
-		Now: func() time.Time { return time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC) },
+		Now:   func() time.Time { return time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC) },
+		Sleep: func(context.Context, time.Duration) error { e.sleeps.Add(1); return nil },
 	}
 	return e
 }
@@ -175,8 +191,12 @@ func TestLoadMariaDB(t *testing.T) {
 	}
 	// offline uses cache
 	os.Chtimes(filepath.Join(e.cache, "mariadb.debian12.rows"), e.f.Now(), e.f.Now())
-	e.f.EOLURL = "file:///nonexistent"
+	e.f.EOLURL = e.srv.URL + "/api" // reachable, but a fresh cache must skip the fetch
+	before := e.eolGets.Load()
 	r, err = e.f.Load(context.Background(), "mariadb")
+	if e.eolGets.Load() != before {
+		t.Error("fresh cache still fetched the JSON")
+	}
 	if err != nil || r.Source != "cache" {
 		t.Errorf("offline: %v %q", err, r.Source)
 	}
@@ -208,7 +228,8 @@ func TestStaleCacheWhenOffline(t *testing.T) {
 	if _, err := e.f.Load(context.Background(), "mariadb"); err != nil {
 		t.Fatal(err)
 	}
-	e.f.Now = func() time.Time { return time.Now().Add(72 * time.Hour) }
+	old := e.f.Now().Add(-72 * time.Hour)
+	os.Chtimes(filepath.Join(e.cache, "mariadb.debian12.rows"), old, old)
 	e.eolDown.Store(true)
 	r, err := e.f.Load(context.Background(), "mariadb")
 	if err != nil || r.Source != "stale cache" {
@@ -219,10 +240,17 @@ func TestStaleCacheWhenOffline(t *testing.T) {
 func TestRefreshIgnoresCache(t *testing.T) {
 	e := newEnv(t)
 	e.f.Load(context.Background(), "mariadb")
+	if e.eolGets.Load() != 1 {
+		t.Fatalf("first load gets %d", e.eolGets.Load())
+	}
+	e.f.Load(context.Background(), "mariadb")
+	if e.eolGets.Load() != 1 {
+		t.Errorf("fresh cache fetched again: %d", e.eolGets.Load())
+	}
 	e.f.Refresh = true
 	r, err := e.f.Load(context.Background(), "mariadb")
-	if err != nil || r.Source != "live" {
-		t.Errorf("%v %q", err, r.Source)
+	if err != nil || r.Source != "live" || e.eolGets.Load() != 2 {
+		t.Errorf("%v %q gets=%d", err, r.Source, e.eolGets.Load())
 	}
 }
 
@@ -241,6 +269,119 @@ func TestTransientProbeNotCached(t *testing.T) {
 	}
 	if !strings.Contains(e.errb.String(), "not cached") {
 		t.Errorf("no warning: %q", e.errb.String())
+	}
+	if e.sleeps.Load() != 1 {
+		t.Errorf("retries %d want 1", e.sleeps.Load())
+	}
+}
+
+func TestPHPIndexFailureTransient(t *testing.T) {
+	e := newEnv(t)
+	e.idxDown.Store(true)
+	_, err := e.f.Load(context.Background(), "php")
+	want := "Could not reach the official php repository (network error). Try again later."
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v", err)
+	}
+	if ents, _ := os.ReadDir(e.cache); len(ents) != 0 {
+		t.Errorf("cached: %v", ents)
+	}
+	if e.idxGets.Load() != 2 {
+		t.Errorf("index attempts %d want 2 (one retry)", e.idxGets.Load())
+	}
+}
+
+type timeoutDoer struct{ calls atomic.Int32 }
+
+func (d *timeoutDoer) Do(r *http.Request) (*http.Response, error) {
+	d.calls.Add(1)
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+func TestProbeTimeoutIsTransient(t *testing.T) {
+	e := newEnv(t)
+	d := &timeoutDoer{}
+	e.f.HTTP = d
+	e.f.Timeout = 20 * time.Millisecond
+	st := &probeState{}
+	if e.f.headOK(context.Background(), st, "http://x/probe") || !st.transient {
+		t.Error("timeout must be transient")
+	}
+	if d.calls.Load() != 2 {
+		t.Errorf("attempts %d want 2", d.calls.Load())
+	}
+}
+
+func TestRetryOnce(t *testing.T) {
+	e := newEnv(t)
+	st := &probeState{}
+	e.flaky.Store(1)
+	if !e.f.headOK(context.Background(), st, e.srv.URL+"/probe/x/flaky") || st.transient {
+		t.Error("503 then 200 must be ok and not transient")
+	}
+	if e.sleeps.Load() != 1 {
+		t.Errorf("sleeps %d", e.sleeps.Load())
+	}
+	e.flaky.Store(2)
+	st = &probeState{}
+	if e.f.headOK(context.Background(), st, e.srv.URL+"/probe/x/flaky") || !st.transient {
+		t.Error("two 503 must be transient")
+	}
+	// a 404 is never retried
+	e.sleeps.Store(0)
+	e.f.headOK(context.Background(), &probeState{}, e.srv.URL+"/probe/x/11.4")
+	if e.sleeps.Load() != 0 {
+		t.Error("404 retried")
+	}
+}
+
+type allDown struct{ fakeDistro }
+
+func (d allDown) RepoProbeURL(p, v string) string { return d.base + "/probe/x/flaky" }
+
+func TestAllTransientIsNetworkError(t *testing.T) {
+	e := newEnv(t)
+	e.f.Distro = allDown{fakeDistro{base: e.srv.URL}}
+	e.flaky.Store(1000)
+	_, err := e.f.Load(context.Background(), "mysql")
+	want := "Could not reach the official mysql repository (network error). Try again later."
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestWriteCacheAtomicFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "m.rows")
+	rows := []Row{{Version: "1.0", LTS: true, Verified: true}}
+	if err := writeCache(dir, path, rows); err != nil {
+		t.Fatal(err)
+	}
+	orig, _ := os.ReadFile(path)
+	// target is a non-empty directory: rename must fail
+	bad := filepath.Join(dir, "bad.rows")
+	os.MkdirAll(filepath.Join(bad, "sub"), 0o755)
+	if err := writeCache(dir, bad, rows); err == nil {
+		t.Fatal("expected rename failure")
+	}
+	ents, _ := os.ReadDir(dir)
+	for _, en := range ents {
+		if strings.HasPrefix(en.Name(), ".rows-") {
+			t.Errorf("temp left behind: %s", en.Name())
+		}
+	}
+	// an unwritable dir leaves the existing cache untouched
+	os.Chmod(dir, 0o555)
+	defer os.Chmod(dir, 0o755)
+	if os.Geteuid() != 0 {
+		if err := writeCache(dir, path, []Row{{Version: "9.9"}}); err == nil {
+			t.Error("expected failure in read-only dir")
+		}
+	}
+	now, _ := os.ReadFile(path)
+	if string(now) != string(orig) {
+		t.Errorf("existing cache changed: %q", now)
 	}
 }
 
@@ -369,7 +510,15 @@ func TestHeadFollowsRedirectAndClassifies(t *testing.T) {
 	if e.f.headOK(context.Background(), st, e.srv.URL+"/probe/x/11.4") || st.transient {
 		t.Error("404 must be missing, not transient")
 	}
+	e.sleeps.Store(0)
+	// 5xx is transient (after one retry)
+	e.flaky.Store(5)
+	st = &probeState{}
+	if e.f.headOK(context.Background(), st, e.srv.URL+"/probe/x/flaky") || !st.transient {
+		t.Error("5xx must be transient")
+	}
 	e.srv.Close()
+	st = &probeState{}
 	if e.f.headOK(context.Background(), st, e.srv.URL+"/probe/x/ok") || !st.transient {
 		t.Error("connection error must be transient")
 	}
@@ -392,9 +541,28 @@ func TestShow(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := w.String()
-	for _, want := range []string{"mariadb", "mysql", "php", "(source: live)", "VERSION", "12.3"} {
+	for _, want := range []string{
+		"\nmariadb (source: live)\n" + "  VERSION  LTS   EOL          STATUS       RELEASED\n" +
+			"  12.3     yes   2029-06-12   supported    2026-05-28\n",
+		"\nmysql (source: live)\n",
+		"\nphp (source: live)\n  VERSION  LTS   EOL          STATUS       RELEASED\n",
+		"  8.4      -     2028-12-31   supported    2024-11-21\n",
+	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in\n%s", want, s)
 		}
+	}
+}
+
+func TestShowColourTitle(t *testing.T) {
+	e := newEnv(t)
+	e.f.UI = ui.New(ui.Options{Out: e.out, Err: e.errb, Colour: true, DebugDir: "/nonexistent-meow-test"})
+	var w bytes.Buffer
+	if err := e.f.Show(context.Background(), &w); err != nil {
+		t.Fatal(err)
+	}
+	want := "\n\033[1mmariadb \033[2m(source: live)\033[0m\033[0m\n"
+	if !strings.Contains(w.String(), want) {
+		t.Errorf("missing %q in\n%q", want, w.String())
 	}
 }

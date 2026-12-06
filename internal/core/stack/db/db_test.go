@@ -398,3 +398,38 @@ func TestPasswordsNeverInArgvOrLines(t *testing.T) {
 		t.Fatal("password should travel over stdin")
 	}
 }
+
+func TestProvisionNilCredsFailsBeforeAnyCommand(t *testing.T) {
+	x := newFix(t, false)
+	s := x.server("mariadb")
+	s.Creds = nil
+	_, err := s.Provision(context.Background(), "shop")
+	if err == nil || err.Error() != "provisioning needs a credentials store" {
+		t.Fatalf("err = %v", err)
+	}
+	if l := x.f.Lines(); len(l) != 0 {
+		t.Fatalf("commands ran: %q", l)
+	}
+}
+
+func TestProvisionNilCredsDryRunOK(t *testing.T) {
+	x := newFix(t, true)
+	s := x.server("mariadb")
+	s.Creds = nil
+	if _, err := s.Provision(context.Background(), "shop"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallMySQLNilCredsFailsBeforeAnyCommand(t *testing.T) {
+	x := newFix(t, false)
+	i := newInstaller(x, &stubDistro{})
+	i.Creds = nil
+	_, err := i.InstallMySQL(context.Background(), "8.4")
+	if err == nil || !strings.Contains(err.Error(), "needs a credentials store") {
+		t.Fatalf("err = %v", err)
+	}
+	if l := x.f.Lines(); len(l) != 0 {
+		t.Fatalf("commands ran: %q", l)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -564,5 +565,37 @@ func TestShowColourTitle(t *testing.T) {
 	want := "\n\033[1mmariadb \033[2m(source: live)\033[0m\033[0m\n"
 	if !strings.Contains(w.String(), want) {
 		t.Errorf("missing %q in\n%q", want, w.String())
+	}
+}
+
+// cancelDoer lets the version list through and cancels the context on the
+// first repository probe, as a Ctrl-C during the probe loop would.
+type cancelDoer struct {
+	inner  HTTPDoer
+	cancel context.CancelFunc
+}
+
+func (d cancelDoer) Do(r *http.Request) (*http.Response, error) {
+	if strings.Contains(r.URL.Path, "/probe/") {
+		d.cancel()
+		return nil, context.Canceled
+	}
+	return d.inner.Do(r)
+}
+
+func TestLoadCancelledDoesNotFallBack(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.f.Load(context.Background(), "mariadb"); err != nil { // seeds a cache
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.f.Refresh = true
+	e.f.HTTP = cancelDoer{inner: e.f.HTTP, cancel: cancel}
+	res, err := e.f.Load(ctx, "mariadb")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, result = %+v", err, res)
+	}
+	if len(res.Rows) != 0 {
+		t.Errorf("rows returned: %v", res.Rows)
 	}
 }

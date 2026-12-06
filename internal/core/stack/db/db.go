@@ -37,7 +37,9 @@ func (s Server) Run(ctx context.Context, desc, sql string) error {
 	return s.UI.Run(ctx, desc, sys.Cmd{Name: s.Client(), Stdin: strings.NewReader(sql)})
 }
 
-// Scalar returns the first value of a query ("" on failure).
+// Scalar returns the first value of a query ("" on failure). Never pass
+// secrets: the SQL is visible in argv (as bash db_scalar); use Run for
+// anything sensitive.
 func (s Server) Scalar(ctx context.Context, sql string) string {
 	res, err := s.Runner.Run(ctx, sys.Cmd{Name: s.Client(), Args: []string{"-N", "-e", sql}})
 	if err != nil {
@@ -77,6 +79,9 @@ type Provisioned struct{ Name, User, Pass string }
 func (s Server) Provision(ctx context.Context, name string) (Provisioned, error) {
 	if err := ctx.Err(); err != nil {
 		return Provisioned{}, fmt.Errorf("provisioning database for %s: %w", name, err)
+	}
+	if s.Creds == nil && !s.UI.DryRun() {
+		return Provisioned{}, errors.New("provisioning needs a credentials store")
 	}
 	n := nonAlnumRE.ReplaceAllString(name, "_")
 	short := n

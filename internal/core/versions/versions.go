@@ -235,6 +235,9 @@ func (f *Finder) Load(ctx context.Context, product string) (Result, error) {
 				rows = append(rows, c)
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return Result{}, fmt.Errorf("checking %s repositories: %w", product, err)
+		}
 		if len(rows) == 0 && st.transient {
 			return Result{}, fmt.Errorf("Could not reach the official %s repository (network error). Try again later.", product)
 		}
@@ -250,6 +253,9 @@ func (f *Finder) Load(ctx context.Context, product string) (Result, error) {
 		}
 	}
 	if len(rows) == 0 {
+		if err := ctx.Err(); err != nil {
+			return Result{}, fmt.Errorf("loading %s versions: %w", product, err)
+		}
 		if rows = readCache(cache); len(rows) > 0 {
 			src = "stale cache"
 		} else if rows = fallbackRows(product); len(rows) > 0 {

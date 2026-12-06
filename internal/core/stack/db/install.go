@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"meow/internal/core/distro"
@@ -57,6 +58,9 @@ func (i Installer) InstallMariaDB(ctx context.Context, ver string) (Server, erro
 func (i Installer) InstallMySQL(ctx context.Context, ver string) (Server, error) {
 	if err := ctx.Err(); err != nil {
 		return Server{}, fmt.Errorf("MySQL %s: %w", ver, err)
+	}
+	if i.Creds == nil && !i.UI.DryRun() {
+		return Server{}, errors.New("installing MySQL needs a credentials store")
 	}
 	i.UI.Title("MySQL " + ver)
 	if err := i.D.MySQLRepo(ctx, ver); err != nil {

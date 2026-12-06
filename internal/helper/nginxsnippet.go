@@ -41,11 +41,10 @@ func (s *Server) nginxSnippetList(ctx context.Context, raw json.RawMessage) (any
 	}
 	out := NginxSnippetListResult{Snippets: []NginxSnippetInfo{}}
 	for _, sn := range snippets.Catalogue() {
-		info := NginxSnippetInfo{Name: sn.Name, Title: sn.Title, Description: sn.Description, HTTP: sn.HTTP, Vars: []NginxSnippetVar{}}
-		for _, v := range sn.Vars {
-			info.Vars = append(info.Vars, NginxSnippetVar{Name: v.Name, Label: v.Label, Help: v.Help, Kind: string(v.Kind),
-				Default: v.Default, Options: v.Options, Min: v.Min, Max: v.Max, Required: v.Required})
+		if sn.Vars == nil {
+			sn.Vars = []snippets.Var{} // "vars": [] on the wire, never null
 		}
+		info := NginxSnippetInfo{Snippet: sn}
 		if a.Domain != "" {
 			conf, err := s.vhosts().ReadRel(snippets.ServerFile(a.Domain, sn.Name))
 			info.Applied = err == nil && snippets.Owned(conf)

@@ -9,6 +9,8 @@ package helper
 import (
 	"encoding/json"
 	"time"
+
+	"meow/internal/core/stack/nginx/snippets"
 )
 
 const (
@@ -195,27 +197,13 @@ type NginxSnippetListArgs struct {
 	Domain string `json:"domain,omitempty"`
 }
 
-// NginxSnippetVar is one variable of a catalogue entry.
-type NginxSnippetVar struct {
-	Name     string   `json:"name"`
-	Label    string   `json:"label"`
-	Help     string   `json:"help,omitempty"`
-	Kind     string   `json:"kind"` // int bool enum size duration path upstream origin
-	Default  string   `json:"default"`
-	Options  []string `json:"options,omitempty"`
-	Min      int      `json:"min,omitempty"`
-	Max      int      `json:"max,omitempty"`
-	Required bool     `json:"required,omitempty"`
-}
-
-// NginxSnippetInfo is one catalogue entry; Applied: its file exists for Domain.
+// NginxSnippetInfo is one catalogue entry: the catalogue's own type, whose
+// JSON is the wire format (name, title, description, http, vars; a var's kind
+// is int bool enum size duration path upstream origin). Applied: its file
+// exists for Domain and carries the snippet header.
 type NginxSnippetInfo struct {
-	Name        string            `json:"name"`
-	Title       string            `json:"title"`
-	Description string            `json:"description"`
-	HTTP        bool              `json:"http"`
-	Vars        []NginxSnippetVar `json:"vars"`
-	Applied     bool              `json:"applied"`
+	snippets.Snippet
+	Applied bool `json:"applied"`
 }
 
 // NginxSnippetListResult is nginx.snippet.list.

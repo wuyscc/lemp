@@ -49,14 +49,14 @@ func (e *cliEnv) runWelcome() error {
 }
 
 func (e *cliEnv) runInstall() error {
-	d, err := e.ensureDistro()
+	d, err := e.stack.EnsureDistro()
 	if err != nil {
 		return err
 	}
 	if err := e.freshChecker(d).Check(e.ctx); err != nil {
 		return err
 	}
-	e.ui.Title(fmt.Sprintf("meow install on %s %s", e.info.ID, e.info.Version))
+	e.ui.Title(fmt.Sprintf("meow install on %s %s", e.stack.Info.ID, e.stack.Info.Version))
 	e.ui.StepsTotal(6)
 
 	e.ui.Step("Preparing the system")
@@ -78,7 +78,7 @@ func (e *cliEnv) runInstall() error {
 		return err
 	}
 
-	finder := e.versionsFinder(false)
+	finder := e.stack.VersionsFinder(false)
 	var dbVer string
 	if dbEngine != "none" {
 		dbVer, err = finder.Pick(e.ctx, e.prompter, "DB_VERSION", dbEngine, dbEngine+" version", false)
@@ -97,7 +97,7 @@ func (e *cliEnv) runInstall() error {
 	}
 
 	e.ui.Step("Installing nginx")
-	if err := (nginx.Installer{D: d, S: e.svc, UI: e.ui, State: e.state}).Install(e.ctx); err != nil {
+	if err := (nginx.Installer{D: d, S: e.stack.Svc, UI: e.ui, State: e.state}).Install(e.ctx); err != nil {
 		return err
 	}
 
@@ -105,26 +105,26 @@ func (e *cliEnv) runInstall() error {
 	var dbService string
 	switch dbEngine {
 	case "mariadb":
-		srv, err := (db.Installer{D: d, S: e.svc, UI: e.ui, Runner: e.runner, Creds: e.creds}).InstallMariaDB(e.ctx, dbVer)
+		srv, err := (db.Installer{D: d, S: e.stack.Svc, UI: e.ui, Runner: e.runner, Creds: e.creds}).InstallMariaDB(e.ctx, dbVer)
 		if err != nil {
 			return err
 		}
 		dbService = srv.Service
-		e.setDBServer(&srv)
+		e.stack.DB = &srv
 	case "mysql":
-		srv, err := (db.Installer{D: d, S: e.svc, UI: e.ui, Runner: e.runner, Creds: e.creds}).InstallMySQL(e.ctx, dbVer)
+		srv, err := (db.Installer{D: d, S: e.stack.Svc, UI: e.ui, Runner: e.runner, Creds: e.creds}).InstallMySQL(e.ctx, dbVer)
 		if err != nil {
 			return err
 		}
 		dbService = srv.Service
-		e.setDBServer(&srv)
+		e.stack.DB = &srv
 	default:
 		dbEngine = ""
 		e.ui.Info("No database selected")
 	}
 
 	e.ui.Step("Installing PHP " + phpVer)
-	if err := (php.Installer{D: d, S: e.svc, UI: e.ui, Ini: e.phpIni(), Root: e.root}).Install(e.ctx, phpVer); err != nil {
+	if err := (php.Installer{D: d, S: e.stack.Svc, UI: e.ui, Ini: e.stack.PHPIni(), Root: e.root}).Install(e.ctx, phpVer); err != nil {
 		return err
 	}
 	if err := d.SELinux(e.ctx, e.state.SitesRoot()); err != nil {
@@ -132,10 +132,10 @@ func (e *cliEnv) runInstall() error {
 	}
 
 	envIn := state.EnvInput{
-		Family:    e.info.Family,
-		OSID:      e.info.ID,
-		OSVersion: e.info.Version,
-		NginxDir:  e.layout().Dir,
+		Family:    e.stack.Info.Family,
+		OSID:      e.stack.Info.ID,
+		OSVersion: e.stack.Info.Version,
+		NginxDir:  e.stack.Layout.Dir,
 		WebUser:   nginx.WebUser,
 		DBEngine:  dbEngine,
 		DBService: dbService,
@@ -153,18 +153,18 @@ func (e *cliEnv) runInstall() error {
 			return err
 		}
 		if loaded, err := e.state.LoadEnv(); err == nil {
-			e.setEnv(loaded)
+			e.stack.Env = loaded
 		}
 	} else {
-		e.setEnv(&state.Env{
-			Family:       e.info.Family,
-			OS:           e.info.ID + " " + e.info.Version,
-			NginxConfDir: e.layout().Dir,
+		e.stack.Env = &state.Env{
+			Family:       e.stack.Info.Family,
+			OS:           e.stack.Info.ID + " " + e.stack.Info.Version,
+			NginxConfDir: e.stack.Layout.Dir,
 			SitesRoot:    e.state.SitesRoot(),
 			WebUser:      nginx.WebUser,
 			PHP:          envIn.PHP,
 			DB:           state.DB{Engine: dbEngine, Service: dbService},
-		})
+		}
 	}
 
 	e.ui.Step("Tuning for this server")
@@ -210,7 +210,7 @@ func (e *cliEnv) preflightDB(d distro.Distro, engine string) error {
 		return nil
 	}
 	for _, s := range []string{"mariadb", "mysql", "mysqld"} {
-		if !e.svc.Active(e.ctx, s) {
+		if !e.stack.Svc.Active(e.ctx, s) {
 			continue
 		}
 		realName := s
@@ -231,19 +231,19 @@ func (e *cliEnv) extrasHooks(phpVer string) extras.Hooks {
 	return extras.Hooks{
 		UI:       e.ui,
 		Prompter: e.prompter,
-		PMA:      func(ctx context.Context) error { return e.pmaMgr().Install(ctx) },
-		Composer: func(ctx context.Context) error { return e.composerMgr().Install(ctx, phpVer) },
-		Certbot:  func(ctx context.Context) error { return e.distro.CertbotInstall(ctx) },
+		PMA:      func(ctx context.Context) error { return e.stack.PMA().Install(ctx) },
+		Composer: func(ctx context.Context) error { return e.stack.Composer().Install(ctx, phpVer) },
+		Certbot:  func(ctx context.Context) error { return e.stack.Distro.CertbotInstall(ctx) },
 		WP: func(ctx context.Context, domain string) error {
-			_, err := e.wpMgr().Install(ctx, site.AddOptions{Domain: domain, PHP: phpVer})
+			_, err := e.stack.WP().Install(ctx, site.AddOptions{Domain: domain, PHP: phpVer})
 			return err
 		},
 		Laravel: func(ctx context.Context, domain string) error {
-			_, err := e.laravelMgr().New(ctx, site.AddOptions{Domain: domain, PHP: phpVer})
+			_, err := e.stack.Laravel().New(ctx, site.AddOptions{Domain: domain, PHP: phpVer})
 			return err
 		},
 		Panel: func(ctx context.Context, domain string) error {
-			return e.panelMgr().Install(ctx, panelInstallOpts(domain, ""))
+			return e.stack.Panel().Install(ctx, panelInstallOpts(domain, ""))
 		},
 	}
 }

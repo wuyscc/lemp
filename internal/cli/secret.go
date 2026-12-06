@@ -92,7 +92,7 @@ func (e *cliEnv) rotateSecret(name string) error {
 	switch {
 	case strings.HasSuffix(name, "_htpasswd_password") || strings.HasSuffix(name, "_htpasswd_user"):
 		base := strings.TrimSuffix(strings.TrimSuffix(name, "_htpasswd_password"), "_htpasswd_user")
-		pw, err := e.loginMgr().Create(base)
+		pw, err := e.stack.Login().Create(base)
 		if err != nil {
 			return err
 		}
@@ -106,7 +106,7 @@ func (e *cliEnv) rotateSecret(name string) error {
 
 	// Allow short names if a matching key exists in the store.
 	if _, ok, err := e.creds.Get(name + "_htpasswd_password"); err == nil && ok {
-		pw, err := e.loginMgr().Create(name)
+		pw, err := e.stack.Login().Create(name)
 		if err != nil {
 			return err
 		}
@@ -123,14 +123,14 @@ func (e *cliEnv) rotateDBUser(user string) error {
 	if _, err := e.loadInstalled(); err != nil {
 		return err
 	}
-	if e.dbSrv == nil {
+	if e.stack.DB == nil {
 		return errors.New("no database engine is installed")
 	}
 	pw, err := secrets.RandPass(24)
 	if err != nil {
 		return err
 	}
-	if err := e.dbSrv.SetPassword(e.ctx, user, "localhost", pw); err != nil {
+	if err := e.stack.DB.SetPassword(e.ctx, user, "localhost", pw); err != nil {
 		return err
 	}
 	if err := e.creds.Set(user+"_db_password", pw); err != nil {

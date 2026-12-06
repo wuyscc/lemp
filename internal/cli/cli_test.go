@@ -408,10 +408,10 @@ func TestInstallEnvJSONPoolDirAndSockDirAreDirs(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("meow install --dry-run failed: code=%d err=%q", code, errs)
 	}
-	if captured == nil || captured.env == nil {
-		t.Fatal("expected captured cliEnv.env to be populated")
+	if captured == nil || captured.stack.Env == nil {
+		t.Fatal("expected captured cliEnv.stack.Env to be populated")
 	}
-	env := captured.env
+	env := captured.stack.Env
 	if len(env.PHP) != 1 {
 		t.Fatalf("expected 1 PHP entry, got %d", len(env.PHP))
 	}

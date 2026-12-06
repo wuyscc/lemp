@@ -29,7 +29,7 @@ func newTuneCmd() *cobra.Command {
 }
 
 func (e *cliEnv) runTune(showOnly bool) error {
-	haveDB := e.env != nil && e.env.DB.Engine != ""
+	haveDB := e.stack.Env != nil && e.stack.Env.DB.Engine != ""
 	role := "web"
 	if haveDB {
 		var err error
@@ -60,15 +60,15 @@ func (e *cliEnv) runTune(showOnly bool) error {
 	)
 
 	engine := ""
-	if e.env != nil {
-		engine = e.env.DB.Engine
+	if e.stack.Env != nil {
+		engine = e.stack.Env.DB.Engine
 	}
 	in := tune.Inputs{
 		RAMMB:   ramMB,
 		CPUs:    cpus,
 		Role:    role,
 		AvgMB:   avgMB,
-		HavePHP: e.env != nil && len(e.env.PHP) > 0,
+		HavePHP: e.stack.Env != nil && len(e.stack.Env.PHP) > 0,
 		HaveDB:  haveDB,
 		Engine:  engine,
 	}
@@ -78,5 +78,5 @@ func (e *cliEnv) runTune(showOnly bool) error {
 		return nil
 	}
 	e.ui.Title("Tuning")
-	return e.applier().All(e.ctx, in, plan)
+	return e.stack.TuneApplier().All(e.ctx, in, plan)
 }

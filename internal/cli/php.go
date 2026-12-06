@@ -27,12 +27,12 @@ func newPHPCmd() *cobra.Command {
 		}
 		ver := *showVer
 		if ver == "" {
-			ver = e.defaultPHP()
+			ver = e.stack.DefaultPHP()
 		}
 		if ver == "" {
 			return fmt.Errorf("no PHP version installed")
 		}
-		rows := e.phpCfg().Show(ver)
+		rows := e.stack.PHPCfg().Show(ver)
 		w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
 		for _, r := range rows {
 			fmt.Fprintf(w, "%s\t%s\n", r.Key, r.Value)
@@ -53,7 +53,7 @@ func newPHPCmd() *cobra.Command {
 		}
 		ver := *setVer
 		if ver == "" {
-			ver = e.defaultPHP()
+			ver = e.stack.DefaultPHP()
 		}
 		if ver == "" {
 			return fmt.Errorf("no PHP version installed")
@@ -66,7 +66,7 @@ func newPHPCmd() *cobra.Command {
 			}
 			kv[k] = v
 		}
-		return e.phpCfg().Set(e.ctx, ver, kv)
+		return e.stack.PHPCfg().Set(e.ctx, ver, kv)
 	})
 
 	root.AddCommand(show, set)

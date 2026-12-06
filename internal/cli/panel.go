@@ -36,7 +36,7 @@ func newPanelCmd() *cobra.Command {
 		if dom == "" {
 			return fmt.Errorf("--domain is required (or set MEOW_PANEL_DOMAIN)")
 		}
-		return e.panelMgr().Install(e.ctx, panelInstallOpts(dom, *binary))
+		return e.stack.Panel().Install(e.ctx, panelInstallOpts(dom, *binary))
 	})
 
 	remove := &cobra.Command{
@@ -47,7 +47,7 @@ func newPanelCmd() *cobra.Command {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			return e.panelMgr().Remove(e.ctx)
+			return e.stack.Panel().Remove(e.ctx)
 		}),
 	}
 
@@ -59,7 +59,7 @@ func newPanelCmd() *cobra.Command {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			_, err := e.panelMgr().Passwd(e.ctx)
+			_, err := e.stack.Panel().Passwd(e.ctx)
 			return err
 		}),
 	}

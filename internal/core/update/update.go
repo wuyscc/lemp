@@ -150,22 +150,55 @@ type Updater struct {
 
 func (u *Updater) binDir() string { return resolveBinDir(u.BinDir) }
 
-func (u *Updater) ui() *ui.UI {
-	if u.UI != nil {
-		return u.UI
+func defaultUI(u *ui.UI, dryRun bool) *ui.UI {
+	if u != nil {
+		return u
 	}
-	return ui.New(ui.Options{DryRun: u.DryRun})
+	return ui.New(ui.Options{DryRun: dryRun})
 }
 
-func (u *Updater) httpClient() HTTPDoer {
-	if u.HTTP != nil {
-		return u.HTTP
+func defaultHTTPClient(c HTTPDoer) HTTPDoer {
+	if c != nil {
+		return c
 	}
 	return &http.Client{Timeout: 60 * time.Second}
 }
 
+type releaseTarget struct {
+	binDir     string
+	edition    string
+	arch       string
+	asset      string
+	releaseURL string
+}
+
+func resolveReleaseTarget(binDir, edition, arch, baseURL, ref string) (releaseTarget, error) {
+	binDir = resolveBinDir(binDir)
+	if edition == "" {
+		edition = DetectEdition(binDir)
+	}
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	normArch, err := normalizeArch(arch)
+	if err != nil {
+		return releaseTarget{}, err
+	}
+	asset, err := AssetName(edition, normArch)
+	if err != nil {
+		return releaseTarget{}, err
+	}
+	return releaseTarget{
+		binDir:     binDir,
+		edition:    edition,
+		arch:       normArch,
+		asset:      asset,
+		releaseURL: ReleaseURL(baseURL, ref),
+	}, nil
+}
+
 func (u *Updater) drySkip(what string) bool {
-	uOut := u.ui()
+	uOut := defaultUI(u.UI, u.DryRun)
 	if uOut.DrySkip(what) {
 		return true
 	}
@@ -176,47 +209,29 @@ func (u *Updater) drySkip(what string) bool {
 	return false
 }
 
-func (u *Updater) resolveTarget() (binDir, edition, arch, asset, releaseURL string, err error) {
-	binDir = u.binDir()
-	edition = u.Edition
-	if edition == "" {
-		edition = DetectEdition(binDir)
-	}
-	arch = u.Arch
-	if arch == "" {
-		arch = runtime.GOARCH
-	}
-	asset, err = AssetName(edition, arch)
-	if err != nil {
-		return "", "", "", "", "", err
-	}
-	normArch, _ := normalizeArch(arch)
-	return binDir, edition, normArch, asset, ReleaseURL(u.BaseURL, u.Ref), nil
-}
-
 // Check fetches <asset>.sha256 and reports whether an update is available.
 func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
-	binDir, edition, arch, asset, relURL, err := u.resolveTarget()
+	target, err := resolveReleaseTarget(u.BinDir, u.Edition, u.Arch, u.BaseURL, u.Ref)
 	if err != nil {
 		return CheckResult{}, err
 	}
-	sumURL := relURL + "/" + asset + ".sha256"
-	remoteSum, finalURL, err := fetchChecksum(ctx, u.httpClient(), sumURL)
+	sumURL := target.releaseURL + "/" + target.asset + ".sha256"
+	remoteSum, finalURL, err := fetchChecksum(ctx, defaultHTTPClient(u.HTTP), sumURL)
 	if err != nil {
-		return CheckResult{}, fmt.Errorf("Cannot reach %s: %w", relURL, err)
+		return CheckResult{}, fmt.Errorf("Cannot reach %s: %w", target.releaseURL, err)
 	}
 	if remoteSum == "" {
 		return CheckResult{}, fmt.Errorf("empty checksum from %s", sumURL)
 	}
 
 	remoteVer := parseRemoteVersion(u.Ref, finalURL)
-	localSum := u.localChecksum(binDir, asset)
+	localSum := u.localChecksum(target.binDir, target.asset)
 
 	res := CheckResult{
-		Edition:        edition,
-		Arch:           arch,
-		Asset:          asset,
-		ReleaseURL:     relURL,
+		Edition:        target.edition,
+		Arch:           target.arch,
+		Asset:          target.asset,
+		ReleaseURL:     target.releaseURL,
 		RemoteSHA256:   remoteSum,
 		LocalSHA256:    localSum,
 		RemoteVersion:  remoteVer,
@@ -230,8 +245,8 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 		res.UpdateAvailable = !sameVersion(u.CurrentVersion, remoteVer)
 	default:
 		res.UpdateAvailable = true
-		if edition == EditionCLI {
-			binPath := filepath.Join(binDir, "meow")
+		if target.edition == EditionCLI {
+			binPath := filepath.Join(target.binDir, "meow")
 			if info, statErr := os.Stat(binPath); statErr == nil && info.Mode().IsRegular() {
 				if got, sumErr := fileSum(binPath, "sha256"); sumErr == nil && strings.EqualFold(got, remoteSum) {
 					res.UpdateAvailable = false
@@ -245,7 +260,7 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 // Run checks for an update and, unless checkOnly or DryRun is set or the user
 // declines, downloads, verifies, extracts, and atomically installs it.
 func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
-	uOut := u.ui()
+	uOut := defaultUI(u.UI, u.DryRun)
 	res, err := u.Check(ctx)
 	if err != nil {
 		return err
@@ -288,7 +303,7 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	client := u.httpClient()
+	client := defaultHTTPClient(u.HTTP)
 	tgzPath := filepath.Join(tmpDir, res.Asset)
 	if err := downloadToFile(ctx, client, res.ReleaseURL+"/"+res.Asset, tgzPath); err != nil {
 		return fmt.Errorf("Cannot download %s from %s: %w", res.Asset, res.ReleaseURL, err)

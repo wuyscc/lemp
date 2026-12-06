@@ -51,9 +51,8 @@ func dbRun(f func(e *cliEnv, srv *db.Server, args []string) error) func(*cobra.C
 		if err := e.stack.InitDB(env); err != nil {
 			return err
 		}
-		e.setEnv(env)
-		e.setDBServer(e.stack.DB)
-		return f(e, e.dbSrv, args)
+		e.stack.Env = env
+		return f(e, e.stack.DB, args)
 	})
 }
 

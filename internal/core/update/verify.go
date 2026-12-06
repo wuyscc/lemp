@@ -12,13 +12,10 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
-	"time"
 
 	"meow/internal/core/ui"
 )
@@ -82,24 +79,10 @@ type VerifyOptions struct {
 	ChecksumFile string            // optional path to local "<sha256>  <name>" checksum file
 }
 
-func (o VerifyOptions) ui() *ui.UI {
-	if o.UI != nil {
-		return o.UI
-	}
-	return ui.New(ui.Options{})
-}
-
-func (o VerifyOptions) httpClient() HTTPDoer {
-	if o.HTTP != nil {
-		return o.HTTP
-	}
-	return &http.Client{Timeout: 60 * time.Second}
-}
-
 // VerifyBinary compares the installed meow binary (and lemp-panel for full)
 // SHA-256 against the published release tarball .sha256 or local checksums.
 func VerifyBinary(ctx context.Context, opts VerifyOptions) error {
-	u := opts.ui()
+	u := defaultUI(opts.UI, false)
 	binDir := resolveBinDir(opts.BinDir)
 
 	if opts.ChecksumFile != "" || len(opts.LocalSums) > 0 {
@@ -110,19 +93,10 @@ func VerifyBinary(ctx context.Context, opts VerifyOptions) error {
 		return verifyExpectedFiles(u, binDir, order, expected)
 	}
 
-	edition := opts.Edition
-	if edition == "" {
-		edition = DetectEdition(binDir)
-	}
-	arch := opts.Arch
-	if arch == "" {
-		arch = runtime.GOARCH
-	}
-	asset, err := AssetName(edition, arch)
+	target, err := resolveReleaseTarget(opts.BinDir, opts.Edition, opts.Arch, opts.BaseURL, opts.Ref)
 	if err != nil {
 		return err
 	}
-	relURL := ReleaseURL(opts.BaseURL, opts.Ref)
 
 	tmpDir, err := os.MkdirTemp("", "meow-verify-*")
 	if err != nil {
@@ -130,14 +104,14 @@ func VerifyBinary(ctx context.Context, opts VerifyOptions) error {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	client := opts.httpClient()
-	wantTarSum, _, err := fetchChecksum(ctx, client, relURL+"/"+asset+".sha256")
+	client := defaultHTTPClient(opts.HTTP)
+	wantTarSum, _, err := fetchChecksum(ctx, client, target.releaseURL+"/"+target.asset+".sha256")
 	if err != nil {
-		return fmt.Errorf("Cannot reach %s: %w", relURL, err)
+		return fmt.Errorf("Cannot reach %s: %w", target.releaseURL, err)
 	}
-	tgzPath := filepath.Join(tmpDir, asset)
-	if err := downloadToFile(ctx, client, relURL+"/"+asset, tgzPath); err != nil {
-		return fmt.Errorf("Cannot download %s from %s: %w", asset, relURL, err)
+	tgzPath := filepath.Join(tmpDir, target.asset)
+	if err := downloadToFile(ctx, client, target.releaseURL+"/"+target.asset, tgzPath); err != nil {
+		return fmt.Errorf("Cannot download %s from %s: %w", target.asset, target.releaseURL, err)
 	}
 	if err := VerifySum(tgzPath, "sha256", wantTarSum); err != nil {
 		return err
@@ -147,7 +121,7 @@ func VerifyBinary(ctx context.Context, opts VerifyOptions) error {
 	if err := os.MkdirAll(extractDir, 0o755); err != nil {
 		return err
 	}
-	bins := editionBinaries(edition)
+	bins := editionBinaries(target.edition)
 	if err := extractBinaries(tgzPath, extractDir, bins); err != nil {
 		return err
 	}
@@ -160,7 +134,7 @@ func VerifyBinary(ctx context.Context, opts VerifyOptions) error {
 		}
 		expected[name] = sum
 	}
-	return verifyExpectedFiles(u, binDir, bins, expected)
+	return verifyExpectedFiles(u, target.binDir, bins, expected)
 }
 
 func loadLocalExpected(checksumFile string, localSums map[string]string) (map[string]string, []string, error) {

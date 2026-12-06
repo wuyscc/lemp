@@ -18,28 +18,13 @@ import (
 
 	"meow/internal/core/distro"
 	"meow/internal/core/fresh"
-	"meow/internal/core/osinfo"
 	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack"
-	"meow/internal/core/stack/certbot"
-	"meow/internal/core/stack/composer"
-	"meow/internal/core/stack/db"
-	"meow/internal/core/stack/laravel"
-	"meow/internal/core/stack/login"
-	"meow/internal/core/stack/nginx"
-	"meow/internal/core/stack/panel"
-	"meow/internal/core/stack/php"
-	"meow/internal/core/stack/pma"
-	"meow/internal/core/stack/site"
-	"meow/internal/core/stack/wp"
 	"meow/internal/core/state"
-	"meow/internal/core/svc"
 	"meow/internal/core/sys"
-	"meow/internal/core/tune"
 	"meow/internal/core/ui"
 	"meow/internal/core/update"
-	"meow/internal/core/versions"
 )
 
 // geteuid and isStdoutTTY are seams overridden in tests.
@@ -78,14 +63,7 @@ type cliEnv struct {
 	http     *http.Client
 	state    state.Store
 	creds    *secrets.Store
-	svc      svc.Manager
-
-	// Lazily populated by ensureDistro / loadInstalled.
-	info   osinfo.Info
-	distro distro.Distro
-	env    *state.Env
-	dbSrv  *db.Server
-	stack  *stack.Stack
+	stack    *stack.Stack
 }
 
 // openEnv is the seam between commands and the host machine. Tests replace it
@@ -180,7 +158,6 @@ func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) st
 		http:     httpClient,
 		state:    st,
 		creds:    creds,
-		svc:      stk.Svc,
 		stack:    stk,
 	}, nil
 }
@@ -268,16 +245,6 @@ func boolFlagOrEnv(cmd *cobra.Command, flagName, envName string, getenv func(str
 	return false
 }
 
-func (e *cliEnv) ensureDistro() (distro.Distro, error) {
-	d, err := e.stack.EnsureDistro()
-	if err != nil {
-		return nil, err
-	}
-	e.info = e.stack.Info
-	e.distro = d
-	return d, nil
-}
-
 func (e *cliEnv) freshChecker(d distro.Distro) fresh.Checker {
 	var pkg fresh.Packages
 	if d != nil {
@@ -285,7 +252,7 @@ func (e *cliEnv) freshChecker(d distro.Distro) fresh.Checker {
 	}
 	return fresh.Checker{
 		Distro: pkg,
-		Svc:    e.svc,
+		Svc:    e.stack.Svc,
 		State:  e.state,
 		Runner: e.runner,
 		Root:   e.root,
@@ -296,57 +263,11 @@ func (e *cliEnv) loadInstalled() (*state.Env, error) {
 	if err := e.freshChecker(nil).RequireInstalled(); err != nil {
 		return nil, err
 	}
-	if _, err := e.ensureDistro(); err != nil {
+	if _, err := e.stack.EnsureDistro(); err != nil {
 		return nil, err
 	}
-	env, err := e.stack.LoadEnv()
-	if err != nil {
-		return nil, err
-	}
-	e.env = env
-	e.dbSrv = e.stack.DB
-	return env, nil
+	return e.stack.LoadEnv()
 }
-
-func (e *cliEnv) setEnv(env *state.Env) {
-	e.env = env
-	e.stack.Env = env
-}
-
-func (e *cliEnv) setDBServer(srv *db.Server) {
-	e.dbSrv = srv
-	e.stack.DB = srv
-}
-
-func (e *cliEnv) layout() nginx.Layout { return e.stack.Layout }
-
-func (e *cliEnv) phpIni() php.Ini { return e.stack.PHPIni() }
-
-func (e *cliEnv) phpCfg() php.Cfg { return e.stack.PHPCfg() }
-
-func (e *cliEnv) defaultPHP() string { return e.stack.DefaultPHP() }
-
-func (e *cliEnv) loginMgr() *login.Manager { return e.stack.Login() }
-
-func (e *cliEnv) pmaMgr() *pma.Manager { return e.stack.PMA() }
-
-func (e *cliEnv) composerMgr() *composer.Manager { return e.stack.Composer() }
-
-func (e *cliEnv) certbotMgr() *certbot.Manager { return e.stack.Certbot() }
-
-func (e *cliEnv) siteMgr() *site.Manager { return e.stack.Site() }
-
-func (e *cliEnv) wpMgr() *wp.Manager { return e.stack.WP() }
-
-func (e *cliEnv) laravelMgr() *laravel.Manager { return e.stack.Laravel() }
-
-func (e *cliEnv) panelMgr() *panel.Manager { return e.stack.Panel() }
-
-func (e *cliEnv) versionsFinder(refresh bool) *versions.Finder {
-	return e.stack.VersionsFinder(refresh)
-}
-
-func (e *cliEnv) applier() tune.Applier { return e.stack.TuneApplier() }
 
 func getenvInt(getenv func(string) string, name string) int {
 	if getenv == nil {

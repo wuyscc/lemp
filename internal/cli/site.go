@@ -31,7 +31,7 @@ func newSiteCmd() *cobra.Command {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		_, err := e.siteMgr().Add(e.ctx, site.AddOptions{
+		_, err := e.stack.Site().Add(e.ctx, site.AddOptions{
 			Domain: args[0],
 			Type:   *typ,
 			PHP:    *phpVer,
@@ -50,7 +50,7 @@ func newSiteCmd() *cobra.Command {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			entries, err := e.siteMgr().List()
+			entries, err := e.stack.Site().List()
 			if err != nil {
 				return err
 			}
@@ -75,7 +75,7 @@ func newSiteCmd() *cobra.Command {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			return e.siteMgr().Remove(e.ctx, args[0])
+			return e.stack.Site().Remove(e.ctx, args[0])
 		}),
 	}
 
@@ -91,7 +91,7 @@ func newSiteCmd() *cobra.Command {
 			if len(args) == 1 {
 				domain = args[0]
 			}
-			return e.siteMgr().Fix(e.ctx, domain)
+			return e.stack.Site().Fix(e.ctx, domain)
 		}),
 	}
 
@@ -103,7 +103,7 @@ func newSiteCmd() *cobra.Command {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			mgr := e.siteMgr()
+			mgr := e.stack.Site()
 			if len(args) == 0 {
 				fmt.Fprintln(e.out, mgr.GetRoot())
 				return nil

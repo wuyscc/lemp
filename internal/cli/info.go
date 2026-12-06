@@ -19,10 +19,10 @@ func newVersionsCmd() *cobra.Command {
 	}
 	refresh := cmd.Flags().Bool("refresh", false, "re-probe upstream and vendor repos")
 	cmd.RunE = cliRun(func(e *cliEnv, _ []string) error {
-		if _, err := e.ensureDistro(); err != nil {
+		if _, err := e.stack.EnsureDistro(); err != nil {
 			return err
 		}
-		return e.versionsFinder(*refresh).Show(e.ctx, e.out)
+		return e.stack.VersionsFinder(*refresh).Show(e.ctx, e.out)
 	})
 	return cmd
 }
@@ -92,15 +92,15 @@ func (e *cliEnv) runStatus() error {
 	return status.Show(e.ctx, status.Deps{
 		UI:     e.ui,
 		Runner: e.runner,
-		Info:   e.info,
+		Info:   e.stack.Info,
 		Env:    *env,
-		Distro: e.distro,
-		Sites:  e.siteMgr(),
+		Distro: e.stack.Distro,
+		Sites:  e.stack.Site(),
 		PMAInstalled: func() bool {
-			return e.pmaMgr().Installed()
+			return e.stack.PMA().Installed()
 		},
 		PanelDomain: func() (string, error) {
-			return e.panelMgr().Domain()
+			return e.stack.Panel().Domain()
 		},
 		CertbotInstalled: func() bool {
 			_, err := e.lookPath("certbot")

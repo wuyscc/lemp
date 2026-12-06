@@ -24,7 +24,7 @@ func newPMACmd() *cobra.Command {
 				if _, err := e.loadInstalled(); err != nil {
 					return err
 				}
-				return e.pmaMgr().Install(e.ctx)
+				return e.stack.PMA().Install(e.ctx)
 			}),
 		},
 		&cobra.Command{
@@ -35,7 +35,7 @@ func newPMACmd() *cobra.Command {
 				if _, err := e.loadInstalled(); err != nil {
 					return err
 				}
-				return e.pmaMgr().Remove(e.ctx)
+				return e.stack.PMA().Remove(e.ctx)
 			}),
 		},
 		&cobra.Command{
@@ -46,7 +46,7 @@ func newPMACmd() *cobra.Command {
 				if _, err := e.loadInstalled(); err != nil {
 					return err
 				}
-				return e.pmaMgr().Attach(e.ctx, args[0])
+				return e.stack.PMA().Attach(e.ctx, args[0])
 			}),
 		},
 	)
@@ -69,7 +69,7 @@ func newComposerCmd() *cobra.Command {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			return e.composerMgr().Install(e.ctx, e.defaultPHP())
+			return e.stack.Composer().Install(e.ctx, e.stack.DefaultPHP())
 		}),
 	})
 	return root
@@ -94,9 +94,9 @@ func newWPCmd() *cobra.Command {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		ver := flagOrEnv(install, "php", "MEOW_PHP_VERSION", e.defaultPHP(), e.getenv)
+		ver := flagOrEnv(install, "php", "MEOW_PHP_VERSION", e.stack.DefaultPHP(), e.getenv)
 		_ = phpVer
-		_, err := e.wpMgr().Install(e.ctx, site.AddOptions{
+		_, err := e.stack.WP().Install(e.ctx, site.AddOptions{
 			Domain: args[0],
 			PHP:    ver,
 			PMA:    *withPMA,
@@ -127,9 +127,9 @@ func newLaravelCmd() *cobra.Command {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		ver := flagOrEnv(newCmd, "php", "MEOW_PHP_VERSION", e.defaultPHP(), e.getenv)
+		ver := flagOrEnv(newCmd, "php", "MEOW_PHP_VERSION", e.stack.DefaultPHP(), e.getenv)
 		_ = phpVer
-		_, err := e.laravelMgr().New(e.ctx, site.AddOptions{
+		_, err := e.stack.Laravel().New(e.ctx, site.AddOptions{
 			Domain: args[0],
 			PHP:    ver,
 			DB:     *withDB,
@@ -154,7 +154,7 @@ func newSSLCmd() *cobra.Command {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		return e.certbotMgr().SSL(e.ctx, certbot.Options{
+		return e.stack.Certbot().SSL(e.ctx, certbot.Options{
 			Domain: args[0],
 			WWW:    *www,
 		})

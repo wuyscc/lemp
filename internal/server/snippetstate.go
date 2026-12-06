@@ -44,7 +44,7 @@ const (
 
 // driftText is the message the UI shows for a drift.
 var driftText = map[drift]string{
-	driftRowWithoutFile: "The panel has this snippet enabled, but its file is missing or was edited by hand. Save its settings to write the file again, or disable it.",
+	driftRowWithoutFile: "The panel has this snippet enabled, but its file is missing or was edited by hand. If the file is missing, save its settings to write it again. If it was edited by hand, saving and disabling are refused until the edits are undone; review or restore the file in the nginx editor.",
 	driftFileWithoutRow: "A file of this snippet is on disk, but the panel does not have the snippet enabled. Enable it to take the file over, or disable it to remove the file.",
 }
 

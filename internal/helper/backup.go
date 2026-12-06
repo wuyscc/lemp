@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"hash"
 	"io"
 	"io/fs"
@@ -23,6 +22,8 @@ import (
 
 	"filippo.io/age"
 	"github.com/klauspost/compress/zstd"
+
+	"meow/internal/core/stack/db"
 )
 
 // BackupDir is where archives are written; fixed by the helper (ConfigFor),
@@ -257,19 +258,16 @@ func (s *Server) streamDB(ctx context.Context, in io.Reader, out io.Writer, name
 	if ctx.Err() != nil {
 		return errf(CodeTimeout, "db client: "+ctx.Err().Error())
 	}
-	if m := sqlErr.FindSubmatch(stderr); m != nil {
-		return errf(CodeDBFailed, fmt.Sprintf("db client failed: ERROR %s (%s)", m[1], m[2]))
-	}
-	return errf(CodeDBFailed, "db client failed: "+err.Error())
+	return errf(CodeDBFailed, db.ClientFailure(stderr, err).Error())
 }
 
 // ownsDBs checks (under the action mutex) that every db is helper-created.
-func (s *Server) ownsDBs(dbs []string) error {
+func (s *Server) ownsDBs(ctx context.Context, dbs []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, d := range dbs {
-		if err := s.owns(d, "", ""); err != nil {
-			return err
+		if err := s.ledger.Owns(d, "", ""); err != nil {
+			return dbErr(ctx, err)
 		}
 	}
 	return nil
@@ -292,7 +290,7 @@ func (s *Server) backupRun(ctx context.Context, raw json.RawMessage) (any, error
 		return nil, errf(CodeInvalidArgs, "invalid passphrase")
 	}
 	for i, d := range a.DBs {
-		if !ValidDBName(d) || slices.Contains(a.DBs[:i], d) {
+		if !db.ValidName(d) || slices.Contains(a.DBs[:i], d) {
 			return nil, errf(CodeInvalidArgs, "invalid or duplicate database name")
 		}
 	}
@@ -300,7 +298,7 @@ func (s *Server) backupRun(ctx context.Context, raw json.RawMessage) (any, error
 		if err := s.needDB(); err != nil {
 			return nil, err
 		}
-		if err := s.ownsDBs(a.DBs); err != nil {
+		if err := s.ownsDBs(ctx, a.DBs); err != nil {
 			return nil, err
 		}
 	}
@@ -675,12 +673,12 @@ func (s *Server) extract(ctx context.Context, tr *tar.Reader, domain string, a B
 		return nil, bad("invalid manifest")
 	}
 	for _, d := range man.DBs {
-		if !ValidDBName(d) {
+		if !db.ValidName(d) {
 			return nil, bad("invalid manifest")
 		}
 	}
 	if a.DB {
-		if err := s.ownsDBs(man.DBs); err != nil {
+		if err := s.ownsDBs(ctx, man.DBs); err != nil {
 			return nil, err
 		}
 	}

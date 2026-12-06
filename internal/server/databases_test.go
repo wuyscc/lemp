@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	dbm "meow/internal/core/stack/db"
 	"meow/internal/core/state"
 	"meow/internal/helper"
 )
@@ -227,7 +228,7 @@ func TestDBUserCreateGeneratedPassword(t *testing.T) {
 	u := de.mustCreate(t, "/api/v1/db-users", map[string]any{"name": "app", "generate_password": true,
 		"grants": []any{map[string]any{"database_id": db["id"], "privileges": "all"}}})
 	pw, _ := u["password"].(string)
-	if len(pw) != 26 || !helper.ValidDBPassword(pw) || u["host"] != "localhost" {
+	if len(pw) != 26 || !dbm.ValidPassword(pw) || u["host"] != "localhost" {
 		t.Fatalf("%v", u)
 	}
 	g := u["grants"].([]any)

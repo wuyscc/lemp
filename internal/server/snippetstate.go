@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,19 +14,25 @@ import (
 	"meow/internal/helper"
 )
 
-// snippetState is the one owner of "is this snippet applied on this site".
-// Two sources answer it: the site's store row (sites.snippets: the panel's
-// intent and the resolved variables) and the files on disk, which the helper
-// reports through nginx.snippet.list (Applied: the server-block file exists
-// and still carries the snippet header). enable and disable change both, in
-// the orders documented with nginx.snippet.* in helper/protocol.go, as steps
-// that undo in reverse (runSteps); list reads both and reports where they
-// disagree (reconcile). An inverse that fails is named in the error, and the
-// drift it leaves shows in list. Callers hold sites.mu around enable and
-// disable.
+// Vhost warnings returned with snippet changes: the vhost is not re-rendered,
+// so a new include is not added (or a removed one not dropped).
+const (
+	warnUserEdited = "vhost_user_edited" // the vhost file was edited by hand
+	warnImported   = "vhost_imported"    // the installer's vhost, not yet managed by the panel
+)
+
+// snippetState is the one owner of per-site nginx & snippet state:
+// "is this snippet applied on this site" and "is the vhost panel-managed".
+// Two sources answer snippet state: the site's store row (sites.snippets: the
+// panel's intent and the resolved variables) and the files on disk, which the
+// helper reports through nginx.snippet.list (Applied: the server-block file
+// exists and still carries the snippet header). enable and disable serialize
+// under sites.mu and change both in the orders documented with nginx.snippet.*
+// in helper/protocol.go, using stepPlan/runSteps so failures undo in reverse;
+// list reads both and reports where they disagree (reconcile).
 type snippetState struct {
-	db *sql.DB
-	h  Helper
+	sites *sites
+	h     Helper
 }
 
 // drift is how the row and the files of one snippet disagree.
@@ -52,6 +57,17 @@ var driftText = map[drift]string{
 var warningText = map[string]string{
 	warnUserEdited: "This site's nginx config was edited by hand, so the panel does not re-render it. Enabling or disabling a snippet does not add or remove its include; add or remove the include line in the file yourself, or reset the config to the template.",
 	warnImported:   "This site's nginx config is the installer's and the panel does not re-render it until the site is saved. Enabling a snippet does not add its include yet.",
+}
+
+// vhostWarning is why a site's vhost will not be re-rendered ("" = it will).
+func vhostWarning(st *Site, state string) string {
+	switch {
+	case st.Imported:
+		return warnImported
+	case state == "user-edited":
+		return warnUserEdited
+	}
+	return ""
 }
 
 // reconcile compares the two sources of one snippet.
@@ -83,11 +99,21 @@ type siteSnippetList struct {
 	WarningMessage string            `json:"warning_message"`
 }
 
-// snippetChange is what enable and disable did.
-type snippetChange struct {
-	res      helper.NginxSnippetResult // the applied files (enable only)
-	rendered bool                      // the vhost was re-rendered
-	warning  string                    // why it was not ("" = it was, or nothing to do)
+// snippetEnableResult is PUT /sites/:id/snippets/:name.
+type snippetEnableResult struct {
+	Name string `json:"name"`
+	helper.NginxSnippetResult
+	VhostRendered  bool   `json:"vhost_rendered"`
+	Warning        string `json:"warning"`
+	WarningMessage string `json:"warning_message"`
+}
+
+// snippetDisableResult is DELETE /sites/:id/snippets/:name.
+type snippetDisableResult struct {
+	Name           string `json:"name"`
+	VhostRendered  bool   `json:"vhost_rendered"`
+	Warning        string `json:"warning"`
+	WarningMessage string `json:"warning_message"`
 }
 
 // catalogue reads the catalogue with the files' state for domain.
@@ -99,8 +125,14 @@ func (o *snippetState) catalogue(ctx context.Context, domain string) ([]helper.N
 	return cat.Snippets, nil
 }
 
-// list reads both sources for every catalogue entry and reconciles them.
-func (o *snippetState) list(ctx context.Context, st *Site) (*siteSnippetList, error) {
+// list reads both sources for every catalogue entry of siteID and reconciles them.
+func (o *snippetState) list(siteID string) (*siteSnippetList, error) {
+	st, err := o.sites.get(siteID)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := ctxHelper()
+	defer cancel()
 	cat, err := o.catalogue(ctx, st.Domain)
 	if err != nil {
 		return nil, err
@@ -121,6 +153,21 @@ func (o *snippetState) list(ctx context.Context, st *Site) (*siteSnippetList, er
 		out.Snippets = append(out.Snippets, info)
 	}
 	return out, nil
+}
+
+// preview renders a snippet for siteID without writing files.
+func (o *snippetState) preview(siteID, name string, vars map[string]string) (*helper.NginxSnippetResult, error) {
+	st, err := o.sites.get(siteID)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := ctxHelper()
+	defer cancel()
+	var out helper.NginxSnippetResult
+	if err := o.h.Call(ctx, helper.ActionNginxSnippetPreview, helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars}, &out); err != nil {
+		return nil, nginxErr(err)
+	}
+	return &out, nil
 }
 
 func rowIndex(list []SiteSnippet, name string) int {
@@ -145,7 +192,7 @@ func (o *snippetState) vhostState(ctx context.Context, domain string) (string, e
 // saves).
 func (o *snippetState) storeRow(id int64, list []SiteSnippet) error {
 	raw, _ := json.Marshal(list)
-	_, err := o.db.Exec(`UPDATE sites SET snippets = ?, updated_at = ? WHERE id = ?`, string(raw), time.Now().Unix(), id)
+	_, err := o.sites.db.Exec(`UPDATE sites SET snippets = ?, updated_at = ? WHERE id = ?`, string(raw), time.Now().Unix(), id)
 	return err
 }
 
@@ -166,104 +213,163 @@ func (o *snippetState) rerender(ctx context.Context, st *Site, list []SiteSnippe
 // enable turns a snippet on (or changes its variables). Order: write the
 // snippet files, store the row with the resolved variables, re-render the
 // vhost; a failure undoes the earlier steps in reverse.
-func (o *snippetState) enable(ctx context.Context, st *Site, name string, vars map[string]string, reset bool) (*snippetChange, error) {
-	state, err := o.vhostState(ctx, st.Domain)
-	if err != nil {
-		return nil, err
-	}
-	prev := st.Snippets
-	prevIdx := rowIndex(prev, name)
-	// undoFiles puts the snippet files back to the state before this request.
-	undoFiles := helperUndo(o.h, helper.ActionNginxSnippetRemove, helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
-	if prevIdx >= 0 {
-		undoFiles = helperUndo(o.h, helper.ActionNginxSnippetApply,
-			helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: prev[prevIdx].Vars, Reset: true})
-	}
-	ch := &snippetChange{warning: vhostWarning(st, state)}
-	var list []SiteSnippet
-	label := stepLabel(st.Domain, name)
-	err = runSteps(ctx, []step{
-		{name: label("apply files"), undo: undoFiles, do: func() error {
+func (o *snippetState) enable(siteID, name string, vars map[string]string, reset bool) (*snippetEnableResult, error) {
+	return mutateResult(&o.sites.mu, func(ctx context.Context) (*snippetEnableResult, error) {
+		st, err := o.sites.get(siteID)
+		if err != nil {
+			return nil, err
+		}
+		state, err := o.vhostState(ctx, st.Domain)
+		if err != nil {
+			return nil, err
+		}
+		prev := st.Snippets
+		prevIdx := rowIndex(prev, name)
+		// undoFiles puts the snippet files back to the state before this request.
+		undoFiles := helperUndo(o.h, helper.ActionNginxSnippetRemove, helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
+		if prevIdx >= 0 {
+			undoFiles = helperUndo(o.h, helper.ActionNginxSnippetApply,
+				helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: prev[prevIdx].Vars, Reset: true})
+		}
+		w := vhostWarning(st, state)
+		var res helper.NginxSnippetResult
+		var rendered bool
+		var list []SiteSnippet
+		label := stepLabel(st.Domain, name)
+		plan := newStepPlan(ctx, o.h, nginxErr)
+		plan.do(label("apply files"), func() error {
 			if err := o.h.Call(ctx, helper.ActionNginxSnippetApply,
-				helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars, Reset: reset}, &ch.res); err != nil {
+				helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars, Reset: reset}, &res); err != nil {
 				return nginxErr(err)
 			}
 			return nil
-		}},
-		{name: label("store row"), do: func() error {
+		}, undoFiles)
+		plan.do(label("store row"), func() error {
 			list = slices.Clone(prev)
-			entry := SiteSnippet{Name: name, Vars: ch.res.Vars}
+			entry := SiteSnippet{Name: name, Vars: res.Vars}
 			if prevIdx >= 0 {
 				list[prevIdx] = entry
 			} else {
 				list = append(list, entry)
 			}
 			return o.storeRow(st.ID, list)
-		}, undo: func(context.Context) error { return o.storeRow(st.ID, prev) }},
-		{name: label("re-render vhost"), do: func() (err error) {
-			if ch.rendered, err = o.rerender(ctx, st, list, state); err != nil {
+		}, func(context.Context) error { return o.storeRow(st.ID, prev) })
+		plan.do(label("re-render vhost"), func() (err error) {
+			if rendered, err = o.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
 			}
 			return nil
-		}},
+		}, nil)
+		if err := plan.run(); err != nil {
+			return nil, err
+		}
+		return &snippetEnableResult{
+			Name:               name,
+			NginxSnippetResult: res,
+			VhostRendered:      rendered,
+			Warning:            w,
+			WarningMessage:     warningText[w],
+		}, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return ch, nil
 }
 
 // disable turns a snippet off. Order: re-render the vhost without it, store
 // the row, remove the files; a failure undoes the earlier steps in reverse.
 // A snippet with no row but its file on disk (driftFileWithoutRow) only has
 // its file removed; with neither it is not found.
-func (o *snippetState) disable(ctx context.Context, st *Site, name string, reset bool) (*snippetChange, error) {
-	prev := st.Snippets
-	i := rowIndex(prev, name)
-	state, err := o.vhostState(ctx, st.Domain)
-	if err != nil {
-		return nil, err
-	}
-	ch := &snippetChange{warning: vhostWarning(st, state)}
-	label := stepLabel(st.Domain, name)
-	remove := step{name: label("remove files"), do: helperDo(ctx, o.h, nginxErr, helper.ActionNginxSnippetRemove,
-		helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: reset})}
-	if i < 0 {
-		cat, err := o.catalogue(ctx, st.Domain)
+func (o *snippetState) disable(siteID, name string, reset bool) (*snippetDisableResult, error) {
+	return mutateResult(&o.sites.mu, func(ctx context.Context) (*snippetDisableResult, error) {
+		st, err := o.sites.get(siteID)
 		if err != nil {
 			return nil, err
 		}
-		if j := slices.IndexFunc(cat, func(x helper.NginxSnippetInfo) bool { return x.Name == name }); j < 0 || !cat[j].Applied {
-			return nil, api.Err(fiber.StatusNotFound, "not_found", "this snippet is not enabled for the site")
-		}
-		if err := remove.do(); err != nil {
+		prev := st.Snippets
+		i := rowIndex(prev, name)
+		state, err := o.vhostState(ctx, st.Domain)
+		if err != nil {
 			return nil, err
 		}
-		return ch, nil
-	}
-	list := slices.Delete(slices.Clone(prev), i, i+1)
-	restoreVhost := func(ctx context.Context) error {
-		if !ch.rendered {
-			return nil
+		w := vhostWarning(st, state)
+		label := stepLabel(st.Domain, name)
+		removeArgs := helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: reset}
+		if i < 0 {
+			cat, err := o.catalogue(ctx, st.Domain)
+			if err != nil {
+				return nil, err
+			}
+			if j := slices.IndexFunc(cat, func(x helper.NginxSnippetInfo) bool { return x.Name == name }); j < 0 || !cat[j].Applied {
+				return nil, api.Err(fiber.StatusNotFound, "not_found", "this snippet is not enabled for the site")
+			}
+			if err := o.h.Call(ctx, helper.ActionNginxSnippetRemove, removeArgs, nil); err != nil {
+				return nil, nginxErr(err)
+			}
+			return &snippetDisableResult{Name: name, Warning: w, WarningMessage: warningText[w]}, nil
 		}
-		_, err := o.rerender(ctx, st, prev, state)
-		return err
-	}
-	err = runSteps(ctx, []step{
-		{name: label("re-render vhost"), undo: restoreVhost, do: func() (err error) {
-			if ch.rendered, err = o.rerender(ctx, st, list, state); err != nil {
+		list := slices.Delete(slices.Clone(prev), i, i+1)
+		var rendered bool
+		restoreVhost := func(ctx context.Context) error {
+			if !rendered {
+				return nil
+			}
+			_, err := o.rerender(ctx, st, prev, state)
+			return err
+		}
+		plan := newStepPlan(ctx, o.h, nginxErr)
+		plan.do(label("re-render vhost"), func() (err error) {
+			if rendered, err = o.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
 			}
 			return nil
-		}},
-		{name: label("store row"), do: func() error { return o.storeRow(st.ID, list) },
-			undo: func(context.Context) error { return o.storeRow(st.ID, prev) }},
-		remove,
+		}, restoreVhost)
+		plan.do(label("store row"), func() error { return o.storeRow(st.ID, list) },
+			func(context.Context) error { return o.storeRow(st.ID, prev) })
+		plan.call(label("remove files"), helper.ActionNginxSnippetRemove, removeArgs, "", nil)
+		if err := plan.run(); err != nil {
+			return nil, err
+		}
+		return &snippetDisableResult{
+			Name:           name,
+			VhostRendered:  rendered,
+			Warning:        w,
+			WarningMessage: warningText[w],
+		}, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return ch, nil
+}
+
+// resetVhost renders the site's vhost from the template again, discarding hand edits.
+func (o *snippetState) resetVhost(siteID string) error {
+	return mutate(&o.sites.mu, func(ctx context.Context) error {
+		st, err := o.sites.get(siteID)
+		if err != nil {
+			return err
+		}
+		if st.Imported {
+			return api.Err(fiber.StatusConflict, "site_imported", "save the site first: the installer's vhost is not managed by the panel yet")
+		}
+		if st.Status != "active" {
+			return api.Err(fiber.StatusConflict, "site_disabled", "the site is disabled and has no vhost")
+		}
+		cp := *st
+		cp.resetEdited = true
+		if err := o.h.Call(ctx, helper.ActionNginxWriteVhost, vhostArgs(&cp, cp.PHPVersion, false), nil); err != nil {
+			return nginxErr(err)
+		}
+		return nil
+	})
+}
+
+// saveFile stages, writes, reloads and rolls back an nginx file under sites.mu.
+func (o *snippetState) saveFile(name, content string) (*helper.NginxFileReadResult, error) {
+	return mutateResult(&o.sites.mu, func(ctx context.Context) (*helper.NginxFileReadResult, error) {
+		if err := o.h.Call(ctx, helper.ActionNginxFileSave, helper.NginxFileSaveArgs{Name: name, Content: content}, nil); err != nil {
+			return nil, nginxErr(err)
+		}
+		var out helper.NginxFileReadResult
+		if err := o.h.Call(ctx, helper.ActionNginxFileRead, helper.NginxFileArgs{Name: name}, &out); err != nil {
+			return nil, nginxErr(err)
+		}
+		return &out, nil
+	})
 }
 
 // stepLabel names a step for runSteps' log line: which snippet of which site.

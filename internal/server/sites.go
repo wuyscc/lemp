@@ -279,38 +279,40 @@ func (s *sites) create(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	st, err := s.build(in, nil)
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sites WHERE domain = ?`, st.Domain).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return &api.Error{Status: fiber.StatusConflict, Code: "conflict", Message: "a site with this domain already exists",
-			Fields: []api.FieldError{{Field: "domain", Message: "already exists"}}}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if err := s.apply(ctx, nil, st); err != nil {
-		return err
-	}
-	now := time.Now().Unix()
-	res, err := s.db.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
-	if err != nil {
-		s.revert(ctx, st, nil)
-		return err
-	}
-	id, _ := res.LastInsertId()
-	st, err = s.get(strconv.FormatInt(id, 10))
+	st, err := s.createSite(in)
 	if err != nil {
 		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: st})
+}
+
+func (s *sites) createSite(in siteReq) (*Site, error) {
+	st, err := s.build(in, nil)
+	if err != nil {
+		return nil, err
+	}
+	return mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM sites WHERE domain = ?`, st.Domain).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			return nil, &api.Error{Status: fiber.StatusConflict, Code: "conflict", Message: "a site with this domain already exists",
+				Fields: []api.FieldError{{Field: "domain", Message: "already exists"}}}
+		}
+		if err := s.apply(ctx, nil, st); err != nil {
+			return nil, err
+		}
+		now := time.Now().Unix()
+		res, err := s.db.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
+		if err != nil {
+			s.revert(ctx, st, nil)
+			return nil, err
+		}
+		id, _ := res.LastInsertId()
+		return s.get(strconv.FormatInt(id, 10))
+	})
 }
 
 func (s *sites) update(c fiber.Ctx) error {
@@ -318,31 +320,34 @@ func (s *sites) update(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	prev, err := s.get(c.Params("id"))
+	st, err := s.updateSite(c.Params("id"), in)
 	if err != nil {
-		return err
-	}
-	st, err := s.build(in, prev)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if err := s.apply(ctx, prev, st); err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`UPDATE sites SET domain = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
-		pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, updated_at = ? WHERE id = ?`, append(s.values(st), time.Now().Unix(), prev.ID)...)
-	if err != nil {
-		s.revert(ctx, st, prev)
-		return err
-	}
-	if st, err = s.get(c.Params("id")); err != nil {
 		return err
 	}
 	return api.OK(c, st)
+}
+
+func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
+	return mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
+		prev, err := s.get(id)
+		if err != nil {
+			return nil, err
+		}
+		st, err := s.build(in, prev)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.apply(ctx, prev, st); err != nil {
+			return nil, err
+		}
+		_, err = s.db.Exec(`UPDATE sites SET domain = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
+		pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, updated_at = ? WHERE id = ?`, append(s.values(st), time.Now().Unix(), prev.ID)...)
+		if err != nil {
+			s.revert(ctx, st, prev)
+			return nil, err
+		}
+		return s.get(id)
+	})
 }
 
 // importable lists the installer's vhosts the panel does not manage yet.
@@ -394,80 +399,91 @@ func (s *sites) importSites(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	cands, err := s.importable(ctx)
+	out, err := s.importScanned(in.Domains)
 	if err != nil {
 		return err
-	}
-	byDomain := map[string]helper.ScannedSite{}
-	for _, c := range cands {
-		byDomain[c.Domain] = c
-	}
-	var bad []api.FieldError
-	seen := map[string]bool{}
-	for i, d := range in.Domains {
-		if c, ok := byDomain[d]; !ok || !c.Importable || seen[d] {
-			bad = append(bad, api.FieldError{Field: fmt.Sprintf("domains[%d]", i), Message: "is not an importable installer site"})
-		}
-		seen[d] = true
-	}
-	if len(bad) > 0 {
-		return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed", Fields: bad}
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := time.Now().Unix()
-	for _, d := range in.Domains {
-		c := byDomain[d]
-		st := &Site{Domain: d, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
-			Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
-		if _, err := tx.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	out := make([]*Site, 0, len(in.Domains))
-	for _, d := range in.Domains {
-		st, err := s.scan(s.db.QueryRow(`SELECT `+siteCols+` FROM sites WHERE domain = ?`, d))
-		if err != nil {
-			return err
-		}
-		out = append(out, st)
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
 }
 
+func (s *sites) importScanned(domains []string) ([]*Site, error) {
+	return mutateResult(&s.mu, func(ctx context.Context) ([]*Site, error) {
+		cands, err := s.importable(ctx)
+		if err != nil {
+			return nil, err
+		}
+		byDomain := map[string]helper.ScannedSite{}
+		for _, c := range cands {
+			byDomain[c.Domain] = c
+		}
+		var bad []api.FieldError
+		seen := map[string]bool{}
+		for i, d := range domains {
+			if c, ok := byDomain[d]; !ok || !c.Importable || seen[d] {
+				bad = append(bad, api.FieldError{Field: fmt.Sprintf("domains[%d]", i), Message: "is not an importable installer site"})
+			}
+			seen[d] = true
+		}
+		if len(bad) > 0 {
+			return nil, &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed", Fields: bad}
+		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		now := time.Now().Unix()
+		for _, d := range domains {
+			c := byDomain[d]
+			st := &Site{Domain: d, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
+				Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
+			if _, err := tx.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
+				return nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		out := make([]*Site, 0, len(domains))
+		for _, d := range domains {
+			st, err := s.scan(s.db.QueryRow(`SELECT `+siteCols+` FROM sites WHERE domain = ?`, d))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, st)
+		}
+		return out, nil
+	})
+}
+
 // remove deletes the vhost and pool; the site's files under sites_root stay.
 func (s *sites) remove(c fiber.Ctx) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	prev, err := s.get(c.Params("id"))
-	if err != nil {
+	if err := s.deleteSite(c.Params("id")); err != nil {
 		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if err := s.apply(ctx, prev, nil); err != nil {
-		return err
-	}
-	hadCron := cronCount(s.db, prev.ID) > 0
-	if _, err := s.db.Exec(`DELETE FROM sites WHERE id = ?`, prev.ID); err != nil {
-		s.revert(ctx, nil, prev)
-		return err
-	}
-	if hadCron {
-		dropCron(ctx, s.h, prev)
 	}
 	return api.OK(c, fiber.Map{})
+}
+
+func (s *sites) deleteSite(id string) error {
+	return mutate(&s.mu, func(ctx context.Context) error {
+		prev, err := s.get(id)
+		if err != nil {
+			return err
+		}
+		if err := s.apply(ctx, prev, nil); err != nil {
+			return err
+		}
+		hadCron := cronCount(s.db, prev.ID) > 0
+		if _, err := s.db.Exec(`DELETE FROM sites WHERE id = ?`, prev.ID); err != nil {
+			s.revert(ctx, nil, prev)
+			return err
+		}
+		if hadCron {
+			dropCron(ctx, s.h, prev)
+		}
+		return nil
+	})
 }
 
 func (s *sites) values(st *Site) []any {

@@ -16,18 +16,10 @@ func init() {
 	api.Register("snippet_name", snippets.ValidName, "must be a snippet name from the catalogue")
 }
 
-// Vhost warnings returned with snippet changes: the vhost is not re-rendered,
-// so a new include is not added (or a removed one not dropped).
-const (
-	warnUserEdited = "vhost_user_edited" // the vhost file was edited by hand
-	warnImported   = "vhost_imported"    // the installer's vhost, not yet managed by the panel
-)
-
 // nginxCfg serves the nginx editor (/nginx/*) and the per-site snippets.
 type nginxCfg struct {
-	sites *sites
-	h     Helper
-	snip  *snippetState
+	h    Helper
+	snip *snippetState
 }
 
 // nginxErr maps helper failures of the editor routes. Unlike helperErr it
@@ -110,16 +102,9 @@ func (n *nginxCfg) saveFile(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	n.sites.mu.Lock() // the same lock as site saves: they rewrite the same files
-	defer n.sites.mu.Unlock()
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	if err := n.h.Call(ctx, helper.ActionNginxFileSave, helper.NginxFileSaveArgs{Name: in.Name, Content: in.Content}, nil); err != nil {
-		return nginxErr(err)
-	}
-	var out helper.NginxFileReadResult
-	if err := n.h.Call(ctx, helper.ActionNginxFileRead, helper.NginxFileArgs{Name: in.Name}, &out); err != nil {
-		return nginxErr(err)
+	out, err := n.snip.saveFile(in.Name, in.Content)
+	if err != nil {
+		return err
 	}
 	return api.OK(c, out)
 }
@@ -176,25 +161,8 @@ func (n *nginxCfg) previewAny(c fiber.Ctx) error {
 
 // --- per-site snippets ---
 
-// vhostWarning is why a site's vhost will not be re-rendered ("" = it will).
-func vhostWarning(st *Site, state string) string {
-	switch {
-	case st.Imported:
-		return warnImported
-	case state == "user-edited":
-		return warnUserEdited
-	}
-	return ""
-}
-
 func (n *nginxCfg) siteList(c fiber.Ctx) error {
-	st, err := n.sites.get(c.Params("id"))
-	if err != nil {
-		return err
-	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	out, err := n.snip.list(ctx, st)
+	out, err := n.snip.list(c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -219,13 +187,7 @@ func (n *nginxCfg) sitePreview(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	st, err := n.sites.get(c.Params("id"))
-	if err != nil {
-		return err
-	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	out, err := n.preview(ctx, st.Domain, name, in.Vars)
+	out, err := n.snip.preview(c.Params("id"), name, in.Vars)
 	if err != nil {
 		return err
 	}
@@ -242,20 +204,11 @@ func (n *nginxCfg) enable(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	n.sites.mu.Lock()
-	defer n.sites.mu.Unlock()
-	st, err := n.sites.get(c.Params("id"))
+	out, err := n.snip.enable(c.Params("id"), name, in.Vars, in.Reset)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	ch, err := n.snip.enable(ctx, st, name, in.Vars, in.Reset)
-	if err != nil {
-		return err
-	}
-	return api.OK(c, fiber.Map{"name": name, "files": ch.res.Files, "vars": ch.res.Vars, "output": ch.res.Output,
-		"vhost_rendered": ch.rendered, "warning": ch.warning, "warning_message": warningText[ch.warning]})
+	return api.OK(c, out)
 }
 
 // disable turns a snippet off (snippetState.disable).
@@ -264,42 +217,18 @@ func (n *nginxCfg) disable(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	n.sites.mu.Lock()
-	defer n.sites.mu.Unlock()
-	st, err := n.sites.get(c.Params("id"))
+	out, err := n.snip.disable(c.Params("id"), name, c.Query("reset") == "true")
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	ch, err := n.snip.disable(ctx, st, name, c.Query("reset") == "true")
-	if err != nil {
-		return err
-	}
-	return api.OK(c, fiber.Map{"name": name, "vhost_rendered": ch.rendered, "warning": ch.warning, "warning_message": warningText[ch.warning]})
+	return api.OK(c, out)
 }
 
 // resetVhost renders the site's vhost from the template again, discarding
 // hand edits (the "reset to template" action).
 func (n *nginxCfg) resetVhost(c fiber.Ctx) error {
-	n.sites.mu.Lock()
-	defer n.sites.mu.Unlock()
-	st, err := n.sites.get(c.Params("id"))
-	if err != nil {
+	if err := n.snip.resetVhost(c.Params("id")); err != nil {
 		return err
-	}
-	if st.Imported {
-		return api.Err(fiber.StatusConflict, "site_imported", "save the site first: the installer's vhost is not managed by the panel yet")
-	}
-	if st.Status != "active" {
-		return api.Err(fiber.StatusConflict, "site_disabled", "the site is disabled and has no vhost")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	cp := *st
-	cp.resetEdited = true
-	if err := n.h.Call(ctx, helper.ActionNginxWriteVhost, vhostArgs(&cp, cp.PHPVersion, false), nil); err != nil {
-		return nginxErr(err)
 	}
 	return api.OK(c, fiber.Map{"warning": "", "warning_message": ""})
 }

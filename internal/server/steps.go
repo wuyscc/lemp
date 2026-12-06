@@ -6,6 +6,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -97,4 +98,72 @@ func helperDo(ctx context.Context, h Helper, mapErr func(error) error, action st
 		}
 		return nil
 	}
+}
+
+// mutate serialises a panel-to-host mutation under mu with a detached helper
+// timeout context.
+func mutate(mu sync.Locker, fn func(context.Context) error) error {
+	_, err := mutateResult(mu, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, fn(ctx)
+	})
+	return err
+}
+
+// mutateResult serialises a panel-to-host mutation under mu with a detached
+// helper timeout context and returns its result.
+func mutateResult[T any](mu sync.Locker, fn func(context.Context) (T, error)) (T, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	ctx, cancel := ctxHelper()
+	defer cancel()
+	return fn(ctx)
+}
+
+// stepPlan builds and runs a sequence of forward/undo steps for one mutation.
+type stepPlan struct {
+	ctx    context.Context
+	h      Helper
+	mapErr func(error) error
+	steps  []step
+}
+
+func newStepPlan(ctx context.Context, h Helper, mapErr func(error) error) *stepPlan {
+	return &stepPlan{ctx: ctx, h: h, mapErr: mapErr}
+}
+
+func (p *stepPlan) add(s step) {
+	p.steps = append(p.steps, s)
+}
+
+func (p *stepPlan) do(name string, do func() error, undo func(context.Context) error) {
+	p.steps = append(p.steps, step{name: name, do: do, undo: undo})
+}
+
+func (p *stepPlan) call(name, action string, args any, undoAction string, undoArgs any) {
+	p.addCall(name, false, p.mapErr, action, args, undoAction, undoArgs)
+}
+
+func (p *stepPlan) callWithErr(name string, mapErr func(error) error, action string, args any, undoAction string, undoArgs any) {
+	p.addCall(name, false, mapErr, action, args, undoAction, undoArgs)
+}
+
+func (p *stepPlan) callReversible(name, action string, args any, undoAction string, undoArgs any) {
+	p.addCall(name, true, p.mapErr, action, args, undoAction, undoArgs)
+}
+
+func (p *stepPlan) addCall(name string, undoFailed bool, mapErr func(error) error, action string, args any, undoAction string, undoArgs any) {
+	var undo func(context.Context) error
+	if undoAction != "" {
+		undo = helperUndo(p.h, undoAction, undoArgs)
+	}
+	p.steps = append(p.steps, step{
+		name:       name,
+		do:         helperDo(p.ctx, p.h, mapErr, action, args),
+		undo:       undo,
+		undoFailed: undoFailed,
+	})
+}
+
+func (p *stepPlan) run() error {
+	return runSteps(p.ctx, p.steps)
 }

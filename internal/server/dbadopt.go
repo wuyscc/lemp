@@ -133,71 +133,71 @@ func (d *dbs) adopt(c fiber.Ctx) error {
 	if in.Type == "user" && !db.ValidUser(in.Name) {
 		return invalid(api.FieldError{Field: "name", Message: "is not a valid or allowed user name (reserved and system names cannot be adopted)"})
 	}
-	if err := d.needEngine(); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	dbNames, _, userNames, err := d.registered()
+	out, err := d.adoptObject(in)
 	if err != nil {
 		return err
 	}
-	if (in.Type == "database" && dbNames[in.Name]) || (in.Type == "user" && userNames[in.Name]) {
-		return conflict("name", "is already managed by the panel")
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
+}
+
+func (d *dbs) adoptObject(in adoptReq) (any, error) {
+	if err := d.needEngine(); err != nil {
+		return nil, err
 	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	var l helper.DBListResult
-	if err := d.h.Call(ctx, helper.ActionDBList, struct{}{}, &l); err != nil {
-		return helperErr(err)
-	}
-	now := time.Now().Unix()
-	var insert, remove string
-	var insertArgs []any
-	var args helper.DBAdoptArgs
-	switch in.Type {
-	case "database":
-		i := slices.IndexFunc(l.Databases, func(x helper.DBListDatabase) bool { return x.Name == in.Name })
-		if i < 0 {
-			return dbNotFound("database on the server")
+	return mutateResult(&d.mu, func(ctx context.Context) (any, error) {
+		dbNames, _, userNames, err := d.registered()
+		if err != nil {
+			return nil, err
 		}
-		x := l.Databases[i]
-		insert, remove = `INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`, `DELETE FROM databases WHERE id = ?`
-		insertArgs, args = []any{x.Name, x.Charset, x.Collation, now}, helper.DBAdoptArgs{DB: in.Name}
-	default:
-		if !slices.ContainsFunc(l.Users, func(x helper.DBListUser) bool { return x.User == in.Name && x.Host == in.Host }) {
-			return dbNotFound("user on the server")
+		if (in.Type == "database" && dbNames[in.Name]) || (in.Type == "user" && userNames[in.Name]) {
+			return nil, conflict("name", "is already managed by the panel")
 		}
-		insert, remove = `INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)`, `DELETE FROM db_users WHERE id = ?`
-		insertArgs, args = []any{in.Name, in.Host, now, now}, helper.DBAdoptArgs{User: in.Name, Host: in.Host}
-	}
-	var id int64
-	if err := runSteps(ctx, []step{
-		{name: "insert registry row for " + in.Name, do: func() error {
+		var l helper.DBListResult
+		if err := d.h.Call(ctx, helper.ActionDBList, struct{}{}, &l); err != nil {
+			return nil, helperErr(err)
+		}
+		now := time.Now().Unix()
+		var insert, remove string
+		var insertArgs []any
+		var args helper.DBAdoptArgs
+		switch in.Type {
+		case "database":
+			i := slices.IndexFunc(l.Databases, func(x helper.DBListDatabase) bool { return x.Name == in.Name })
+			if i < 0 {
+				return nil, dbNotFound("database on the server")
+			}
+			x := l.Databases[i]
+			insert, remove = `INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`, `DELETE FROM databases WHERE id = ?`
+			insertArgs, args = []any{x.Name, x.Charset, x.Collation, now}, helper.DBAdoptArgs{DB: in.Name}
+		default:
+			if !slices.ContainsFunc(l.Users, func(x helper.DBListUser) bool { return x.User == in.Name && x.Host == in.Host }) {
+				return nil, dbNotFound("user on the server")
+			}
+			insert, remove = `INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)`, `DELETE FROM db_users WHERE id = ?`
+			insertArgs, args = []any{in.Name, in.Host, now, now}, helper.DBAdoptArgs{User: in.Name, Host: in.Host}
+		}
+		var id int64
+		plan := newStepPlan(ctx, d.h, helperErr)
+		plan.do("insert registry row for "+in.Name, func() error {
 			res, err := d.db.Exec(insert, insertArgs...)
 			if err == nil {
 				id = lastID(res)
 			}
 			return err
-		}, undo: func(context.Context) error { _, err := d.db.Exec(remove, id); return err }},
-		{name: "adopt " + in.Name + " on the server", do: helperDo(ctx, d.h, helperErr, helper.ActionDBAdopt, args)},
-	}); err != nil {
-		return err
-	}
-	if err := d.importGrants(l.Grants); err != nil {
-		return err
-	}
-	s := strconv.FormatInt(id, 10)
-	var out any
-	if in.Type == "database" {
-		out, err = d.getDB(s)
-	} else {
-		out, err = d.getUser(s)
-	}
-	if err != nil {
-		return err
-	}
-	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
+		}, func(context.Context) error { _, err := d.db.Exec(remove, id); return err })
+		plan.call("adopt "+in.Name+" on the server", helper.ActionDBAdopt, args, "", nil)
+		if err := plan.run(); err != nil {
+			return nil, err
+		}
+		if err := d.importGrants(l.Grants); err != nil {
+			return nil, err
+		}
+		s := strconv.FormatInt(id, 10)
+		if in.Type == "database" {
+			return d.getDB(s)
+		}
+		return d.getUser(s)
+	})
 }
 
 func lastID(r sql.Result) int64 { id, _ := r.LastInsertId(); return id }

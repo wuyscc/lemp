@@ -273,80 +273,86 @@ func (d *dbs) createDB(c fiber.Ctx) error {
 	if !db.ValidCollation(in.Charset, in.Collation) {
 		return invalid(api.FieldError{Field: "collation", Message: "is not supported for charset " + in.Charset})
 	}
-	if err := d.needEngine(); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	var n int
-	if err := d.db.QueryRow(`SELECT COUNT(*) FROM databases WHERE name = ?`, in.Name).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return conflict("name", "already exists")
-	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	var id int64
-	err = runSteps(ctx, []step{
-		{name: "create database " + in.Name, do: helperDo(ctx, d.h, func(err error) error { return dbHelperErr(err, "name") },
-			helper.ActionDBCreate, helper.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation}),
-			undo: helperUndo(d.h, helper.ActionDBDrop, helper.DBNameArgs{Name: in.Name})},
-		{name: "insert database row", do: func() error {
-			res, err := d.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`,
-				in.Name, in.Charset, in.Collation, time.Now().Unix())
-			if err == nil {
-				id, _ = res.LastInsertId()
-			}
-			return err
-		}},
-	})
-	if err != nil {
-		return err
-	}
-	x, err := d.getDB(strconv.FormatInt(id, 10))
+	x, err := d.createDatabase(in)
 	if err != nil {
 		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: x})
 }
 
+func (d *dbs) createDatabase(in dbReq) (*Database, error) {
+	if err := d.needEngine(); err != nil {
+		return nil, err
+	}
+	return mutateResult(&d.mu, func(ctx context.Context) (*Database, error) {
+		var n int
+		if err := d.db.QueryRow(`SELECT COUNT(*) FROM databases WHERE name = ?`, in.Name).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			return nil, conflict("name", "already exists")
+		}
+		var id int64
+		plan := newStepPlan(ctx, d.h, helperErr)
+		plan.callWithErr("create database "+in.Name,
+			func(err error) error { return dbHelperErr(err, "name") },
+			helper.ActionDBCreate, helper.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation},
+			helper.ActionDBDrop, helper.DBNameArgs{Name: in.Name})
+		plan.do("insert database row", func() error {
+			res, err := d.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`,
+				in.Name, in.Charset, in.Collation, time.Now().Unix())
+			if err == nil {
+				id, _ = res.LastInsertId()
+			}
+			return err
+		}, nil)
+		if err := plan.run(); err != nil {
+			return nil, err
+		}
+		return d.getDB(strconv.FormatInt(id, 10))
+	})
+}
+
 // removeDB drops a registered database. ?confirm= must equal its name.
 // Grants are revoked first: DROP DATABASE keeps them, and a later database
 // with the same name would inherit them.
 func (d *dbs) removeDB(c fiber.Ctx) error {
-	if err := d.needEngine(); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	x, err := d.getDB(c.Params("id"))
-	if err != nil {
-		return err
-	}
-	if c.Query("confirm") != x.Name {
-		return invalid(api.FieldError{Field: "confirm", Message: "must equal the database name"})
-	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	// Each revoke's inverse is recorded before its call, so one that fails
-	// part-way is restored too.
-	var plan []step
-	for _, g := range x.Grants {
-		plan = append(plan, step{name: "revoke " + x.Name + " from " + g.User + "@" + g.Host, undoFailed: true,
-			do:   helperDo(ctx, d.h, helperErr, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: x.Name, User: g.User, Host: g.Host}),
-			undo: helperUndo(d.h, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})})
-	}
-	plan = append(plan, step{name: "drop database " + x.Name,
-		do: helperDo(ctx, d.h, helperErr, helper.ActionDBDrop, helper.DBNameArgs{Name: x.Name})})
-	if err := runSteps(ctx, plan); err != nil {
-		return err
-	}
-	if _, err := d.db.Exec(`DELETE FROM databases WHERE id = ?`, x.ID); err != nil {
-		log.Printf("databases: %s dropped on the server but registry delete failed: %v", x.Name, err)
+	if err := d.deleteDatabase(c.Params("id"), c.Query("confirm")); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{})
+}
+
+func (d *dbs) deleteDatabase(id, confirm string) error {
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	return mutate(&d.mu, func(ctx context.Context) error {
+		x, err := d.getDB(id)
+		if err != nil {
+			return err
+		}
+		if confirm != x.Name {
+			return invalid(api.FieldError{Field: "confirm", Message: "must equal the database name"})
+		}
+		// Each revoke's inverse is recorded before its call, so one that fails
+		// part-way is restored too.
+		plan := newStepPlan(ctx, d.h, helperErr)
+		for _, g := range x.Grants {
+			plan.callReversible("revoke "+x.Name+" from "+g.User+"@"+g.Host,
+				helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: x.Name, User: g.User, Host: g.Host},
+				helper.ActionDBGrantSet, helper.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})
+		}
+		plan.call("drop database "+x.Name, helper.ActionDBDrop, helper.DBNameArgs{Name: x.Name}, "", nil)
+		if err := plan.run(); err != nil {
+			return err
+		}
+		if _, err := d.db.Exec(`DELETE FROM databases WHERE id = ?`, x.ID); err != nil {
+			log.Printf("databases: %s dropped on the server but registry delete failed: %v", x.Name, err)
+			return err
+		}
+		return nil
+	})
 }
 
 // --- users ---
@@ -513,38 +519,7 @@ func (d *dbs) createUser(c fiber.Ctx) error {
 		return err
 	}
 	in.Grants = canonGrants(in.Grants)
-	if err := d.needEngine(); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	names, err := d.resolveGrants(in.Grants)
-	if err != nil {
-		return err
-	}
-	var n int
-	if err := d.db.QueryRow(`SELECT COUNT(*) FROM db_users WHERE name = ?`, in.Name).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		return conflict("name", "already exists")
-	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	// Dropping the user also drops whatever grants were applied.
-	plan := []step{{name: "create user " + in.Name + "@" + in.Host, do: helperDo(ctx, d.h, func(err error) error { return dbHelperErr(err, "name") },
-		helper.ActionDBUserCreate, helper.DBUserArgs{User: in.Name, Host: in.Host, Password: pw}),
-		undo: helperUndo(d.h, helper.ActionDBUserDrop, helper.DBUserRef{User: in.Name, Host: in.Host})}}
-	for _, g := range in.Grants {
-		plan = append(plan, step{name: "grant " + names[g.DatabaseID] + " to " + in.Name + "@" + in.Host, do: helperDo(ctx, d.h, helperErr, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: names[g.DatabaseID], User: in.Name, Host: in.Host,
-			Privileges: g.Privileges})})
-	}
-	var id int64
-	plan = append(plan, step{name: "insert user row", do: func() (err error) { id, err = d.insertUser(in); return err }})
-	if err := runSteps(ctx, plan); err != nil {
-		return err
-	}
-	u, err := d.getUser(strconv.FormatInt(id, 10))
+	u, err := d.createDBUser(in, pw)
 	if err != nil {
 		return err
 	}
@@ -552,6 +527,42 @@ func (d *dbs) createUser(c fiber.Ctx) error {
 		u.Password = pw
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: u})
+}
+
+func (d *dbs) createDBUser(in dbUserReq, pw string) (*DBUser, error) {
+	if err := d.needEngine(); err != nil {
+		return nil, err
+	}
+	return mutateResult(&d.mu, func(ctx context.Context) (*DBUser, error) {
+		names, err := d.resolveGrants(in.Grants)
+		if err != nil {
+			return nil, err
+		}
+		var n int
+		if err := d.db.QueryRow(`SELECT COUNT(*) FROM db_users WHERE name = ?`, in.Name).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			return nil, conflict("name", "already exists")
+		}
+		// Dropping the user also drops whatever grants were applied.
+		plan := newStepPlan(ctx, d.h, helperErr)
+		plan.callWithErr("create user "+in.Name+"@"+in.Host,
+			func(err error) error { return dbHelperErr(err, "name") },
+			helper.ActionDBUserCreate, helper.DBUserArgs{User: in.Name, Host: in.Host, Password: pw},
+			helper.ActionDBUserDrop, helper.DBUserRef{User: in.Name, Host: in.Host})
+		for _, g := range in.Grants {
+			plan.call("grant "+names[g.DatabaseID]+" to "+in.Name+"@"+in.Host,
+				helper.ActionDBGrantSet, helper.DBGrantArgs{DB: names[g.DatabaseID], User: in.Name, Host: in.Host, Privileges: g.Privileges},
+				"", nil)
+		}
+		var id int64
+		plan.do("insert user row", func() (err error) { id, err = d.insertUser(in); return err }, nil)
+		if err := plan.run(); err != nil {
+			return nil, err
+		}
+		return d.getUser(strconv.FormatInt(id, 10))
+	})
 }
 
 func (d *dbs) insertUser(in dbUserReq) (int64, error) {
@@ -583,30 +594,33 @@ func (d *dbs) setPassword(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := d.needEngine(); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	u, err := d.getUser(c.Params("id"))
+	u, err := d.setDBUserPassword(c.Params("id"), pw)
 	if err != nil {
-		return err
-	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	if err := d.h.Call(ctx, helper.ActionDBUserSetPassword, helper.DBUserArgs{User: u.Name, Host: u.Host, Password: pw}, nil); err != nil {
-		return helperErr(err)
-	}
-	if _, err := d.db.Exec(`UPDATE db_users SET updated_at = ? WHERE id = ?`, time.Now().Unix(), u.ID); err != nil {
-		return err
-	}
-	if u, err = d.getUser(c.Params("id")); err != nil {
 		return err
 	}
 	if in.Generate {
 		u.Password = pw
 	}
 	return api.OK(c, u)
+}
+
+func (d *dbs) setDBUserPassword(id, pw string) (*DBUser, error) {
+	if err := d.needEngine(); err != nil {
+		return nil, err
+	}
+	return mutateResult(&d.mu, func(ctx context.Context) (*DBUser, error) {
+		u, err := d.getUser(id)
+		if err != nil {
+			return nil, err
+		}
+		if err := d.h.Call(ctx, helper.ActionDBUserSetPassword, helper.DBUserArgs{User: u.Name, Host: u.Host, Password: pw}, nil); err != nil {
+			return nil, helperErr(err)
+		}
+		if _, err := d.db.Exec(`UPDATE db_users SET updated_at = ? WHERE id = ?`, time.Now().Unix(), u.ID); err != nil {
+			return nil, err
+		}
+		return d.getUser(id)
+	})
 }
 
 // putGrants replaces the user's grants. On a helper failure the grants
@@ -616,62 +630,68 @@ func (d *dbs) putGrants(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	in.Grants = canonGrants(in.Grants)
-	if err := d.needEngine(); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	u, err := d.getUser(c.Params("id"))
+	u, err := d.setDBUserGrants(c.Params("id"), canonGrants(in.Grants))
 	if err != nil {
-		return err
-	}
-	names, err := d.resolveGrants(in.Grants)
-	if err != nil {
-		return err
-	}
-	old := map[int64]userGrant{}
-	for _, g := range u.Grants {
-		old[g.DatabaseID] = g
-	}
-	want := map[int64]string{}
-	for _, g := range in.Grants {
-		want[g.DatabaseID] = g.Privileges
-	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	// Each change's inverse is recorded before its call, so a call that
-	// fails part-way is restored too.
-	restore := func(id int64, name string) func(context.Context) error {
-		if g, ok := old[id]; ok {
-			return helperUndo(d.h, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges})
-		}
-		return helperUndo(d.h, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: name, User: u.Name, Host: u.Host})
-	}
-	var plan []step
-	for _, g := range in.Grants {
-		if old[g.DatabaseID].Privileges == g.Privileges {
-			continue
-		}
-		name := names[g.DatabaseID]
-		plan = append(plan, step{name: "set grant on " + name + " for " + u.Name + "@" + u.Host, undoFailed: true, undo: restore(g.DatabaseID, name),
-			do: helperDo(ctx, d.h, helperErr, helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges})})
-	}
-	for _, g := range u.Grants {
-		if _, keep := want[g.DatabaseID]; keep {
-			continue
-		}
-		plan = append(plan, step{name: "revoke grant on " + g.Database + " for " + u.Name + "@" + u.Host, undoFailed: true, undo: restore(g.DatabaseID, g.Database),
-			do: helperDo(ctx, d.h, helperErr, helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: g.Database, User: u.Name, Host: u.Host})})
-	}
-	plan = append(plan, step{name: "replace grant rows", do: func() error { return d.replaceGrants(u.ID, in.Grants) }})
-	if err := runSteps(ctx, plan); err != nil {
-		return err
-	}
-	if u, err = d.getUser(c.Params("id")); err != nil {
 		return err
 	}
 	return api.OK(c, u)
+}
+
+func (d *dbs) setDBUserGrants(id string, grants []grantReq) (*DBUser, error) {
+	if err := d.needEngine(); err != nil {
+		return nil, err
+	}
+	return mutateResult(&d.mu, func(ctx context.Context) (*DBUser, error) {
+		u, err := d.getUser(id)
+		if err != nil {
+			return nil, err
+		}
+		names, err := d.resolveGrants(grants)
+		if err != nil {
+			return nil, err
+		}
+		old := map[int64]userGrant{}
+		for _, g := range u.Grants {
+			old[g.DatabaseID] = g
+		}
+		want := map[int64]string{}
+		for _, g := range grants {
+			want[g.DatabaseID] = g.Privileges
+		}
+		// Each change's inverse is recorded before its call, so a call that
+		// fails part-way is restored too.
+		restore := func(dbID int64, name string) (string, any) {
+			if g, ok := old[dbID]; ok {
+				return helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges}
+			}
+			return helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: name, User: u.Name, Host: u.Host}
+		}
+		plan := newStepPlan(ctx, d.h, helperErr)
+		for _, g := range grants {
+			if old[g.DatabaseID].Privileges == g.Privileges {
+				continue
+			}
+			name := names[g.DatabaseID]
+			undoAction, undoArgs := restore(g.DatabaseID, name)
+			plan.callReversible("set grant on "+name+" for "+u.Name+"@"+u.Host,
+				helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges},
+				undoAction, undoArgs)
+		}
+		for _, g := range u.Grants {
+			if _, keep := want[g.DatabaseID]; keep {
+				continue
+			}
+			undoAction, undoArgs := restore(g.DatabaseID, g.Database)
+			plan.callReversible("revoke grant on "+g.Database+" for "+u.Name+"@"+u.Host,
+				helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: g.Database, User: u.Name, Host: u.Host},
+				undoAction, undoArgs)
+		}
+		plan.do("replace grant rows", func() error { return d.replaceGrants(u.ID, grants) }, nil)
+		if err := plan.run(); err != nil {
+			return nil, err
+		}
+		return d.getUser(id)
+	})
 }
 
 func (d *dbs) replaceGrants(userID int64, gs []grantReq) error {
@@ -696,23 +716,28 @@ func (d *dbs) replaceGrants(userID int64, gs []grantReq) error {
 
 // removeUser drops a registered user (its grants go with it).
 func (d *dbs) removeUser(c fiber.Ctx) error {
-	if err := d.needEngine(); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	u, err := d.getUser(c.Params("id"))
-	if err != nil {
-		return err
-	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	if err := d.h.Call(ctx, helper.ActionDBUserDrop, helper.DBUserRef{User: u.Name, Host: u.Host}, nil); err != nil {
-		return helperErr(err)
-	}
-	if _, err := d.db.Exec(`DELETE FROM db_users WHERE id = ?`, u.ID); err != nil {
-		log.Printf("databases: user %s dropped on the server but registry delete failed: %v", u.Name, err)
+	if err := d.deleteDBUser(c.Params("id")); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{})
+}
+
+func (d *dbs) deleteDBUser(id string) error {
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	return mutate(&d.mu, func(ctx context.Context) error {
+		u, err := d.getUser(id)
+		if err != nil {
+			return err
+		}
+		if err := d.h.Call(ctx, helper.ActionDBUserDrop, helper.DBUserRef{User: u.Name, Host: u.Host}, nil); err != nil {
+			return helperErr(err)
+		}
+		if _, err := d.db.Exec(`DELETE FROM db_users WHERE id = ?`, u.ID); err != nil {
+			log.Printf("databases: user %s dropped on the server but registry delete failed: %v", u.Name, err)
+			return err
+		}
+		return nil
+	})
 }

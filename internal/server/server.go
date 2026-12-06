@@ -134,7 +134,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 	v1.Post("/backup-targets/test", bk.testTarget)
 	v1.Put("/backup-targets/:id", bk.updateTarget)
 	v1.Delete("/backup-targets/:id", bk.deleteTarget)
-	ng := &nginxCfg{sites: st, h: h, snip: &snippetState{db: db, h: h}}
+	ng := &nginxCfg{h: h, snip: &snippetState{sites: st, h: h}}
 	v1.Get("/nginx/files", ng.listFiles)
 	v1.Get("/nginx/files/content", ng.readFile)
 	v1.Post("/nginx/files/test", ng.testFile)

@@ -52,7 +52,7 @@ func setup(t *testing.T, dry bool) *env {
 	f := sys.NewFake()
 	h := &fakeHost{}
 	u := ui.New(ui.Options{DryRun: dry, LogPath: filepath.Join(d, "log"), Runner: f})
-	e := &env{t: New(f, u, h), f: f, h: h, a: filepath.Join(d, "a.conf"), n: filepath.Join(d, "new.conf")}
+	e := &env{t: New(f, u, h, h), f: f, h: h, a: filepath.Join(d, "a.conf"), n: filepath.Join(d, "new.conf")}
 	if err := os.WriteFile(e.a, []byte("orig"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestRejectionReportsLogPathAndTail(t *testing.T) {
 	var errb strings.Builder
 	lp := filepath.Join(d, "log")
 	u := ui.New(ui.Options{LogPath: lp, Runner: f, Err: &errb})
-	tx := New(f, u, &fakeHost{})
+	tx := New(f, u, &fakeHost{}, &fakeHost{})
 	f.On("nginx -t", sys.Result{Stderr: []byte("nginx: [emerg] unknown directive \"bogus\"\n"), ExitCode: 1}, &sys.ExitError{Cmd: sys.Cmd{Name: "nginx -t"}, Code: 1})
 	a := filepath.Join(d, "a.conf")
 	os.WriteFile(a, []byte("o"), 0o644)
@@ -136,7 +136,7 @@ func TestRejectionReportsLogPathAndTail(t *testing.T) {
 func TestRejectionWithoutLogIncludesOutput(t *testing.T) {
 	f := sys.NewFake()
 	u := ui.New(ui.Options{Runner: f})
-	tx := New(f, u, &fakeHost{})
+	tx := New(f, u, &fakeHost{}, &fakeHost{})
 	f.On("nginx -t", sys.Result{Stderr: []byte("nginx: [emerg] unknown directive \"bogus\"\n"), ExitCode: 1}, &sys.ExitError{Cmd: sys.Cmd{Name: "nginx -t"}, Code: 1})
 	err := tx.Commit(context.Background(), false, "nginx")
 	if err == nil || !strings.Contains(err.Error(), "unknown directive") {

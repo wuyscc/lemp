@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/fsx"
 )
 
@@ -17,10 +16,15 @@ const IniDefaults = "upload_max_filesize=64M post_max_size=72M max_execution_tim
 
 const userHeader = "; managed by meow: 'meow php set' edits this file; it loads after the tuned ini\n"
 
+// IniDirs is what Ini needs from the distro adapter.
+type IniDirs interface {
+	PHPIniDir(ver string) string
+}
+
 // Ini is the set of ini drop-ins meow owns, one per PHP version. PHP loads them
 // in name order and the later file wins: tuning < install < user.
 type Ini struct {
-	D    distro.Distro
+	D    IniDirs
 	Root string // prefix for every path (tests); "" = the real system
 }
 

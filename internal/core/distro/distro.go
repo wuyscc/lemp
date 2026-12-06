@@ -15,7 +15,9 @@ import (
 	"meow/internal/core/ui"
 )
 
-// Distro is the shared contract of init/distro/debian.sh and rhel.sh.
+// Distro is the full contract the debian and rhel adapters implement
+// (init/distro/debian.sh and rhel.sh). Consumers do not depend on it: each
+// defines the few methods it uses (php.Distro, db.Distro, txn.Distro, ...).
 // PHP versions are written "8.3".
 type Distro interface {
 	Info() osinfo.Info

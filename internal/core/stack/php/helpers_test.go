@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/osinfo"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/svc"
@@ -18,7 +17,6 @@ import (
 
 // stubDistro marks each distro step as a command so the Fake sees the order.
 type stubDistro struct {
-	distro.Distro
 	u      *ui.UI
 	exists bool
 }
@@ -62,7 +60,7 @@ func newEnv(t *testing.T, dry bool) *env {
 	ini := Ini{D: d, Root: root}
 	return &env{
 		f: f, u: u, d: d, root: root, ini: ini,
-		cfg:  Cfg{Ini: ini, Layout: nginx.At(root), Txn: txn.New(f, u, distro.Host{D: d, S: s})},
+		cfg:  Cfg{Ini: ini, Layout: nginx.At(root), Txn: txn.New(f, u, d, s)},
 		inst: Installer{D: d, S: s, UI: u, Ini: ini, Root: root},
 	}
 }

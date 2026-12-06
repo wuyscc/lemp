@@ -10,8 +10,8 @@ import (
 	"regexp"
 	"strings"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/fsx"
+	"meow/internal/core/osinfo"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -36,9 +36,21 @@ var poolEdits = []struct {
 	{regexp.MustCompile(`^(listen\.acl_(users|groups)\s*=.*)`), ";$1"},
 }
 
+// Distro is what Installer needs from the distro adapter.
+type Distro interface {
+	Info() osinfo.Info
+	PkgExists(ctx context.Context, pkg string) bool
+	PHPRepo(ctx context.Context) error
+	PHPInstall(ctx context.Context, ver string) error
+	PHPPost(ctx context.Context, ver string) error
+	PHPFPMService(ver string) string
+	PHPFPMBin(ver string) string
+	PHPPoolFile(ver string) string
+}
+
 // Installer installs one PHP-FPM version.
 type Installer struct {
-	D    distro.Distro
+	D    Distro
 	S    svc.Manager
 	UI   *ui.UI
 	Ini  Ini

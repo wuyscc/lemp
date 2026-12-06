@@ -9,14 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/state"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 )
 
 type stubDistro struct {
-	distro.Distro
 	pkg string
 }
 

@@ -126,10 +126,16 @@ type Response struct {
 
 type Error struct {
 	Code    string `json:"code"`
+	Field   string `json:"field,omitempty"`
 	Message string `json:"message"`
 }
 
-func (e *Error) Error() string { return e.Code + ": " + e.Message }
+func (e *Error) Error() string {
+	if e.Field != "" {
+		return e.Code + ": " + e.Field + ": " + e.Message
+	}
+	return e.Code + ": " + e.Message
+}
 
 func errf(code, msg string) *Error { return &Error{Code: code, Message: msg} }
 
@@ -706,7 +712,19 @@ const (
 	ToolTimeout = "timeout"
 )
 
-// ToolRunArgs: which fields a tool accepts is fixed per tool (see toolSpecs);
+// ToolSpec describes one allowlisted tool and the request fields it accepts.
+// Domain is "" (none), "new" (vhost must not exist) or "site" (vhost must exist).
+type ToolSpec struct {
+	ID       string
+	Domain   string
+	PHP      bool
+	DB       bool
+	PMA      bool
+	Admin    bool
+	Settings bool
+}
+
+// ToolRunArgs: which fields a tool accepts is fixed per tool (see ToolSpecs);
 // a field the tool does not take is refused. Domain is a valid FQDN, PHP an
 // installed version, Settings keys come from meow's own allowlist
 // (PHPSettingKeys). Admin (wp_install only) is optional; its password goes to

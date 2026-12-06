@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 
-	"meow/internal/core/effects"
 	"meow/internal/core/sys"
 )
 
@@ -66,7 +65,7 @@ func (s Server) clientArgs() []string {
 	return defaultArgs
 }
 
-func (s Server) dry() bool { return s.UI != nil && effects.New(s.UI).DryRun() }
+func (s Server) dry() bool { return s.UI != nil && s.UI.DryRun() }
 
 // query runs script on stdin and returns the client output (stdout+stderr).
 func (s Server) query(ctx context.Context, script string) ([]byte, error) {
@@ -81,7 +80,7 @@ func (s Server) query(ctx context.Context, script string) ([]byte, error) {
 // script, so no other statement can be skipped by it.
 func (s Server) exec(ctx context.Context, desc, script, existsErr, okErr string) error {
 	if s.dry() {
-		effects.New(s.UI).Skip(desc)
+		s.UI.DrySkip(desc)
 		return nil
 	}
 	out, err := s.query(ctx, script)

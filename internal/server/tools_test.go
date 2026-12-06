@@ -131,7 +131,7 @@ func TestToolsRunErrors(t *testing.T) {
 		{&helper.Error{Code: helper.CodeBusy, Message: "another tool is still running"}, 409, "busy"},
 		{&helper.Error{Code: helper.CodeConflict, Message: "a vhost for this domain already exists"}, 409, "site_exists"},
 		{&helper.Error{Code: helper.CodeInvalidArgs, Message: "domain has no managed vhost"}, 422, "no_site"},
-		{&helper.Error{Code: helper.CodeInvalidArgs, Message: "php: version not installed"}, 422, "validation_failed"},
+		{&helper.Error{Code: helper.CodeInvalidArgs, Field: "php", Message: "version not installed"}, 422, "validation_failed"},
 		{errors.New("dial unix: no such file"), 502, "helper_unavailable"},
 	}
 	for _, c := range cases {
@@ -142,7 +142,7 @@ func TestToolsRunErrors(t *testing.T) {
 		}
 	}
 	// the field from the helper reaches the form
-	se.h.fail = map[string]error{helper.ActionToolsRun: &helper.Error{Code: helper.CodeInvalidArgs, Message: "settings.memory_limit: not an allowed setting or value"}}
+	se.h.fail = map[string]error{helper.ActionToolsRun: &helper.Error{Code: helper.CodeInvalidArgs, Field: "settings.memory_limit", Message: "not an allowed setting or value"}}
 	_, out := se.req(t, "POST", "/api/v1/tools/php_set/run", map[string]any{"settings": map[string]string{"memory_limit": "x"}})
 	if _, _, f := errOf(out); f["settings.memory_limit"] == "" {
 		t.Fatalf("%v", out)

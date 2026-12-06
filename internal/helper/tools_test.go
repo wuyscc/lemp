@@ -241,10 +241,10 @@ func TestToolsValidation(t *testing.T) {
 			t.Errorf("%+v: %+v", a, r)
 		}
 	}
-	// field names, never values, in messages
+	// field names, never values, in structured errors
 	r := do(f.s, ActionToolsRun, ToolRunArgs{Tool: ToolWPInstall, Domain: "a.example.com", Admin: &WPAdmin{User: "admin", Password: "short"}})
-	if strings.Contains(r.Error.Message, "short") || !strings.HasPrefix(r.Error.Message, "admin.password: ") {
-		t.Fatalf("message %q", r.Error.Message)
+	if strings.Contains(r.Error.Message, "short") || r.Error.Field != "admin.password" {
+		t.Fatalf("error %+v", r.Error)
 	}
 	// good values
 	for _, kv := range [][2]string{{"error_reporting", "E_ALL & ~E_NOTICE"}, {"error_reporting", "32767"}, {"date.timezone", "UTC"}, {"date.timezone", "America/Argentina/Buenos_Aires"}, {"post_max_size", "1G"}, {"opcache.enable", "On"}} {

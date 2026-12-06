@@ -63,32 +63,34 @@ var (
 	adminUser = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,60}$`)
 )
 
-type toolSpec struct {
-	domain   string // "" = takes none; "new" = its vhost must not exist; "site" = its vhost must exist
-	php      bool
-	db       bool
-	pma      bool
-	admin    bool
-	settings bool
+// toolCatalog is the whole allowlist in display order. wp_install and
+// laravel_new create a new site and refuse an existing vhost, so they require
+// the domain to be free; the panel imports the site afterwards (site.scan).
+var toolCatalog = []ToolSpec{
+	{ID: ToolWPInstall, Domain: "new", PHP: true, PMA: true, Admin: true},
+	{ID: ToolLaravelNew, Domain: "new", PHP: true, DB: true, PMA: true},
+	{ID: ToolPMAInstall},
+	{ID: ToolPMAAttach, Domain: "site"},
+	{ID: ToolPMARemove},
+	{ID: ToolPHPSet, PHP: true, Settings: true},
+	{ID: ToolPHPShow, PHP: true},
+	{ID: ToolComposerInstall},
+	{ID: ToolTuneShow},
+	{ID: ToolStatus},
+	{ID: ToolVerify},
+	{ID: ToolVersions},
 }
 
-// toolSpecs is the whole allowlist. wp_install and laravel_new create a new
-// site and refuse an existing vhost, so they require the domain to be free;
-// the panel imports the site afterwards (site.scan).
-var toolSpecs = map[string]toolSpec{
-	ToolWPInstall:       {domain: "new", php: true, pma: true, admin: true},
-	ToolLaravelNew:      {domain: "new", php: true, db: true, pma: true},
-	ToolPMAInstall:      {},
-	ToolPMARemove:       {},
-	ToolPMAAttach:       {domain: "site"},
-	ToolComposerInstall: {},
-	ToolPHPSet:          {php: true, settings: true},
-	ToolPHPShow:         {php: true},
-	ToolTuneShow:        {},
-	ToolStatus:          {},
-	ToolVerify:          {},
-	ToolVersions:        {},
-}
+var toolSpecs = func() map[string]ToolSpec {
+	m := make(map[string]ToolSpec, len(toolCatalog))
+	for _, sp := range toolCatalog {
+		m[sp.ID] = sp
+	}
+	return m
+}()
+
+// ToolSpecs returns the allowlisted tool specifications in catalog order.
+func ToolSpecs() []ToolSpec { return slices.Clone(toolCatalog) }
 
 // ToolIDs lists the tool ids tools.run accepts.
 func ToolIDs() []string {
@@ -100,8 +102,10 @@ func ToolIDs() []string {
 	return ids
 }
 
-// toolErr: messages are "<field>: <reason>" with fixed text; they never echo a value.
-func toolErr(field, reason string) error { return errf(CodeInvalidArgs, field+": "+reason) }
+// toolErr: Field is the validated field name and Message is a fixed reason; it never echoes a value.
+func toolErr(field, reason string) error {
+	return &Error{Code: CodeInvalidArgs, Field: field, Message: reason}
+}
 
 func printable(s string) bool {
 	for _, r := range s {
@@ -114,31 +118,31 @@ func printable(s string) bool {
 
 // checkTool validates a request against its spec and returns a Getenv function
 // carrying the per-tool presets and admin fields without mutating os.Environ.
-func (s *Server) checkTool(a ToolRunArgs) (toolSpec, func(string) string, error) {
+func (s *Server) checkTool(a ToolRunArgs) (ToolSpec, func(string) string, error) {
 	sp, ok := toolSpecs[a.Tool]
 	if !ok {
 		return sp, nil, toolErr("tool", "unknown tool")
 	}
 	switch {
-	case sp.domain == "" && a.Domain != "":
+	case sp.Domain == "" && a.Domain != "":
 		return sp, nil, toolErr("domain", "not used by this tool")
-	case sp.domain != "" && !ValidDomain(a.Domain):
+	case sp.Domain != "" && !ValidDomain(a.Domain):
 		return sp, nil, toolErr("domain", "must be a valid domain")
-	case !sp.php && a.PHP != "":
+	case !sp.PHP && a.PHP != "":
 		return sp, nil, toolErr("php", "not used by this tool")
 	case a.PHP != "" && s.php[a.PHP] == nil:
 		return sp, nil, toolErr("php", "version not installed")
-	case !sp.db && a.DB:
+	case !sp.DB && a.DB:
 		return sp, nil, toolErr("db", "not used by this tool")
 	case a.DB && s.cfg.DB.Engine == "":
 		return sp, nil, toolErr("db", "no database server is installed")
-	case !sp.pma && a.PMA:
+	case !sp.PMA && a.PMA:
 		return sp, nil, toolErr("pma", "not used by this tool")
-	case !sp.admin && a.Admin != nil:
+	case !sp.Admin && a.Admin != nil:
 		return sp, nil, toolErr("admin", "not used by this tool")
-	case !sp.settings && a.Settings != nil:
+	case !sp.Settings && a.Settings != nil:
 		return sp, nil, toolErr("settings", "not used by this tool")
-	case sp.settings && len(a.Settings) == 0:
+	case sp.Settings && len(a.Settings) == 0:
 		return sp, nil, toolErr("settings", "at least one setting is required")
 	}
 	for k, v := range a.Settings {
@@ -359,16 +363,16 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch sp.domain {
+	switch sp.Domain {
 	case "new", "site":
 		exists, err := s.vhostExists(a.Domain)
 		if err != nil {
 			return nil, err
 		}
-		if sp.domain == "site" && !exists {
+		if sp.Domain == "site" && !exists {
 			return nil, errf(CodeInvalidArgs, "domain has no managed vhost")
 		}
-		if sp.domain == "new" && exists {
+		if sp.Domain == "new" && exists {
 			return nil, errf(CodeConflict, "a vhost for this domain already exists")
 		}
 	}

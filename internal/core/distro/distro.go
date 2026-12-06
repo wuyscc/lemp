@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"meow/internal/core/effects"
 	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
@@ -93,13 +92,10 @@ func New(o Options) (Distro, error) {
 // path maps an absolute system path under Root.
 func (o Options) path(p string) string { return filepath.Join(o.Root, p) }
 
-// fx returns the effects module acting through o.UI.
-func (o Options) fx() *effects.Effects { return effects.New(o.UI) }
-
 // writeFile writes data to p (under Root) atomically, creating parents.
 // It does nothing in dry-run.
 func (o Options) writeFile(p string, data []byte, mode os.FileMode) error {
-	return o.fx().WriteFile(o.path(p), data, mode)
+	return o.UI.WriteFile(o.path(p), data, mode)
 }
 
 func firstErr(errs ...error) error {
@@ -112,12 +108,12 @@ func firstErr(errs ...error) error {
 }
 
 // fetchTmp downloads url into a fresh temp file next to dest (a system path)
-// and returns the temp path; "" in dry-run (see effects.FetchTmp).
+// and returns the temp path; "" in dry-run (see ui.UI.FetchTmp).
 func (o Options) fetchTmp(ctx context.Context, desc, url, dest string) (string, error) {
-	return o.fx().FetchTmp(ctx, desc, url, o.path(dest))
+	return o.UI.FetchTmp(ctx, desc, url, o.path(dest))
 }
 
 // download fetches url to dest atomically.
 func (o Options) download(ctx context.Context, desc, url, dest string) error {
-	return o.fx().Download(ctx, desc, url, o.path(dest))
+	return o.UI.Download(ctx, desc, url, o.path(dest))
 }

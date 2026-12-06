@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 
-	"meow/internal/core/effects"
 	"meow/internal/core/prompt"
 	"meow/internal/core/render"
 	"meow/internal/core/secrets"
@@ -210,14 +209,14 @@ func (m *Manager) run(ctx context.Context, desc string, c sys.Cmd) error {
 		return err
 	}
 	if m.UI != nil {
-		return effects.New(m.UI).Run(ctx, desc, c)
+		return m.UI.Run(ctx, desc, c)
 	}
 	return errors.New("runner is not configured")
 }
 
 func (m *Manager) mkdirAll(dir string, mode os.FileMode) error {
 	if m.UI != nil {
-		return effects.New(m.UI).MkdirAll(dir, mode)
+		return m.UI.MkdirAll(dir, mode)
 	}
 	return os.MkdirAll(dir, mode)
 }

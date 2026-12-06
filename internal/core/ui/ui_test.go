@@ -223,3 +223,66 @@ func TestSpinnerOnlyOnTTY(t *testing.T) {
 		t.Errorf("out: %q", e.out.String())
 	}
 }
+
+func TestWriteFileAndMkdir(t *testing.T) {
+	e := newEnv(t, nil)
+	d := t.TempDir()
+	p := filepath.Join(d, "a", "b", "f")
+	if err := e.u.WriteFile(p, []byte("x"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "x" {
+		t.Errorf("content %q", b)
+	}
+	if err := e.u.MkdirAll(filepath.Join(d, "m"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(d, "m")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestDryRunFileOpsTouchNothing(t *testing.T) {
+	d := t.TempDir()
+	e := newEnv(t, func(o *Options) { o.DryRun = true })
+	ctx := context.Background()
+	if !e.u.DryRun() {
+		t.Fatal("dry-run not reported")
+	}
+	if err := e.u.WriteFile(filepath.Join(d, "f"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.u.MkdirAll(filepath.Join(d, "m"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.u.Download(ctx, "Fetching", "https://x/y", filepath.Join(d, "k")); err != nil {
+		t.Fatal(err)
+	}
+	if es, _ := os.ReadDir(d); len(es) != 0 {
+		t.Errorf("dry-run created %v", es)
+	}
+	if len(e.fake.Calls()) != 0 {
+		t.Errorf("dry-run ran %v", e.fake.Lines())
+	}
+	if !strings.Contains(e.out.String(), "[dry-run] Fetching: curl -fsSL https://x/y -o "+filepath.Join(d, "k")) {
+		t.Errorf("no preview: %q", e.out.String())
+	}
+}
+
+func TestDownload(t *testing.T) {
+	d := t.TempDir()
+	dest := filepath.Join(d, "sub", "key")
+	e := newEnv(t, nil)
+	if err := e.u.Download(context.Background(), "Fetching", "https://x/y", dest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dest); err != nil {
+		t.Errorf("dest missing: %v", err)
+	}
+	if len(e.fake.Calls()) != 1 || e.fake.Calls()[0].Name != "curl" {
+		t.Errorf("calls %v", e.fake.Lines())
+	}
+	if es, _ := os.ReadDir(filepath.Dir(dest)); len(es) != 1 {
+		t.Errorf("leftovers %v", es)
+	}
+}

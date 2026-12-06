@@ -30,7 +30,7 @@ func (d *debian) arch() string {
 
 func (d *debian) PkgInstall(ctx context.Context, desc string, pkgs ...string) error {
 	args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-qq"}, pkgs...)
-	return d.o.fx().Run(ctx, desc, sys.Cmd{Name: "env", Args: args})
+	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "env", Args: args})
 }
 
 // PkgRefresh warns only: a vendor repo left from an earlier failed run must
@@ -132,7 +132,7 @@ func (d *debian) PHPRepo(ctx context.Context) error {
 		if err := d.PkgInstall(ctx, "Installing add-apt-repository", "software-properties-common"); err != nil {
 			return err
 		}
-		if err := d.o.fx().Run(ctx, "Adding the ondrej/php PPA", sys.Cmd{Name: "add-apt-repository", Args: []string{"-y", "ppa:ondrej/php"}}); err != nil {
+		if err := d.o.UI.Run(ctx, "Adding the ondrej/php PPA", sys.Cmd{Name: "add-apt-repository", Args: []string{"-y", "ppa:ondrej/php"}}); err != nil {
 			return err
 		}
 	} else {
@@ -230,7 +230,7 @@ func (d *debian) FirewallOpen(ctx context.Context) error {
 	}
 	for _, l := range strings.Split(string(res.Stdout), "\n") {
 		if strings.HasPrefix(l, "Status: active") {
-			return d.o.fx().Run(ctx, "Opening HTTP and HTTPS in ufw", sys.Cmd{Name: "ufw", Args: []string{"allow", "80,443/tcp"}})
+			return d.o.UI.Run(ctx, "Opening HTTP and HTTPS in ufw", sys.Cmd{Name: "ufw", Args: []string{"allow", "80,443/tcp"}})
 		}
 	}
 	return nil

@@ -48,53 +48,115 @@ type toolDef struct {
 	Args        []toolArg `json:"args"`
 }
 
+type toolMeta struct {
+	Label       string
+	Description string
+	Group       string // apps | pma | php | maintenance
+	Confirm     bool
+	DomainHelp  string
+}
+
+var toolCatalogMeta = map[string]toolMeta{
+	helper.ToolWPInstall: {
+		Label: "Install WordPress", Group: "apps", DomainHelp: "A new domain: meow creates its nginx site.",
+		Description: "Creates a new site with a database and wp-cli (meow wp install). The domain must not have a site yet; it is imported into the panel afterwards.",
+	},
+	helper.ToolLaravelNew: {
+		Label: "New Laravel project", Group: "apps", DomainHelp: "A new domain: meow creates its nginx site.",
+		Description: "Creates a new site with a Laravel project via Composer (meow laravel new). The domain must not have a site yet.",
+	},
+	helper.ToolPMAInstall: {
+		Label: "Install phpMyAdmin", Group: "pma",
+		Description: "Downloads phpMyAdmin (checksum verified) and creates its /pma login. Attach it to sites afterwards.",
+	},
+	helper.ToolPMAAttach: {
+		Label: "Attach phpMyAdmin to a site", Group: "pma", DomainHelp: "A site that already exists.",
+		Description: "Adds /pma to the site's nginx config. A later save of the site in the panel drops it again.",
+	},
+	helper.ToolPMARemove: {
+		Label: "Remove phpMyAdmin", Group: "pma", Confirm: true,
+		Description: "Removes phpMyAdmin, its /pma login and the include from every site.",
+	},
+	helper.ToolPHPSet: {
+		Label: "Change PHP settings", Group: "php",
+		Description: "meow php set: values kept across meow tune. The panel's own PHP page (zz-lemp-panel.ini) loads later and wins for the keys both set.",
+	},
+	helper.ToolPHPShow: {
+		Label: "Show PHP settings", Group: "php",
+		Description: "meow php show: the effective values.",
+	},
+	helper.ToolComposerInstall: {
+		Label: "Install Composer", Group: "maintenance",
+		Description: "Installs Composer with its installer signature verified (kept if already installed).",
+	},
+	helper.ToolTuneShow: {
+		Label: "Preview tuning", Group: "maintenance",
+		Description: "meow tune --show: what the installer would set for this server's RAM and CPUs. Changes nothing.",
+	},
+	helper.ToolStatus: {
+		Label: "Installer status", Group: "maintenance",
+		Description: "meow status: versions, sites and what is installed.",
+	},
+	helper.ToolVerify: {
+		Label: "Verify installer files", Group: "maintenance",
+		Description: "meow verify: checks the installed meow-lemp files against its manifest.",
+	},
+	helper.ToolVersions: {
+		Label: "Installable versions", Group: "maintenance",
+		Description: "meow versions: PHP and database versions with LTS/EOL status.",
+	},
+}
+
 func toolCatalog(e *state.Env) []toolDef {
 	vers := make([]string, 0, len(e.PHP))
 	for _, p := range e.PHP {
 		vers = append(vers, p.Ver)
 	}
-	php := toolArg{Name: "php", Type: "php", Label: "PHP version", Help: "Default: the installer's first PHP.", Options: vers}
-	dom := func(help string) toolArg {
-		return toolArg{Name: "domain", Type: "domain", Label: "Domain", Help: help, Required: true}
-	}
-	pma := toolArg{Name: "pma", Type: "bool", Label: "Enable phpMyAdmin on this site", Help: "Needs phpMyAdmin installed."}
+	phpArg := toolArg{Name: "php", Type: "php", Label: "PHP version", Help: "Default: the installer's first PHP.", Options: vers}
+	pmaArg := toolArg{Name: "pma", Type: "bool", Label: "Enable phpMyAdmin on this site", Help: "Needs phpMyAdmin installed."}
 	hasDB := e.DB.Engine != ""
-	laravelArgs := []toolArg{dom("A new domain: meow creates its nginx site."), php}
-	if hasDB {
-		laravelArgs = append(laravelArgs, toolArg{Name: "db", Type: "bool", Label: "Create a database and user"})
+
+	specs := helper.ToolSpecs()
+	out := make([]toolDef, 0, len(specs))
+	for _, sp := range specs {
+		meta := toolCatalogMeta[sp.ID]
+		siteKind := ""
+		switch sp.Domain {
+		case "new":
+			siteKind = "new"
+		case "site":
+			siteKind = "existing"
+		}
+		args := []toolArg{}
+		if sp.Domain != "" {
+			args = append(args, toolArg{Name: "domain", Type: "domain", Label: "Domain", Help: meta.DomainHelp, Required: true})
+		}
+		if sp.PHP {
+			args = append(args, phpArg)
+		}
+		if sp.DB && hasDB {
+			args = append(args, toolArg{Name: "db", Type: "bool", Label: "Create a database and user"})
+		}
+		if sp.PMA {
+			args = append(args, pmaArg)
+		}
+		if sp.Admin {
+			args = append(args, toolArg{Name: "admin", Type: "wp_admin", Label: "Create the admin account now", Help: "Leave the password empty to have one generated and shown once."})
+		}
+		if sp.Settings {
+			args = append(args, toolArg{Name: "settings", Type: "php_settings", Label: "Settings", Required: true, Help: "Fill in only what you want to change.", Fields: coresite.Settings})
+		}
+		out = append(out, toolDef{
+			ID:          sp.ID,
+			Label:       meta.Label,
+			Description: meta.Description,
+			Group:       meta.Group,
+			Site:        siteKind,
+			Confirm:     meta.Confirm,
+			Args:        args,
+		})
 	}
-	laravelArgs = append(laravelArgs, pma)
-	return []toolDef{
-		{ID: helper.ToolWPInstall, Label: "Install WordPress", Group: "apps", Site: "new",
-			Description: "Creates a new site with a database and wp-cli (meow wp install). The domain must not have a site yet; it is imported into the panel afterwards.",
-			Args: []toolArg{dom("A new domain: meow creates its nginx site."), php, pma,
-				{Name: "admin", Type: "wp_admin", Label: "Create the admin account now", Help: "Leave the password empty to have one generated and shown once."}}},
-		{ID: helper.ToolLaravelNew, Label: "New Laravel project", Group: "apps", Site: "new",
-			Description: "Creates a new site with a Laravel project via Composer (meow laravel new). The domain must not have a site yet.",
-			Args:        laravelArgs},
-		{ID: helper.ToolPMAInstall, Label: "Install phpMyAdmin", Group: "pma",
-			Description: "Downloads phpMyAdmin (checksum verified) and creates its /pma login. Attach it to sites afterwards.", Args: []toolArg{}},
-		{ID: helper.ToolPMAAttach, Label: "Attach phpMyAdmin to a site", Group: "pma", Site: "existing",
-			Description: "Adds /pma to the site's nginx config. A later save of the site in the panel drops it again.",
-			Args:        []toolArg{dom("A site that already exists.")}},
-		{ID: helper.ToolPMARemove, Label: "Remove phpMyAdmin", Group: "pma", Confirm: true,
-			Description: "Removes phpMyAdmin, its /pma login and the include from every site.", Args: []toolArg{}},
-		{ID: helper.ToolPHPSet, Label: "Change PHP settings", Group: "php",
-			Description: "meow php set: values kept across meow tune. The panel's own PHP page (zz-lemp-panel.ini) loads later and wins for the keys both set.",
-			Args: []toolArg{php, {Name: "settings", Type: "php_settings", Label: "Settings", Required: true,
-				Help: "Fill in only what you want to change.", Fields: coresite.Settings}}},
-		{ID: helper.ToolPHPShow, Label: "Show PHP settings", Group: "php", Description: "meow php show: the effective values.", Args: []toolArg{php}},
-		{ID: helper.ToolComposerInstall, Label: "Install Composer", Group: "maintenance",
-			Description: "Installs Composer with its installer signature verified (kept if already installed).", Args: []toolArg{}},
-		{ID: helper.ToolTuneShow, Label: "Preview tuning", Group: "maintenance",
-			Description: "meow tune --show: what the installer would set for this server's RAM and CPUs. Changes nothing.", Args: []toolArg{}},
-		{ID: helper.ToolStatus, Label: "Installer status", Group: "maintenance",
-			Description: "meow status: versions, sites and what is installed.", Args: []toolArg{}},
-		{ID: helper.ToolVerify, Label: "Verify installer files", Group: "maintenance",
-			Description: "meow verify: checks the installed meow-lemp files against its manifest.", Args: []toolArg{}},
-		{ID: helper.ToolVersions, Label: "Installable versions", Group: "maintenance",
-			Description: "meow versions: PHP and database versions with LTS/EOL status.", Args: []toolArg{}},
-	}
+	return out
 }
 
 type toolAdminReq struct {
@@ -125,10 +187,8 @@ func newTools(e *state.Env, h Helper) *tools { return &tools{h: h, catalog: tool
 
 func (t *tools) list(c fiber.Ctx) error { return api.OK(c, t.catalog) }
 
-var toolFieldRe = regexp.MustCompile(`^([A-Za-z_.]{1,64}): (.+)$`)
-
-// toolErr maps helper errors. invalid_args messages from the tools actions are
-// "<field>: <fixed reason>" and never contain a value, so they can be shown.
+// toolErr maps helper errors. invalid_args errors from the tools actions carry
+// a structured Field and fixed Message (never echoing a value), so they can be shown.
 func toolErr(err error) error {
 	var he *helper.Error
 	if !errors.As(err, &he) {
@@ -145,8 +205,8 @@ func toolErr(err error) error {
 		if he.Message == "domain has no managed vhost" {
 			return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no site yet")
 		}
-		if m := toolFieldRe.FindStringSubmatch(he.Message); m != nil {
-			return queryErr(m[1], m[2])
+		if he.Field != "" {
+			return queryErr(he.Field, he.Message)
 		}
 	}
 	return helperErr(err)

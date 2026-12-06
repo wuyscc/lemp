@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"meow/internal/core/fsx"
 	"meow/internal/core/sys"
 )
 
@@ -326,3 +328,65 @@ func (u *UI) Stdout() io.Writer { return u.o.Out }
 
 // Styles returns the bold, dim, cyan and reset escape codes ("" without colour).
 func (u *UI) Styles() (b, dim, cyn, rst string) { return u.b, u.dim, u.cyn, u.rst }
+
+// WriteFile atomically writes data to path, creating parent directories.
+// It does nothing in dry-run.
+func (u *UI) WriteFile(path string, data []byte, mode os.FileMode) error {
+	if u.DryRun() {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return fsx.WriteFile(path, data, mode)
+}
+
+// MkdirAll creates dir and its parents. It does nothing in dry-run.
+func (u *UI) MkdirAll(dir string, mode os.FileMode) error {
+	if u.DryRun() {
+		return nil
+	}
+	return os.MkdirAll(dir, mode)
+}
+
+// FetchTmp downloads url into a fresh temp file next to dest via curl and
+// returns the temp path; on failure nothing is left behind. In dry-run the
+// command is only previewed and "" is returned.
+func (u *UI) FetchTmp(ctx context.Context, desc, url, dest string) (string, error) {
+	if u.DryRun() {
+		return "", u.Run(ctx, desc, sys.Cmd{Name: "curl", Args: []string{"-fsSL", url, "-o", dest}})
+	}
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("%s: %w", desc, err)
+	}
+	tmp, err := os.CreateTemp(dir, ".meow-dl-*")
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", desc, err)
+	}
+	name := tmp.Name()
+	tmp.Close()
+	if err := u.Run(ctx, desc, sys.Cmd{Name: "curl", Args: []string{"-fsSL", url, "-o", name}}); err != nil {
+		os.Remove(name)
+		return "", err
+	}
+	return name, nil
+}
+
+// Download fetches url to dest (mode 0644) atomically. In dry-run it is only
+// previewed.
+func (u *UI) Download(ctx context.Context, desc, url, dest string) error {
+	tmp, err := u.FetchTmp(ctx, desc, url, dest)
+	if err != nil || tmp == "" {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("%s: %w", desc, err)
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("%s: %w", desc, err)
+	}
+	return nil
+}

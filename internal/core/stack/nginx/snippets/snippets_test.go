@@ -109,3 +109,76 @@ func TestRateLimitZoneUnique(t *testing.T) {
 		t.Error("zone names collide")
 	}
 }
+
+// serverIfDirectives are the only directives nginx accepts in an `if` at
+// server level (ngx_http_rewrite_module; "if in location" allows more).
+var serverIfDirectives = map[string]bool{"break": true, "return": true, "rewrite": true, "set": true, "if": true}
+
+// TestServerLevelIfHoldsOnlyRewriteDirectives: a server part is included in
+// the server block, so an `if` at its top level is a server-level if. The cors
+// snippet once had add_header there, which a real nginx rejects ("add_header"
+// directive is not allowed here) while every fake accepted it.
+func TestServerLevelIfHoldsOnlyRewriteDirectives(t *testing.T) {
+	for _, s := range Catalogue() {
+		for _, vars := range variants(s) {
+			r, err := Render(s.Name, "example.com", vars)
+			if err != nil {
+				if s.check != nil { // a cross-field rule may refuse a combination
+					continue
+				}
+				t.Fatalf("%s %v: %v", s.Name, vars, err)
+			}
+			depth, inIf := 0, false
+			for i, line := range strings.Split(r.Server, "\n") {
+				f := strings.Fields(line)
+				if len(f) == 0 || strings.HasPrefix(f[0], "#") {
+					continue
+				}
+				if inIf && depth == 1 && f[0] != "}" && !serverIfDirectives[f[0]] {
+					t.Errorf("%s %v line %d: %q inside a server-level if", s.Name, vars, i+1, f[0])
+				}
+				if f[0] == "if" && depth == 0 {
+					inIf = true
+				}
+				depth += strings.Count(line, "{") - strings.Count(line, "}")
+				if depth == 0 {
+					inIf = false
+				}
+			}
+		}
+	}
+}
+
+// variants are the defaults plus each bool and enum value set on its own, so
+// every template branch renders at least once.
+func variants(s Snippet) []map[string]string {
+	base := map[string]string{}
+	for _, v := range s.Vars {
+		switch v.Kind {
+		case KindUpstream:
+			base[v.Name] = "http://127.0.0.1:3000"
+		case KindOrigin:
+			base[v.Name] = "https://app.example.org"
+		}
+	}
+	out := []map[string]string{base}
+	for _, v := range s.Vars {
+		var vals []string
+		switch v.Kind {
+		case KindBool:
+			vals = []string{"true", "false"}
+		case KindEnum:
+			vals = v.Options
+		}
+		for _, val := range vals {
+			m := map[string]string{v.Name: val}
+			for k, x := range base {
+				if k != v.Name {
+					m[k] = x
+				}
+			}
+			out = append(out, m)
+		}
+	}
+	return out
+}

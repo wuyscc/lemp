@@ -6,17 +6,18 @@ add_header Vary Origin always;
 add_header Access-Control-Allow-Credentials true always;
 {{- end}}
 
+# Preflight answers. This file sits in the server block, where an `if` may
+# only hold rewrite directives (set, return), not add_header: the preflight
+# headers are variables that stay empty, so not sent, on other requests.
+set $meow_cors_methods "";
+set $meow_cors_headers "";
+set $meow_cors_max_age "";
 if ($request_method = OPTIONS) {
-    add_header Access-Control-Allow-Origin {{.V.origin}} always;
-{{- if ne .V.origin "*"}}
-    add_header Vary Origin always;
-{{- end}}
-{{- if eq .V.credentials "true"}}
-    add_header Access-Control-Allow-Credentials true always;
-{{- end}}
-    add_header Access-Control-Allow-Methods {{.V.methods}} always;
-    add_header Access-Control-Allow-Headers Content-Type,Authorization,X-Requested-With always;
-    add_header Access-Control-Max-Age {{.V.max_age}} always;
-    add_header Content-Length 0;
+    set $meow_cors_methods {{.V.methods}};
+    set $meow_cors_headers Content-Type,Authorization,X-Requested-With;
+    set $meow_cors_max_age {{.V.max_age}};
     return 204;
 }
+add_header Access-Control-Allow-Methods $meow_cors_methods always;
+add_header Access-Control-Allow-Headers $meow_cors_headers always;
+add_header Access-Control-Max-Age $meow_cors_max_age always;

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -48,7 +47,7 @@ type liveServer struct {
 type adoptReq struct {
 	Type string `json:"type" validate:"required,oneof=database user"`
 	Name string `json:"name" validate:"required,max=64"`
-	Host string `json:"host" validate:"omitempty,oneof=localhost 127.0.0.1"` // users only; default localhost
+	Host string `json:"host" validate:"omitempty,db_host"` // users only; default localhost
 }
 
 // registered returns the registry's database names and "user@host" keys.
@@ -111,46 +110,6 @@ func (d *dbs) live(c fiber.Ctx) error {
 		out.Grants = append(out.Grants, liveGrant{g.DB, g.User, g.Host, g.Privileges})
 	}
 	return api.OK(c, out)
-}
-
-// privilegesFromLive maps the privilege names the server reports on one
-// database to the registry's form: a preset when the set matches or exceeds
-// it, else an allowlisted list. ok is false when the set cannot be expressed
-// (it holds privileges outside the allowlist), so it is left unregistered.
-func privilegesFromLive(names []string) (string, bool) {
-	set := map[string]bool{}
-	for _, n := range names {
-		set[strings.ToUpper(n)] = true
-	}
-	has := func(list []string) bool {
-		for _, p := range list {
-			if !set[p] {
-				return false
-			}
-		}
-		return true
-	}
-	if set["ALL PRIVILEGES"] || has(db.PrivilegeList) {
-		return "all", true
-	}
-	for _, n := range names {
-		if !slices.Contains(db.PrivilegeList, strings.ToUpper(n)) {
-			return "", false
-		}
-	}
-	p, err := db.ParsePrivileges(strings.Join(names, ","))
-	if err != nil {
-		return "", false
-	}
-	c, _ := p.Canonical()
-	for _, name := range []string{"read_write", "read_only"} {
-		if pp, err := db.ParsePrivileges(db.Presets[name]); err == nil {
-			if pc, _ := pp.Canonical(); pc == c {
-				return name, true
-			}
-		}
-	}
-	return c, true
 }
 
 // adopt registers an object that already exists on the server: it checks the
@@ -245,7 +204,7 @@ func lastID(r sql.Result) int64 { id, _ := r.LastInsertId(); return id }
 // registry and not yet recorded there.
 func (d *dbs) importGrants(grants []helper.DBListGrant) error {
 	for _, g := range grants {
-		privs, ok := privilegesFromLive(g.Privileges)
+		privs, ok := db.ClassifyLive(g.Privileges)
 		if !ok {
 			continue
 		}

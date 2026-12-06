@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,16 +30,24 @@ import (
 //     returned in errors: failures report only "ERROR <n> (<sqlstate>)" so a
 //     password quoted back in an error message cannot leak.
 
-var (
-	identRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-	passRe  = regexp.MustCompile(`^[A-Za-z0-9!#$%&()*+,./:;<=>?@\[\]^_{|}~-]{8,128}$`)
-	sqlErr  = regexp.MustCompile(`ERROR ([0-9]{4,5}) \(([0-9A-Z]{5})\)`)
-)
-
 const (
 	MinPassword = 8
 	MaxPassword = 128
 	MaxIdent    = 32
+)
+
+// namePattern and passwordPattern are the regex sources of the name and
+// password rules. They are written in the subset RE2 and JavaScript share, and
+// shipped to the web in Rules, so the UI validates with the very same text.
+var (
+	namePattern     = fmt.Sprintf(`^[a-z][a-z0-9_]{0,%d}$`, MaxIdent-1)
+	passwordPattern = fmt.Sprintf(`^[A-Za-z0-9!#$%%&()*+,./:;<=>?@\[\]^_{|}~-]{%d,%d}$`, MinPassword, MaxPassword)
+)
+
+var (
+	identRe = regexp.MustCompile(namePattern)
+	passRe  = regexp.MustCompile(passwordPattern)
+	sqlErr  = regexp.MustCompile(`ERROR ([0-9]{4,5}) \(([0-9A-Z]{5})\)`)
 )
 
 // reserved names that may never be used as a database or user name: system
@@ -62,6 +71,9 @@ var Charsets = map[string][]string{
 	"utf8mb4": {"utf8mb4_unicode_ci", "utf8mb4_general_ci", "utf8mb4_unicode_520_ci", "utf8mb4_bin"},
 	"latin1":  {"latin1_swedish_ci", "latin1_general_ci", "latin1_bin"},
 }
+
+// PresetNames lists the presets in display order.
+var PresetNames = []string{"read_only", "read_write", "all"}
 
 // Presets maps preset names to the privilege list granted on `db`.*.
 var Presets = map[string]string{
@@ -150,6 +162,44 @@ func (p Privileges) sql() (string, error) {
 	return strings.Join(out, ", "), nil
 }
 
+// ClassifyLive maps the privilege names a server reports on one database to
+// the registry's form: "all" when the set matches or exceeds the all preset
+// (ALL PRIVILEGES, or every allowlisted privilege), else a preset name when the
+// set equals one, else the canonical allowlisted list. ok is false when the set
+// holds privileges outside the allowlist (or is empty), so it cannot be
+// expressed.
+func ClassifyLive(names []string) (string, bool) {
+	set := map[string]bool{}
+	for _, n := range names {
+		n = strings.ToUpper(n)
+		if !slices.Contains(PrivilegeList, n) && n != "ALL PRIVILEGES" {
+			continue
+		}
+		set[n] = true
+	}
+	if set["ALL PRIVILEGES"] || len(set) == len(PrivilegeList) {
+		return "all", true
+	}
+	for _, n := range names {
+		if !slices.Contains(PrivilegeList, strings.ToUpper(n)) {
+			return "", false
+		}
+	}
+	p, err := ParsePrivileges(strings.Join(names, ","))
+	if err != nil {
+		return "", false
+	}
+	c, _ := p.Canonical()
+	for _, name := range []string{"read_write", "read_only"} {
+		if pp, err := ParsePrivileges(Presets[name]); err == nil {
+			if pc, _ := pp.Canonical(); pc == c {
+				return name, true
+			}
+		}
+	}
+	return c, true
+}
+
 func printable(s string) string {
 	if len(s) > 40 {
 		s = s[:40]
@@ -170,3 +220,29 @@ func GrantDB(name string) string { return "`" + strings.ReplaceAll(name, "_", `\
 
 // NoAutoCreateUser stops a MariaDB GRANT from creating a missing account.
 const NoAutoCreateUser = "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'NO_AUTO_CREATE_USER');\n"
+
+// Rules is the DB rule set the REST layer ships to the web (inside GET
+// /db-server), so the UI validates with these values instead of copies.
+type Rules struct {
+	Charsets        map[string][]string `json:"charsets"`
+	Hosts           []string            `json:"hosts"`
+	Presets         []string            `json:"privileges"`
+	PrivilegeList   []string            `json:"privilege_list"`
+	ReservedNames   []string            `json:"reserved_names"`
+	ReservedPrefix  string              `json:"reserved_db_prefix"`
+	Password        PasswordRules       `json:"password"`
+	NamePattern     string              `json:"name_pattern"`
+	PasswordPattern string              `json:"password_pattern"`
+}
+
+type PasswordRules struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+}
+
+// GetRules returns the current rules.
+func GetRules() Rules {
+	return Rules{Charsets: Charsets, Hosts: slices.Clone(Hosts), Presets: slices.Clone(PresetNames),
+		PrivilegeList: slices.Clone(PrivilegeList), ReservedNames: ReservedNames(), ReservedPrefix: ReservedPrefix,
+		Password: PasswordRules{MinPassword, MaxPassword}, NamePattern: namePattern, PasswordPattern: passwordPattern}
+}

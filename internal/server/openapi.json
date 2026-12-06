@@ -7730,7 +7730,8 @@
       "type": "array",
       "items": {
        "type": "string"
-      }
+      },
+      "description": "Preset names, in display order"
      },
      "reserved_names": {
       "type": "array",
@@ -7757,7 +7758,15 @@
       "items": {
        "type": "string"
       },
-      "description": "Privileges allowed in a custom grant list"
+      "description": "Privileges allowed in a custom grant list, in canonical order"
+     },
+     "name_pattern": {
+      "type": "string",
+      "description": "Regex source (RE2/JavaScript common subset) a database or user name must match"
+     },
+     "password_pattern": {
+      "type": "string",
+      "description": "Regex source a password must match"
      }
     }
    },

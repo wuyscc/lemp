@@ -85,6 +85,23 @@ func TestDBServerInfo(t *testing.T) {
 		d["reserved_db_prefix"] != "test_" || !strings.Contains(fmt.Sprint(d["reserved_names"]), "information_schema") {
 		t.Fatalf("%d %v", code, out)
 	}
+	r := dbm.GetRules()
+	if d["name_pattern"] != r.NamePattern || d["password_pattern"] != r.PasswordPattern ||
+		!reflect.DeepEqual(d["privileges"], []any{"read_only", "read_write", "all"}) {
+		t.Fatalf("rules not shipped: %v", d)
+	}
+}
+
+func TestDBHostValidatedFromRules(t *testing.T) {
+	de := newDBEnv(t)
+	for _, h := range dbm.Hosts {
+		if code, out := de.req(t, "POST", "/api/v1/db-users", map[string]any{"name": "u_" + strings.ReplaceAll(h, ".", "_"), "host": h, "generate_password": true}); code != 201 {
+			t.Fatalf("%s: %d %v", h, code, out)
+		}
+	}
+	if code, _ := de.req(t, "POST", "/api/v1/db-users", map[string]any{"name": "evil", "host": "%", "generate_password": true}); code != 422 {
+		t.Fatal(code)
+	}
 }
 
 func TestDatabaseCreateShowDelete(t *testing.T) {

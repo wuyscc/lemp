@@ -25,6 +25,7 @@ func init() {
 	ident := fmt.Sprintf("must be 1-%d lowercase letters, digits or '_', start with a letter, and not be a reserved name", db.MaxIdent)
 	api.Register("db_name", db.ValidName, ident+" or start with '"+db.ReservedPrefix+"'")
 	api.Register("db_user", db.ValidUser, ident)
+	api.Register("db_host", db.ValidHost, "must be one of: "+strings.Join(db.Hosts, ", "))
 	api.Register("db_privileges", func(v string) bool { _, err := db.ParsePrivileges(v); return err == nil },
 		"must be read_only, read_write, all, or a comma separated list of allowed privileges")
 	api.Register("db_password", db.ValidPassword, fmt.Sprintf("must be %d-%d printable ASCII characters without spaces, quotes or backslashes",
@@ -79,7 +80,7 @@ type grantReq struct {
 
 type dbUserReq struct {
 	Name     string     `json:"name" validate:"required,db_user"`
-	Host     string     `json:"host" validate:"omitempty,oneof=localhost 127.0.0.1"` // default localhost
+	Host     string     `json:"host" validate:"omitempty,db_host"` // default localhost
 	Password string     `json:"password" validate:"omitempty,db_password"`
 	Generate bool       `json:"generate_password"`
 	Grants   []grantReq `json:"grants" validate:"max=100,dive"`
@@ -153,11 +154,10 @@ func parseID(s string) (int64, bool) {
 // --- server info ---
 
 func (d *dbs) info(c fiber.Ctx) error {
-	return api.OK(c, fiber.Map{"engine": d.env.DB.Engine, "charsets": db.Charsets, "hosts": db.Hosts,
-		"privileges":     []string{"read_only", "read_write", "all"},
-		"privilege_list": db.PrivilegeList,
-		"reserved_names": db.ReservedNames(), "reserved_db_prefix": db.ReservedPrefix,
-		"password": fiber.Map{"min": db.MinPassword, "max": db.MaxPassword}})
+	return api.OK(c, struct {
+		Engine string `json:"engine"`
+		db.Rules
+	}{d.env.DB.Engine, db.GetRules()})
 }
 
 // --- databases ---

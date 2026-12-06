@@ -31,6 +31,10 @@ export type DbServer = {
 	reserved_names: string[];
 	reserved_db_prefix: string;
 	password: { min: number; max: number };
+	/** Regex source a database or user name must match. */
+	name_pattern: string;
+	/** Regex source a password must match. */
+	password_pattern: string;
 };
 
 export type LiveDatabase = { name: string; charset: string; collation: string; registered: boolean; adoptable: boolean };
@@ -49,10 +53,10 @@ export const PRIV_LABEL: Record<string, string> = {
 	all: 'All on this database'
 };
 
-/** A grant is a preset name or a comma separated list of allowed privileges ("SELECT, INSERT"). */
-export const isPreset = (p: string) => p in PRIV_LABEL;
+/** `presets` and the allowed list come from GET /db-server. A grant is a preset name or a comma separated list of allowed privileges ("SELECT, INSERT"). */
+export const isPreset = (p: string, presets: string[]) => presets.includes(p);
 export const privLabel = (p: string) => PRIV_LABEL[p] ?? p;
-export const parsePrivList = (p: string) => (p && !isPreset(p) ? p.split(',').map((x) => x.trim()).filter(Boolean) : []);
+export const parsePrivList = (p: string, presets: string[]) => (p && !isPreset(p, presets) ? p.split(',').map((x) => x.trim()).filter(Boolean) : []);
 /** Canonical order, as the server stores it. */
 export const joinPrivList = (picked: string[], all: string[]) => all.filter((x) => picked.includes(x)).join(', ');
 

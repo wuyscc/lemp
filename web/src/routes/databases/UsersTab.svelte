@@ -42,7 +42,7 @@
 	let newGrants = $state<Record<number, string>>({});
 	// /db-server data is static for the page's lifetime, so schemas and defaults are built once.
 	const boot = untrack(() => info);
-	const createSchema = createUserSchema(boot, boot.password);
+	const createSchema = createUserSchema(boot, boot);
 	const create = superForm(defaults({ name: '', host: boot.hosts[0] ?? 'localhost', generate: true, password: '' }, zod4(createSchema)), {
 		SPA: true,
 		dataType: 'json',
@@ -87,7 +87,7 @@
 	// --- change password ---
 	let pwUser = $state<DBUser | null>(null);
 	let pwError = $state('');
-	const pwSchema = setPasswordSchema(boot.password);
+	const pwSchema = setPasswordSchema(boot);
 	const pw = superForm(defaults({ generate: true, password: '' }, zod4(pwSchema)), {
 		SPA: true,
 		dataType: 'json',

@@ -17,7 +17,7 @@
 	const CUSTOM = '__custom';
 	// Rows switched to Custom before any box is ticked (they have no value yet).
 	let customRows = $state<Record<number, boolean>>({});
-	const isCustom = (id: number) => customRows[id] || (!!value[id] && !isPreset(value[id]));
+	const isCustom = (id: number) => customRows[id] || (!!value[id] && !isPreset(value[id], privileges));
 	function set(id: number, p: string) {
 		const next = { ...value };
 		if (p) next[id] = p;
@@ -27,14 +27,14 @@
 	function choose(id: number, p: string) {
 		if (p === CUSTOM) {
 			customRows[id] = true;
-			if (isPreset(value[id] ?? '')) set(id, '');
+			if (isPreset(value[id] ?? '', privileges)) set(id, '');
 			return;
 		}
 		customRows[id] = false;
 		set(id, p);
 	}
 	function toggle(id: number, priv: string, on: boolean) {
-		const cur = parsePrivList(value[id] ?? '');
+		const cur = parsePrivList(value[id] ?? '', privileges);
 		set(id, joinPrivList(on ? [...cur, priv] : cur.filter((x) => x !== priv), privilegeList));
 	}
 </script>
@@ -57,7 +57,7 @@
 						<fieldset class="grid grid-cols-2 gap-x-3 gap-y-1 sm:col-span-2" aria-label="Privileges on {d.name}">
 							{#each privilegeList as p}
 								<label class="flex items-center gap-2 text-xs">
-									<input type="checkbox" checked={parsePrivList(value[d.id] ?? '').includes(p)} onchange={(e) => toggle(d.id, p, e.currentTarget.checked)} />
+									<input type="checkbox" checked={parsePrivList(value[d.id] ?? '', privileges).includes(p)} onchange={(e) => toggle(d.id, p, e.currentTarget.checked)} />
 									{p}
 								</label>
 							{/each}

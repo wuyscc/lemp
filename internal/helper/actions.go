@@ -2,8 +2,6 @@ package helper
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -12,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"meow/internal/core/fsx"
 	"meow/internal/core/sys"
 )
 
@@ -143,44 +142,8 @@ func (s *Server) writeAtomic(ctx context.Context, raw json.RawMessage) (any, err
 	}
 	st := owner.Sys().(*syscall.Stat_t)
 
-	if err := replace(dir, base, a.Content, int(st.Uid), int(st.Gid), perm); err != nil {
+	if err := fsx.WriteFileRoot(dir, base, []byte(a.Content), perm, int(st.Uid), int(st.Gid)); err != nil {
 		return nil, errf(CodeIO, err.Error())
 	}
 	return struct{}{}, nil
-}
-
-// replace atomically replaces base in dir via a temp file and rename.
-func replace(dir *os.Root, base, content string, uid, gid int, perm fs.FileMode) error {
-	rnd := make([]byte, 8)
-	rand.Read(rnd)
-	tmp := "." + base + ".tmp-" + hex.EncodeToString(rnd)
-	f, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	err = writeFile(f, content, uid, gid, perm)
-	if err == nil {
-		err = dir.Rename(tmp, base)
-	}
-	if err != nil {
-		dir.Remove(tmp)
-	}
-	return err
-}
-
-func writeFile(f *os.File, content string, uid, gid int, perm fs.FileMode) error {
-	defer f.Close()
-	if _, err := f.WriteString(content); err != nil {
-		return err
-	}
-	if err := f.Chown(uid, gid); err != nil {
-		return err
-	}
-	if err := f.Chmod(perm); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	return f.Close()
 }

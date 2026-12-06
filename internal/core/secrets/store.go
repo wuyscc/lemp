@@ -3,7 +3,6 @@ package secrets
 import (
 	"bufio"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"meow/internal/core/fsx"
 )
 
 // StoreContext binds the credentials file to its purpose.
@@ -77,36 +78,10 @@ func (s *Store) save(m map[string]string) error {
 	if err := ensureDir(dir); err != nil {
 		return err
 	}
-	var suf [8]byte
-	if _, err := rand.Read(suf[:]); err != nil {
-		return err
-	}
-	tmp := filepath.Join(dir, "."+filepath.Base(s.Path)+".tmp-"+hex.EncodeToString(suf[:]))
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(sealed)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = rename(tmp, s.Path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	// Make the rename durable. Best effort: some filesystems cannot sync a
-	// directory, and the data is already safely renamed.
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		d.Close()
-	}
-	return nil
+	return fsx.WriteFileWith(s.Path, sealed, 0o600, fsx.WriteOptions{
+		SyncDir: true,
+		Rename:  rename,
+	})
 }
 
 // ensureDir creates dir 0700 and tightens an existing one: the directory

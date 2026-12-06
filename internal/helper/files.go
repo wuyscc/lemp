@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"meow/internal/core/fsx"
 )
 
 // ValidFilePath: "" (the site root) or a relative path of at most
@@ -279,7 +281,7 @@ func (s *Server) putFile(domain, rel string, data []byte, overwrite bool) error 
 	default:
 		return mapFSErr(err)
 	}
-	if err := replace(dir, base, string(data), uid, gid, perm); err != nil {
+	if err := fsx.WriteFileRoot(dir, base, data, perm, uid, gid); err != nil {
 		return mapFSErr(err)
 	}
 	return nil

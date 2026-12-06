@@ -2,6 +2,7 @@ package txn
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -285,5 +286,64 @@ func TestSecondBeginDiscardsFirst(t *testing.T) {
 	}
 	if e.state() != "changed created" {
 		t.Fatal(e.state())
+	}
+}
+
+type failingReloadHost struct {
+	fakeHost
+	failFirst bool
+}
+
+func (h *failingReloadHost) Reload(ctx context.Context, s string) error {
+	_ = h.fakeHost.Reload(ctx, s)
+	if h.failFirst {
+		h.failFirst = false
+		return errors.New("reload boom")
+	}
+	return nil
+}
+
+func TestTransactNilUIAndReloadFailureRollsBackAndReapplies(t *testing.T) {
+	d := t.TempDir()
+	f := sys.NewFake()
+	h := &failingReloadHost{failFirst: true}
+	tx := New(f, nil, h, h)
+
+	p := filepath.Join(d, "site.conf")
+	if err := os.WriteFile(p, []byte("orig"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	step := func() (func() error, bool, error) {
+		prev, _ := os.ReadFile(p)
+		if err := os.WriteFile(p, []byte("new"), 0o644); err != nil {
+			return nil, false, err
+		}
+		return func() error { return os.WriteFile(p, prev, 0o644) }, true, nil
+	}
+
+	err := tx.Transact(context.Background(), false, []Step{step}, "nginx")
+	var re *ReloadError
+	if !errors.As(err, &re) {
+		t.Fatalf("expected ReloadError, got %v", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != "orig" {
+		t.Fatalf("expected rollback to orig, got %q", got)
+	}
+	if h.svcCalls() != "reload nginx,reload nginx" {
+		t.Fatalf("expected reload + reapply reload, got %q", h.svcCalls())
+	}
+}
+
+func TestTransactSkipsCheckWhenUnchanged(t *testing.T) {
+	f := sys.NewFake()
+	h := &fakeHost{}
+	tx := New(f, nil, h, h)
+	noop := func() (func() error, bool, error) { return nil, false, nil }
+	if err := tx.Transact(context.Background(), false, []Step{noop}, "nginx"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Calls()) != 0 || len(h.calls) != 0 {
+		t.Fatalf("expected no checks/reloads, got runner=%v host=%v", f.Calls(), h.calls)
 	}
 }

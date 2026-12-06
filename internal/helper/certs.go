@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"meow/internal/core/stack/site"
+	"meow/internal/core/txn"
 )
 
 // Cert file names inside a certificate directory (certbot's live/<domain> or
@@ -332,12 +333,12 @@ func (s *Server) install(ctx context.Context, domain, source string, chain []*x5
 		return CertInfo{}, err
 	}
 	dir := s.certDir(domain)
-	steps := []step{
-		func() (snapshot, error) { return s.put(dir, certKeyFile, keyPEM, 0o600, -1) },
-		func() (snapshot, error) { return s.put(dir, certChainFile, cb.String(), 0o644, -1) },
-		func() (snapshot, error) { return s.put(dir, certSourceFile, source+"\n", 0o644, -1) },
+	steps := []txn.Step{
+		s.put(dir, certKeyFile, keyPEM, 0o600, -1),
+		s.put(dir, certChainFile, cb.String(), 0o644, -1),
+		s.put(dir, certSourceFile, source+"\n", 0o644, -1),
 	}
-	if err := s.transact(ctx, steps, nginxTarget()); err != nil {
+	if err := s.transact(ctx, steps, "nginx"); err != nil {
 		return CertInfo{}, err
 	}
 	return certInfo(domain, source, chain[0]), nil
@@ -613,11 +614,11 @@ func (s *Server) certRemove(ctx context.Context, raw json.RawMessage) (any, erro
 		_, err := s.run(ctx, CodeExecFailed, certbotBin, "delete", "--cert-name", a.Domain, "--non-interactive", "--config-dir", s.cfg.LEDir)
 		return struct{}{}, err
 	}
-	var steps []step
+	var steps []txn.Step
 	for _, f := range []string{certKeyFile, certChainFile, certSourceFile} {
-		steps = append(steps, func() (snapshot, error) { return s.remove(dir, f) })
+		steps = append(steps, s.remove(dir, f))
 	}
-	if err := s.transact(ctx, steps, nginxTarget()); err != nil {
+	if err := s.transact(ctx, steps, "nginx"); err != nil {
 		return nil, err
 	}
 	s.removeCertDir(a.Domain)

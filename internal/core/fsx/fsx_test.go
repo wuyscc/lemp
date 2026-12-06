@@ -54,3 +54,29 @@ func TestWriteFileMissingDir(t *testing.T) {
 		t.Fatal("want error")
 	}
 }
+
+func TestWriteFileRoot(t *testing.T) {
+	d := t.TempDir()
+	r, err := os.OpenRoot(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := WriteFileRoot(r, "cfg.conf", []byte("hello"), 0o640, -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(d, "cfg.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(filepath.Join(d, "cfg.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "hello" || st.Mode().Perm() != 0o640 {
+		t.Fatalf("got %q %v", b, st.Mode())
+	}
+	if es, _ := os.ReadDir(d); len(es) != 1 {
+		t.Fatalf("leftovers: %v", es)
+	}
+}

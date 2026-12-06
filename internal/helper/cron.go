@@ -153,13 +153,13 @@ func (s *Server) cronWrite(ctx context.Context, raw json.RawMessage) (any, error
 		return nil, err
 	}
 	if len(a.Entries) == 0 {
-		_, err = s.remove(s.cfg.CronDir, cronFile(a.Domain))
+		_, _, err = s.remove(s.cfg.CronDir, cronFile(a.Domain))()
 		return struct{}{}, err
 	}
 	conf, err := s.renderCron(a)
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.put(s.cfg.CronDir, cronFile(a.Domain), conf, 0o644, -1)
+	_, _, err = s.put(s.cfg.CronDir, cronFile(a.Domain), conf, 0o644, -1)()
 	return struct{}{}, err
 }

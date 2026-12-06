@@ -17,6 +17,7 @@ import (
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
+	"meow/internal/core/txn"
 )
 
 const (
@@ -205,8 +206,7 @@ func (s *Server) saveNginx(ctx context.Context, a NginxFileSaveArgs) error {
 			return err
 		}
 	}
-	write := func() (snapshot, error) { return s.put(dir, base, conf, 0o644, -1) }
-	return s.transact(ctx, []step{write}, nginxTarget())
+	return s.transact(ctx, []txn.Step{s.put(dir, base, conf, 0o644, -1)}, "nginx")
 }
 
 // prepareNginx validates a request, applies the ownership policy and stages the

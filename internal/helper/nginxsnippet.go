@@ -10,6 +10,7 @@ import (
 
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
+	"meow/internal/core/txn"
 )
 
 // snippetTestFile is the throwaway vhost that stages a snippet that no live
@@ -157,13 +158,11 @@ func (s *Server) nginxSnippetApply(ctx context.Context, raw json.RawMessage) (an
 	if err := s.ensureSnippetsDir(dir); err != nil {
 		return nil, err
 	}
-	var steps []step
+	var steps []txn.Step
 	for _, f := range p.files {
-		base := path.Base(f.Name)
-		content := f.Content
-		steps = append(steps, func() (snapshot, error) { return s.put(dir, base, content, 0o644, -1) })
+		steps = append(steps, s.put(dir, path.Base(f.Name), f.Content, 0o644, -1))
 	}
-	if err := s.transact(ctx, steps, nginxTarget()); err != nil {
+	if err := s.transact(ctx, steps, "nginx"); err != nil {
 		return nil, err
 	}
 	return NginxSnippetResult{Files: p.files, Vars: p.r.Vars, Output: out}, nil
@@ -189,10 +188,9 @@ func (s *Server) nginxSnippetRemove(ctx context.Context, raw json.RawMessage) (a
 		return nil, err
 	}
 	dir := filepath.Join(s.cfg.NginxDir, snippetsDir)
-	var steps []step
+	var steps []txn.Step
 	for _, n := range names {
-		base := path.Base(n)
-		steps = append(steps, func() (snapshot, error) { return s.remove(dir, base) })
+		steps = append(steps, s.remove(dir, path.Base(n)))
 	}
-	return struct{}{}, s.transact(ctx, steps, nginxTarget())
+	return struct{}{}, s.transact(ctx, steps, "nginx")
 }

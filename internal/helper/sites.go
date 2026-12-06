@@ -16,8 +16,11 @@ import (
 	"syscall"
 	"text/template"
 
+	"meow/internal/core/fsx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
+	"meow/internal/core/sys"
+	"meow/internal/core/txn"
 )
 
 // LogDir is where vhost access/error logs go; never taken from input.
@@ -137,14 +140,14 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 	if err := s.ensureDocRoot(a.Domain, a.Root); err != nil {
 		return nil, err
 	}
-	auth := func() (snapshot, error) { return s.remove(s.cfg.HtpasswdDir, a.Domain) }
+	auth := s.remove(s.cfg.HtpasswdDir, a.Domain)
 	if a.BasicAuth != nil {
 		line := a.BasicAuth.User + ":" + a.BasicAuth.Hash + "\n"
 		// nginx workers (web user) read the file at request time.
-		auth = func() (snapshot, error) { return s.put(s.cfg.HtpasswdDir, a.Domain, line, 0o640, s.cfg.WebGID) }
+		auth = s.put(s.cfg.HtpasswdDir, a.Domain, line, 0o640, s.cfg.WebGID)
 	}
-	vhost := func() (snapshot, error) { return s.put(s.cfg.NginxDir, a.Domain+".conf", conf, 0o644, -1) }
-	return struct{}{}, s.transact(ctx, []step{auth, vhost}, nginxTarget())
+	vhost := s.put(s.cfg.NginxDir, a.Domain+".conf", conf, 0o644, -1)
+	return struct{}{}, s.transact(ctx, []txn.Step{auth, vhost}, "nginx")
 }
 
 func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -162,11 +165,11 @@ func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, err
 	if err := mayDelete(prev, exists, a.Adopt); err != nil {
 		return nil, err
 	}
-	steps := []step{
-		func() (snapshot, error) { return s.remove(s.cfg.NginxDir, a.Domain+".conf") },
-		func() (snapshot, error) { return s.remove(s.cfg.HtpasswdDir, a.Domain) },
+	steps := []txn.Step{
+		s.remove(s.cfg.NginxDir, a.Domain+".conf"),
+		s.remove(s.cfg.HtpasswdDir, a.Domain),
 	}
-	return struct{}{}, s.transact(ctx, steps, nginxTarget())
+	return struct{}{}, s.transact(ctx, steps, "nginx")
 }
 
 func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -185,8 +188,7 @@ func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error
 		return nil, err
 	}
 	p := s.php[a.PHP]
-	st := func() (snapshot, error) { return s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1) }
-	return struct{}{}, s.transact(ctx, []step{st}, phpTarget(p))
+	return struct{}{}, s.transact(ctx, []txn.Step{s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1)}, "php-fpm:"+p.Ver)
 }
 
 func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -198,8 +200,7 @@ func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, errf(CodeInvalidArgs, "invalid domain or php version")
 	}
 	p := s.php[a.PHP]
-	st := func() (snapshot, error) { return s.remove(p.PoolDir, poolFile(a.Domain)) }
-	return struct{}{}, s.transact(ctx, []step{st}, phpTarget(p))
+	return struct{}{}, s.transact(ctx, []txn.Step{s.remove(p.PoolDir, poolFile(a.Domain))}, "php-fpm:"+p.Ver)
 }
 
 func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -214,15 +215,15 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 	if k, m := CheckIni(a.Ini); k != "" {
 		return nil, errf(CodeInvalidArgs, "ini "+k+" "+m)
 	}
-	st := func() (snapshot, error) { return s.remove(p.IniDir, IniFile) }
+	st := s.remove(p.IniDir, IniFile)
 	if len(a.Ini) > 0 {
 		conf, err := render("php.ini.tmpl", iniPairs(a.Ini))
 		if err != nil {
 			return nil, err
 		}
-		st = func() (snapshot, error) { return s.put(p.IniDir, IniFile, conf, 0o644, -1) }
+		st = s.put(p.IniDir, IniFile, conf, 0o644, -1)
 	}
-	return struct{}{}, s.transact(ctx, []step{st}, phpTarget(p))
+	return struct{}{}, s.transact(ctx, []txn.Step{st}, "php-fpm:"+p.Ver)
 }
 
 // ensureDocRoot creates <sites_root>/<domain>[/<root>] (0755, web user) via
@@ -288,77 +289,93 @@ func (s *Server) ensureSessionDir(domain string) error {
 	return nil
 }
 
-// step changes one managed file and returns what is needed to undo it.
-type step func() (snapshot, error)
-
 // snapshot is a managed file's state before a step changed it.
 type snapshot struct {
 	dir, base string
-	changed   bool
 	existed   bool
 	data      []byte
 	uid, gid  int
 	perm      fs.FileMode
 }
 
-// target is the service a transaction validates and then reloads.
-type target struct {
-	testCode  string   // protocol code when the test rejects the change
-	test      []string // validation argv
-	unit      string   // systemd unit to reload
-	fixLabels bool     // repair SELinux labels after the test (nginx -t as root)
-}
+type helperRunner struct{ s *Server }
 
-func nginxTarget() target {
-	return target{testCode: CodeNginxTestFailed, test: []string{"nginx", "-t"}, unit: "nginx", fixLabels: true}
-}
-
-func phpTarget(p *state.PHP) target {
-	return target{testCode: CodePHPTestFailed, test: []string{p.FPMBin, "-t"}, unit: p.FPMService}
-}
-
-// transact runs steps; if any changed a file it runs tg's test then reloads
-// its unit. Any failure restores every file touched so far. It is not
-// core/txn on purpose: steps write through os.Root with fixed ownership,
-// failures carry protocol codes, and there is no UI.
-func (s *Server) transact(ctx context.Context, steps []step, tg target) error {
-	var done []snapshot
-	fail := func(err error) error {
-		for i := len(done) - 1; i >= 0; i-- {
-			if rerr := done[i].restore(); rerr != nil {
-				log.Printf("helper: rollback %s/%s: %v", done[i].dir, done[i].base, rerr)
-			}
-		}
-		return err
+func (r helperRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+	if c.Env == nil {
+		c.Env = helperEnv
 	}
-	changed := false
-	for _, st := range steps {
-		sn, err := st()
-		if err != nil {
-			return fail(err)
-		}
-		done = append(done, sn)
-		changed = changed || sn.changed
+	return r.s.cfg.Runner.Run(ctx, c)
+}
+
+type helperDistro struct{ s *Server }
+
+func (d helperDistro) NginxFixLabels(ctx context.Context) error {
+	d.s.fixNginxLabels(ctx)
+	return nil
+}
+
+func (d helperDistro) PHPFPMBin(ver string) string {
+	if p := d.s.php[ver]; p != nil {
+		return p.FPMBin
 	}
-	if !changed {
+	return "php-fpm" + ver
+}
+
+func (d helperDistro) PHPFPMService(ver string) string {
+	if p := d.s.php[ver]; p != nil {
+		return p.FPMService
+	}
+	return "php" + ver + "-fpm"
+}
+
+type helperServices struct{ s *Server }
+
+func (sv helperServices) Reload(ctx context.Context, svc string) error {
+	_, err := sv.s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", svc)
+	return err
+}
+
+func (sv helperServices) Restart(ctx context.Context, svc string) error {
+	_, err := sv.s.run(ctx, CodeExecFailed, "systemctl", "restart", "--", svc)
+	return err
+}
+
+// transact runs steps via core/txn and maps validation/reload failures to
+// helper protocol error codes.
+func (s *Server) transact(ctx context.Context, steps []txn.Step, targets ...string) error {
+	tx := txn.New(helperRunner{s}, nil, helperDistro{s}, helperServices{s})
+	err := tx.Transact(ctx, false, steps, targets...)
+	if err == nil {
 		return nil
 	}
-	_, err := s.run(ctx, tg.testCode, tg.test[0], tg.test[1:]...)
-	if tg.fixLabels {
-		s.fixNginxLabels(ctx)
-	}
-	if err != nil {
-		return fail(err)
-	}
-	if _, err := s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", tg.unit); err != nil {
-		fail(err)
-		// The unit may have half-applied the new config; reload the restored one.
-		if _, rerr := s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", tg.unit); rerr != nil {
-			log.Printf("helper: reload %s after rollback: %v", tg.unit, rerr)
+	var re *txn.ReloadError
+	if errors.As(err, &re) {
+		if re.RollbackErr != nil {
+			log.Printf("helper: rollback: %v", re.RollbackErr)
 		}
-		return err
+		if re.ReapplyErr != nil {
+			log.Printf("helper: reload %s after rollback: %v", re.Service, re.ReapplyErr)
+		}
 	}
-	return nil
+	var he *Error
+	if errors.As(err, &he) {
+		return he
+	}
+	var ce *txn.CheckError
+	if errors.As(err, &ce) {
+		if ce.RollbackErr != nil {
+			log.Printf("helper: rollback: %v", ce.RollbackErr)
+		}
+		if ctx.Err() != nil {
+			return errf(CodeTimeout, ce.Cmd+": "+ctx.Err().Error())
+		}
+		code := CodeNginxTestFailed
+		if strings.HasPrefix(ce.Target, "php-fpm:") {
+			code = CodePHPTestFailed
+		}
+		return errf(code, strings.TrimSpace(ce.Cmd+": "+ce.Err.Error()+"\n"+string(ce.Output)))
+	}
+	return errf(CodeInternal, err.Error())
 }
 
 // fixNginxLabels repairs the SELinux label of /run/nginx.pid, which `nginx -t`
@@ -399,60 +416,62 @@ func take(d *os.Root, dir, base string) (snapshot, error) {
 }
 
 // put atomically writes dir/base owned by dir's owner (group gid if >= 0).
-func (s *Server) put(dir, base, content string, perm fs.FileMode, gid int) (snapshot, error) {
-	d, err := os.OpenRoot(dir)
-	if err != nil {
-		return snapshot{}, errf(CodeIO, err.Error())
+func (s *Server) put(dir, base, content string, perm fs.FileMode, gid int) txn.Step {
+	return func() (func() error, bool, error) {
+		d, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, false, errf(CodeIO, err.Error())
+		}
+		defer d.Close()
+		sn, err := take(d, dir, base)
+		if err != nil {
+			return nil, false, err
+		}
+		fi, err := d.Stat(".")
+		if err != nil {
+			return nil, false, errf(CodeIO, err.Error())
+		}
+		st := fi.Sys().(*syscall.Stat_t)
+		if gid < 0 {
+			gid = int(st.Gid)
+		}
+		if err := fsx.WriteFileRoot(d, base, []byte(content), perm, int(st.Uid), gid); err != nil {
+			return nil, false, errf(CodeIO, err.Error())
+		}
+		return sn.restore, true, nil
 	}
-	defer d.Close()
-	sn, err := take(d, dir, base)
-	if err != nil {
-		return sn, err
-	}
-	fi, err := d.Stat(".")
-	if err != nil {
-		return sn, errf(CodeIO, err.Error())
-	}
-	st := fi.Sys().(*syscall.Stat_t)
-	if gid < 0 {
-		gid = int(st.Gid)
-	}
-	if err := replace(d, base, content, int(st.Uid), gid, perm); err != nil {
-		return sn, errf(CodeIO, err.Error())
-	}
-	sn.changed = true
-	return sn, nil
 }
 
 // remove deletes dir/base if present.
-func (s *Server) remove(dir, base string) (snapshot, error) {
-	d, err := os.OpenRoot(dir)
-	if err != nil {
-		return snapshot{}, errf(CodeIO, err.Error())
+func (s *Server) remove(dir, base string) txn.Step {
+	return func() (func() error, bool, error) {
+		d, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, false, errf(CodeIO, err.Error())
+		}
+		defer d.Close()
+		sn, err := take(d, dir, base)
+		if err != nil || !sn.existed {
+			return nil, false, err
+		}
+		if err := d.Remove(base); err != nil {
+			return nil, false, errf(CodeIO, err.Error())
+		}
+		return sn.restore, true, nil
 	}
-	defer d.Close()
-	sn, err := take(d, dir, base)
-	if err != nil || !sn.existed {
-		return sn, err
-	}
-	if err := d.Remove(base); err != nil {
-		return sn, errf(CodeIO, err.Error())
-	}
-	sn.changed = true
-	return sn, nil
 }
 
 func (sn snapshot) restore() error {
-	if !sn.changed {
-		return nil
-	}
 	d, err := os.OpenRoot(sn.dir)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
 	if !sn.existed {
-		return d.Remove(sn.base)
+		if err := d.Remove(sn.base); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
 	}
-	return replace(d, sn.base, string(sn.data), sn.uid, sn.gid, sn.perm)
+	return fsx.WriteFileRoot(d, sn.base, sn.data, sn.perm, sn.uid, sn.gid)
 }

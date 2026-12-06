@@ -23,6 +23,8 @@
 
 ## Rulings made while planning
 
+- `distro.MySQLRoot` returns the generated password instead of saving credentials itself (`distro` stays free of credential storage); `distro.Options` gains `Rand io.Reader`; the MySQL installer in `stack/db` (Task 8) saves a non-empty result as `mysql_root_password` and prints it once. Passwords never go in argv (bash put them in `-p...`; the Go port improves on that). Decided after the Task 3 review.
+
 - `phpcfg`'s upgrade of pre-snippet vhosts (`phpcfg_old_vhosts`, `phpcfg_upgrade*`, which call `vhost_list`, `vhost_get`, `vhost_include_has`) depends on the vhost module and is milestone 4. Milestone 3 ports `phpcfg` show/set/validate and the nginx snippet writer only; milestone 4 adds the upgrade. (Cost if wrong: one function moves milestones.)
 - `distro` exposes repo probe **URLs**, not probe results: HTTP lives only in `versions`, so `distro` stays free of the network.
 - Env presets (`MEOW_<VAR>`) reach `prompt`/`versions` as a `Getenv` func supplied by the caller; the cobra layer will build it in milestone 5.
@@ -115,7 +117,8 @@ type Distro interface {
     // databases
     MariaDBRepo(ctx context.Context, ver string) error; MariaDBInstall(ctx context.Context) error
     MySQLRepo(ctx context.Context, ver string) error; MySQLInstall(ctx context.Context) error
-    MySQLService() string; MySQLRoot(ctx context.Context) error
+    MySQLService() string
+    MySQLRoot(ctx context.Context) (newPassword string, err error) // EL: replaces the expired temporary root password and returns the generated one (the caller saves it with secrets.Store as `mysql_root_password`); Debian returns ""
     DBConfFile(engine string) string; DBConfInclude(ctx context.Context, cnf string) error
     // system
     SELinux(ctx context.Context, sitesRoot string) error
@@ -127,7 +130,7 @@ type Distro interface {
     RepoProbeURL(product, version string) string          // mariadb|mysql|php; php returns "" on Debian (see PHPIndexURL)
     PHPIndexURL() string                                  // Debian family: the Packages.gz index of Sury/ondrej; EL: ""
 }
-type Options struct { Info osinfo.Info; Root string; Runner sys.Runner; UI *ui.UI; Svc svc.Manager }
+type Options struct { Info osinfo.Info; Root string; Runner sys.Runner; UI *ui.UI; Svc svc.Manager; Rand io.Reader /* nil = crypto/rand; password generation */ }
 func New(o Options) (Distro, error)                       // by Info.Family
 type Host struct { D Distro; S svc.Manager }              // implements txn.Host: NginxFixLabels, PHPFPMBin, PHPFPMService from D; Reload/Restart from S
 ```
@@ -143,7 +146,7 @@ type Host struct { D Distro; S svc.Manager }              // implements txn.Host
 
 **Interfaces:** implements the `Distro` interface from Task 3 (read `internal/core/distro/distro.go` first); `New` returns it for `Family == "rhel"`.
 
-- [ ] **Step 1: Write failing tests** (Fake + temp Root): `contract_test.go` asserts both families satisfy `Distro` (compile-time) and that the exported method sets are identical (reflect over `reflect.TypeOf((*Distro)(nil)).Elem()` vs each concrete type), mirroring the bash "same contract" test; EL package commands (`dnf -q install -y …` as bash, `rpm -qa` pattern, `dnf -q info`) with the stubs from `distro_test.sh` (`rpm -qa mariadb-server` prints a package; nginx exists, `nope` does not); path helpers (`php83-php-fpm`, `/opt/remi/php83/root/usr/sbin/php-fpm`, `/etc/opt/remi/php83/php-fpm.d/www.conf`, ini dir `/etc/opt/remi/php83/php.d`, sock `/var/opt/remi/php83/run/php-fpm/www.sock`, cli); `PHPPost` chown/chmod of session, wsdlcache, opcache dirs only when they exist; SELinux behaviours (disabled => "SELinux is disabled; nothing to configure" and no commands; enforcing => policycoreutils install, setsebool, semanage/restorecon command, exact strings); `SELinuxProxy` skipped when disabled; `NginxFixLabels` restorecon only if the pid file exists; `FirewallOpen` only when firewalld is active; EL8 disables the mariadb/mysql dnf modules before repo use (OS major 8 vs 9); `MySQLRoot` behaviour; `DBConfInclude` appends `!includedir /etc/my.cnf.d` to `/etc/my.cnf` (under Root) exactly once (second call no change); certbot installs EPEL first; `RepoProbeURL` for mariadb, mysql and php per EL major and arch, `PHPIndexURL` "" .
+- [ ] **Step 1: Write failing tests** (Fake + temp Root): `contract_test.go` asserts both families satisfy `Distro` (compile-time) and that the exported method sets are identical (reflect over `reflect.TypeOf((*Distro)(nil)).Elem()` vs each concrete type), mirroring the bash "same contract" test; EL package commands (`dnf -q install -y …` as bash, `rpm -qa` pattern, `dnf -q info`) with the stubs from `distro_test.sh` (`rpm -qa mariadb-server` prints a package; nginx exists, `nope` does not); path helpers (`php83-php-fpm`, `/opt/remi/php83/root/usr/sbin/php-fpm`, `/etc/opt/remi/php83/php-fpm.d/www.conf`, ini dir `/etc/opt/remi/php83/php.d`, sock `/var/opt/remi/php83/run/php-fpm/www.sock`, cli); `PHPPost` chown/chmod of session, wsdlcache, opcache dirs only when they exist; SELinux behaviours (disabled => "SELinux is disabled; nothing to configure" and no commands; enforcing => policycoreutils install, setsebool, semanage/restorecon command, exact strings); `SELinuxProxy` skipped when disabled; `NginxFixLabels` restorecon only if the pid file exists; `FirewallOpen` only when firewalld is active; EL8 disables the mariadb/mysql dnf modules before repo use (OS major 8 vs 9); `MySQLRoot` (reads the temporary password from `/var/log/mysqld.log` under Root, errors "Could not find the temporary MySQL root password in /var/log/mysqld.log." when absent; sets the new password WITHOUT putting either password in argv or `Fake.Lines()`: pass the temporary password through a 0600 `--defaults-extra-file` temp file removed afterwards and the `ALTER USER` statement over `Cmd.Stdin`; writes `/root/.my.cnf` under Root atomically with mode 0600 and the bash bytes `[client]\nuser=root\npassword="<new>"\n`; returns the new password built as 24 random `[A-Za-z0-9]` chars (from `Options.Rand`) plus the suffix `aZ1!`; assert no password in any recorded argv); `DBConfInclude` appends `!includedir /etc/my.cnf.d` to `/etc/my.cnf` (under Root) exactly once (second call no change); certbot installs EPEL first; `RepoProbeURL` for mariadb, mysql and php per EL major and arch, `PHPIndexURL` "" .
 - [ ] **Step 2-4:** compile failure; implement; tests, vet, staticcheck.
 - [ ] **Step 5: Commit** `feat: distro RHEL family`.
 

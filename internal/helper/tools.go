@@ -569,7 +569,13 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, getenv func(str
 	var dbSrv *db.Server
 	if env.DB.Engine != "" {
 		ownedPath := filepath.Join(root, db.OwnedFile)
-		ledger, _ := db.NewLedger(ownedPath)
+		if root == "" && s.cfg.OwnedFile != "" {
+			ownedPath = s.cfg.OwnedFile
+		}
+		ledger, err := db.NewLedger(ownedPath)
+		if err != nil {
+			return err
+		}
 		dbSrv = &db.Server{
 			Engine:  env.DB.Engine,
 			Service: env.DB.Service,
@@ -586,7 +592,9 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, getenv func(str
 	var dbOwned db.Ownership
 	if dbSrv != nil {
 		dbProv = dbSrv
-		dbOwned = dbSrv.Ledger
+		if dbSrv.Ledger != nil {
+			dbOwned = dbSrv.Ledger
+		}
 	}
 	siteMgr := &site.Manager{
 		Runner:   runner,

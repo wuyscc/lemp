@@ -535,3 +535,15 @@ func TestBackupRecoversInterruptedRuns(t *testing.T) {
 		t.Fatalf("run %v", r)
 	}
 }
+
+func TestBackupsLegacyFallback(t *testing.T) {
+	be := newBkEnv(t)
+	sealed, err := be.bk.sealer.Seal([]byte("legacy-target-pass"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := be.bk.open(sealed)
+	if err != nil || got != "legacy-target-pass" {
+		t.Fatalf("got=%q err=%v", got, err)
+	}
+}

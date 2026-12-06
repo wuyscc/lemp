@@ -121,6 +121,9 @@ func (m *Monitor) openSecrets(c *Channel) (channelSecrets, error) {
 	}
 	raw, err := m.sealer.OpenCtx("notify", c.secret)
 	if err != nil {
+		raw, err = m.sealer.Open(c.secret)
+	}
+	if err != nil {
 		return s, err
 	}
 	return s, json.Unmarshal(raw, &s)

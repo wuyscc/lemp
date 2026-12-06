@@ -261,3 +261,19 @@ func TestAPITokens(t *testing.T) {
 		t.Errorf("%+v %+v", l[0], l[1])
 	}
 }
+
+func TestTOTPLegacyFallback(t *testing.T) {
+	s, _, id := newUser(t)
+	want := []byte("legacy-totp-secret-bytes")
+	sealed, err := s.sealer.Seal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE users SET totp_secret = ?, totp_enabled = 1 WHERE id = ?`, sealed, id); err != nil {
+		t.Fatal(err)
+	}
+	got, enabled, err := s.secret(id)
+	if err != nil || !enabled || string(got) != string(want) {
+		t.Fatalf("got=%q enabled=%v err=%v", got, enabled, err)
+	}
+}

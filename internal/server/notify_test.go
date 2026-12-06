@@ -368,3 +368,15 @@ func TestEmailRefusesUnverifiedTLSAndMissingStartTLS(t *testing.T) {
 		t.Errorf("no STARTTLS: %v", d)
 	}
 }
+
+func TestNotifyLegacyFallback(t *testing.T) {
+	se := newSiteEnv(t)
+	sealed, err := se.mon.sealer.Seal([]byte(`{"password":"legacy-smtp-pw"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := se.mon.openSecrets(&Channel{secret: sealed})
+	if err != nil || got.Password != "legacy-smtp-pw" {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+}

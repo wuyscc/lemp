@@ -142,6 +142,9 @@ func (b *Backups) seal(pass string) ([]byte, error) {
 
 func (b *Backups) open(sealed []byte) (string, error) {
 	p, err := b.sealer.OpenCtx("backup-target", sealed)
+	if err != nil {
+		p, err = b.sealer.Open(sealed)
+	}
 	return string(p), err
 }
 

@@ -88,7 +88,7 @@ func newToolFix(t *testing.T, mod func(*Config)) *toolFix {
 		PHP:         []state.PHP{{Ver: "8.3"}, {Ver: "8.2"}},
 		DB:          state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"},
 		OwnedFile:   filepath.Join(base, "owned.json"),
-		Exec:        f.exec,
+		Runner:      f.exec,
 		ToolRunner:  f.x.run,
 		ToolTimeout: 5 * time.Second,
 	}
@@ -194,7 +194,7 @@ func TestToolsDirectCoreExecution(t *testing.T) {
 	f := newToolFix(t, func(c *Config) {
 		c.Root = root
 		c.ToolRunner = nil // exercise real runCoreTool
-		c.CoreRunner = &sys.Fake{}
+		c.Runner = &sys.Fake{}
 	})
 	st := f.wait(t, f.run(t, ToolRunArgs{Tool: ToolTuneShow}, ""))
 	if st.State != ToolOK || st.ExitCode != 0 || !strings.Contains(st.Output, "PHP-FPM") {

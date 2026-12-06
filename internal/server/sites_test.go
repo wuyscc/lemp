@@ -100,7 +100,7 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	se.cronDir = filepath.Join(base, "cron.d")
 	os.MkdirAll(se.cronDir, 0o755)
 	srv, err := helper.New(helper.Config{Units: helper.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
-		SitesRoot: se.www, SessionDir: sess, CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []helper.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Exec: acme})
+		SitesRoot: se.www, SessionDir: sess, CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []helper.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme})
 	if err != nil {
 		t.Fatal(err)
 	}

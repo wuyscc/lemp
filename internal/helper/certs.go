@@ -22,6 +22,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"meow/internal/core/stack/site"
 )
 
 // Cert file names inside a certificate directory (certbot's live/<domain> or
@@ -61,7 +63,7 @@ const (
 )
 
 var (
-	emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+-]{1,64}@` + domainPat + `$`)
+	emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+-]{1,64}@` + site.DomainPattern + `$`)
 )
 
 // ValidEmail: ACME contact address (lowercase domain part).
@@ -450,7 +452,7 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 func (s *Server) certbot(ctx context.Context, args []string) error {
 	cctx, cancel := context.WithTimeout(ctx, s.cfg.ACMETimeout)
 	defer cancel()
-	out, err := s.cfg.Exec.Run(cctx, certbotBin, args...)
+	res, err := s.cfg.Runner.Run(cctx, s.cmd(certbotBin, args...))
 	switch {
 	case err == nil:
 		return nil
@@ -459,7 +461,7 @@ func (s *Server) certbot(ctx context.Context, args []string) error {
 	case errors.Is(err, exec.ErrNotFound):
 		return errf(CodeACMEFailed, ACMEReasonMissing)
 	}
-	return errf(CodeACMEFailed, certbotReason(string(out)))
+	return errf(CodeACMEFailed, certbotReason(string(combinedOutput(res))))
 }
 
 // certbotReason maps certbot's output to a fixed token.

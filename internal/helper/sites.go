@@ -371,7 +371,7 @@ func (s *Server) fixNginxLabels(ctx context.Context) {
 	if _, err := os.Stat("/run/nginx.pid"); err != nil {
 		return
 	}
-	if _, err := s.cfg.Exec.Run(ctx, "restorecon", "-F", "/run/nginx.pid"); err != nil {
+	if _, err := s.cfg.Runner.Run(ctx, s.cmd("restorecon", "-F", "/run/nginx.pid")); err != nil {
 		log.Printf("helper: restorecon /run/nginx.pid: %v", err)
 	}
 }

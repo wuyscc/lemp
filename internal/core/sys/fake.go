@@ -44,14 +44,23 @@ func (f *Fake) Run(ctx context.Context, c Cmd) (Result, error) {
 		in, _ = io.ReadAll(c.Stdin)
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls = append(f.calls, c)
 	f.stdins = append(f.stdins, in)
 	line := c.String()
-	for _, r := range f.rules {
-		if r.line == line {
-			return r.res, r.err
+	var matched *fakeRule
+	for i := range f.rules {
+		if f.rules[i].line == line {
+			r := f.rules[i]
+			matched = &r
+			break
 		}
+	}
+	f.mu.Unlock()
+	if matched != nil {
+		if c.Stdout != nil && len(matched.res.Stdout) > 0 {
+			_, _ = c.Stdout.Write(matched.res.Stdout)
+		}
+		return matched.res, matched.err
 	}
 	return Result{}, nil
 }

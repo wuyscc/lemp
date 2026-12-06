@@ -25,7 +25,7 @@ func logServer(t *testing.T) (*Server, string) {
 	must(os.WriteFile(filepath.Join(dir, "Bad_Name.access.log"), []byte("x\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "other.txt"), []byte("x\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "php.log"), []byte("fpm\n"), 0o644))
-	s, err := New(Config{Units: []string{"nginx"}, Exec: &fakeExec{}, LogDir: dir, Logs: []LogFile{
+	s, err := New(Config{Units: []string{"nginx"}, Runner: &fakeExec{}, LogDir: dir, Logs: []LogFile{
 		{"nginx-access", "nginx access", "nginx", filepath.Join(dir, "access.log")},
 		{"nginx-error", "nginx error", "nginx", filepath.Join(dir, "error.log")},
 		{"php-8.3", "PHP 8.3 FPM", "php-fpm", filepath.Join(dir, "php.log")},

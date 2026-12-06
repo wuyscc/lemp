@@ -53,10 +53,9 @@ type Config struct {
 	ToolTimeout   time.Duration // bound on one tools job; default 30m
 	Root          string        // optional root prefix for core packages (tests)
 	ToolRunner    func(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error
-	CoreRunner    sys.Runner    // optional sys.Runner for core packages (tests; nil = sys.Exec{})
 	OwnedFile     string        // DBs/accounts the helper created (see owned.go); required with a DB engine
 	SELinux       bool          // rhel family: repair /run/nginx.pid's label after `nginx -t`
-	Exec          Executor      // runs systemctl / nginx / php-fpm
+	Runner        sys.Runner    // runs systemctl / nginx / php-fpm / core tools
 	Timeout       time.Duration // per-request action timeout; default 60s
 
 	// OpenTarget and ProbeHostKey connect to remote backup targets; nil uses the
@@ -66,7 +65,7 @@ type Config struct {
 }
 
 // ConfigFor derives the directory layout and allowlists from env.json.
-// Callers fill AllowedUIDs, WebUID/WebGID and Exec.
+// Callers fill AllowedUIDs, WebUID/WebGID and Runner.
 func ConfigFor(e *state.Env) Config {
 	return Config{
 		Units:       Units(e),
@@ -130,8 +129,8 @@ func Units(e *state.Env) []string {
 }
 
 func New(cfg Config) (*Server, error) {
-	if cfg.Exec == nil {
-		return nil, errors.New("helper: no executor")
+	if cfg.Runner == nil {
+		return nil, errors.New("helper: no runner")
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 60 * time.Second

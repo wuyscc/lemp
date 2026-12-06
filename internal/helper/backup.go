@@ -24,6 +24,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"meow/internal/core/stack/db"
+	"meow/internal/core/stack/site"
 )
 
 // BackupDir is where archives are written; fixed by the helper (ConfigFor),
@@ -55,7 +56,7 @@ const (
 // scryptWorkFactor is the age scrypt cost (2^N); tests lower it.
 var scryptWorkFactor = 18
 
-var backupIDRe = regexp.MustCompile(`^(` + domainPat + `)_([0-9]{8}T[0-9]{6}Z)_[0-9a-f]{8}$`)
+var backupIDRe = regexp.MustCompile(`^(` + site.DomainPattern + `)_([0-9]{8}T[0-9]{6}Z)_[0-9a-f]{8}$`)
 
 // longRunning actions do not hold the action mutex (see Handle).
 var longRunning = map[string]bool{ActionBackupRun: true, ActionBackupRestore: true, ActionBackupPush: true, ActionBackupPull: true}
@@ -237,28 +238,18 @@ func (s *Server) dumpCmd() (string, []string) {
 		"--default-character-set=utf8mb4", "--databases")
 }
 
-func (s *Server) streamer() (StreamExecutor, error) {
-	x, ok := s.cfg.Exec.(StreamExecutor)
-	if !ok {
-		return nil, errf(CodeInternal, "executor cannot stream")
-	}
-	return x, nil
-}
-
 // streamDB runs a DB client command; failures report only "ERROR <n> (<state>)".
 func (s *Server) streamDB(ctx context.Context, in io.Reader, out io.Writer, name string, args ...string) error {
-	x, err := s.streamer()
-	if err != nil {
-		return err
-	}
-	stderr, err := x.RunStream(ctx, in, out, name, args...)
+	c := s.cmd(name, args...)
+	c.Stdin, c.Stdout = in, out
+	res, err := s.cfg.Runner.Run(ctx, c)
 	if err == nil {
 		return nil
 	}
 	if ctx.Err() != nil {
 		return errf(CodeTimeout, "db client: "+ctx.Err().Error())
 	}
-	return errf(CodeDBFailed, db.ClientFailure(stderr, err).Error())
+	return errf(CodeDBFailed, db.ClientFailure(res.Stderr, err).Error())
 }
 
 // ownsDBs checks (under the action mutex) that every db is helper-created.

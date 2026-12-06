@@ -34,7 +34,7 @@ func dbServerAt(t *testing.T, db state.DB, path string, o *db.Owned) (*Server, *
 		}
 	}
 	fx := &fakeExec{out: map[string][]byte{}, fail: map[string]error{}}
-	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, DB: db, OwnedFile: path, Exec: fx})
+	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, DB: db, OwnedFile: path, Runner: fx})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestNewRejectsBadDBConfig(t *testing.T) {
 		{Engine: "mysql", Socket: "", Client: "mysql"},
 		{Engine: "mysql", Socket: "/run/mysqld.sock", Client: "mysql"}, // no OwnedFile
 	} {
-		if _, err := New(Config{DB: db, Exec: &fakeExec{}}); err == nil {
+		if _, err := New(Config{DB: db, Runner: &fakeExec{}}); err == nil {
 			t.Errorf("accepted %+v", db)
 		}
 	}
@@ -455,7 +455,7 @@ func TestOwnedFileAtomicWrite(t *testing.T) {
 func TestOwnedFileRefusesStart(t *testing.T) {
 	dir := t.TempDir()
 	start := func(path string) error {
-		_, err := New(Config{DB: mariadbDB, OwnedFile: path, Exec: &fakeExec{}})
+		_, err := New(Config{DB: mariadbDB, OwnedFile: path, Runner: &fakeExec{}})
 		return err
 	}
 	for name, body := range map[string]string{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"meow/internal/core/state"
+	"meow/internal/core/sys"
 )
 
 type call []string
@@ -25,24 +27,25 @@ type fakeExec struct {
 	on func(c call) (out []byte, err error, handled bool)
 }
 
-func (f *fakeExec) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return f.RunInput(ctx, nil, name, args...)
-}
-
-func (f *fakeExec) RunInput(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
-	c := append(call{name}, args...)
+func (f *fakeExec) Run(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
+	var in []byte
+	if cmd.Stdin != nil {
+		in, _ = io.ReadAll(cmd.Stdin)
+	}
+	c := append(call{cmd.Name}, cmd.Args...)
 	f.calls = append(f.calls, c)
-	f.stdin = append(f.stdin, string(stdin))
+	f.stdin = append(f.stdin, string(in))
 	if f.on != nil {
 		if out, err, ok := f.on(c); ok {
-			return out, err
+			return sys.Result{Stdout: out}, err
 		}
 	}
 	if f.fn != nil {
-		return f.fn(string(stdin))
+		out, err := f.fn(string(in))
+		return sys.Result{Stdout: out}, err
 	}
 	k := strings.Join(c, " ")
-	return f.out[k], f.fail[k]
+	return sys.Result{Stdout: f.out[k]}, f.fail[k]
 }
 
 func newTestServer(t *testing.T, roots ...string) (*Server, *fakeExec) {
@@ -52,7 +55,7 @@ func newTestServer(t *testing.T, roots ...string) (*Server, *fakeExec) {
 		AllowedUIDs: []uint32{uint32(os.Getuid())},
 		Units:       []string{"nginx", "php8.3-fpm", "mariadb"},
 		Roots:       roots,
-		Exec:        fx,
+		Runner:      fx,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -89,11 +92,11 @@ func TestUnitsFromEnv(t *testing.T) {
 
 func TestNewRejectsBadConfig(t *testing.T) {
 	for _, c := range []Config{
-		{Units: []string{"nginx; rm -rf /"}, Exec: &fakeExec{}},
-		{Units: []string{"-nginx"}, Exec: &fakeExec{}},
-		{Roots: []string{"relative/dir"}, Exec: &fakeExec{}},
-		{Roots: []string{"/"}, Exec: &fakeExec{}},
-		{Roots: []string{"/var/www/"}, Exec: &fakeExec{}},
+		{Units: []string{"nginx; rm -rf /"}, Runner: &fakeExec{}},
+		{Units: []string{"-nginx"}, Runner: &fakeExec{}},
+		{Roots: []string{"relative/dir"}, Runner: &fakeExec{}},
+		{Roots: []string{"/"}, Runner: &fakeExec{}},
+		{Roots: []string{"/var/www/"}, Runner: &fakeExec{}},
 		{},
 	} {
 		if _, err := New(c); err == nil {
@@ -321,7 +324,7 @@ func nginxFixture(t *testing.T) (s *Server, nginxConf, sites string) {
 	s, err := New(Config{
 		Roots:    []string{sites},
 		NginxDir: filepath.Join(nginxConf, "lemp-sites"),
-		Exec:     &fakeExec{},
+		Runner:   &fakeExec{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -379,7 +382,7 @@ func TestNewRejectsOverlappingManagedDirs(t *testing.T) {
 		{Roots: []string{"/etc/letsencrypt/live"}, LEDir: "/etc/letsencrypt"},
 		{LEDir: "relative"},
 	} {
-		c.Exec = &fakeExec{}
+		c.Runner = &fakeExec{}
 		if _, err := New(c); err == nil {
 			t.Errorf("accepted %+v", c)
 		}

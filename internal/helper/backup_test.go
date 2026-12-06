@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+
+	"meow/internal/core/sys"
 )
 
 func init() { scryptWorkFactor = 10 }
@@ -30,18 +32,18 @@ type streamExec struct {
 	failDump bool
 }
 
-func (x *streamExec) RunStream(ctx context.Context, stdin io.Reader, stdout io.Writer, name string, args ...string) ([]byte, error) {
-	x.argv = append(x.argv, append(call{name}, args...))
-	if strings.HasSuffix(name, "dump") {
+func (x *streamExec) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
+	x.argv = append(x.argv, append(call{c.Name}, c.Args...))
+	if c.Stdout != nil && strings.HasSuffix(c.Name, "dump") {
 		if x.failDump {
-			return []byte("mariadb-dump: Got error: ERROR 1044 (42000): Access denied for user"), io.ErrUnexpectedEOF
+			return sys.Result{Stderr: []byte("mariadb-dump: Got error: ERROR 1044 (42000): Access denied for user")}, io.ErrUnexpectedEOF
 		}
-		io.WriteString(stdout, "-- dump of "+args[len(args)-1]+"\n")
-		return nil, nil
+		io.WriteString(c.Stdout, "-- dump of "+c.Args[len(c.Args)-1]+"\n")
+		return sys.Result{}, nil
 	}
-	b, _ := io.ReadAll(stdin)
-	x.restored[args[len(args)-1]] = string(b)
-	return nil, nil
+	b, _ := io.ReadAll(c.Stdin)
+	x.restored[c.Args[len(c.Args)-1]] = string(b)
+	return sys.Result{}, nil
 }
 
 type bkFix struct {
@@ -63,7 +65,7 @@ func newBkFix(t *testing.T) *bkFix {
 	b, _ := json.Marshal(defaultOwned)
 	os.WriteFile(owned, b, 0o600)
 	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, SitesRoot: f.www, WebUser: "nginx",
-		WebUID: os.Getuid(), WebGID: os.Getgid(), DB: mariadbDB, OwnedFile: owned, BackupDir: f.dir, Exec: f.x})
+		WebUID: os.Getuid(), WebGID: os.Getgid(), DB: mariadbDB, OwnedFile: owned, BackupDir: f.dir, Runner: f.x})
 	if err != nil {
 		t.Fatal(err)
 	}

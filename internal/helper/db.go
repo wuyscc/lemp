@@ -20,7 +20,7 @@ import (
 
 // dbServer is the db module bound to this helper's config.
 func (s *Server) dbServer() db.Server {
-	srv := db.Server{Engine: s.cfg.DB.Engine, Runner: execRunner{s.cfg.Exec}, ClientPath: s.cfg.DB.Client,
+	srv := db.Server{Engine: s.cfg.DB.Engine, Runner: s.cfg.Runner, ClientPath: s.cfg.DB.Client,
 		Args: s.dbArgv()}
 	if s.ledger != nil { // keep a nil *Ledger out of the interface
 		srv.Ledger = s.ledger

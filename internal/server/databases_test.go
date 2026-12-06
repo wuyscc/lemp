@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	dbm "meow/internal/core/stack/db"
 	"meow/internal/core/state"
+	"meow/internal/core/sys"
 	"meow/internal/helper"
 	"meow/internal/store"
 )
@@ -24,11 +26,14 @@ type sqlExec struct {
 	out   string // returned by every client run (e.g. a listing)
 }
 
-func (x *sqlExec) Run(context.Context, string, ...string) ([]byte, error) { return nil, nil }
-func (x *sqlExec) RunInput(_ context.Context, in []byte, name string, args ...string) ([]byte, error) {
-	x.argv = append(x.argv, append([]string{name}, args...))
+func (x *sqlExec) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
+	var in []byte
+	if c.Stdin != nil {
+		in, _ = io.ReadAll(c.Stdin)
+	}
+	x.argv = append(x.argv, append([]string{c.Name}, c.Args...))
 	x.stdin = append(x.stdin, string(in))
-	return []byte(x.out), nil
+	return sys.Result{Stdout: []byte(x.out)}, nil
 }
 
 type dbEnv struct {
@@ -43,7 +48,7 @@ func newDBEnv(t *testing.T) *dbEnv {
 	se := newSiteEnv(t)
 	x := &sqlExec{}
 	srv, err := helper.New(helper.Config{DB: state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"},
-		OwnedFile: filepath.Join(t.TempDir(), "db-owned.json"), Exec: x})
+		OwnedFile: filepath.Join(t.TempDir(), "db-owned.json"), Runner: x})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"meow/internal/certtest"
+	"meow/internal/core/sys"
 )
 
 type certFix struct {
@@ -49,8 +50,8 @@ func newCertFix(t *testing.T) *certFix {
 			return nil, nil, false
 		}
 		f.fx.calls = f.fx.calls[:len(f.fx.calls)-1] // certbot calls are asserted via f.acme.Argv
-		out, err := f.acme.Run(context.Background(), c[0], c[1:]...)
-		return out, err, true
+		res, err := f.acme.Run(context.Background(), sys.Cmd{Name: c[0], Args: c[1:]})
+		return res.Stdout, err, true
 	}
 	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com"}), "")
 	f.fx.calls = nil
@@ -467,7 +468,7 @@ func TestCertList(t *testing.T) {
 	// certbot extras: its README, a lineage without files, a certificate made by `meow ssl` (no panel involvement)
 	os.WriteFile(filepath.Join(f.le, "live", "README"), []byte("x"), 0o644)
 	os.Mkdir(filepath.Join(f.le, "live", "nofiles.example.com"), 0o755)
-	f.acme.Run(context.Background(), "certbot", "certonly", "--cert-name", "meow.example.com")
+	f.acme.Run(context.Background(), sys.Cmd{Name: "certbot", Args: []string{"certonly", "--cert-name", "meow.example.com"}})
 
 	r := do(f.s, ActionCertList, nil)
 	wantCode(t, r, "")

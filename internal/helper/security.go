@@ -50,7 +50,7 @@ func (s *Server) fail2ban(ctx context.Context, raw json.RawMessage) (any, error)
 		return nil, err
 	}
 	res := Fail2banResult{Jails: []Jail{}}
-	out, err := s.cfg.Exec.Run(ctx, "fail2ban-client", "status")
+	r, err := s.cfg.Runner.Run(ctx, s.cmd("fail2ban-client", "status"))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, errf(CodeTimeout, "fail2ban-client: "+ctx.Err().Error())
@@ -59,12 +59,12 @@ func (s *Server) fail2ban(ctx context.Context, raw json.RawMessage) (any, error)
 		return res, nil
 	}
 	res.Installed, res.Running = true, true
-	names := parseJailList(string(out))
+	names := parseJailList(string(r.Stdout))
 	if len(names) > MaxJails {
 		names, res.Truncated = names[:MaxJails], true
 	}
 	for _, n := range names {
-		out, err := s.cfg.Exec.Run(ctx, "fail2ban-client", "status", n)
+		jres, err := s.cfg.Runner.Run(ctx, s.cmd("fail2ban-client", "status", n))
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, errf(CodeTimeout, "fail2ban-client: "+ctx.Err().Error())
@@ -72,7 +72,7 @@ func (s *Server) fail2ban(ctx context.Context, raw json.RawMessage) (any, error)
 			res.Jails = append(res.Jails, Jail{Name: n, BannedIPs: []string{}})
 			continue
 		}
-		res.Jails = append(res.Jails, parseJail(n, string(out)))
+		res.Jails = append(res.Jails, parseJail(n, string(jres.Stdout)))
 	}
 	return res, nil
 }
@@ -163,14 +163,14 @@ func newBackend(name string) FirewallBackend {
 // runProbe returns the command output; present is false when the binary is missing.
 // A command that ran but failed returns its output with present true and ok false.
 func (s *Server) runProbe(ctx context.Context, name string, args ...string) (out string, present, ok bool, err error) {
-	b, runErr := s.cfg.Exec.Run(ctx, name, args...)
+	res, runErr := s.cfg.Runner.Run(ctx, s.cmd(name, args...))
 	if ctx.Err() != nil {
 		return "", false, false, errf(CodeTimeout, name+": "+ctx.Err().Error())
 	}
 	if runErr != nil && notInstalled(runErr) {
 		return "", false, false, nil
 	}
-	return string(b), true, runErr == nil, nil
+	return string(combinedOutput(res)), true, runErr == nil, nil
 }
 
 func (s *Server) probeUFW(ctx context.Context) (FirewallBackend, error) {

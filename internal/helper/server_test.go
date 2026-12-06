@@ -82,7 +82,7 @@ func TestClientRoundTrip(t *testing.T) {
 
 func TestPeerCredRejection(t *testing.T) {
 	fx := &fakeExec{}
-	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid()) + 1}, Units: []string{"nginx"}, Exec: fx})
+	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid()) + 1}, Units: []string{"nginx"}, Runner: fx})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,7 +27,7 @@ func newFileFix(t *testing.T) *fileFix {
 		}
 	}
 	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, SitesRoot: f.www,
-		WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(), CronDir: filepath.Join(base, "cron.d"), Exec: &fakeExec{}})
+		WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(), CronDir: filepath.Join(base, "cron.d"), Runner: &fakeExec{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestFSUpload(t *testing.T) {
 }
 
 func TestNewEntryOwnerRule(t *testing.T) {
-	s, _ := New(Config{WebUID: 33, WebGID: 34, Exec: &fakeExec{}})
+	s, _ := New(Config{WebUID: 33, WebGID: 34, Runner: &fakeExec{}})
 	if u, g := s.newEntryOwner(33, 99); u != 33 || g != 99 {
 		t.Errorf("writable dir: %d:%d", u, g)
 	}

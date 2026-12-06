@@ -11,20 +11,27 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"meow/internal/core/sys"
 )
 
 var svcOps = map[string]bool{"start": true, "stop": true, "restart": true, "reload": true, "status": true}
 
+func (s *Server) cmd(name string, args ...string) sys.Cmd {
+	return sys.Cmd{Name: name, Args: args, Env: helperEnv}
+}
+
 // run executes argv and maps failures to structured errors.
 func (s *Server) run(ctx context.Context, failCode string, name string, args ...string) ([]byte, error) {
-	out, err := s.cfg.Exec.Run(ctx, name, args...)
+	res, err := s.cfg.Runner.Run(ctx, s.cmd(name, args...))
 	if err != nil {
+		out := combinedOutput(res)
 		if ctx.Err() != nil {
 			return out, errf(CodeTimeout, name+": "+ctx.Err().Error())
 		}
 		return out, errf(failCode, strings.TrimSpace(name+": "+err.Error()+"\n"+string(out)))
 	}
-	return out, nil
+	return res.Stdout, nil
 }
 
 func (s *Server) svcControl(ctx context.Context, raw json.RawMessage) (any, error) {

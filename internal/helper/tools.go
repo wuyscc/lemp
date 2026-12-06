@@ -449,7 +449,7 @@ func (s *Server) runTool(ctx context.Context, a ToolRunArgs, getenv func(string)
 }
 
 func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, getenv func(string) string, out io.Writer) error {
-	runner := s.cfg.CoreRunner
+	runner := s.cfg.Runner
 	if runner == nil {
 		runner = sys.Exec{}
 	}

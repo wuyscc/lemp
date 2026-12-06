@@ -115,3 +115,18 @@ func TestExecEnvVerbatim(t *testing.T) {
 		t.Fatalf("Env nil did not inherit: %q", r.Stdout)
 	}
 }
+
+func TestExecStreamStdout(t *testing.T) {
+	var buf strings.Builder
+	r, err := Exec{}.Run(context.Background(), Cmd{
+		Name:   "sh",
+		Args:   []string{"-c", "echo streamed; echo errline >&2"},
+		Stdout: &buf,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if buf.String() != "streamed\n" || len(r.Stdout) != 0 || string(r.Stderr) != "errline\n" {
+		t.Fatalf("got buf=%q stdout=%q stderr=%q", buf.String(), r.Stdout, r.Stderr)
+	}
+}

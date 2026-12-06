@@ -15,6 +15,7 @@ import (
 	"meow/internal/auth"
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
+	"meow/internal/core/sys"
 	"meow/internal/helper"
 	"meow/internal/server"
 	"meow/internal/store"
@@ -138,7 +139,7 @@ func runHelper() {
 		log.Fatal(err)
 	}
 	cfg.AllowedUIDs = []uint32{0, uint32(uid)}
-	cfg.Exec = helper.OSExecutor{}
+	cfg.Runner = sys.Exec{}
 	s, err := helper.New(cfg)
 	if err != nil {
 		log.Fatal(err)

@@ -14,11 +14,12 @@ import (
 
 // Cmd describes a command to run.
 type Cmd struct {
-	Name  string
-	Args  []string
-	Stdin io.Reader
-	Env   []string
-	Dir   string
+	Name   string
+	Args   []string
+	Stdin  io.Reader
+	Stdout io.Writer // if non-nil, stdout streams here instead of Result.Stdout
+	Env    []string
+	Dir    string
 }
 
 // String returns "name arg arg"; it never includes Stdin or Env.
@@ -60,9 +61,21 @@ func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	cmd.WaitDelay = 2 * time.Second
 	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
+	var errTail *tailBuf
+	if c.Stdout != nil {
+		cmd.Stdout = c.Stdout
+		errTail = &tailBuf{max: 4096}
+		cmd.Stderr = errTail
+	} else {
+		cmd.Stdout = &out
+		cmd.Stderr = &errb
+	}
 	err := cmd.Run()
-	res := Result{Stdout: out.Bytes(), Stderr: errb.Bytes()}
+	stderr := errb.Bytes()
+	if errTail != nil {
+		stderr = errTail.b
+	}
+	res := Result{Stdout: out.Bytes(), Stderr: stderr}
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			res.ExitCode = -1
@@ -76,4 +89,18 @@ func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
 		return res, err
 	}
 	return res, nil
+}
+
+// tailBuf keeps the last max bytes written to it.
+type tailBuf struct {
+	max int
+	b   []byte
+}
+
+func (t *tailBuf) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > t.max {
+		t.b = t.b[len(t.b)-t.max:]
+	}
+	return len(p), nil
 }

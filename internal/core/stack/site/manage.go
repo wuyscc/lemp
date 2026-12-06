@@ -27,8 +27,12 @@ import (
 	"meow/templates"
 )
 
+// DomainPattern matches a valid lowercase FQDN with at least two labels
+// (RFC 1035 label length <= 63).
+const DomainPattern = `(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])`
+
 var (
-	domainRe    = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$`)
+	domainRe    = regexp.MustCompile(`^` + DomainPattern + `$`)
 	validRootRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]*$`)
 	nonAlnumRe  = regexp.MustCompile(`[^a-z0-9]`)
 )

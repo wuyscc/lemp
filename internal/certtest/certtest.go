@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"meow/internal/core/sys"
 )
 
 // CA is a self-signed test CA that can issue an intermediate and leaves.
@@ -110,11 +112,11 @@ const (
 	OutNXDomain     = "Domain: x\nType: dns\nDetail: DNS problem: NXDOMAIN looking up A for x\nSome challenges have failed."
 )
 
-// FakeCertbot is an executor that answers `certbot` like the real client
+// FakeCertbot is a sys.Runner that answers `certbot` like the real client
 // would, without any network: certonly and renew write a certificate from a
 // test CA into LEDir in certbot's layout (live/<domain>/*.pem are symlinks
 // into archive/<domain>/*N.pem), delete removes it. Every other command goes
-// to Inner (or succeeds silently). Same method set as helper.Executor.
+// to Inner (or succeeds silently).
 type FakeCertbot struct {
 	mu       sync.Mutex
 	CA       *CA
@@ -128,10 +130,6 @@ type FakeCertbot struct {
 	n        int
 }
 
-func (f *FakeCertbot) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return f.RunInput(ctx, nil, name, args...)
-}
-
 func flagVal(args []string, flag string) string {
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == flag {
@@ -141,12 +139,14 @@ func flagVal(args []string, flag string) string {
 	return ""
 }
 
-func (f *FakeCertbot) RunInput(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+func (f *FakeCertbot) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
+	name, args := c.Name, c.Args
 	if name != "certbot" {
 		if f.Inner != nil {
-			return f.Inner(name, args)
+			out, err := f.Inner(name, args)
+			return sys.Result{Stdout: out}, err
 		}
-		return nil, nil
+		return sys.Result{}, nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -157,14 +157,14 @@ func (f *FakeCertbot) RunInput(_ context.Context, _ []byte, name string, args ..
 	case "delete":
 		os.RemoveAll(live)
 		os.RemoveAll(arch)
-		return nil, nil
+		return sys.Result{}, nil
 	case "certonly":
 		f.Calls = append(f.Calls, domain+" "+flagVal(args, "-m"))
 	case "renew":
 		f.Calls = append(f.Calls, domain+" ")
 	}
 	if f.Err != nil {
-		return []byte(f.Out), f.Err
+		return sys.Result{Stdout: []byte(f.Out)}, f.Err
 	}
 	if f.CA == nil {
 		_, f.CA = NewCA("Fake LE")
@@ -186,5 +186,5 @@ func (f *FakeCertbot) RunInput(_ context.Context, _ []byte, name string, args ..
 		os.Remove(link)
 		os.Symlink(filepath.Join("..", "..", "archive", domain, file), link)
 	}
-	return nil, nil
+	return sys.Result{}, nil
 }

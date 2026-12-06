@@ -23,21 +23,18 @@ import (
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
+	"meow/internal/core/sys"
 )
 
 // realNginxExec runs commands for real, except that a container has no
 // systemd: `systemctl reload -- nginx` becomes `nginx -s reload`.
-type realNginxExec struct{ OSExecutor }
+type realNginxExec struct{ sys.Exec }
 
-func (e realNginxExec) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return e.RunInput(ctx, nil, name, args...)
-}
-
-func (e realNginxExec) RunInput(ctx context.Context, in []byte, name string, args ...string) ([]byte, error) {
-	if name == "systemctl" && strings.Join(args, " ") == "reload -- nginx" {
-		name, args = "nginx", []string{"-s", "reload"}
+func (e realNginxExec) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+	if c.Name == "systemctl" && strings.Join(c.Args, " ") == "reload -- nginx" {
+		c.Name, c.Args = "nginx", []string{"-s", "reload"}
 	}
-	return e.OSExecutor.RunInput(ctx, in, name, args...)
+	return e.Exec.Run(ctx, c)
 }
 
 func realNginxServer(t *testing.T) *Server {
@@ -62,7 +59,7 @@ func realNginxServer(t *testing.T) *Server {
 		NginxDir: "/etc/nginx/conf.d", HtpasswdDir: "/etc/nginx/lemp-htpasswd", CertDir: "/etc/nginx/lemp-certs",
 		SitesRoot: "/var/www", SessionDir: "/var/lib/lemp/sessions", WebUser: "nginx", WebUID: 0, WebGID: 0,
 		PHP:  []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: t.TempDir(), IniDir: t.TempDir(), SockDir: "/run/php"}},
-		Exec: realNginxExec{},
+		Runner: realNginxExec{},
 	})
 	if err != nil {
 		t.Fatal(err)

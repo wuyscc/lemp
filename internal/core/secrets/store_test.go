@@ -358,3 +358,43 @@ func TestRenameFailureCleansUpAndKeepsOriginal(t *testing.T) {
 		}
 	}
 }
+
+func TestSetAppendsToExistingPlaintextOnly(t *testing.T) {
+	d := t.TempDir()
+	plain := filepath.Join(d, "credentials")
+	s := &Store{
+		Path:          filepath.Join(d, "credentials.enc"),
+		Sealer:        &Sealer{Path: filepath.Join(d, "credentials.key")},
+		PlaintextPath: plain,
+	}
+
+	// Absent plaintext file is not created.
+	if err := s.Set("initial", "v0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(plain); !os.IsNotExist(err) {
+		t.Fatalf("expected %s not to be created when absent, stat err = %v", plain, err)
+	}
+
+	// Existing plaintext file gets newly saved credentials appended with mode 0600.
+	if err := os.WriteFile(plain, []byte("legacy=old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("tools_db_pass", "s3cr3t"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "legacy=old\ntools_db_pass=s3cr3t\n" {
+		t.Fatalf("plaintext = %q", string(got))
+	}
+	fi, err := os.Stat(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("plaintext mode = %o, want 0600", fi.Mode().Perm())
+	}
+}

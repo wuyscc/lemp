@@ -41,7 +41,7 @@ func newUpdateCmd() *cobra.Command {
 			HTTP:           e.http,
 			UI:             e.ui,
 			Prompter:       e.prompter,
-			BaseURL:        e.getenv("MEOW_PANEL_URL"),
+			BaseURL:        e.getenv("MEOW_BASE_URL"),
 			Ref:            e.getenv("MEOW_REF"),
 			Arch:           runtime.GOARCH,
 			BinDir:         filepath.Join(e.root, "usr/local/bin"),
@@ -65,7 +65,7 @@ func newVerifyCmd() *cobra.Command {
 			return update.VerifyBinary(e.ctx, update.VerifyOptions{
 				HTTP:    e.http,
 				UI:      e.ui,
-				BaseURL: e.getenv("MEOW_PANEL_URL"),
+				BaseURL: e.getenv("MEOW_BASE_URL"),
 				Ref:     e.getenv("MEOW_REF"),
 				Arch:    runtime.GOARCH,
 				BinDir:  filepath.Join(e.root, "usr/local/bin"),

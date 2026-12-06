@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -142,9 +143,9 @@ func (e *cliEnv) runInstall() error {
 			Ver:        phpVer,
 			FPMService: d.PHPFPMService(phpVer),
 			FPMBin:     d.PHPFPMBin(phpVer),
-			PoolDir:    d.PHPPoolFile(phpVer),
+			PoolDir:    filepath.Dir(d.PHPPoolFile(phpVer)),
 			IniDir:     d.PHPIniDir(phpVer),
-			SockDir:    d.PHPSock(phpVer),
+			SockDir:    filepath.Dir(d.PHPSock(phpVer)),
 		}},
 	}
 	if !e.dry {

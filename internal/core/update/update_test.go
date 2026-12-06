@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"meow/internal/core/prompt"
+	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
 
@@ -598,5 +599,88 @@ func TestRunRejectsBadArchivesAndChecksums(t *testing.T) {
 				t.Fatalf("existing binary modified on failure: %q", got)
 			}
 		})
+	}
+}
+
+func TestUpdaterRunFullRefreshesAndRestartsPanelUnits(t *testing.T) {
+	ctx := context.Background()
+	tgz, sum := buildTarGz(t, []tarEntry{
+		{name: "meow", body: []byte("new-meow")},
+		{name: "lemp-panel", body: []byte("new-panel")},
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/meowlemp-linux-amd64.tar.gz":
+			_, _ = w.Write(tgz)
+		case "/meowlemp-linux-amd64.tar.gz.sha256":
+			_, _ = w.Write([]byte(sum + "  meowlemp-linux-amd64.tar.gz\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	binDir := filepath.Join(root, "usr/local/bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "meow"), []byte("old-meow"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "lemp-panel"), []byte("old-panel"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// /opt/meow-lemp is absent, but panel systemd units exist.
+	unitDir := filepath.Join(root, "etc/systemd/system")
+	if err := os.MkdirAll(unitDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unitDir, "lemp-panel.service"), []byte("ExecStart=/old/lemp-panel\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(unitDir, "lemp-panel-helper.service"), []byte("ExecStart=/old/lemp-panel helper\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := sys.NewFake()
+	u, _, _ := newTestUI()
+	p := &prompt.Prompter{
+		UI:     u,
+		Getenv: func(k string) string { return map[string]string{"MEOW_YES": "1"}[k] },
+	}
+	up := &Updater{
+		HTTP:     srv.Client(),
+		UI:       u,
+		Prompter: p,
+		BaseURL:  srv.URL,
+		Arch:     "amd64",
+		BinDir:   binDir,
+		Root:     root,
+		UnitDir:  unitDir,
+		Runner:   runner,
+	}
+	if err := up.Run(ctx, false); err != nil {
+		t.Fatalf("Updater.Run failed: %v", err)
+	}
+
+	wantExec := "ExecStart=" + filepath.Join(binDir, "lemp-panel")
+	for _, unit := range []string{"lemp-panel.service", "lemp-panel-helper.service"} {
+		b, err := os.ReadFile(filepath.Join(unitDir, unit))
+		if err != nil {
+			t.Fatalf("read %s: %v", unit, err)
+		}
+		if !strings.Contains(string(b), wantExec) {
+			t.Errorf("%s missing %q:\n%s", unit, wantExec, string(b))
+		}
+	}
+
+	lines := strings.Join(runner.Lines(), "\n")
+	for _, want := range []string{"systemctl daemon-reload", "systemctl restart lemp-panel-helper lemp-panel"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("expected %q in runner calls:\n%s", want, lines)
+		}
 	}
 }

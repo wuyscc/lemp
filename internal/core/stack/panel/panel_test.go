@@ -425,3 +425,55 @@ func TestPanelInstallFetchTarball(t *testing.T) {
 		t.Fatalf("installed binary = %q, want %q", gotBin, wantBin)
 	}
 }
+
+func TestPanelInstallReplacesLegacyMeowBinAndRestartsActive(t *testing.T) {
+	ctx := context.Background()
+	wantBin := []byte("#!/bin/sh\necho new-go-panel\n")
+	tgz := makePanelTarGz(t, wantBin)
+	sum := sha256.Sum256(tgz)
+	sumHex := hex.EncodeToString(sum[:])
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/meowlemp-linux-amd64.tar.gz":
+			_, _ = w.Write(tgz)
+		case "/meowlemp-linux-amd64.tar.gz.sha256":
+			_, _ = fmt.Fprintf(w, "%s  meowlemp-linux-amd64.tar.gz\n", sumHex)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	e.mgr.PanelURL = srv.URL
+	e.mgr.HTTP = srv.Client()
+	stubSuccessCommands(e.runner)
+
+	// Pre-populate BinPath with a relocated legacy -meow-bin panel binary.
+	if err := os.MkdirAll(filepath.Dir(e.mgr.BinPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.mgr.BinPath, []byte("#!/bin/sh\necho -meow-bin\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com"}); err != nil {
+		t.Fatalf("Install over legacy -meow-bin failed: %v", err)
+	}
+	gotBin, err := os.ReadFile(e.mgr.BinPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBin, wantBin) {
+		t.Fatalf("installed binary = %q, want %q", gotBin, wantBin)
+	}
+
+	lines := strings.Join(e.runner.Lines(), "\n")
+	for _, want := range []string{"systemctl restart lemp-panel-helper", "systemctl restart lemp-panel"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("expected %q in runner calls:\n%s", want, lines)
+		}
+	}
+}

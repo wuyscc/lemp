@@ -144,6 +144,7 @@ type Updater struct {
 	LocalSHA256    string // optional expected sha256 of the currently installed release tarball
 	ChecksumPath   string // optional path to read/write the installed release .sha256
 	Root           string // optional filesystem root for server migration (default "/")
+	UnitDir        string // optional systemd unit directory (default <Root>/etc/systemd/system)
 	Runner         sys.Runner
 }
 
@@ -311,15 +312,33 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	if err := installBinaries(extractDir, u.binDir(), bins); err != nil {
 		return err
 	}
-	if _, err := MigrateServer(ctx, MigrateOptions{
+	migRes, err := MigrateServer(ctx, MigrateOptions{
 		Root:    u.Root,
 		BinDir:  u.binDir(),
+		UnitDir: u.UnitDir,
 		Edition: res.Edition,
 		Runner:  u.Runner,
 		UI:      uOut,
 		DryRun:  u.DryRun,
-	}); err != nil {
+	})
+	if err != nil {
 		return err
+	}
+	if res.Edition == EditionFull && !migRes.UnitsRendered {
+		unitDir := u.UnitDir
+		if unitDir == "" {
+			unitDir = rootPath(u.Root, defaultUnitDir)
+		}
+		if panelUnitsExist(unitDir) {
+			runner := u.Runner
+			if runner == nil {
+				runner = sys.Exec{}
+			}
+			panelBin := filepath.Join(u.binDir(), "lemp-panel")
+			if err := renderAndRestartPanelUnits(ctx, runner, panelBin, unitDir); err != nil {
+				return err
+			}
+		}
 	}
 	if u.ChecksumPath != "" {
 		if err := os.MkdirAll(filepath.Dir(u.ChecksumPath), 0o755); err != nil {
@@ -581,6 +600,15 @@ func installBinaries(srcDir, binDir string, names []string) error {
 		}
 	}
 	return nil
+}
+
+func panelUnitsExist(unitDir string) bool {
+	for _, unit := range []string{"lemp-panel.service", "lemp-panel-helper.service"} {
+		if _, err := os.Stat(filepath.Join(unitDir, unit)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func stageBinary(src, dst string) (string, error) {

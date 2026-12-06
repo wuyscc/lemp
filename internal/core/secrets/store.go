@@ -25,8 +25,9 @@ var nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 // Store is an encrypted name=value credentials file: a sealed JSON object bound
 // to StoreContext. A missing file is an empty store.
 type Store struct {
-	Path   string // credentials.enc
-	Sealer *Sealer
+	Path          string // credentials.enc
+	Sealer        *Sealer
+	PlaintextPath string // optional legacy plaintext file; if it exists, Set also appends key=value
 
 	mu sync.Mutex
 }
@@ -199,7 +200,34 @@ func (s *Store) Set(name, value string) error {
 		return err
 	}
 	m[name] = value
-	return s.save(m)
+	if err := s.save(m); err != nil {
+		return err
+	}
+	return s.appendPlaintext(name, value)
+}
+
+// appendPlaintext appends name=value to PlaintextPath when it already exists on
+// disk (e.g. while a legacy -meow-bin panel is still installed). It never
+// creates a new plaintext file.
+func (s *Store) appendPlaintext(name, value string) error {
+	if s.PlaintextPath == "" {
+		return nil
+	}
+	f, err := os.OpenFile(s.PlaintextPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, werr := fmt.Fprintf(f, "%s=%s\n", name, value)
+	if cerr := f.Chmod(0o600); werr == nil {
+		werr = cerr
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
 }
 
 // Delete removes name; a missing name is not an error.

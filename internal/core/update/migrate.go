@@ -165,6 +165,15 @@ func relocatePanelAndRenderUnits(ctx context.Context, opts MigrateOptions, runne
 		return nil
 	}
 
+	if err := renderAndRestartPanelUnits(ctx, runner, panelBin, unitDir); err != nil {
+		return err
+	}
+	res.UnitsRendered = true
+	res.record(u, fmt.Sprintf("Updated lemp-panel systemd units (ExecStart=%s)", panelBin))
+	return nil
+}
+
+func renderAndRestartPanelUnits(ctx context.Context, runner sys.Runner, panelBin, unitDir string) error {
 	if err := os.MkdirAll(unitDir, 0o755); err != nil {
 		return err
 	}
@@ -184,8 +193,6 @@ func relocatePanelAndRenderUnits(ctx context.Context, opts MigrateOptions, runne
 	if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"restart", "lemp-panel-helper", "lemp-panel"}}); err != nil {
 		return fmt.Errorf("systemctl restart lemp-panel-helper lemp-panel: %w", err)
 	}
-	res.UnitsRendered = true
-	res.record(u, fmt.Sprintf("Updated lemp-panel systemd units (ExecStart=%s)", panelBin))
 	return nil
 }
 

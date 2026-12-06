@@ -1,11 +1,19 @@
 package cli
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -246,7 +254,14 @@ func TestTuneShowAndShowOnlyEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fr := &fakeRunner{}
+	fr := &fakeRunner{
+		fn: func(c sys.Cmd) (sys.Result, error) {
+			if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
+				return sys.Result{}, errors.New("inactive")
+			}
+			return sys.Result{}, nil
+		},
+	}
 	withTestEnv(t, root, map[string]string{"MEOW_ROLE": "shared"}, false, fr)
 
 	assertReadOnly := func(calls []sys.Cmd) {
@@ -349,5 +364,143 @@ func TestBareMeowWelcomeVsStatus(t *testing.T) {
 	}
 	if !strings.Contains(out, "ubuntu 24.04") || !strings.Contains(out, "nginx") {
 		t.Errorf("bare meow status output unexpected:\n%s", out)
+	}
+}
+
+func TestInstallEnvJSONPoolDirAndSockDirAreDirs(t *testing.T) {
+	root := t.TempDir()
+	etcOS := filepath.Join(root, "etc/os-release")
+	if err := os.MkdirAll(filepath.Dir(etcOS), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(etcOS, []byte("ID=ubuntu\nVERSION_ID=\"24.04\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meminfo := filepath.Join(root, "proc/meminfo")
+	if err := os.MkdirAll(filepath.Dir(meminfo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(meminfo, []byte("MemTotal:        2097152 kB\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	phpCache := filepath.Join(root, "var/cache/meow-lemp/php.ubuntu24.rows")
+	if err := os.MkdirAll(filepath.Dir(phpCache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(phpCache, []byte("8.3|false|2027-12-31|2023-11-23|y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fr := &fakeRunner{
+		fn: func(c sys.Cmd) (sys.Result, error) {
+			if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
+				return sys.Result{}, errors.New("inactive")
+			}
+			return sys.Result{}, nil
+		},
+	}
+	withTestEnv(t, root, map[string]string{
+		"MEOW_DB_ENGINE":   "none",
+		"MEOW_PHP_VERSION": "8.3",
+		"MEOW_ALLOW_EOL":   "1",
+		"MEOW_YES":         "1",
+	}, false, fr)
+
+	var captured *cliEnv
+	origOpen := openEnv
+	openEnv = func(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
+		e, err := origOpen(cmd, needRoot)
+		if err != nil {
+			return nil, err
+		}
+		e.lookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
+		captured = e
+		return e, nil
+	}
+
+	code, _, errs := run("install", "--dry-run")
+	if code != 0 {
+		t.Fatalf("meow install --dry-run failed: code=%d err=%q", code, errs)
+	}
+	if captured == nil || captured.env == nil {
+		t.Fatal("expected captured cliEnv.env to be populated")
+	}
+	env := captured.env
+	if len(env.PHP) != 1 {
+		t.Fatalf("expected 1 PHP entry, got %d", len(env.PHP))
+	}
+	php := env.PHP[0]
+	if strings.HasSuffix(php.PoolDir, ".conf") {
+		t.Errorf("PoolDir should be a directory, got file path %q", php.PoolDir)
+	}
+	if strings.HasSuffix(php.SockDir, ".sock") {
+		t.Errorf("SockDir should be a directory, got socket path %q", php.SockDir)
+	}
+	if !strings.HasSuffix(php.PoolDir, "pool.d") {
+		t.Errorf("PoolDir = %q, want .../pool.d", php.PoolDir)
+	}
+	if !strings.HasSuffix(php.SockDir, "/run/php") {
+		t.Errorf("SockDir = %q, want .../run/php", php.SockDir)
+	}
+}
+
+func TestUpdateAndVerifyHonorMeowBaseURL(t *testing.T) {
+	root := t.TempDir()
+	binPath := filepath.Join(root, "usr/local/bin/meow")
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binBytes := []byte("meow-test-binary")
+	if err := os.WriteFile(binPath, binBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "meow", Mode: 0o755, Size: int64(len(binBytes))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(binBytes); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tgzBytes := buf.Bytes()
+	sum := sha256.Sum256(tgzBytes)
+	sumHex := hex.EncodeToString(sum[:])
+
+	var requested []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = append(requested, r.URL.Path)
+		switch {
+		case strings.HasSuffix(r.URL.Path, ".tar.gz.sha256"):
+			_, _ = w.Write([]byte(sumHex + "  meowlemp-cli-linux-" + runtime.GOARCH + ".tar.gz\n"))
+		case strings.HasSuffix(r.URL.Path, ".tar.gz"):
+			_, _ = w.Write(tgzBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	withTestEnv(t, root, map[string]string{
+		"MEOW_BASE_URL":  srv.URL,
+		"MEOW_PANEL_URL": "http://127.0.0.1:1/wrong",
+	}, false, &fakeRunner{})
+
+	code, _, errs := run("update", "--check")
+	if code != 0 {
+		t.Fatalf("update --check failed: code=%d err=%q", code, errs)
+	}
+	code, _, errs = run("verify")
+	if code != 0 {
+		t.Fatalf("verify failed: code=%d err=%q", code, errs)
+	}
+	if len(requested) < 2 {
+		t.Fatalf("expected requests to MEOW_BASE_URL for both update and verify, got %v", requested)
 	}
 }

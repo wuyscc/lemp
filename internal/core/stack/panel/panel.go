@@ -6,6 +6,7 @@ package panel
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -267,11 +268,23 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 		return err
 	}
 
+	helperActive := m.Svc.Active(ctx, "lemp-panel-helper")
+	panelActive := m.Svc.Active(ctx, "lemp-panel")
 	if err := m.Svc.Enable(ctx, "lemp-panel-helper"); err != nil {
 		return err
 	}
+	if helperActive {
+		if err := m.Svc.Restart(ctx, "lemp-panel-helper"); err != nil {
+			return err
+		}
+	}
 	if err := m.Svc.Enable(ctx, "lemp-panel"); err != nil {
 		return err
+	}
+	if panelActive {
+		if err := m.Svc.Restart(ctx, "lemp-panel"); err != nil {
+			return err
+		}
 	}
 	if m.Certbot != nil {
 		if err := m.Certbot.SSL(ctx, certbot.Options{Domain: domain}); err != nil {
@@ -296,7 +309,7 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 
 func (m *Manager) ensureBinary(ctx context.Context, src, dst string) error {
 	if src == "" {
-		if _, err := os.Stat(dst); err == nil {
+		if _, err := os.Stat(dst); err == nil && !isLegacyPanelBinary(dst) {
 			return nil
 		}
 	}
@@ -326,6 +339,14 @@ func (m *Manager) ensureBinary(ctx context.Context, src, dst string) error {
 		return err
 	}
 	return os.Rename(tmp, dst)
+}
+
+func isLegacyPanelBinary(p string) bool {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return false
+	}
+	return bytes.Contains(data, []byte("-meow-bin"))
 }
 
 func (m *Manager) fetchBinary(ctx context.Context, dst string) error {

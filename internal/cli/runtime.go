@@ -133,23 +133,8 @@ func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) st
 		Runner:   runner,
 	})
 	creds := openCredsStore(root)
-	if root != "" || geteuid() == 0 {
-		migUI := ui.New(ui.Options{
-			Out:    errOut,
-			Err:    errOut,
-			TTY:    isStdoutTTY(errOut),
-			DryRun: dry,
-			Runner: runner,
-		})
-		if _, err := update.MigrateServer(cmdCtx(cmd), update.MigrateOptions{
-			Root:   root,
-			Creds:  creds,
-			Runner: runner,
-			UI:     migUI,
-			DryRun: dry,
-		}); err != nil {
-			return nil, err
-		}
+	if err := migrateIfNeeded(cmdCtx(cmd), root, creds, errOut, runner, dry); err != nil {
+		return nil, err
 	}
 	st := state.Store{
 		Root:         root,
@@ -185,13 +170,38 @@ func cmdCtx(cmd *cobra.Command) context.Context {
 	return context.Background()
 }
 
+// migrateIfNeeded runs legacy bash-to-Go server migration when running as root
+// (or against a test root).
+func migrateIfNeeded(ctx context.Context, root string, creds *secrets.Store, errOut io.Writer, runner sys.Runner, dry bool) error {
+	if root == "" && geteuid() != 0 {
+		return nil
+	}
+	migUI := ui.New(ui.Options{
+		Out:    errOut,
+		Err:    errOut,
+		TTY:    isStdoutTTY(errOut),
+		DryRun: dry,
+		Runner: runner,
+	})
+	_, err := update.MigrateServer(ctx, update.MigrateOptions{
+		Root:   root,
+		Creds:  creds,
+		Runner: runner,
+		UI:     migUI,
+		DryRun: dry,
+	})
+	return err
+}
+
 // openCredsStore opens the encrypted credentials store.
 func openCredsStore(root string) *secrets.Store {
 	encPath := filepath.Join(root, "root/.meow-lemp/credentials.enc")
 	keyPath := filepath.Join(root, "etc/meow-lemp/credentials.key")
+	plainPath := filepath.Join(root, "root/.meow-lemp/credentials")
 	return &secrets.Store{
-		Path:   encPath,
-		Sealer: &secrets.Sealer{Path: keyPath},
+		Path:          encPath,
+		Sealer:        &secrets.Sealer{Path: keyPath},
+		PlaintextPath: plainPath,
 	}
 }
 

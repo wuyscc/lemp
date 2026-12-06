@@ -56,11 +56,10 @@ var openDB = func(cmd *cobra.Command, dry bool) (*dbEnv, error) {
 	if err != nil {
 		return nil, err
 	}
-	home := os.Getenv("HOME")
-	if home == "" {
-		home = "/root"
+	creds := openCredsStore("")
+	if err := migrateIfNeeded(cmdCtx(cmd), "", creds, cmd.ErrOrStderr(), sys.Exec{}, dry); err != nil {
+		return nil, err
 	}
-	dir := filepath.Join(home, ".meow-lemp")
 	u := ui.New(ui.Options{Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr(), Runner: sys.Exec{}, DryRun: dry})
 	srv := db.Server{Engine: env.DB.Engine, Service: env.DB.Service, Runner: sys.Exec{}, UI: u, Ledger: ledger}
 	if dry { // pretend changes stay in memory, off the persisted ledger
@@ -70,7 +69,6 @@ var openDB = func(cmd *cobra.Command, dry bool) (*dbEnv, error) {
 		srv.Args = append([]string{"--defaults-extra-file=" + env.DB.DefaultsFile},
 			"--batch", "--skip-column-names", "--default-character-set=utf8mb4")
 	}
-	creds := &secrets.Store{Path: filepath.Join(dir, "credentials.enc"), Sealer: &secrets.Sealer{Path: filepath.Join(dir, "credentials.key")}}
 	srv.Creds = creds
 	return &dbEnv{srv: srv, creds: creds, in: cmd.InOrStdin(), out: cmd.OutOrStdout(), dry: dry}, nil
 }

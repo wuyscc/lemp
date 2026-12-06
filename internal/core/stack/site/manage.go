@@ -140,7 +140,6 @@ type Manager struct {
 	DBOwned  db.Ownership
 	Creds    *secrets.Store
 	PMA      PMA
-	Root     string
 }
 
 func (m *Manager) webUser() string {
@@ -202,11 +201,18 @@ func (m *Manager) warn(format string, args ...any) {
 }
 
 func (m *Manager) run(ctx context.Context, desc string, c sys.Cmd) error {
+	if m.Runner != nil {
+		if m.drySkip(fmt.Sprintf("%s: %s", desc, c)) {
+			return nil
+		}
+		m.info("%s", desc)
+		_, err := m.Runner.Run(ctx, c)
+		return err
+	}
 	if m.UI != nil {
 		return effects.New(m.UI).Run(ctx, desc, c)
 	}
-	_, err := m.Runner.Run(ctx, c)
-	return err
+	return errors.New("runner is not configured")
 }
 
 func (m *Manager) mkdirAll(dir string, mode os.FileMode) error {
@@ -338,7 +344,7 @@ func (m *Manager) FixPermissions(ctx context.Context, base, siteType string) err
 		return nil
 	}
 	sitesRoot := strings.TrimRight(m.GetRoot(), "/")
-	if strings.HasPrefix(base, sitesRoot+"/") {
+	if sitesRoot != "" && strings.HasPrefix(base, sitesRoot+"/") {
 		return m.Distro.SELinuxPath(ctx, base, "")
 	}
 	if err := m.Distro.SELinuxPath(ctx, base, "httpd_sys_content_t"); err != nil {
@@ -611,7 +617,7 @@ func (m *Manager) SetRoot(ctx context.Context, newPath string) error {
 	if m.drySkip("default site root -> " + p) {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Join(m.Root, p), 0o755); err != nil {
+	if err := os.MkdirAll(p, 0o755); err != nil {
 		return err
 	}
 	if err := m.State.Set("sites_root", p); err != nil {

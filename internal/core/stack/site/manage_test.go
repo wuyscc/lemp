@@ -525,3 +525,130 @@ func TestDBCollision32Char(t *testing.T) {
 		t.Errorf("d2 DBName = %q (len %d), want %q (len 32)", res2.Site.DBName, len(res2.Site.DBName), wantD2)
 	}
 }
+
+func TestDryRun(t *testing.T) {
+	ctx := context.Background()
+
+	// Seed one existing site in non-dry-run first so Remove and Fix have a target.
+	seed := newTestEnv(t, false)
+	if _, err := seed.mgr.Add(ctx, AddOptions{Domain: "live.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	liveConf := seed.mgr.Layout.Vhost("live.example.com")
+
+	// Construct a dry-run Manager pointing at the same temp tree.
+	var dryOut, dryErr bytes.Buffer
+	dryRunner := sys.NewFake()
+	dryDistro := &fakeDistro{}
+	drySvc := &fakeSvc{}
+	dryUI := ui.New(ui.Options{
+		Out:    &dryOut,
+		Err:    &dryErr,
+		Runner: dryRunner,
+		DryRun: true,
+	})
+	dryMgr := &Manager{
+		Runner:   dryRunner,
+		UI:       dryUI,
+		Prompter: &prompt.Prompter{UI: dryUI, Getenv: func(k string) string { return "y" }},
+		Distro:   dryDistro,
+		Layout:   seed.mgr.Layout,
+		State:    seed.mgr.State,
+		Txn:      txn.New(dryRunner, dryUI, dryDistro, drySvc),
+		Env:      seed.mgr.Env,
+		PHPCfg:   seed.mgr.PHPCfg,
+	}
+
+	// 1. Add (dry-run): preview printed, no vhost or docroot created.
+	if _, err := dryMgr.Add(ctx, AddOptions{Domain: "dry.example.com"}); err != nil {
+		t.Fatalf("dry Add: %v", err)
+	}
+	if _, err := os.Stat(seed.mgr.Layout.Vhost("dry.example.com")); !os.IsNotExist(err) {
+		t.Errorf("dry Add should not write vhost")
+	}
+	if _, err := os.Stat(filepath.Join(seed.tmp, "www/dry.example.com")); !os.IsNotExist(err) {
+		t.Errorf("dry Add should not create site dir")
+	}
+
+	// 2. Remove (dry-run): preview printed, existing vhost remains.
+	if err := dryMgr.Remove(ctx, "live.example.com"); err != nil {
+		t.Fatalf("dry Remove: %v", err)
+	}
+	if _, err := os.Stat(liveConf); err != nil {
+		t.Errorf("dry Remove should keep vhost: %v", err)
+	}
+
+	// 3. SetRoot (dry-run): preview printed, dir not created, state unchanged.
+	dryMgr.State.SitesRootEnv = ""
+	newRoot := filepath.Join(seed.tmp, "www-dry")
+	if err := dryMgr.SetRoot(ctx, newRoot); err != nil {
+		t.Fatalf("dry SetRoot: %v", err)
+	}
+	if _, err := os.Stat(newRoot); !os.IsNotExist(err) {
+		t.Errorf("dry SetRoot should not create directory")
+	}
+	if got := dryMgr.State.Get("sites_root"); got != "" {
+		t.Errorf("dry SetRoot should not persist sites_root, got %q", got)
+	}
+
+	// 4. Fix (dry-run): preview printed, no commands executed.
+	if err := dryMgr.Fix(ctx, "live.example.com"); err != nil {
+		t.Fatalf("dry Fix: %v", err)
+	}
+	if len(dryRunner.Calls()) != 0 {
+		t.Errorf("dry Fix should not execute commands, got %v", dryRunner.Lines())
+	}
+
+	out := dryOut.String()
+	for _, want := range []string{
+		"[dry-run] site dry.example.com:",
+		"[dry-run] remove " + liveConf,
+		"[dry-run] default site root -> " + newRoot,
+		"[dry-run] reset owner root:nginx",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in dry-run output:\n%s", want, out)
+		}
+	}
+}
+
+func TestFixPermissionsCustomRootWritable(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("wordpress", func(t *testing.T) {
+		te := newTestEnv(t, false)
+		customBase := filepath.Join(te.tmp, "custom/wp")
+		if err := os.MkdirAll(filepath.Join(customBase, "public"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := te.mgr.FixPermissions(ctx, customBase, "wordpress"); err != nil {
+			t.Fatalf("FixPermissions wordpress: %v", err)
+		}
+		wantSE := []string{
+			customBase + " httpd_sys_content_t",
+			filepath.Join(customBase, "wp-content"),
+		}
+		if !slices.Equal(te.distro.selinux, wantSE) {
+			t.Errorf("selinux = %v, want %v", te.distro.selinux, wantSE)
+		}
+	})
+
+	t.Run("laravel", func(t *testing.T) {
+		te := newTestEnv(t, false)
+		customBase := filepath.Join(te.tmp, "custom/laravel")
+		if err := os.MkdirAll(filepath.Join(customBase, "public"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := te.mgr.FixPermissions(ctx, customBase, "laravel"); err != nil {
+			t.Fatalf("FixPermissions laravel: %v", err)
+		}
+		wantSE := []string{
+			customBase + " httpd_sys_content_t",
+			filepath.Join(customBase, "storage"),
+			filepath.Join(customBase, "bootstrap/cache"),
+		}
+		if !slices.Equal(te.distro.selinux, wantSE) {
+			t.Errorf("selinux = %v, want %v", te.distro.selinux, wantSE)
+		}
+	})
+}

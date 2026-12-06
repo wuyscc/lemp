@@ -1,5 +1,6 @@
 <script lang="ts">
 	import './layout.css';
+	import { slide } from 'svelte/transition';
 	import { ModeWatcher, userPrefersMode, setMode } from 'mode-watcher';
 	import { page } from '$app/state';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -39,10 +40,10 @@
 
 {#if data.user}
 	{@const cell =
-		'flex h-full items-center justify-center border-l px-3 text-muted-foreground hover:bg-accent hover:text-foreground'}
-	<header class="border-b bg-card">
-		<div class="mx-auto flex h-12 max-w-7xl items-stretch border-x">
-			<a href="/" class="flex shrink-0 items-center gap-2 px-4 text-xs font-semibold tracking-[0.2em] whitespace-nowrap uppercase">
+		'flex h-full items-center justify-center border-l px-2.5 sm:px-3 text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground'}
+	<header class="sticky top-0 z-30 border-b bg-card/95 backdrop-blur-xs">
+		<div class="mx-auto flex h-12 max-w-[1920px] items-stretch 2xl:border-x">
+			<a href="/" class="flex shrink-0 items-center gap-2 px-3 sm:px-4 text-xs font-semibold tracking-[0.2em] whitespace-nowrap uppercase transition-opacity duration-150 hover:opacity-80">
 				<span class="size-3 bg-primary" aria-hidden="true"></span>meow
 			</a>
 
@@ -51,7 +52,7 @@
 					<a
 						href={item.href}
 						aria-current={active(item.href) ? 'page' : undefined}
-						class="flex items-center border-r px-3 text-[11px] font-medium tracking-[0.14em] whitespace-nowrap uppercase aria-[current=page]:bg-foreground aria-[current=page]:text-background not-aria-[current=page]:text-muted-foreground not-aria-[current=page]:hover:bg-accent not-aria-[current=page]:hover:text-foreground"
+						class="flex items-center border-r px-3 2xl:px-4 text-[11px] font-medium tracking-[0.14em] whitespace-nowrap uppercase transition-colors duration-150 aria-[current=page]:bg-foreground aria-[current=page]:text-background not-aria-[current=page]:text-muted-foreground not-aria-[current=page]:hover:bg-accent not-aria-[current=page]:hover:text-foreground"
 					>
 						{item.label}
 					</a>
@@ -60,7 +61,7 @@
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger
 						aria-current={moreNav.some((i) => active(i.href)) ? 'page' : undefined}
-						class="flex items-center gap-1 border-r px-3 text-[11px] font-medium tracking-[0.14em] whitespace-nowrap uppercase aria-[current=page]:bg-foreground aria-[current=page]:text-background not-aria-[current=page]:text-muted-foreground not-aria-[current=page]:hover:bg-accent not-aria-[current=page]:hover:text-foreground"
+						class="flex items-center gap-1 border-r px-3 2xl:px-4 text-[11px] font-medium tracking-[0.14em] whitespace-nowrap uppercase transition-colors duration-150 aria-[current=page]:bg-foreground aria-[current=page]:text-background not-aria-[current=page]:text-muted-foreground not-aria-[current=page]:hover:bg-accent not-aria-[current=page]:hover:text-foreground"
 					>
 						More<ChevronDown class="size-3" />
 					</DropdownMenu.Trigger>
@@ -120,13 +121,13 @@
 			</div>
 		</div>
 		{#if open}
-			<nav id="mobile-nav" aria-label="Main" class="grid border-t xl:hidden">
+			<nav id="mobile-nav" aria-label="Main" transition:slide={{ duration: 160 }} class="grid grid-cols-1 sm:grid-cols-2 border-t bg-card xl:hidden">
 				{#each nav as item}
 					<a
 						href={item.href}
 						onclick={() => (open = false)}
 						aria-current={active(item.href) ? 'page' : undefined}
-						class="border-b px-4 py-3 text-[11px] font-medium tracking-[0.14em] uppercase last:border-b-0 aria-[current=page]:bg-foreground aria-[current=page]:text-background not-aria-[current=page]:text-muted-foreground"
+						class="flex min-h-11 items-center border-b px-4 py-3 text-[11px] font-medium tracking-[0.14em] uppercase transition-colors duration-150 sm:odd:border-r aria-[current=page]:bg-foreground aria-[current=page]:text-background not-aria-[current=page]:text-muted-foreground not-aria-[current=page]:hover:bg-accent not-aria-[current=page]:hover:text-foreground"
 					>
 						{item.label}
 					</a>
@@ -135,7 +136,11 @@
 		{/if}
 	</header>
 	<CommandPalette bind:open={searchOpen} />
-	<main class="mx-auto max-w-7xl p-4">{@render children()}</main>
+	<main class="mx-auto w-full max-w-[1920px] px-3 py-4 sm:px-4 sm:py-5 lg:px-6 2xl:px-8 2xl:py-6">
+		{#key page.url.pathname}
+			<div class="animate-meow-enter">{@render children()}</div>
+		{/key}
+	</main>
 {:else}
 	{@render children()}
 {/if}

@@ -68,13 +68,13 @@
 </script>
 
 <PageHeader title="Dashboard" subtitle="Server overview">
-	<span class="flex items-center gap-2 border px-2 py-1 text-[11px]">
-		<span class="size-1.5 {failed || metricsFailed ? 'bg-destructive' : 'bg-ok'}" aria-hidden="true"></span>
+	<span class="flex items-center gap-2 border px-2.5 py-1 text-[11px]">
+		<span class="size-1.5 {failed || metricsFailed ? 'bg-destructive' : 'bg-ok animate-meow-pulse'}" aria-hidden="true"></span>
 		{failed || metricsFailed ? 'Unavailable' : 'Connected'}
 	</span>
 </PageHeader>
 
-<div class="grid gap-px border bg-border sm:grid-cols-2 lg:grid-cols-4">
+<div class="grid gap-px border bg-border sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
 	<StatCard label="PHP versions" icon={Code} value={env?.php.length} caption={env?.php.join(', ')} />
 	<StatCard label="Database" icon={Database} value={env?.db.engine} caption={env?.db.service} />
 	<StatCard label="System" icon={Server} value={env?.family} caption={env?.os} />
@@ -85,7 +85,7 @@
 	<StatCard label="Uptime" icon={Clock} value={metrics?.uptime_seconds == null ? undefined : uptime(metrics.uptime_seconds)} />
 </div>
 
-<div class="mt-6 grid gap-6 md:grid-cols-2">
+<div class="mt-6 grid gap-6 md:grid-cols-2 2xl:grid-cols-4">
 	<Panel title="Services" href="/services" linkLabel="Manage">
 		{#if servicesFailed && services === null}
 			<p role="alert" class="text-xs text-destructive">Could not load services.</p>

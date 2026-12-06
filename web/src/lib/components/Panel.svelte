@@ -11,7 +11,7 @@
 		$props();
 </script>
 
-<Card.Root class="gap-0 rounded-none border py-0 shadow-none ring-0">
+<Card.Root class="gap-0 rounded-none border py-0 shadow-none ring-0 transition-colors duration-150 hover:border-foreground/25">
 	<Card.Header class="flex items-center justify-between border-b px-4 py-2 [.border-b]:pb-2">
 		<Card.Title class="text-[11px] tracking-[0.14em] uppercase">{title}</Card.Title>
 		{#if href}

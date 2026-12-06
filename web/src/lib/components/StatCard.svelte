@@ -19,7 +19,7 @@
 	} = $props();
 </script>
 
-<Card.Root class="gap-0 rounded-none p-4 shadow-none ring-0">
+<Card.Root class="gap-0 rounded-none p-4 shadow-none ring-0 transition-colors duration-150 hover:bg-accent/25">
 	<div class="flex items-start justify-between">
 		<h2 class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">{label}</h2>
 		<span class="flex size-6 items-center justify-center border text-muted-foreground" aria-hidden="true">

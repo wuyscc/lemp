@@ -47,6 +47,8 @@ func newUpdateCmd() *cobra.Command {
 			BinDir:         filepath.Join(e.root, "usr/local/bin"),
 			CurrentVersion: Version,
 			DryRun:         e.dry,
+			Root:           e.root,
+			Runner:         e.runner,
 		}
 		return u.Run(e.ctx, *check)
 	})

@@ -38,6 +38,7 @@ import (
 	"meow/internal/core/tune"
 	"meow/internal/core/txn"
 	"meow/internal/core/ui"
+	"meow/internal/core/update"
 	"meow/internal/core/versions"
 )
 
@@ -132,6 +133,24 @@ func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) st
 		Runner:   runner,
 	})
 	creds := openCredsStore(root)
+	if root != "" || geteuid() == 0 {
+		migUI := ui.New(ui.Options{
+			Out:    errOut,
+			Err:    errOut,
+			TTY:    isStdoutTTY(errOut),
+			DryRun: dry,
+			Runner: runner,
+		})
+		if _, err := update.MigrateServer(cmdCtx(cmd), update.MigrateOptions{
+			Root:   root,
+			Creds:  creds,
+			Runner: runner,
+			UI:     migUI,
+			DryRun: dry,
+		}); err != nil {
+			return nil, err
+		}
+	}
 	st := state.Store{
 		Root:         root,
 		SitesRootEnv: getenv("MEOW_SITES_ROOT"),
@@ -166,23 +185,14 @@ func cmdCtx(cmd *cobra.Command) context.Context {
 	return context.Background()
 }
 
-// openCredsStore opens the encrypted credentials store and migrates a legacy
-// plaintext /root/.meow-lemp/credentials file if present and credentials.enc
-// does not exist yet.
+// openCredsStore opens the encrypted credentials store.
 func openCredsStore(root string) *secrets.Store {
 	encPath := filepath.Join(root, "root/.meow-lemp/credentials.enc")
 	keyPath := filepath.Join(root, "etc/meow-lemp/credentials.key")
-	store := &secrets.Store{
+	return &secrets.Store{
 		Path:   encPath,
 		Sealer: &secrets.Sealer{Path: keyPath},
 	}
-	if _, err := os.Stat(encPath); errors.Is(err, os.ErrNotExist) {
-		legacy := filepath.Join(root, "root/.meow-lemp/credentials")
-		if _, lerr := os.Stat(legacy); lerr == nil {
-			_, _ = store.Import(legacy)
-		}
-	}
-	return store
 }
 
 // cliRun wraps a command handler with openEnv(cmd, true).

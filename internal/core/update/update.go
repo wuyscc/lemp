@@ -22,6 +22,7 @@ import (
 
 	"meow/internal/core/fsx"
 	"meow/internal/core/prompt"
+	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
 
@@ -142,6 +143,8 @@ type Updater struct {
 	DryRun         bool
 	LocalSHA256    string // optional expected sha256 of the currently installed release tarball
 	ChecksumPath   string // optional path to read/write the installed release .sha256
+	Root           string // optional filesystem root for server migration (default "/")
+	Runner         sys.Runner
 }
 
 func (u *Updater) binDir() string { return resolveBinDir(u.BinDir) }
@@ -306,6 +309,16 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		return err
 	}
 	if err := installBinaries(extractDir, u.binDir(), bins); err != nil {
+		return err
+	}
+	if _, err := MigrateServer(ctx, MigrateOptions{
+		Root:    u.Root,
+		BinDir:  u.binDir(),
+		Edition: res.Edition,
+		Runner:  u.Runner,
+		UI:      uOut,
+		DryRun:  u.DryRun,
+	}); err != nil {
 		return err
 	}
 	if u.ChecksumPath != "" {
@@ -518,9 +531,21 @@ func InstallBinary(src, dst string) error {
 	if err != nil {
 		return err
 	}
+	if err := unlinkIfSymlink(dst); err != nil {
+		os.Remove(tmp)
+		return err
+	}
 	if err := os.Rename(tmp, dst); err != nil {
 		os.Remove(tmp)
 		return err
+	}
+	return nil
+}
+
+func unlinkIfSymlink(dst string) error {
+	info, err := os.Lstat(dst)
+	if err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return os.Remove(dst)
 	}
 	return nil
 }
@@ -546,6 +571,10 @@ func installBinaries(srcDir, binDir string, names []string) error {
 		staged = append(staged, stagedPair{tmp: tmp, dst: dst})
 	}
 	for _, s := range staged {
+		if err := unlinkIfSymlink(s.dst); err != nil {
+			cleanup()
+			return err
+		}
 		if err := os.Rename(s.tmp, s.dst); err != nil {
 			cleanup()
 			return err

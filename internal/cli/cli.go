@@ -7,6 +7,9 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+
+	"meow/internal/core/ui"
+	"meow/internal/core/update"
 )
 
 // Version is set at build time with -ldflags "-X meow/internal/cli.Version=...".
@@ -77,8 +80,15 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 		Short:   "print the installed version",
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
-		Run: func(cmd *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if geteuid() == 0 {
+				migUI := ui.New(ui.Options{Out: cmd.ErrOrStderr(), Err: cmd.ErrOrStderr()})
+				if _, err := update.MigrateServer(cmdCtx(cmd), update.MigrateOptions{UI: migUI}); err != nil {
+					return err
+				}
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "meow %s\n", Version)
+			return nil
 		},
 	})
 	return root

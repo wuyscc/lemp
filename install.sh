@@ -8,6 +8,14 @@ set -eu
 
 BIN=${MEOW_BIN_DIR:-/usr/local/bin}
 TTY=${MEOW_TTY:-/dev/tty}
+bridge=0
+case ${MEOW_BASE_URL:-} in
+  */-/raw/*)
+    bridge=1
+    MEOW_BASE_URL=
+    [ "${MEOW_REF:-}" = main ] && MEOW_REF=
+    ;;
+esac
 REF=${MEOW_REF:-latest}
 REL=https://gitlab.com/meow-lemp/meow/-/releases
 [ "$REF" = latest ] && REL=$REL/permalink/latest/downloads || REL=$REL/$REF/downloads
@@ -24,7 +32,13 @@ case $(uname -m) in
 esac
 
 ed=${MEOW_EDITION:-}
-if [ -z "$ed" ] && ( : <"$TTY" ) 2>/dev/null; then
+if [ -z "$ed" ] && [ "$bridge" -eq 1 ]; then
+  if [ -e /opt/meow-lemp/panel/lemp-panel ]; then
+    ed=full
+  else
+    ed=cli
+  fi
+elif [ -z "$ed" ] && ( : <"$TTY" ) 2>/dev/null; then
   printf '%s\n' "Choose an edition:" \
     "  1) cli   - meow command-line tool only" \
     "  2) full  - meow plus the lemp-panel web UI" >&2
@@ -60,7 +74,10 @@ mkdir -p "$BIN"
 for b in $files; do
   install -m 0755 "$tmp/x/$b" "$BIN/.$b.new.$$"
 done
-for b in $files; do mv -f "$BIN/.$b.new.$$" "$BIN/$b"; done
+for b in $files; do
+  [ -L "$BIN/$b" ] && rm -f "$BIN/$b"
+  mv -f "$BIN/.$b.new.$$" "$BIN/$b"
+done
 echo "installed ${ed:-cli} edition to $BIN" >&2
 cleanup; trap - EXIT
 exec "$BIN/meow" "$@"

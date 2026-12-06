@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"meow/internal/core/distro"
+	"meow/internal/core/osinfo"
 	"meow/internal/core/prompt"
 	"meow/internal/core/ui"
 )
@@ -35,10 +35,18 @@ type Row struct {
 	Verified bool
 }
 
+// Distro is what Finder needs from the distro adapter: the family (to pick
+// products and suites) and the URLs to probe. HTTP stays here.
+type Distro interface {
+	Info() osinfo.Info
+	RepoProbeURL(product, version string) string
+	PHPIndexURL() string
+}
+
 // Finder loads, caches and picks versions. HTTP, Distro, UI and Now are required.
 type Finder struct {
 	HTTP     HTTPDoer
-	Distro   distro.Distro
+	Distro   Distro
 	UI       *ui.UI
 	CacheDir string        // default /var/cache/meow-lemp
 	EOLURL   string        // default https://endoflife.date/api; file:// reads <dir>/<product>.json

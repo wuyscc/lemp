@@ -15,11 +15,15 @@ import (
 	"meow/internal/core/ui"
 )
 
-// Host is what txn needs from the distro layer.
-type Host interface {
+// Distro is what txn needs from the distro adapter.
+type Distro interface {
 	NginxFixLabels(ctx context.Context) error
 	PHPFPMBin(ver string) string
 	PHPFPMService(ver string) string
+}
+
+// Services is what txn needs from the service manager (svc.Manager).
+type Services interface {
 	Reload(ctx context.Context, svc string) error
 	Restart(ctx context.Context, svc string) error
 }
@@ -28,7 +32,8 @@ type Host interface {
 type Txn struct {
 	runner sys.Runner
 	ui     *ui.UI
-	host   Host
+	distro Distro
+	svcs   Services
 	dir    string
 	files  []string
 	modes  []os.FileMode
@@ -36,7 +41,9 @@ type Txn struct {
 }
 
 // New returns a Txn.
-func New(r sys.Runner, u *ui.UI, h Host) *Txn { return &Txn{runner: r, ui: u, host: h} }
+func New(r sys.Runner, u *ui.UI, d Distro, s Services) *Txn {
+	return &Txn{runner: r, ui: u, distro: d, svcs: s}
+}
 
 // Begin snapshots files; a missing file is removed again on rollback. A second
 // Begin discards the previous snapshot.
@@ -122,7 +129,7 @@ func (t *Txn) Check(ctx context.Context, targets ...string) error {
 		case strings.HasPrefix(tg, "php-fpm:"):
 			ver := strings.TrimPrefix(tg, "php-fpm:")
 			t.ui.Info("Testing the PHP-FPM %s configuration", ver)
-			c, label = sys.Cmd{Name: t.host.PHPFPMBin(ver), Args: []string{"-t"}}, "PHP-FPM "+ver
+			c, label = sys.Cmd{Name: t.distro.PHPFPMBin(ver), Args: []string{"-t"}}, "PHP-FPM "+ver
 		default:
 			continue
 		}
@@ -130,7 +137,7 @@ func (t *Txn) Check(ctx context.Context, targets ...string) error {
 		t.ui.LogOutput(res.Stdout)
 		t.ui.LogOutput(res.Stderr)
 		if tg == "nginx" {
-			_ = t.host.NginxFixLabels(ctx) // nginx -t as root can leave a mislabeled pid file
+			_ = t.distro.NginxFixLabels(ctx) // nginx -t as root can leave a mislabeled pid file
 		}
 		if err != nil {
 			rerr := t.Rollback()
@@ -163,7 +170,7 @@ func (t *Txn) Commit(ctx context.Context, restart bool, targets ...string) error
 		case tg == "nginx":
 			svc = "nginx"
 		case strings.HasPrefix(tg, "php-fpm:"):
-			svc = t.host.PHPFPMService(strings.TrimPrefix(tg, "php-fpm:"))
+			svc = t.distro.PHPFPMService(strings.TrimPrefix(tg, "php-fpm:"))
 		default:
 			continue
 		}
@@ -176,9 +183,9 @@ func (t *Txn) Commit(ctx context.Context, restart bool, targets ...string) error
 		}
 		var err error
 		if restart {
-			err = t.host.Restart(ctx, svc)
+			err = t.svcs.Restart(ctx, svc)
 		} else {
-			err = t.host.Reload(ctx, svc)
+			err = t.svcs.Reload(ctx, svc)
 		}
 		if err != nil {
 			return fmt.Errorf("%s %s: %w", verb, svc, err)

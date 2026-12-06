@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/fsx"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
@@ -22,11 +21,19 @@ import (
 	"meow/internal/core/ui"
 )
 
+// Distro is what Applier needs from the distro adapter.
+type Distro interface {
+	DBConfFile(engine string) string
+	DBConfInclude(ctx context.Context, cnf string) error
+	PHPPoolFile(ver string) string
+	PHPFPMService(ver string) string
+}
+
 // Applier writes the sized configuration (port of init/modules/tune.sh).
 // DB and nginx settings go in files meow owns; the PHP-FPM pool settings are
 // edited in place in the pool file.
 type Applier struct {
-	D           distro.Distro
+	D           Distro
 	Server      *db.Server // nil = no database; named Server because the method DB would clash with a field DB
 	PHPVersions []string
 	Ini         php.Ini

@@ -5,16 +5,25 @@ import (
 	"errors"
 	"fmt"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/secrets"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
 
+// Distro is what Installer needs from the distro adapter.
+type Distro interface {
+	MariaDBRepo(ctx context.Context, ver string) error
+	MariaDBInstall(ctx context.Context) error
+	MySQLRepo(ctx context.Context, ver string) error
+	MySQLInstall(ctx context.Context) error
+	MySQLService() string
+	MySQLRoot(ctx context.Context) (newPassword string, err error) // EL: sets and returns a new root password; Debian: "", nil
+}
+
 // Installer installs MariaDB (init/modules/mariadb.sh) or MySQL (mysql.sh).
 type Installer struct {
-	D      distro.Distro
+	D      Distro
 	S      svc.Manager
 	UI     *ui.UI
 	Runner sys.Runner

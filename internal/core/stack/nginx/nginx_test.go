@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"testing"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/state"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -42,7 +41,6 @@ func TestLayoutOverride(t *testing.T) {
 
 // stubDistro runs a marker command per call so the Fake sees the whole order.
 type stubDistro struct {
-	distro.Distro
 	u *ui.UI
 }
 

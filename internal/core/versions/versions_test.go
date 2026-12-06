@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/osinfo"
 	"meow/internal/core/prompt"
 	"meow/internal/core/ui"
@@ -23,7 +22,6 @@ import (
 const fixtures = "../../../testdata/fixtures"
 
 type fakeDistro struct {
-	distro.Distro
 	base string
 }
 

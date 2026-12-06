@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/state"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -54,9 +53,17 @@ func (l Layout) Snippets() string { return l.VhostDir() + "/snippets" }
 // Htpasswd is the password file of kind (pma|panel).
 func (l Layout) Htpasswd(kind string) string { return l.dir() + "/.htpasswd-" + kind }
 
+// Distro is what Installer needs from the distro adapter.
+type Distro interface {
+	NginxRepo(ctx context.Context) error
+	NginxFixLabels(ctx context.Context) error
+	PkgInstall(ctx context.Context, desc string, pkgs ...string) error
+	FirewallOpen(ctx context.Context) error
+}
+
 // Installer installs and checks nginx.
 type Installer struct {
-	D     distro.Distro
+	D     Distro
 	S     svc.Manager
 	UI    *ui.UI
 	State state.Store // sites root and, via State.Root, the path prefix for tests

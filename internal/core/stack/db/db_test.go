@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/secrets"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -218,7 +217,6 @@ func TestAssertVersionDryRun(t *testing.T) {
 
 // stubDistro runs a marker per call so the Fake sees the whole order.
 type stubDistro struct {
-	distro.Distro
 	u        *ui.UI
 	rootPass string
 	rootErr  error

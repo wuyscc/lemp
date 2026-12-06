@@ -13,15 +13,19 @@ import (
 	"strconv"
 	"strings"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/state"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 )
 
+// Packages is what Checker needs from the distro adapter.
+type Packages interface {
+	PkgInstalled(ctx context.Context, pattern string) bool
+}
+
 // Checker inspects the host. Root prefixes filesystem paths (tests); "" = real /.
 type Checker struct {
-	Distro distro.Distro
+	Distro Packages
 	Svc    svc.Manager
 	State  state.Store
 	Runner sys.Runner

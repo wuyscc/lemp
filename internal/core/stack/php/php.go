@@ -38,12 +38,11 @@ var poolEdits = []struct {
 
 // Installer installs one PHP-FPM version.
 type Installer struct {
-	D      distro.Distro
-	S      svc.Manager
-	UI     *ui.UI
-	Runner sys.Runner
-	Ini    Ini
-	Root   string
+	D    distro.Distro
+	S    svc.Manager
+	UI   *ui.UI
+	Ini  Ini
+	Root string
 }
 
 // Install adds the repo, installs PHP and PHP-FPM, points the pool at nginx,

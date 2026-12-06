@@ -12,10 +12,8 @@ import (
 	"sort"
 	"strings"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/fsx"
 	"meow/internal/core/stack/nginx"
-	"meow/internal/core/svc"
 	"meow/internal/core/txn"
 )
 
@@ -58,9 +56,6 @@ type Cfg struct {
 	Ini    Ini
 	Layout nginx.Layout // Layout.Dir is final (build it with nginx.At(root)); the zero Layout is /etc/nginx
 	Txn    *txn.Txn
-	D      distro.Distro
-	S      svc.Manager
-	Root   string
 }
 
 // Snippet is the path of meow-php.conf, taken from Layout as given.

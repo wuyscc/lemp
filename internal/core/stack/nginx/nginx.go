@@ -56,12 +56,10 @@ func (l Layout) Htpasswd(kind string) string { return l.dir() + "/.htpasswd-" + 
 
 // Installer installs and checks nginx.
 type Installer struct {
-	D      distro.Distro
-	S      svc.Manager
-	UI     *ui.UI
-	Layout Layout
-	State  state.Store // sites root and, via State.Root, the path prefix for tests
-	Runner sys.Runner
+	D     distro.Distro
+	S     svc.Manager
+	UI    *ui.UI
+	State state.Store // sites root and, via State.Root, the path prefix for tests
 }
 
 // Test runs `nginx -t`, then repairs labels it may have created.

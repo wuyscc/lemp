@@ -256,3 +256,13 @@ const oracleGrid = `
 524288 256 shared 183488 2048 430 128 4000 64 400 400 400 400 256 4096 dynamic
 524288 256 db 314560 2048 430 128 4000 64 400 400 400 400 256 4096 dynamic
 `
+
+func TestDetectNilCPUsFunc(t *testing.T) {
+	mem := func(string) ([]byte, error) { return []byte("MemTotal: 2048000 kB\n"), nil }
+	if _, c := Detect(mem, nil, 0, 0); c != 1 {
+		t.Errorf("cpus = %d want 1", c)
+	}
+	if _, c := Detect(mem, nil, 0, 6); c != 6 {
+		t.Errorf("override cpus = %d want 6", c)
+	}
+}

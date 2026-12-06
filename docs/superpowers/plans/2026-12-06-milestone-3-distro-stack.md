@@ -130,7 +130,7 @@ type Distro interface {
     RepoProbeURL(product, version string) string          // mariadb|mysql|php; php returns "" on Debian (see PHPIndexURL)
     PHPIndexURL() string                                  // Debian family: the Packages.gz index of Sury/ondrej; EL: ""
 }
-type Options struct { Info osinfo.Info; Root string; Runner sys.Runner; UI *ui.UI; Svc svc.Manager; Rand io.Reader /* nil = crypto/rand; password generation */ }
+type Options struct { Info osinfo.Info; Root string; Runner sys.Runner; UI *ui.UI; Rand io.Reader /* nil = crypto/rand; password generation */ }
 func New(o Options) (Distro, error)                       // by Info.Family
 type Host struct { D Distro; S svc.Manager }              // implements txn.Host: NginxFixLabels, PHPFPMBin, PHPFPMService from D; Reload/Restart from S
 ```
@@ -207,9 +207,10 @@ func (c Checker) RequireInstalled() error             // nil when the state file
 - Produces:
 ```go
 const WebUser = "nginx"
-type Layout struct{ Dir string } // default /etc/nginx; Root prefix applied by the caller via Dir
+type Layout struct{ Dir string } // zero = /etc/nginx; Dir is final: a caller with a Root builds it with nginx.At(root)
+func At(root string) Layout
 func (l Layout) MainConf() string; VhostDir() string; Vhost(domain string) string; TuneConf() string; Snippets() string; Htpasswd(kind string) string
-type Installer struct { D distro.Distro; S svc.Manager; UI *ui.UI; Layout Layout; State state.Store; Runner sys.Runner }
+type Installer struct { D distro.Distro; S svc.Manager; UI *ui.UI; State state.Store }
 func (i Installer) Test(ctx context.Context) error     // ui.Run "Testing the nginx configuration": nginx -t, then D.NginxFixLabels
 func (i Installer) Install(ctx context.Context) error  // title, D.NginxRepo, pkg install nginx, mkdir sites root, D.FirewallOpen, Test, Enable nginx
 ```
@@ -262,12 +263,12 @@ func SetKey(path, key, value string) error            // first line setting KEY 
 // phpcfg.go
 var CfgKeys []string                                   // the 12 keys of PHPCFG_KEYS in order
 func Valid(key, value string) bool
-type Cfg struct{ Ini Ini; Layout nginx.Layout; Txn *txn.Txn; D distro.Distro; S svc.Manager; Root string }
+type Cfg struct{ Ini Ini; Layout nginx.Layout; Txn *txn.Txn }
 func (c Cfg) Show(ver string) []KV                     // effective values for `meow php show`
 func (c Cfg) Set(ctx context.Context, ver string, kv map[string]string) error // validates every key/value first, then txn: write user layer + nginx snippet, commit php-fpm:ver and nginx; invalid => error before touching files
 func (c Cfg) WriteSnippet(ver string) error           // client_max_body_size / fastcgi_read_timeout from effective post_max_size / max_execution_time
 // php.go
-type Installer struct{ D distro.Distro; S svc.Manager; UI *ui.UI; Runner sys.Runner; Ini Ini; Root string }
+type Installer struct{ D distro.Distro; S svc.Manager; UI *ui.UI; Ini Ini; Root string }
 func (i Installer) Install(ctx context.Context, ver string) error // validate ^[0-9]\.[0-9]+$; repo; error "PHP <v> is not available for <os> <ver>." when D.PkgExists(fpm service) is false; D.PHPInstall; pool .orig backup ONCE; pool user/group/listen.owner/listen.group = nginx and listen.acl_* commented; WriteInstall; D.PHPPost; `<fpm bin> -t`; enable + restart service
 ```
   Pool edits are line-wise regex replacements equivalent to the bash `sed -E` (idempotent: a second run produces identical bytes).
@@ -301,7 +302,7 @@ func (p Plan) Report(in Inputs, w io.Writer)  // the same lines as tune_report
 - Consumes: `Plan`/`Inputs` (Task 10), `distro.Distro`, `db.Server`, `php.Ini`, `nginx.Layout`, `txn.Txn`, `svc.Manager`, `ui.UI`, `sys.Runner`.
 - Produces:
 ```go
-type Applier struct { D distro.Distro; Server *db.Server /* nil = no database; named Server because the method DB would clash with a field DB */; PHPVersions []string; Ini php.Ini; Layout nginx.Layout; Txn *txn.Txn; S svc.Manager; UI *ui.UI; Runner sys.Runner; Root string; Storage string /* ssd|hdd */ }
+type Applier struct { D distro.Distro; Server *db.Server /* nil = no database; named Server because the method DB would clash with a field DB */; PHPVersions []string; Ini php.Ini; Layout nginx.Layout; Txn *txn.Txn; UI *ui.UI; Runner sys.Runner; Root string; Storage string /* ssd|hdd */ }
 func (a Applier) DB(ctx context.Context, in Inputs, p Plan) error     // writes D.DBConfFile(engine) (bytes as the bash heredoc, mode 0644), D.DBConfInclude, restarts the service and verifies `SELECT @@innodb_buffer_pool_size/1048576` within 10% of p.DBPool; otherwise rolls back the file and restarts again, returning an error
 func (a Applier) PHP(ctx context.Context, in Inputs, p Plan) error    // edits pm.* values in each version's pool file and writes the 98-lemp-tuning.ini layer (OPcache size and hardening) under a txn; validates with php-fpm -t
 func (a Applier) Nginx(ctx context.Context, in Inputs, p Plan) error  // writes Layout.TuneConf() (worker_connections etc., as bash) under a txn with `nginx -t`

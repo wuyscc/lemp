@@ -62,7 +62,7 @@ func newEnv(t *testing.T, engine string, dry bool) *env {
 	e.a = Applier{
 		D: d, PHPVersions: []string{"8.3"}, Ini: php.Ini{D: d, Root: root},
 		Layout: nginx.At(root),
-		Txn:    txn.New(f, u, distro.Host{D: d, S: s}), S: s, UI: u, Runner: f, Root: root, Storage: "ssd",
+		Txn:    txn.New(f, u, distro.Host{D: d, S: s}), UI: u, Runner: f, Root: root, Storage: "ssd",
 	}
 	if engine != "" {
 		e.a.Server = &db.Server{Engine: engine, Service: engine, Runner: f, UI: u}

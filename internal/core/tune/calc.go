@@ -117,7 +117,7 @@ func Calc(in Inputs) Plan {
 }
 
 // Detect ports tune_detect: RAM from /proc/meminfo MemTotal (kB, truncated to
-// MB), 1024 MB if missing/unparseable/<=0; CPUs from cpus(), 1 if <=0.
+// MB), 1024 MB if missing/unparseable/<=0; CPUs from cpus(), 1 if <=0 or cpus is nil.
 // Positive overrides win.
 func Detect(readFile func(string) ([]byte, error), cpus func() int, ramOverrideMB, cpuOverride int) (ramMB, cpu int) {
 	ramMB = ramOverrideMB
@@ -131,7 +131,7 @@ func Detect(readFile func(string) ([]byte, error), cpus func() int, ramOverrideM
 		ramMB = 1024
 	}
 	cpu = cpuOverride
-	if cpu <= 0 {
+	if cpu <= 0 && cpus != nil {
 		cpu = cpus()
 	}
 	if cpu <= 0 {

@@ -63,11 +63,10 @@ func setup(t *testing.T, dry bool) (Installer, *sys.Fake, string, *bytes.Buffer)
 	u := ui.New(ui.Options{Out: out, Err: &bytes.Buffer{}, DebugDir: "/nonexistent-meow-test", Runner: f, DryRun: dry})
 	root := t.TempDir()
 	return Installer{
-		D:      stubDistro{u: u},
-		S:      svc.Manager{UI: u, Runner: f},
-		UI:     u,
-		State:  state.Store{Root: root, SitesRootEnv: "/srv/sites"},
-		Runner: f,
+		D:     stubDistro{u: u},
+		S:     svc.Manager{UI: u, Runner: f},
+		UI:    u,
+		State: state.Store{Root: root, SitesRootEnv: "/srv/sites"},
 	}, f, root, out
 }
 
@@ -153,5 +152,15 @@ func TestInstallCancelled(t *testing.T) {
 	}
 	if len(f.Lines()) != 0 {
 		t.Fatalf("ran %v", f.Lines())
+	}
+}
+
+func TestAtPrefixesRoot(t *testing.T) {
+	l := At("/tmp/r")
+	if l.Dir != "/tmp/r/etc/nginx" || l.TuneConf() != "/tmp/r/etc/nginx/conf.d/00-lemp.conf" {
+		t.Errorf("%+v %s", l, l.TuneConf())
+	}
+	if At("").Dir != "/etc/nginx" {
+		t.Error("At(\"\") must be /etc/nginx")
 	}
 }

@@ -17,7 +17,6 @@ import (
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/php"
-	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/core/ui"
@@ -33,7 +32,6 @@ type Applier struct {
 	Ini         php.Ini
 	Layout      nginx.Layout // Layout.Dir is final (build it with nginx.At(root)); the zero Layout is /etc/nginx
 	Txn         *txn.Txn
-	S           svc.Manager
 	UI          *ui.UI
 	Runner      sys.Runner
 	Root        string

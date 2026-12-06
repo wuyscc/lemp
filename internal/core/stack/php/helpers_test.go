@@ -62,8 +62,8 @@ func newEnv(t *testing.T, dry bool) *env {
 	ini := Ini{D: d, Root: root}
 	return &env{
 		f: f, u: u, d: d, root: root, ini: ini,
-		cfg:  Cfg{Ini: ini, Layout: nginx.At(root), Txn: txn.New(f, u, distro.Host{D: d, S: s}), D: d, S: s, Root: root},
-		inst: Installer{D: d, S: s, UI: u, Runner: f, Ini: ini, Root: root},
+		cfg:  Cfg{Ini: ini, Layout: nginx.At(root), Txn: txn.New(f, u, distro.Host{D: d, S: s})},
+		inst: Installer{D: d, S: s, UI: u, Ini: ini, Root: root},
 	}
 }
 

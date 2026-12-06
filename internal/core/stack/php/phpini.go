@@ -189,3 +189,9 @@ func writeAtomic(path string, data []byte, mode os.FileMode) error {
 	}
 	return nil
 }
+
+// WriteAtomic writes data to path through a temp file in the same directory
+// and renames it into place with the given mode.
+func WriteAtomic(path string, data []byte, mode os.FileMode) error {
+	return writeAtomic(path, data, mode)
+}

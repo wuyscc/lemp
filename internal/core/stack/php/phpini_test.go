@@ -2,6 +2,7 @@ package php
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -102,4 +103,19 @@ func TestSetKeySpecialChars(t *testing.T) {
 	eq(t, "bytes", e.read(t, "s.ini"), "date.timezone = a&b\\1|c/d'e\ndateXtimezone = keep\na+b = \\0 & $1 ${x}\naab = keep\n")
 	must(t, SetKey(p, "new.key", `x\&y`))
 	eq(t, "appended", e.read(t, "s.ini")[len(e.read(t, "s.ini"))-len("new.key = x\\&y\n"):], "new.key = x\\&y\n")
+}
+
+func TestWriteAtomicExported(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x.conf")
+	if err := WriteAtomic(p, []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAtomic(p, []byte("b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	st, _ := os.Stat(p)
+	if string(b) != "b\n" || st.Mode().Perm() != 0o600 {
+		t.Fatalf("got %q %v", b, st.Mode())
+	}
 }

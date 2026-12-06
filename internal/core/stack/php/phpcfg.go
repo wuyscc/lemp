@@ -56,21 +56,16 @@ type KV struct{ Key, Value string }
 // into one nginx snippet that the vhost templates include.
 type Cfg struct {
 	Ini    Ini
-	Layout nginx.Layout // Layout.Dir is used as given; with the zero Layout, Root prefixes /etc/nginx
+	Layout nginx.Layout // Layout.Dir is final (build it with nginx.At(root)); the zero Layout is /etc/nginx
 	Txn    *txn.Txn
 	D      distro.Distro
 	S      svc.Manager
 	Root   string
 }
 
-// Snippet is the path of meow-php.conf. Root is applied only when Layout.Dir
-// is empty; a non-empty Layout.Dir is taken as already final (nginx.Layout convention).
+// Snippet is the path of meow-php.conf, taken from Layout as given.
 func (c Cfg) Snippet() string {
-	dir := c.Layout.Snippets()
-	if c.Layout.Dir == "" {
-		dir = filepath.Join(c.Root, dir)
-	}
-	return filepath.Join(dir, "meow-php.conf")
+	return filepath.Join(c.Layout.Snippets(), "meow-php.conf")
 }
 
 // Show lists the effective value of every key, in CfgKeys order.
@@ -132,7 +127,7 @@ func (c Cfg) Set(ctx context.Context, ver string, kv map[string]string) error {
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return fmt.Errorf("Unsupported key: %s. Keys: %s", strings.Join(unknown, ", "), strings.Join(CfgKeys, " "))
+		return fmt.Errorf("Unsupported key: %s. Keys: %s", unknown[0], strings.Join(CfgKeys, " "))
 	}
 	nginxChanged := false
 	for _, k := range CfgKeys {

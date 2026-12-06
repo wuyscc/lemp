@@ -20,7 +20,10 @@ import (
 	"meow/internal/core/ui"
 )
 
-type stubDistro struct{ distro.Distro }
+type stubDistro struct {
+	distro.Distro
+	inc *[]string // DBConfInclude arguments
+}
 
 func (stubDistro) DBConfFile(e string) string {
 	if e == "mariadb" {
@@ -28,12 +31,17 @@ func (stubDistro) DBConfFile(e string) string {
 	}
 	return "/etc/mysql/mysql.conf.d/zz-lemp.cnf"
 }
-func (stubDistro) DBConfInclude(context.Context, string) error { return nil }
-func (stubDistro) PHPFPMService(v string) string               { return "php" + v + "-fpm" }
-func (stubDistro) PHPFPMBin(v string) string                   { return "/usr/sbin/php-fpm" + v }
-func (stubDistro) PHPPoolFile(v string) string                 { return "/etc/php/" + v + "/fpm/pool.d/www.conf" }
-func (stubDistro) PHPIniDir(v string) string                   { return "/etc/php/" + v + "/fpm/conf.d" }
-func (stubDistro) NginxFixLabels(context.Context) error        { return nil }
+func (s stubDistro) DBConfInclude(_ context.Context, cnf string) error {
+	if s.inc != nil {
+		*s.inc = append(*s.inc, cnf)
+	}
+	return nil
+}
+func (stubDistro) PHPFPMService(v string) string        { return "php" + v + "-fpm" }
+func (stubDistro) PHPFPMBin(v string) string            { return "/usr/sbin/php-fpm" + v }
+func (stubDistro) PHPPoolFile(v string) string          { return "/etc/php/" + v + "/fpm/pool.d/www.conf" }
+func (stubDistro) PHPIniDir(v string) string            { return "/etc/php/" + v + "/fpm/conf.d" }
+func (stubDistro) NginxFixLabels(context.Context) error { return nil }
 
 type env struct {
 	f    *sys.Fake
@@ -53,7 +61,7 @@ func newEnv(t *testing.T, engine string, dry bool) *env {
 	e := &env{f: f, out: out, root: root}
 	e.a = Applier{
 		D: d, PHPVersions: []string{"8.3"}, Ini: php.Ini{D: d, Root: root},
-		Layout: nginx.Layout{Dir: filepath.Join(root, "etc/nginx")},
+		Layout: nginx.At(root),
 		Txn:    txn.New(f, u, distro.Host{D: d, S: s}), S: s, UI: u, Runner: f, Root: root, Storage: "ssd",
 	}
 	if engine != "" {
@@ -367,5 +375,27 @@ func TestContextCancelled(t *testing.T) {
 	cancel()
 	if err := e.a.All(ctx, in, plan); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestDBConfIncludeGetsUnprefixedPath(t *testing.T) {
+	e := newEnv(t, "mariadb", false)
+	var got []string
+	e.a.D = stubDistro{inc: &got}
+	e.f.On(scalarLine, sys.Result{Stdout: []byte("2000\n")}, nil)
+	if err := e.a.DB(context.Background(), in, plan); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "include arg", got, []string{"/etc/mysql/mariadb.conf.d/99-lemp.cnf"})
+}
+
+func TestPHPDryRunMissingPoolSucceeds(t *testing.T) {
+	e := newEnv(t, "", true)
+	if err := e.a.PHP(context.Background(), in, plan); err != nil {
+		t.Fatal(err)
+	}
+	eq(t, "pool not created", e.exists(poolFile), false)
+	if !strings.Contains(e.out.String(), "[dry-run] would restart php8.3-fpm") {
+		t.Errorf("output: %s", e.out.String())
 	}
 }

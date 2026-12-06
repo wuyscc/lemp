@@ -31,7 +31,7 @@ type Applier struct {
 	Server      *db.Server // nil = no database; named Server because the method DB would clash with a field DB
 	PHPVersions []string
 	Ini         php.Ini
-	Layout      nginx.Layout // Layout.Dir used as given; with the zero Layout, Root prefixes /etc/nginx
+	Layout      nginx.Layout // Layout.Dir is final (build it with nginx.At(root)); the zero Layout is /etc/nginx
 	Txn         *txn.Txn
 	S           svc.Manager
 	UI          *ui.UI
@@ -96,7 +96,7 @@ long_query_time = 2
 	if err := fsx.WriteFile(cnf, []byte(body), 0o644); err != nil {
 		return fmt.Errorf("tune database: write %s: %w", cnf, errors.Join(err, a.Txn.Rollback()))
 	}
-	if err := a.D.DBConfInclude(ctx, cnf); err != nil {
+	if err := a.D.DBConfInclude(ctx, a.D.DBConfFile(engine)); err != nil {
 		return fmt.Errorf("tune database: %w", errors.Join(err, a.Txn.Rollback()))
 	}
 
@@ -167,12 +167,12 @@ func (a Applier) phpOne(ctx context.Context, v string, in Inputs, p Plan) error 
 	}
 	pool := filepath.Join(a.Root, a.D.PHPPoolFile(v))
 	ini := a.Ini.File(v, "tuning")
-	if st, err := os.Stat(pool); err != nil || !st.Mode().IsRegular() {
-		return fmt.Errorf("Cannot find %s - is PHP %s installed?", pool, v)
-	}
 	if a.UI.DryRun() {
 		a.UI.DrySkip("would restart " + a.D.PHPFPMService(v))
 		return nil
+	}
+	if st, err := os.Stat(pool); err != nil || !st.Mode().IsRegular() {
+		return fmt.Errorf("Cannot find %s - is PHP %s installed?", pool, v)
 	}
 	pm := in.PM
 	if pm == "" {
@@ -300,9 +300,6 @@ func (a Applier) Nginx(ctx context.Context, in Inputs, p Plan) error {
 		return nil
 	}
 	conf, main := a.Layout.TuneConf(), a.Layout.MainConf()
-	if a.Layout.Dir == "" {
-		conf, main = filepath.Join(a.Root, conf), filepath.Join(a.Root, main)
-	}
 	if err := a.Txn.Begin(conf, main); err != nil {
 		return fmt.Errorf("tune nginx: snapshot config: %w", err)
 	}

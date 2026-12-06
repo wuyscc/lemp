@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
 )
 
@@ -189,9 +190,10 @@ func TestWriteSnippetDefaultsAndZeroLayout(t *testing.T) {
 	e := newEnv(t, false)
 	must(t, e.cfg.WriteSnippet("8.3"))
 	eq(t, "default snippet", strings.Contains(e.read(t, snip), "client_max_body_size 72M;\nfastcgi_read_timeout 60s;\n"), true)
+	eq(t, "snippet follows Layout as given", e.cfg.Snippet(), e.path("etc/nginx/conf.d/snippets/meow-php.conf"))
 	c := e.cfg
-	c.Layout.Dir = ""
-	eq(t, "zero layout prefixed by Root", c.Snippet(), e.path("etc/nginx/conf.d/snippets/meow-php.conf"))
+	c.Layout = nginx.Layout{}
+	eq(t, "zero layout is /etc/nginx, no Root", c.Snippet(), "/etc/nginx/conf.d/snippets/meow-php.conf")
 	st, _ := os.Stat(e.path(snip))
 	eq(t, "mode", st.Mode().Perm(), os.FileMode(0o644))
 }
@@ -200,7 +202,7 @@ func TestSetUnknownKeysDeterministic(t *testing.T) {
 	e := newEnv(t, false)
 	for i := 0; i < 20; i++ {
 		err := setCfg(t, e, "8.3", map[string]string{"zeta": "1", "alpha": "2", "memory_limit": "1G"})
-		if err == nil || !strings.HasPrefix(err.Error(), "Unsupported key: alpha, zeta. Keys: ") {
+		if err == nil || !strings.HasPrefix(err.Error(), "Unsupported key: alpha. Keys: ") {
 			t.Fatalf("err = %v", err)
 		}
 	}

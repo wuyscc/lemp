@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/distro"
+	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
 )
 
@@ -105,4 +107,52 @@ func TestInstallDryRunTouchesNothing(t *testing.T) {
 func TestPoolEditNoTrailingNewline(t *testing.T) {
 	eq(t, "kept", editPoolText("; user = x\nfoo = 1"), "user = nginx\nfoo = 1")
 	eq(t, "not a user line", editPoolText("username = x\n;  group=y\n"), "username = x\ngroup = nginx\n")
+}
+
+// A fresh server in dry-run: the repo is only previewed, so the availability
+// probe must not run (and fail) for real.
+func TestInstallDryRunRealDebianDistroFreshServer(t *testing.T) {
+	e := newEnv(t, true)
+	e.f.On("apt-cache policy php8.3-fpm", sys.Result{}, errors.New("exit 1"))
+	d, err := distro.New(distro.Options{
+		Info:   osinfo.Info{ID: "debian", Version: "12", Family: "debian"},
+		Root:   e.root,
+		Runner: e.f,
+		UI:     e.u,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst := e.inst
+	inst.D = d
+	inst.Ini = Ini{D: d, Root: e.root}
+	if err := inst.Install(context.Background(), "8.3"); err != nil {
+		t.Fatalf("dry-run install: %v", err)
+	}
+	for _, l := range e.f.Lines() { // only read-only probes may run
+		if !strings.HasPrefix(l, "apt-cache policy ") {
+			t.Errorf("mutating command in dry-run: %q", l)
+		}
+	}
+}
+
+func TestInstallCancelledIsNotUnavailable(t *testing.T) {
+	e := newEnv(t, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	e.d.exists = false
+	e.inst.D = cancelOnExists{e.d, cancel}
+	err := e.inst.Install(ctx, "8.3")
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "not available") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+type cancelOnExists struct {
+	stubDistro
+	cancel context.CancelFunc
+}
+
+func (c cancelOnExists) PkgExists(ctx context.Context, p string) bool {
+	c.cancel()
+	return false
 }

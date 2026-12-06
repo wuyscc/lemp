@@ -60,7 +60,11 @@ func (i Installer) Install(ctx context.Context, ver string) error {
 		return fmt.Errorf("php repo: %w", err)
 	}
 	service := i.D.PHPFPMService(ver)
-	if !i.D.PkgExists(ctx, service) {
+	// In dry-run the repo was only previewed, so the package cannot be looked up yet.
+	if !i.UI.DryRun() && !i.D.PkgExists(ctx, service) {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("check php %s availability: %w", ver, err)
+		}
 		in := i.D.Info()
 		return fmt.Errorf("PHP %s is not available for %s %s.", ver, in.ID, in.Version)
 	}

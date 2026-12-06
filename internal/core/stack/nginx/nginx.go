@@ -21,9 +21,13 @@ const WebUser = "nginx"
 const defaultDir = "/etc/nginx"
 
 // Layout is nginx's config directory; every path meow reads or writes under
-// it comes from here. The zero value means /etc/nginx; any Root prefix is
-// applied by the caller through Dir.
+// it comes from here. The zero value means /etc/nginx. Dir is final: it is
+// used exactly as given, so a caller with a Root prefix builds the Layout with At.
 type Layout struct{ Dir string }
+
+// At is the Layout of an nginx whose config lives under root (root "" = the
+// real system).
+func At(root string) Layout { return Layout{Dir: filepath.Join(root, defaultDir)} }
 
 func (l Layout) dir() string {
 	if l.Dir == "" {

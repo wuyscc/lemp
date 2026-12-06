@@ -413,7 +413,8 @@ func TestDBUserGrantsReplace(t *testing.T) {
 	}
 	// '_' is escaped so the grant cannot match other databases
 	if all := strings.Join(de.x.stdin, ""); !strings.Contains(all, "GRANT ALL PRIVILEGES ON `shop\\_b`.* TO 'app'@'localhost';") ||
-		!strings.HasPrefix(de.x.stdin[len(de.x.stdin)-1], "REVOKE ALL PRIVILEGES ON `shop\\_a`.* FROM 'app'@'localhost';") {
+		!strings.HasPrefix(de.x.stdin[len(de.x.stdin)-2], "REVOKE ALL PRIVILEGES ON `shop\\_a`.* FROM 'app'@'localhost';") ||
+		!strings.HasPrefix(de.x.stdin[len(de.x.stdin)-1], "REVOKE GRANT OPTION ON `shop\\_a`.* FROM 'app'@'localhost';") {
 		t.Fatalf("%q", de.x.stdin)
 	}
 	// unchanged grants make no calls

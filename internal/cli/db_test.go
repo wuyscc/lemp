@@ -69,6 +69,7 @@ func (x *dbFix) stdins() []string {
 }
 
 const revokeShop = "REVOKE ALL PRIVILEGES ON `shop`.* FROM 'app'@'localhost';\n"
+const revokeShopGO = "REVOKE GRANT OPTION ON `shop`.* FROM 'app'@'localhost';\n"
 const maria = db.NoAutoCreateUser
 
 func TestDBCommandsRunTheRightSQL(t *testing.T) {
@@ -82,9 +83,9 @@ func TestDBCommandsRunTheRightSQL(t *testing.T) {
 		{[]string{"drop", "shop"}, "", []string{"DROP DATABASE IF EXISTS `shop`;\n"}},
 		{[]string{"user", "passwd", "app", "--password-stdin"}, "Sup3rSecret!\n", []string{"ALTER USER 'app'@'localhost' IDENTIFIED BY 'Sup3rSecret!';\n"}},
 		{[]string{"user", "drop", "app"}, "", []string{"DROP USER IF EXISTS 'app'@'localhost';\n"}},
-		{[]string{"grant", "app", "shop", "--priv", "read_only"}, "", []string{revokeShop, maria + "GRANT SELECT, SHOW VIEW ON `shop`.* TO 'app'@'localhost';\n"}},
-		{[]string{"grant", "app", "shop", "--priv", "insert,select"}, "", []string{revokeShop, maria + "GRANT SELECT, INSERT ON `shop`.* TO 'app'@'localhost';\n"}},
-		{[]string{"revoke", "app", "shop"}, "", []string{revokeShop}},
+		{[]string{"grant", "app", "shop", "--priv", "read_only"}, "", []string{revokeShop, revokeShopGO, maria + "GRANT SELECT, SHOW VIEW ON `shop`.* TO 'app'@'localhost';\n"}},
+		{[]string{"grant", "app", "shop", "--priv", "insert,select"}, "", []string{revokeShop, revokeShopGO, maria + "GRANT SELECT, INSERT ON `shop`.* TO 'app'@'localhost';\n"}},
+		{[]string{"revoke", "app", "shop"}, "", []string{revokeShop, revokeShopGO}},
 		{[]string{"user", "add", "bloguser", "--password-stdin", "--host", "127.0.0.1"}, "Sup3rSecret!\n", []string{"CREATE USER 'bloguser'@'127.0.0.1' IDENTIFIED BY 'Sup3rSecret!';\n"}},
 	}
 	for _, c := range cases {
@@ -137,7 +138,7 @@ func TestDBUserAddGeneratesStoresAndPrintsOnce(t *testing.T) {
 		t.Fatal(e)
 	}
 	sql := x.stdins()
-	if len(sql) != 3 || !strings.HasPrefix(sql[0], "CREATE USER 'bloguser'@'localhost' IDENTIFIED BY '") {
+	if len(sql) != 4 || !strings.HasPrefix(sql[0], "CREATE USER 'bloguser'@'localhost' IDENTIFIED BY '") {
 		t.Fatalf("%q", sql)
 	}
 	pw := strings.TrimSuffix(sql[0][strings.LastIndex(sql[0][:len(sql[0])-3], "'")+1:], "';\n")

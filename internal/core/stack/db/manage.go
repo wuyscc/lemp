@@ -240,12 +240,25 @@ func (s Server) DropUser(ctx context.Context, user, host string) error {
 	return s.record(ctx, func(o *Owned) { o.Remove(&o.Users, OwnedUser(user, host)) }, "")
 }
 
-// revokeSQL removes every privilege of the account on db. It is a single
-// statement in its own client run, so tolerating ERROR 1141 (no such grant:
-// nothing to revoke) cannot hide any other failure, and it never creates an
-// account.
-func revokeSQL(db, user, host string) string {
-	return "REVOKE ALL PRIVILEGES ON " + GrantDB(db) + " FROM " + Account(user, host) + ";\n"
+// revokeSQL is the two statements that remove every privilege of the account
+// on db: ALL PRIVILEGES does not include GRANT OPTION on either engine, and
+// neither accepts both in one statement at database level. Each runs alone in
+// its own client run, so tolerating ERROR 1141 (no such grant: nothing to
+// revoke; MySQL also says it for a GRANT OPTION the account lacks) cannot
+// hide any other failure, and neither ever creates an account.
+func revokeSQL(db, user, host string) [2]string {
+	on := " ON " + GrantDB(db) + " FROM " + Account(user, host) + ";\n"
+	return [2]string{"REVOKE ALL PRIVILEGES" + on, "REVOKE GRANT OPTION" + on}
+}
+
+// revokeAll runs revokeSQL.
+func (s Server) revokeAll(ctx context.Context, db, user, host string) error {
+	for _, sql := range revokeSQL(db, user, host) {
+		if err := s.exec(ctx, "Revoking privileges on "+db+" from "+Account(user, host), sql, "", "1141"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Grant replaces the account's privileges on one database with p: revoke,
@@ -263,7 +276,7 @@ func (s Server) Grant(ctx context.Context, db, user, host string, p Privileges) 
 		return err
 	}
 	desc := "Granting " + privs + " on " + db + " to " + Account(user, host)
-	if err := s.exec(ctx, "Revoking old privileges on "+db+" from "+Account(user, host), revokeSQL(db, user, host), "", "1141"); err != nil {
+	if err := s.revokeAll(ctx, db, user, host); err != nil {
 		return err
 	}
 	sql := "GRANT " + privs + " ON " + GrantDB(db) + " TO " + Account(user, host) + ";\n"
@@ -282,7 +295,7 @@ func (s Server) Revoke(ctx context.Context, db, user, host string) error {
 	if err := s.owns(db, user, host); err != nil {
 		return err
 	}
-	return s.exec(ctx, "Revoking privileges on "+db+" from "+Account(user, host), revokeSQL(db, user, host), "", "1141")
+	return s.revokeAll(ctx, db, user, host)
 }
 
 // Listing is what the live server holds.

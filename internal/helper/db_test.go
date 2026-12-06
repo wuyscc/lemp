@@ -66,6 +66,7 @@ func TestDBActionsGolden(t *testing.T) {
 			"--user=root", "--batch", "--skip-column-names", "--default-character-set=utf8mb4"},
 	}
 	revoke := "REVOKE ALL PRIVILEGES ON `shop\\_db`.* FROM 'app'@'localhost';\n"
+	revokeGO := "REVOKE GRANT OPTION ON `shop\\_db`.* FROM 'app'@'localhost';\n"
 	grant := func(engine, privs string) string {
 		g := "GRANT " + privs + " ON `shop\\_db`.* TO 'app'@'localhost';\n"
 		if engine == "mariadb" {
@@ -90,12 +91,12 @@ func TestDBActionsGolden(t *testing.T) {
 				[]string{"ALTER USER 'app'@'127.0.0.1' IDENTIFIED BY '" + testPass + "';\n"}},
 			{ActionDBUserDrop, DBUserRef{User: "app", Host: "localhost"}, []string{"DROP USER IF EXISTS 'app'@'localhost';\n"}},
 			{ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "read_only"},
-				[]string{revoke, grant(engine, "SELECT, SHOW VIEW")}},
+				[]string{revoke, revokeGO, grant(engine, "SELECT, SHOW VIEW")}},
 			{ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "read_write"},
-				[]string{revoke, grant(engine, "SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW")}},
+				[]string{revoke, revokeGO, grant(engine, "SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW")}},
 			{ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "all"},
-				[]string{revoke, grant(engine, "ALL PRIVILEGES")}},
-			{ActionDBGrantRevoke, DBGrantRef{DB: "shop_db", User: "app", Host: "localhost"}, []string{revoke}},
+				[]string{revoke, revokeGO, grant(engine, "ALL PRIVILEGES")}},
+			{ActionDBGrantRevoke, DBGrantRef{DB: "shop_db", User: "app", Host: "localhost"}, []string{revoke, revokeGO}},
 		}
 		db := map[string]state.DB{"mariadb": mariadbDB, "mysql": mysqlRHEL}[engine]
 		for _, c := range cases {
@@ -308,15 +309,21 @@ func sqlFail(code string) ([]byte, error) {
 	return []byte("ERROR " + code + " (42000) at line 1: x"), errors.New("exit status 1")
 }
 
-// REVOKE runs alone and never GRANTs, so it cannot create an account;
-// only ERROR 1141 (no such grant) is tolerated.
+// Each REVOKE (all privileges, then grant option) runs alone and never
+// GRANTs, so it cannot create an account; only ERROR 1141 (no such grant) is
+// tolerated.
 func TestRevokeNeverGrants(t *testing.T) {
 	s, fx := newDBServer(t, mariadbDB)
 	fx.fn = func(in string) ([]byte, error) { return sqlFail("1141") }
 	wantCode(t, do(s, ActionDBGrantRevoke, DBGrantRef{DB: "shop", User: "app", Host: "localhost"}), "")
-	if len(fx.stdin) != 1 || strings.Contains(fx.stdin[0], "GRANT ") || strings.Count(fx.stdin[0], ";") != 1 ||
-		!strings.HasPrefix(fx.stdin[0], "REVOKE ") {
+	if len(fx.stdin) != 2 {
 		t.Fatalf("%q", fx.stdin)
+	}
+	for _, in := range fx.stdin {
+		if strings.Contains(in, "GRANT ") && !strings.HasPrefix(in, "REVOKE GRANT OPTION ") || strings.Count(in, ";") != 1 ||
+			!strings.HasPrefix(in, "REVOKE ") {
+			t.Fatalf("%q", fx.stdin)
+		}
 	}
 	for _, code := range []string{"1044", "1045", "1133", "1396"} {
 		fx.fn = func(in string) ([]byte, error) { return sqlFail(code) }
@@ -342,7 +349,7 @@ func TestGrantSetRevokeThenGrant(t *testing.T) {
 		return nil, nil
 	}
 	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: "read_only"}), "")
-	if len(fx.stdin) != 2 || !strings.HasPrefix(fx.stdin[1], db.NoAutoCreateUser) {
+	if len(fx.stdin) != 3 || !strings.HasPrefix(fx.stdin[2], db.NoAutoCreateUser) {
 		t.Fatalf("%q", fx.stdin)
 	}
 	// any other revoke failure stops before the grant
@@ -574,7 +581,7 @@ func TestDBGrantCustomPrivileges(t *testing.T) {
 	s, fx := newDBServer(t, mariadbDB)
 	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "insert, select, create temporary tables"}), "")
 	want := maria + "GRANT SELECT, INSERT, CREATE TEMPORARY TABLES ON `shop\\_db`.* TO 'app'@'localhost';\n"
-	if len(fx.stdin) != 2 || fx.stdin[1] != want {
+	if len(fx.stdin) != 3 || fx.stdin[2] != want {
 		t.Fatalf("%q", fx.stdin)
 	}
 	for _, p := range []string{"", "ALL PRIVILEGES", "ALL", "SELECT,GRANT OPTION", "SELECT, FILE", "SELECT;DROP USER x", "read_only,SELECT", "SUPER"} {

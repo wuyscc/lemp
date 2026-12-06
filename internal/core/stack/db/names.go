@@ -24,8 +24,9 @@ import (
 //     connection charset, so it is embedded verbatim.
 //   - GRANT never creates accounts: on MariaDB every GRANT script first adds
 //     NO_AUTO_CREATE_USER to the session sql_mode (MySQL 8 never auto-creates
-//     and has no such mode). REVOKE runs on its own and only ERROR 1141
-//     ("no such grant") is tolerated.
+//     and has no such mode). A revoke is two statements (ALL PRIVILEGES, then
+//     GRANT OPTION, which ALL does not cover), each in its own client run,
+//     and only ERROR 1141 ("no such grant") is tolerated.
 //   - SQL goes to the client on stdin, never in argv. Client output is never
 //     returned in errors: failures report only "ERROR <n> (<sqlstate>)" so a
 //     password quoted back in an error message cannot leak.

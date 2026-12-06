@@ -38,6 +38,7 @@ func sqlFail(f *sys.Fake, num string) {
 
 func TestManageGoldenSQL(t *testing.T) {
 	revoke := "REVOKE ALL PRIVILEGES ON `shop\\_db`.* FROM 'app'@'localhost';\n"
+	revokeGO := "REVOKE GRANT OPTION ON `shop\\_db`.* FROM 'app'@'localhost';\n"
 	grant := func(mariadb bool, privs string) string {
 		g := "GRANT " + privs + " ON `shop\\_db`.* TO 'app'@'localhost';\n"
 		if mariadb {
@@ -66,17 +67,17 @@ func TestManageGoldenSQL(t *testing.T) {
 			{"grant preset", func(s Server) error {
 				return s.Grant(ctx, "shop_db", "app", "localhost", Privileges{Preset: "read_only"})
 			},
-				[]string{revoke, grant(maria, "SELECT, SHOW VIEW")}},
+				[]string{revoke, revokeGO, grant(maria, "SELECT, SHOW VIEW")}},
 			{"grant all", func(s Server) error { return s.Grant(ctx, "shop_db", "app", "localhost", Privileges{Preset: "all"}) },
-				[]string{revoke, grant(maria, "ALL PRIVILEGES")}},
+				[]string{revoke, revokeGO, grant(maria, "ALL PRIVILEGES")}},
 			{"grant list", func(s Server) error {
 				p, err := ParsePrivileges("insert, select ,SELECT,create temporary  tables")
 				if err != nil {
 					return err
 				}
 				return s.Grant(ctx, "shop_db", "app", "localhost", p)
-			}, []string{revoke, grant(maria, "SELECT, INSERT, CREATE TEMPORARY TABLES")}},
-			{"revoke", func(s Server) error { return s.Revoke(ctx, "shop_db", "app", "localhost") }, []string{revoke}},
+			}, []string{revoke, revokeGO, grant(maria, "SELECT, INSERT, CREATE TEMPORARY TABLES")}},
+			{"revoke", func(s Server) error { return s.Revoke(ctx, "shop_db", "app", "localhost") }, []string{revoke, revokeGO}},
 		}
 		for _, c := range cases {
 			x := newFix(t, false)

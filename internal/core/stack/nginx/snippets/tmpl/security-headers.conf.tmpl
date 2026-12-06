@@ -1,0 +1,11 @@
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-Frame-Options "{{.V.frame_options}}" always;
+add_header Referrer-Policy "{{.V.referrer_policy}}" always;
+{{- if eq .V.permissions_policy "true"}}
+add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+{{- end}}
+{{- if eq .V.hsts "true"}}
+add_header Strict-Transport-Security "max-age={{.V.hsts_max_age}}{{if eq .V.hsts_subdomains "true"}}; includeSubDomains{{end}}" always;
+{{- end}}
+
+# Note: a location that sets its own add_header does not inherit these.

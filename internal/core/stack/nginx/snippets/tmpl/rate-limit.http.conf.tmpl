@@ -1,0 +1,2 @@
+# one shared zone per site, keyed by client address
+limit_req_zone $binary_remote_addr zone=meow_{{.Zone}}:10m rate={{.V.rate}}r/{{.V.per}};

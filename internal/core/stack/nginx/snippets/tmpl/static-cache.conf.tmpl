@@ -1,0 +1,8 @@
+# static files: cached, optionally not logged
+location ~* \.(?:css|js|mjs|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot)$ {
+    try_files $uri =404;
+    expires {{.V.expires}};
+{{- if eq .V.access_log_off "true"}}
+    access_log off;
+{{- end}}
+}

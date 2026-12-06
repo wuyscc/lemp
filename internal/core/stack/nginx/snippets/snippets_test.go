@@ -1,0 +1,111 @@
+package snippets
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestEveryDefaultRenders(t *testing.T) {
+	for _, s := range Catalogue() {
+		vars := map[string]string{}
+		for _, v := range s.Vars {
+			if v.Required {
+				vars[v.Name] = "http://127.0.0.1:3000"
+			}
+		}
+		r, err := Render(s.Name, "example.com", vars)
+		if err != nil {
+			t.Fatalf("%s: %v", s.Name, err)
+		}
+		if !strings.HasPrefix(r.Server, HeaderPrefix+" "+s.Name+" ") || !Owned(r.Server) {
+			t.Errorf("%s: missing header", s.Name)
+		}
+		if (r.HTTP != "") != s.HTTP {
+			t.Errorf("%s: http part mismatch", s.Name)
+		}
+	}
+}
+
+func TestHostileValues(t *testing.T) {
+	bad := []string{"a;b", "a}b", "a{b", "a\nb", "a\rb", `a"b`, "a'b", "a b", "a$b", "a\\b", "a`b", "a#b", "a\x00b", "é", strings.Repeat("1", 300)}
+	for _, s := range Catalogue() {
+		for _, v := range s.Vars {
+			if v.Kind == KindEnum {
+				continue
+			}
+			for _, b := range bad {
+				if err := v.Validate(b); err == nil {
+					t.Errorf("%s.%s accepted %q", s.Name, v.Name, b)
+				}
+			}
+		}
+	}
+	s, _ := Lookup("security-headers")
+	if _, err := s.Resolve(map[string]string{"frame_options": "DENY; return 200"}); err == nil {
+		t.Error("enum accepted free text")
+	}
+}
+
+func TestKinds(t *testing.T) {
+	cases := []struct {
+		v    Var
+		ok   []string
+		fail []string
+	}{
+		{Var{Kind: KindInt, Min: 1, Max: 9}, []string{"1", "9"}, []string{"0", "10", "01", "-1", "x", "1.5"}},
+		{Var{Kind: KindBool}, []string{"true", "false"}, []string{"yes", "True", ""}},
+		{Var{Kind: KindSize}, []string{"512", "64k", "10m"}, []string{"0", "10g", "k"}},
+		{Var{Kind: KindDuration}, []string{"30s", "30d", "1M"}, []string{"30", "0d", "5x", "1d2"}},
+		{Var{Kind: KindPath}, []string{"/api/", "/a/b-c/"}, []string{"/", "/api", "api/", "/../", "/a/../", "//", "/a//b/", "/a b/"}},
+		{Var{Kind: KindUpstream}, []string{"http://127.0.0.1:3000", "https://app.internal", "http://[::1]:8080"}, []string{"ftp://x", "http://x/path", "http://", "http://x:0", "http://x:99999", "http://a@b", "http://-x.com", "x:3000", "http://x:80:80", "unix:/run/x.sock"}},
+		{Var{Kind: KindOrigin}, []string{"*", "https://example.com", "http://localhost:3000"}, []string{"example.com", "https://a.com/", "**", "https://*.a.com"}},
+	}
+	for _, c := range cases {
+		for _, v := range c.ok {
+			if err := c.v.Validate(v); err != nil {
+				t.Errorf("%s %q rejected: %v", c.v.Kind, v, err)
+			}
+		}
+		for _, v := range c.fail {
+			if c.v.Validate(v) == nil {
+				t.Errorf("%s %q accepted", c.v.Kind, v)
+			}
+		}
+	}
+}
+
+func TestResolve(t *testing.T) {
+	s, _ := Lookup("reverse-proxy")
+	if _, err := s.Resolve(nil); err == nil || !strings.Contains(err.Error(), "upstream") {
+		t.Errorf("required upstream: %v", err)
+	}
+	if _, err := s.Resolve(map[string]string{"upstream": "http://x:1", "nope": "1"}); err == nil {
+		t.Error("unknown variable accepted")
+	}
+	c, _ := Lookup("cors")
+	if _, err := c.Resolve(map[string]string{"credentials": "true"}); err == nil {
+		t.Error("credentials with * accepted")
+	}
+	if _, err := c.Resolve(map[string]string{"credentials": "true", "origin": "https://a.com"}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRenderBadInput(t *testing.T) {
+	if _, err := Render("nope", "example.com", nil); err == nil {
+		t.Error("unknown snippet")
+	}
+	for _, d := range []string{"", "a/b", "a b", "../x", "a;b", "EXAMPLE.com", "a..b"} {
+		if _, err := Render("gzip", d, nil); err == nil {
+			t.Errorf("domain %q accepted", d)
+		}
+	}
+}
+
+func TestRateLimitZoneUnique(t *testing.T) {
+	a, _ := Render("rate-limit", "a-b.com", nil)
+	b, _ := Render("rate-limit", "a.b.com", nil)
+	if a.HTTP == b.HTTP {
+		t.Error("zone names collide")
+	}
+}

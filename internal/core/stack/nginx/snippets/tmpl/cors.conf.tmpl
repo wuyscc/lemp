@@ -1,0 +1,22 @@
+add_header Access-Control-Allow-Origin {{.V.origin}} always;
+{{- if ne .V.origin "*"}}
+add_header Vary Origin always;
+{{- end}}
+{{- if eq .V.credentials "true"}}
+add_header Access-Control-Allow-Credentials true always;
+{{- end}}
+
+if ($request_method = OPTIONS) {
+    add_header Access-Control-Allow-Origin {{.V.origin}} always;
+{{- if ne .V.origin "*"}}
+    add_header Vary Origin always;
+{{- end}}
+{{- if eq .V.credentials "true"}}
+    add_header Access-Control-Allow-Credentials true always;
+{{- end}}
+    add_header Access-Control-Allow-Methods {{.V.methods}} always;
+    add_header Access-Control-Allow-Headers Content-Type,Authorization,X-Requested-With always;
+    add_header Access-Control-Max-Age {{.V.max_age}} always;
+    add_header Content-Length 0;
+    return 204;
+}

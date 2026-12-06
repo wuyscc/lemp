@@ -1,0 +1,9 @@
+{{- if eq .V.direction "to-non-www"}}
+if ($host = www.{{.Domain}}) {
+    return {{.V.code}} $scheme://{{.Domain}}$request_uri;
+}
+{{- else}}
+if ($host = {{.Domain}}) {
+    return {{.V.code}} $scheme://www.{{.Domain}}$request_uri;
+}
+{{- end}}

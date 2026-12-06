@@ -1,0 +1,9 @@
+# Laravel rules. Included last in the server block.
+
+# never run PHP from the public storage link (user uploads)
+location ^~ {{.V.storage_path}} {
+    location ~* \.(?:php|phtml|phar)(?:/|$) { deny all; }
+}
+
+location = /favicon.ico { access_log off; log_not_found off; }
+location = /robots.txt  { access_log off; log_not_found off; }

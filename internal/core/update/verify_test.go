@@ -109,6 +109,43 @@ func TestVerifyBinaryLocalManifest(t *testing.T) {
 	}
 }
 
+func TestVerifyBinaryLocalSums(t *testing.T) {
+	ctx := context.Background()
+	binDir := t.TempDir()
+	meowBytes := []byte("meow-local-sum\n")
+	panelBytes := []byte("panel-local-sum\n")
+	if err := os.WriteFile(filepath.Join(binDir, "meow"), meowBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "lemp-panel"), panelBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mSum := sha256.Sum256(meowBytes)
+	pSum := sha256.Sum256(panelBytes)
+	sums := map[string]string{
+		"meow":       hex.EncodeToString(mSum[:]),
+		"lemp-panel": hex.EncodeToString(pSum[:]),
+	}
+
+	u, out, _ := newTestUI()
+	if err := VerifyBinary(ctx, VerifyOptions{UI: u, BinDir: binDir, LocalSums: sums}); err != nil {
+		t.Fatalf("LocalSums verify failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "meow verified") || !strings.Contains(out.String(), "lemp-panel verified") {
+		t.Fatalf("unexpected LocalSums output: %q", out.String())
+	}
+
+	sums["meow"] = strings.Repeat("0", 64)
+	u, out, _ = newTestUI()
+	if err := VerifyBinary(ctx, VerifyOptions{UI: u, BinDir: binDir, LocalSums: sums}); err == nil {
+		t.Fatal("expected mismatch error from LocalSums")
+	}
+	if !strings.Contains(out.String(), "modified meow") {
+		t.Fatalf("expected 'modified meow' in output, got %q", out.String())
+	}
+}
+
 func TestVerifyBinaryPublishedRelease(t *testing.T) {
 	ctx := context.Background()
 	meowData := []byte("release-meow-bin")

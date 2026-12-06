@@ -161,12 +161,12 @@ func (u *Updater) httpClient() HTTPDoer {
 }
 
 func (u *Updater) drySkip(what string) bool {
-	ui := u.ui()
-	if ui.DrySkip(what) {
+	uOut := u.ui()
+	if uOut.DrySkip(what) {
 		return true
 	}
 	if u.DryRun {
-		ui.Info("[dry-run] %s", what)
+		uOut.Info("[dry-run] %s", what)
 		return true
 	}
 	return false
@@ -241,40 +241,40 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 // Run checks for an update and, unless checkOnly or DryRun is set or the user
 // declines, downloads, verifies, extracts, and atomically installs it.
 func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
-	ui := u.ui()
+	uOut := u.ui()
 	res, err := u.Check(ctx)
 	if err != nil {
 		return err
 	}
 	if !res.UpdateAvailable {
 		if u.CurrentVersion != "" {
-			ui.OK("meow-lemp is up to date (%s)", u.CurrentVersion)
+			uOut.OK("meow-lemp is up to date (%s)", u.CurrentVersion)
 		} else {
-			ui.OK("meow-lemp is up to date")
+			uOut.OK("meow-lemp is up to date")
 		}
 		return nil
 	}
 
 	if res.RemoteVersion != "" {
-		ui.Info("Update available: %s (%s)", res.Asset, res.RemoteVersion)
+		uOut.Info("Update available: %s (%s)", res.Asset, res.RemoteVersion)
 	} else {
-		ui.Info("Update available: %s", res.Asset)
+		uOut.Info("Update available: %s", res.Asset)
 	}
 
 	if checkOnly {
-		ui.Info("Run 'meow update' to install it.")
+		uOut.Info("Run 'meow update' to install it.")
 		return nil
 	}
 	if u.drySkip(fmt.Sprintf("would download and install %s from %s", res.Asset, res.ReleaseURL)) {
 		return nil
 	}
 
-	ok, err := u.askUpdate(ui)
+	ok, err := u.askUpdate(uOut)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		ui.Info("Cancelled.")
+		uOut.Info("Cancelled.")
 		return nil
 	}
 
@@ -317,18 +317,18 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		}
 	}
 
-	ui.OK("meow-lemp updated. Existing sites keep their current vhosts; new sites use the new templates.")
+	uOut.OK("meow-lemp updated. Existing sites keep their current vhosts; new sites use the new templates.")
 	return nil
 }
 
-func (u *Updater) askUpdate(ui *ui.UI) (bool, error) {
+func (u *Updater) askUpdate(uOut *ui.UI) (bool, error) {
 	if u.Prompter == nil {
 		return false, prompt.ErrNoInput
 	}
 	p := u.Prompter
 	if p.UI == nil {
 		cp := *p
-		cp.UI = ui
+		cp.UI = uOut
 		p = &cp
 	}
 	return p.AskYN("UPDATE", "Update now?", true)
@@ -455,6 +455,9 @@ func extractBinaries(tgzPath, dstDir string, names []string) error {
 			return err
 		}
 		clean := path.Clean(hdr.Name)
+		if hdr.Typeflag == tar.TypeDir && clean == "." {
+			continue
+		}
 		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
 			return fmt.Errorf("bad archive: unsafe path %q", hdr.Name)
 		}

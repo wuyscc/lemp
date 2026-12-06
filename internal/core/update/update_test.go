@@ -482,6 +482,49 @@ func TestRunInstallCLIAndFull(t *testing.T) {
 			}
 		}
 	})
+	t.Run("tarball with root dir entry ./ succeeds", func(t *testing.T) {
+		rootTgz, rootSum := buildTarGz(t, []tarEntry{
+			{name: "./", typeflag: tar.TypeDir, mode: 0o755},
+			{name: "./meow", body: []byte("new-root-dir-meow"), mode: 0o755},
+		})
+		rootSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/meowlemp-cli-linux-amd64.tar.gz":
+				_, _ = w.Write(rootTgz)
+			case "/meowlemp-cli-linux-amd64.tar.gz.sha256":
+				_, _ = w.Write([]byte(rootSum + "  meowlemp-cli-linux-amd64.tar.gz\n"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer rootSrv.Close()
+
+		binDir := t.TempDir()
+		u, _, _ := newTestUI()
+		p := &prompt.Prompter{
+			UI:     u,
+			Getenv: func(k string) string { return map[string]string{"MEOW_YES": "1"}[k] },
+		}
+		up := &Updater{
+			HTTP:     rootSrv.Client(),
+			UI:       u,
+			Prompter: p,
+			BaseURL:  rootSrv.URL,
+			Arch:     "amd64",
+			Edition:  "cli",
+			BinDir:   binDir,
+		}
+		if err := up.Run(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(filepath.Join(binDir, "meow"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "new-root-dir-meow" {
+			t.Fatalf("meow contents = %q, want new-root-dir-meow", got)
+		}
+	})
 }
 
 func TestRunRejectsBadArchivesAndChecksums(t *testing.T) {
@@ -492,6 +535,10 @@ func TestRunRejectsBadArchivesAndChecksums(t *testing.T) {
 		typeflag: tar.TypeSymlink,
 		linkname: "/etc/passwd",
 	}})
+	dotFileTgz, dotFileSum := buildTarGz(t, []tarEntry{
+		{name: ".", typeflag: tar.TypeReg, body: []byte("bad")},
+		{name: "meow", body: []byte("new-meow")},
+	})
 	missingTgz, missingSum := buildTarGz(t, []tarEntry{{name: "other", body: []byte("x")}})
 
 	cases := []struct {
@@ -503,6 +550,7 @@ func TestRunRejectsBadArchivesAndChecksums(t *testing.T) {
 		{"checksum mismatch", goodTgz, strings.Repeat("0", 64), "Checksum mismatch for meowlemp-cli-linux-amd64.tar.gz - not installing."},
 		{"empty checksum", goodTgz, "", "empty checksum"},
 		{"symlink inside archive", symTgz, symSum, "not a regular file"},
+		{"non-dir dot entry inside archive", dotFileTgz, dotFileSum, "unsafe path"},
 		{"missing binary inside archive", missingTgz, missingSum, "missing or not a regular file"},
 	}
 

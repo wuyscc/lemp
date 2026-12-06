@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"meow/internal/core/effects"
 	"meow/internal/core/secrets"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -68,7 +69,7 @@ func (i Installer) InstallMySQL(ctx context.Context, ver string) (Server, error)
 	if err := ctx.Err(); err != nil {
 		return Server{}, fmt.Errorf("MySQL %s: %w", ver, err)
 	}
-	if i.Creds == nil && !i.UI.DryRun() {
+	if i.Creds == nil && !effects.New(i.UI).DryRun() {
 		return Server{}, errors.New("installing MySQL needs a credentials store")
 	}
 	i.UI.Title("MySQL " + ver)
@@ -85,7 +86,7 @@ func (i Installer) InstallMySQL(ctx context.Context, ver string) (Server, error)
 	if err := i.S.Enable(ctx, service); err != nil {
 		return Server{}, fmt.Errorf("enabling %s: %w", service, err)
 	}
-	if !i.UI.DryRun() {
+	if !effects.New(i.UI).DryRun() { // MySQLRoot needs the installed server
 		pass, err := i.D.MySQLRoot(ctx)
 		if err != nil {
 			return Server{}, fmt.Errorf("MySQL root login: %w", err)

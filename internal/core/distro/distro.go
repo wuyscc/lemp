@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"meow/internal/core/fsx"
+	"meow/internal/core/effects"
 	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
@@ -93,18 +93,13 @@ func New(o Options) (Distro, error) {
 // path maps an absolute system path under Root.
 func (o Options) path(p string) string { return filepath.Join(o.Root, p) }
 
-// writeFile writes data to p atomically (temp file + rename), creating parents.
+// fx returns the effects module acting through o.UI.
+func (o Options) fx() *effects.Effects { return effects.New(o.UI) }
+
+// writeFile writes data to p (under Root) atomically, creating parents.
 // It does nothing in dry-run.
 func (o Options) writeFile(p string, data []byte, mode os.FileMode) error {
-	if o.UI.DryRun() {
-		return nil
-	}
-	p = o.path(p)
-	dir := filepath.Dir(p)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return fsx.WriteFile(p, data, mode)
+	return o.fx().WriteFile(o.path(p), data, mode)
 }
 
 func firstErr(errs ...error) error {
@@ -117,42 +112,12 @@ func firstErr(errs ...error) error {
 }
 
 // fetchTmp downloads url into a fresh temp file next to dest (a system path)
-// via ui.Run and returns the temp path. On failure nothing is left behind.
-// In dry-run the command is only previewed and "" is returned.
+// and returns the temp path; "" in dry-run (see effects.FetchTmp).
 func (o Options) fetchTmp(ctx context.Context, desc, url, dest string) (string, error) {
-	if o.UI.DryRun() {
-		return "", o.UI.Run(ctx, desc, sys.Cmd{Name: "curl", Args: []string{"-fsSL", url, "-o", o.path(dest)}})
-	}
-	dir := filepath.Dir(o.path(dest))
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("%s: %w", desc, err)
-	}
-	tmp, err := os.CreateTemp(dir, ".meow-dl-*")
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", desc, err)
-	}
-	name := tmp.Name()
-	tmp.Close()
-	if err := o.UI.Run(ctx, desc, sys.Cmd{Name: "curl", Args: []string{"-fsSL", url, "-o", name}}); err != nil {
-		os.Remove(name)
-		return "", err
-	}
-	return name, nil
+	return o.fx().FetchTmp(ctx, desc, url, o.path(dest))
 }
 
 // download fetches url to dest atomically.
 func (o Options) download(ctx context.Context, desc, url, dest string) error {
-	tmp, err := o.fetchTmp(ctx, desc, url, dest)
-	if err != nil || tmp == "" {
-		return err
-	}
-	if err := os.Chmod(tmp, 0o644); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("%s: %w", desc, err)
-	}
-	if err := os.Rename(tmp, o.path(dest)); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("%s: %w", desc, err)
-	}
-	return nil
+	return o.fx().Download(ctx, desc, url, o.path(dest))
 }

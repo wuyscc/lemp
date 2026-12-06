@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"meow/internal/core/effects"
 	"meow/internal/core/fsx"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
@@ -54,8 +55,7 @@ func (a Applier) DB(ctx context.Context, in Inputs, p Plan) error {
 		return fmt.Errorf("tune database: %w", err)
 	}
 	engine, service := a.Server.Engine, a.Server.Service
-	if a.UI.DryRun() {
-		a.UI.DrySkip("would restart " + service)
+	if effects.New(a.UI).Skip("would restart " + service) {
 		return nil
 	}
 	cnf := filepath.Join(a.Root, a.D.DBConfFile(engine))
@@ -172,8 +172,7 @@ func (a Applier) phpOne(ctx context.Context, v string, in Inputs, p Plan) error 
 	}
 	pool := filepath.Join(a.Root, a.D.PHPPoolFile(v))
 	ini := a.Ini.File(v, "tuning")
-	if a.UI.DryRun() {
-		a.UI.DrySkip("would restart " + a.D.PHPFPMService(v))
+	if effects.New(a.UI).Skip("would restart " + a.D.PHPFPMService(v)) {
 		return nil
 	}
 	if st, err := os.Stat(pool); err != nil || !st.Mode().IsRegular() {
@@ -300,8 +299,7 @@ func (a Applier) Nginx(ctx context.Context, in Inputs, p Plan) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("tune nginx: %w", err)
 	}
-	if a.UI.DryRun() {
-		a.UI.DrySkip("would reload nginx")
+	if effects.New(a.UI).Skip("would reload nginx") {
 		return nil
 	}
 	conf, main := a.Layout.TuneConf(), a.Layout.MainConf()

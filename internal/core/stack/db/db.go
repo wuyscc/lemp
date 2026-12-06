@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"meow/internal/core/effects"
 	"meow/internal/core/secrets"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
@@ -80,7 +81,7 @@ func (s Server) Provision(ctx context.Context, name string) (Provisioned, error)
 	if err := ctx.Err(); err != nil {
 		return Provisioned{}, fmt.Errorf("provisioning database for %s: %w", name, err)
 	}
-	if s.Creds == nil && !s.UI.DryRun() {
+	if s.Creds == nil && !effects.New(s.UI).DryRun() {
 		return Provisioned{}, errors.New("provisioning needs a credentials store")
 	}
 	n := nonAlnumRE.ReplaceAllString(name, "_")
@@ -101,7 +102,7 @@ func (s Server) Provision(ctx context.Context, name string) (Provisioned, error)
 	if err := s.Run(ctx, "Creating database "+p.Name+" and user "+p.User, sql); err != nil {
 		return Provisioned{}, fmt.Errorf("creating database %s: %w", p.Name, err)
 	}
-	if s.UI.DryRun() {
+	if effects.New(s.UI).DryRun() { // nothing was created, so there is nothing to record
 		return p, nil
 	}
 	for _, kv := range [][2]string{{n + "_db_name", p.Name}, {n + "_db_user", p.User}, {n + "_db_password", p.Pass}} {
@@ -115,7 +116,7 @@ func (s Server) Provision(ctx context.Context, name string) (Provisioned, error)
 // AssertVersion fails unless the installed engine is the release line want
 // (install-time check). Dry-run => nil.
 func AssertVersion(ctx context.Context, r sys.Runner, u *ui.UI, engine, want string) error {
-	if u.DryRun() {
+	if effects.New(u).DryRun() { // the engine was only previewed
 		return nil
 	}
 	res, err := r.Run(ctx, sys.Cmd{Name: engine, Args: []string{"--version"}})

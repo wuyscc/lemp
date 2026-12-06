@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"log"
 	"slices"
 	"time"
 
@@ -310,40 +309,42 @@ func (n *nginxCfg) enable(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	var res helper.NginxSnippetResult
-	if err := n.h.Call(ctx, helper.ActionNginxSnippetApply,
-		helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: in.Vars, Reset: in.Reset}, &res); err != nil {
-		return nginxErr(err)
-	}
 	prev := st.Snippets
 	prevIdx := slices.IndexFunc(prev, func(x SiteSnippet) bool { return x.Name == name })
-	list := slices.Clone(prev)
-	entry := SiteSnippet{Name: name, Vars: res.Vars}
+	// undoFiles puts the snippet files back to the state before this request.
+	undoFiles := helperCall(ctx, n.h, helper.ActionNginxSnippetRemove, helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
 	if prevIdx >= 0 {
-		list[prevIdx] = entry
-	} else {
-		list = append(list, entry)
-	}
-	// undo puts the snippet files back to the state before this request.
-	undo := func() {
-		if prevIdx < 0 {
-			n.compensate(ctx, helper.ActionNginxSnippetRemove, helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
-			return
-		}
-		n.compensate(ctx, helper.ActionNginxSnippetApply,
+		undoFiles = helperCall(ctx, n.h, helper.ActionNginxSnippetApply,
 			helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: prev[prevIdx].Vars, Reset: true})
 	}
-	if err := n.saveSnippets(st, list); err != nil {
-		undo()
+	var res helper.NginxSnippetResult
+	var list []SiteSnippet
+	var rendered bool
+	if _, err := runSteps([]step{
+		{name: "apply snippet files", undo: undoFiles, do: func() error {
+			if err := n.h.Call(ctx, helper.ActionNginxSnippetApply,
+				helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: in.Vars, Reset: in.Reset}, &res); err != nil {
+				return nginxErr(err)
+			}
+			list = slices.Clone(prev)
+			entry := SiteSnippet{Name: name, Vars: res.Vars}
+			if prevIdx >= 0 {
+				list[prevIdx] = entry
+			} else {
+				list = append(list, entry)
+			}
+			return nil
+		}},
+		{name: "store snippet row", do: func() error { return n.saveSnippets(st, list) },
+			undo: func() error { return n.saveSnippets(st, prev) }},
+		{name: "re-render vhost", do: func() (err error) {
+			if rendered, err = n.rerender(ctx, st, list, state); err != nil {
+				return nginxErr(err)
+			}
+			return nil
+		}},
+	}); err != nil {
 		return err
-	}
-	rendered, err := n.rerender(ctx, st, list, state)
-	if err != nil {
-		if rerr := n.saveSnippets(st, prev); rerr != nil {
-			log.Printf("nginx: restoring snippet row failed: %v", rerr)
-		}
-		undo()
-		return nginxErr(err)
 	}
 	return n.siteResult(c, st, name, res, state, rendered)
 }
@@ -378,28 +379,27 @@ func (n *nginxCfg) disable(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	rendered, err := n.rerender(ctx, st, list, state)
-	if err != nil {
-		return nginxErr(err)
-	}
-	restoreVhost := func() {
-		if rendered {
-			if _, err := n.rerender(ctx, st, prev, state); err != nil {
-				log.Printf("nginx: restoring vhost failed: %v", err)
-			}
+	var rendered bool
+	restoreVhost := func() error {
+		if !rendered {
+			return nil
 		}
-	}
-	if err := n.saveSnippets(st, list); err != nil {
-		restoreVhost()
+		_, err := n.rerender(ctx, st, prev, state)
 		return err
 	}
-	reset := c.Query("reset") == "true"
-	if err := n.h.Call(ctx, helper.ActionNginxSnippetRemove, helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: reset}, nil); err != nil {
-		if rerr := n.saveSnippets(st, prev); rerr != nil {
-			log.Printf("nginx: restoring snippet row failed: %v", rerr)
-		}
-		restoreVhost()
-		return nginxErr(err)
+	if _, err := runSteps([]step{
+		{name: "re-render vhost", undo: restoreVhost, do: func() (err error) {
+			if rendered, err = n.rerender(ctx, st, list, state); err != nil {
+				return nginxErr(err)
+			}
+			return nil
+		}},
+		{name: "store snippet row", do: func() error { return n.saveSnippets(st, list) },
+			undo: func() error { return n.saveSnippets(st, prev) }},
+		{name: "remove snippet files", do: helperDo(ctx, n.h, nginxErr, helper.ActionNginxSnippetRemove,
+			helper.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: c.Query("reset") == "true"})},
+	}); err != nil {
+		return err
 	}
 	return api.OK(c, fiber.Map{"name": name, "vhost_rendered": rendered, "warning": vhostWarning(st, state)})
 }
@@ -427,13 +427,6 @@ func (n *nginxCfg) resetVhost(c fiber.Ctx) error {
 		return nginxErr(err)
 	}
 	return api.OK(c, fiber.Map{"warning": ""})
-}
-
-// compensate runs a best-effort undo call; failures are only logged.
-func (n *nginxCfg) compensate(ctx context.Context, action string, args any) {
-	if err := n.h.Call(ctx, action, args, nil); err != nil {
-		log.Printf("nginx: compensating %s failed: %v", action, err)
-	}
 }
 
 // setSnippets stores a site's enabled snippets (the helper files are the

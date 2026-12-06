@@ -3,7 +3,6 @@ package server
 import (
 	"database/sql"
 	"errors"
-	"log"
 	"slices"
 	"strconv"
 	"strings"
@@ -192,8 +191,8 @@ func (d *dbs) adopt(c fiber.Ctx) error {
 		return helperErr(err)
 	}
 	now := time.Now().Unix()
-	var id int64
-	var undo string
+	var insert, remove string
+	var insertArgs []any
 	var args helper.DBAdoptArgs
 	switch in.Type {
 	case "database":
@@ -202,26 +201,27 @@ func (d *dbs) adopt(c fiber.Ctx) error {
 			return dbNotFound("database on the server")
 		}
 		x := l.Databases[i]
-		res, err := d.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`, x.Name, x.Charset, x.Collation, now)
-		if err != nil {
-			return err
-		}
-		id, undo, args = lastID(res), `DELETE FROM databases WHERE id = ?`, helper.DBAdoptArgs{DB: in.Name}
+		insert, remove = `INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`, `DELETE FROM databases WHERE id = ?`
+		insertArgs, args = []any{x.Name, x.Charset, x.Collation, now}, helper.DBAdoptArgs{DB: in.Name}
 	default:
 		if !slices.ContainsFunc(l.Users, func(x helper.DBListUser) bool { return x.User == in.Name && x.Host == in.Host }) {
 			return dbNotFound("user on the server")
 		}
-		res, err := d.db.Exec(`INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)`, in.Name, in.Host, now, now)
-		if err != nil {
-			return err
-		}
-		id, undo, args = lastID(res), `DELETE FROM db_users WHERE id = ?`, helper.DBAdoptArgs{User: in.Name, Host: in.Host}
+		insert, remove = `INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)`, `DELETE FROM db_users WHERE id = ?`
+		insertArgs, args = []any{in.Name, in.Host, now, now}, helper.DBAdoptArgs{User: in.Name, Host: in.Host}
 	}
-	if err := d.h.Call(ctx, helper.ActionDBAdopt, args, nil); err != nil {
-		if _, uerr := d.db.Exec(undo, id); uerr != nil {
-			log.Printf("databases: removing registry row after refused adopt failed: %v", uerr)
-		}
-		return helperErr(err)
+	var id int64
+	if _, err := runSteps([]step{
+		{name: "insert registry row", do: func() error {
+			res, err := d.db.Exec(insert, insertArgs...)
+			if err == nil {
+				id = lastID(res)
+			}
+			return err
+		}, undo: func() error { _, err := d.db.Exec(remove, id); return err }},
+		{name: "adopt on the server", do: helperDo(ctx, d.h, helperErr, helper.ActionDBAdopt, args)},
+	}); err != nil {
+		return err
 	}
 	if err := d.importGrants(l.Grants); err != nil {
 		return err

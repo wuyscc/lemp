@@ -72,7 +72,7 @@ var openEnv = func(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
 	if needRoot && geteuid() != 0 {
 		return nil, errors.New("run as root")
 	}
-	return newCLIEnv(cmd, "", os.Getenv)
+	return newCLIEnv(cmd, "/", os.Getenv)
 }
 
 func newCLIEnv(cmd *cobra.Command, root string, getenv func(string) string) (*cliEnv, error) {
@@ -80,6 +80,10 @@ func newCLIEnv(cmd *cobra.Command, root string, getenv func(string) string) (*cl
 }
 
 func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) string, runner sys.Runner) (*cliEnv, error) {
+	hostRoot := root == "" || root == "/"
+	if hostRoot {
+		root = "/"
+	}
 	if getenv == nil {
 		getenv = os.Getenv
 	}
@@ -98,7 +102,7 @@ func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) st
 	tty := func() bool { return isStdoutTTY(out) }
 
 	logPath := filepath.Join(root, "var/log/meow-lemp.log")
-	if root != "" {
+	if !hostRoot {
 		logPath = ""
 	}
 	u := ui.New(ui.Options{
@@ -172,7 +176,7 @@ func cmdCtx(cmd *cobra.Command) context.Context {
 // migrateIfNeeded runs legacy bash-to-Go server migration when running as root
 // (or against a test root).
 func migrateIfNeeded(ctx context.Context, root string, creds *secrets.Store, errOut io.Writer, runner sys.Runner, dry bool) error {
-	if root == "" && geteuid() != 0 {
+	if (root == "" || root == "/") && geteuid() != 0 {
 		return nil
 	}
 	migUI := ui.New(ui.Options{

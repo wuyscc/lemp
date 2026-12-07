@@ -490,3 +490,21 @@ func TestUpdateAndVerifyHonorMeowBaseURL(t *testing.T) {
 		t.Fatalf("expected requests to MEOW_BASE_URL for both update and verify, got %v", requested)
 	}
 }
+
+func TestNewCLIEnvNormalizesHostRoot(t *testing.T) {
+	origEUID := geteuid
+	geteuid = func() int { return 1000 }
+	t.Cleanup(func() { geteuid = origEUID })
+
+	var out bytes.Buffer
+	e, err := newCLIEnv(NewRoot(&out, &out), "", func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("newCLIEnv: %v", err)
+	}
+	if e.root != "/" {
+		t.Fatalf("e.root = %q, want %q", e.root, "/")
+	}
+	if e.creds.Path != "/root/.meow-lemp/credentials.enc" {
+		t.Fatalf("e.creds.Path = %q, want %q", e.creds.Path, "/root/.meow-lemp/credentials.enc")
+	}
+}

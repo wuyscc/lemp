@@ -24,6 +24,9 @@ type Info struct {
 // Detect reads root+/etc/os-release, asks r for the architecture and checks
 // that systemd is present.
 func Detect(root string, r sys.Runner) (Info, error) {
+	if root == "" {
+		root = "/"
+	}
 	b, err := os.ReadFile(filepath.Join(root, "etc/os-release"))
 	if err != nil {
 		return Info{}, errors.New("Cannot read /etc/os-release.")

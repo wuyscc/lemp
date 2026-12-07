@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { SiteRules } from '#lib/rules.js';
+import type { SiteRules } from '#lib/api/rules.js';
 
 // Mirrors channelReq/channelConfig in internal/server/notify.go and MonitorSettings in monitor.go.
 const hostRe = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;

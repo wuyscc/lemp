@@ -1,6 +1,6 @@
-import { apiList } from '#lib/api.js';
-import { PER_PAGE, type BackupJob, type BackupRun, type BackupTarget, type DbRef } from '#lib/backups.js';
-import type { Site } from '#lib/sites.js';
+import { apiList } from '#lib/api/client.js';
+import { PER_PAGE, type BackupJob, type BackupRun, type BackupTarget, type DbRef } from '#lib/api/backups.js';
+import type { Site } from '#lib/api/sites.js';
 
 export async function load({ fetch, url }) {
 	const p = url.searchParams;

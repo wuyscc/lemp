@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
-import { api, ApiError } from '#lib/api.js';
-import type { SystemRules } from '#lib/rules.js';
+import { api, ApiError } from '#lib/api/client.js';
+import type { SystemRules } from '#lib/api/rules.js';
 
 export const ssr = false;
 

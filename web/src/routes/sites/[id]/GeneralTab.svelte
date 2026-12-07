@@ -5,10 +5,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
-	import { api } from '#lib/api.js';
-	import type { SiteRules } from '#lib/rules.js';
+	import { api } from '#lib/api/client.js';
+	import type { SiteRules } from '#lib/api/rules.js';
 	import { generalSchema } from '#lib/schemas/sites.js';
-	import { siteBody, siteFormError, type Site } from '#lib/sites.js';
+	import { siteBody, siteFormError, type Site } from '#lib/api/sites.js';
 
 	let { site, rules, saved, ondelete }: { site: Site; rules: SiteRules; saved: () => Promise<void>; ondelete: () => void } = $props();
 	let formError = $state('');

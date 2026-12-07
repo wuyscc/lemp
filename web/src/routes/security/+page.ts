@@ -1,5 +1,5 @@
-import { api, apiList, type Meta } from '#lib/api.js';
-import { PER_PAGE, type ApiToken, type AuditEntry, type Fail2ban, type Firewall, type SessionInfo, type TotpStatus } from '#lib/security.js';
+import { api, apiList, type Meta } from '#lib/api/client.js';
+import { PER_PAGE, type ApiToken, type AuditEntry, type Fail2ban, type Firewall, type SessionInfo, type TotpStatus } from '#lib/api/security.js';
 
 const orNull = <T>(p: Promise<T>) => p.catch(() => null);
 

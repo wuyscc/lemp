@@ -1,5 +1,5 @@
-import { api } from '#lib/api.js';
-import type { PhpInfo, Site } from '#lib/sites.js';
+import { api } from '#lib/api/client.js';
+import type { PhpInfo, Site } from '#lib/api/sites.js';
 
 export async function load({ fetch, params }) {
 	const [site, php] = await Promise.all([

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { SiteRules } from '#lib/rules.js';
-import type { SettingKind, Tool } from '../tools.js';
+import type { SiteRules } from '#lib/api/rules.js';
+import type { SettingKind, Tool } from '#lib/api/tools.js';
 
 // Mirrors internal/helper/tools.go (checkTool, validPHPSetting) and meow's phpcfg_valid.
 const adminUserRe = /^[A-Za-z0-9._@-]{1,60}$/;

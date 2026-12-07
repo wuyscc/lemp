@@ -1,24 +1,22 @@
 <script lang="ts">
-	import { FilePlus, FlaskConical, Save, FileText, Eye, TextCursorInput } from '@lucide/svelte';
+	import { FlaskConical, Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Panel from '#lib/components/Panel.svelte';
-	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
-	import { api, ApiError } from '#lib/api.js';
+	import FilesPanel from './FilesPanel.svelte';
+	import TemplatePicker from './TemplatePicker.svelte';
+	import { api, ApiError } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import { fmtSize } from '#lib/files.js';
-	import { initialValues, STATE_LABEL, type NginxFile, type NginxFileContent, type SnippetPreview } from '#lib/nginx.js';
-	import { checkSnippetVars, MAX_NGINX_BYTES, newNginxFileSchema, nginxContentSchema } from '#lib/schemas/nginx.js';
+	import { fmtSize } from '#lib/api/files.js';
+	import { STATE_LABEL, type NginxFile, type NginxFileContent } from '#lib/api/nginx.js';
+	import { MAX_NGINX_BYTES, nginxContentSchema } from '#lib/schemas/nginx.js';
 
 	let { data } = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
 
 	// svelte-ignore state_referenced_locally
@@ -34,7 +32,6 @@
 		}
 	}
 
-	// --- editor ---
 	let current = $state<{ name: string; original: string; state: NginxFile['state']; isNew: boolean } | null>(null);
 	let text = $state('');
 	let area = $state<HTMLTextAreaElement | null>(null);
@@ -82,25 +79,12 @@
 		}
 	}
 
-	let newName = $state('');
-	let newError = $state('');
-	function createFile(e: Event) {
-		e.preventDefault();
-		const r = newNginxFileSchema.safeParse({ name: newName.trim() });
-		if (!r.success) {
-			newError = r.error.issues[0].message;
-			return;
-		}
-		const name = r.data.name;
-		if (files.some((f) => f.name === name)) {
-			newError = 'a file with this name exists; open it from the list';
-			return;
-		}
-		if (!guard(name)) return;
+	function create(name: string): boolean {
+		if (!guard(name)) return false;
 		current = { name, original: '', state: '', isNew: true };
 		text = '';
-		newName = newError = '';
 		resetResults();
+		return true;
 	}
 
 	function onedit() {
@@ -148,45 +132,6 @@
 		}
 	}
 
-	// --- template picker ---
-	const catalogue = $derived(data.catalogue);
-	let pickName = $state('');
-	let pickDomain = $state('');
-	let pickValues = $state<Record<string, string>>({});
-	let pickErrors = $state<Record<string, string>>({});
-	let pickError = $state('');
-	let preview = $state<SnippetPreview | null>(null);
-	let previewing = $state(false);
-	const picked = $derived(catalogue.find((s) => s.name === pickName));
-	// svelte-ignore state_referenced_locally
-	pickDomain = data.sites[0]?.domain ?? 'example.com';
-
-	function pickSnippet(name: string) {
-		pickName = name;
-		preview = null;
-		pickError = '';
-		pickErrors = {};
-		const s = catalogue.find((x) => x.name === name);
-		pickValues = s ? initialValues(s.vars) : {};
-	}
-
-	async function runPreview() {
-		if (!picked) return;
-		pickError = '';
-		pickErrors = checkSnippetVars(picked.vars, pickValues);
-		if (Object.keys(pickErrors).length) return;
-		previewing = true;
-		try {
-			const vars = Object.fromEntries(Object.entries(pickValues).filter(([, v]) => v !== ''));
-			preview = await api<SnippetPreview>('POST', 'nginx/snippets/preview', { domain: pickDomain, name: picked.name, vars });
-		} catch (e) {
-			preview = null;
-			pickError = requestError(e);
-		} finally {
-			previewing = false;
-		}
-	}
-
 	/** Inserts at the cursor (or the end when the editor was never focused). */
 	function insert(snippet: string) {
 		if (!current) return;
@@ -213,38 +158,7 @@
 	<HelperUnavailable />
 {:else}
 	<div class="grid gap-4 lg:grid-cols-[18rem_1fr]">
-		<Panel title="Files" count={files.length}>
-			<div class="grid gap-3">
-				{#if listError}<p role="alert" class={alert}>{listError}</p>{/if}
-				{#if files.length === 0}
-					<p class="text-xs text-muted-foreground">No editable nginx files yet.</p>
-				{:else}
-					<ul class="grid gap-px border bg-border" aria-label="nginx files">
-						{#each files as f (f.name)}
-							<li class="bg-card">
-								<button
-									type="button"
-									onclick={() => open(f.name)}
-									aria-current={current?.name === f.name ? 'true' : undefined}
-									class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-accent aria-[current=true]:bg-accent"
-								>
-									<span class="flex min-w-0 items-center gap-2"><FileText class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /><span class="truncate font-mono">{f.name}</span></span>
-									<span class="shrink-0 text-muted-foreground">{fmtSize(f.size)}</span>
-								</button>
-								{#if f.state}<p class="px-3 pb-2 text-[10px] tracking-[0.14em] text-muted-foreground uppercase">{STATE_LABEL[f.state] ?? f.state}</p>{/if}
-							</li>
-						{/each}
-					</ul>
-				{/if}
-				{#if discardFor}<p role="alert" class={alert}>You have unsaved changes. Choose again to discard them.</p>{/if}
-				<form onsubmit={createFile} class="grid gap-2 border-t pt-3" novalidate>
-					<Field id="ng-new" label="New file" error={newError} hint="NAME.conf or snippets/NAME.conf">
-						<Input id="ng-new" bind:value={newName} placeholder="snippets/extra.conf" autocomplete="off" spellcheck="false" class="font-mono text-xs" aria-invalid={!!newError} />
-					</Field>
-					<div><Button type="submit" variant="outline" class={btn}><FilePlus />Create</Button></div>
-				</form>
-			</div>
-		</Panel>
+		<FilesPanel {files} currentName={current?.name ?? null} {listError} {discardFor} onopen={open} oncreate={create} />
 
 		<div class="grid min-w-0 gap-4">
 			<Panel title={current ? current.name : 'Editor'}>
@@ -295,44 +209,7 @@
 				{/if}
 			</Panel>
 
-			<Panel title="Insert a template">
-				<div class="grid gap-4">
-					<div class="grid gap-4 sm:grid-cols-2">
-						<Field id="ng-tpl" label="Template" hint={picked?.description}>
-							<select id="ng-tpl" class={sel} value={pickName} onchange={(e) => pickSnippet(e.currentTarget.value)}>
-								<option value="">Choose…</option>
-								{#each catalogue as s (s.name)}<option value={s.name}>{s.title}</option>{/each}
-							</select>
-						</Field>
-						<Field id="ng-dom" label="Render for site" hint="Names the snippet's files and zones; nothing is written.">
-							<select id="ng-dom" class={sel} bind:value={pickDomain}>
-								{#each data.sites as s (s.id)}<option value={s.domain}>{s.domain}</option>{/each}
-								{#if data.sites.length === 0}<option value="example.com">example.com</option>{/if}
-							</select>
-						</Field>
-					</div>
-					{#if picked}
-						<SnippetVarsForm vars={picked.vars} bind:values={pickValues} errors={pickErrors} prefix="ng-v" />
-						{#if pickError}
-							<div role="alert" class={alert}><pre class="font-mono text-xs break-words whitespace-pre-wrap">{pickError}</pre></div>
-						{/if}
-						<div><Button variant="outline" disabled={previewing} onclick={runPreview} class={btn}><Eye />{previewing ? 'Rendering…' : 'Preview'}</Button></div>
-					{/if}
-					{#if preview}
-						{#each preview.files as f (f.name)}
-							<div class="grid gap-2">
-								<div class="flex flex-wrap items-center justify-between gap-2">
-									<span class="font-mono text-xs text-muted-foreground">{f.name}</span>
-									<Button size="sm" variant="outline" disabled={!current} onclick={() => insert(f.content)} class={btn}><TextCursorInput />Insert in editor</Button>
-								</div>
-								<pre class="max-h-56 overflow-auto border bg-muted/30 p-3 font-mono text-xs">{f.content}</pre>
-							</div>
-						{/each}
-						<p role="status" class="text-xs text-ok">nginx accepts this snippet{preview.output ? `: ${preview.output}` : '.'}</p>
-						{#if !current}<p class="text-xs text-muted-foreground">Open or create a file to insert into.</p>{/if}
-					{/if}
-				</div>
-			</Panel>
+			<TemplatePicker catalogue={data.catalogue} sites={data.sites} hasCurrent={current !== null} oninsert={insert} />
 		</div>
 	</div>
 {/if}

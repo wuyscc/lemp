@@ -8,8 +8,8 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api, ApiError } from '#lib/api.js';
-	import { crumbs, fmtDate, fmtSize, join, type FileContent, type FileEntry, type FileListing } from '#lib/files.js';
+	import { api, ApiError } from '#lib/api/client.js';
+	import { crumbs, fmtDate, fmtSize, join, type FileContent, type FileEntry, type FileListing } from '#lib/api/files.js';
 	import { newFolderSchema, renameSchema, MAX_EDIT_BYTES, MAX_UPLOAD_BYTES } from '#lib/schemas/files.js';
 	import { formError, requestError } from '#lib/errors.js';
 

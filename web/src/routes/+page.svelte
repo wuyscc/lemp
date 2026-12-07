@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { Code, Database, Server, Cpu, MemoryStick, HardDrive, Activity, Clock } from '@lucide/svelte';
-	import { api, apiList } from '#lib/api.js';
+	import { api, apiList } from '#lib/api/client.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import StatCard from '#lib/components/StatCard.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 
 	import Chip from '#lib/components/Chip.svelte';
 	import ServiceBadge from '#lib/components/ServiceBadge.svelte';
-	import { daysText, STATUS_DOT, STATUS_LABEL, type Cert } from '#lib/certs.js';
-	import type { AuditEntry } from '#lib/security.js';
-	import { failedJobs, type BackupJob } from '#lib/backups.js';
-	import type { Incident, MonitoringStatus } from '#lib/monitoring.js';
-	import { bytes, pct, uptime, type Metrics, type Service } from '#lib/system.js';
+	import { daysText, STATUS_DOT, STATUS_LABEL, type Cert } from '#lib/api/certs.js';
+	import type { AuditEntry } from '#lib/api/security.js';
+	import { failedJobs, type BackupJob } from '#lib/api/backups.js';
+	import type { Incident, MonitoringStatus } from '#lib/api/monitoring.js';
+	import { bytes, pct, uptime, type Metrics, type Service } from '#lib/api/system.js';
 
 	let { data } = $props();
 	type Env = { os: string; family: string; db: { engine: string; service: string }; php: string[] };

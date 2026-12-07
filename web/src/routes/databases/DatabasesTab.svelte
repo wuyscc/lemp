@@ -10,9 +10,9 @@
 	import Field from '#lib/components/Field.svelte';
 	import SortHeader from '#lib/components/SortHeader.svelte';
 	import AdoptList from '#lib/components/AdoptList.svelte';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { createDbSchema } from '#lib/schemas/databases.js';
-	import { privLabel, type Database, type DbLive, type DbServer } from '#lib/databases.js';
+	import { privLabel, type Database, type DbLive, type DbServer } from '#lib/api/databases.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
 
 	let {

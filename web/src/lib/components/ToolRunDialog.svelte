@@ -5,10 +5,10 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
-	import { api, ApiError } from '#lib/api.js';
-	import type { SiteRules } from '#lib/rules.js';
+	import { api, ApiError } from '#lib/api/client.js';
+	import type { SiteRules } from '#lib/api/rules.js';
 	import { emptyToolForm, toolFormSchema, toolRunBody, type ToolForm } from '#lib/schemas/tools.js';
-	import type { Tool } from '#lib/tools.js';
+	import type { Tool } from '#lib/api/tools.js';
 
 	/**
 	 * Run dialog generated from a tool's argument list (GET /tools). `sites` are the domains offered for

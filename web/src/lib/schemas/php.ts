@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { IniLimit } from '#lib/rules.js';
+import type { IniLimit } from '#lib/api/rules.js';
 
 export type IniForm = Record<string, number | null>;
 

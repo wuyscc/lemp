@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { CronRules } from '#lib/rules.js';
+import type { CronRules } from '#lib/api/rules.js';
 
 function num(s: string, lo: number, hi: number): number | null {
 	if (!/^[0-9]{1,2}$/.test(s)) return null;

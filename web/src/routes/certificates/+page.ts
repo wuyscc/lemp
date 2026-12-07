@@ -1,6 +1,6 @@
-import { apiList, orHelperError } from '#lib/api.js';
-import { PER_PAGE, type Cert } from '#lib/certs.js';
-import type { Site } from '#lib/sites.js';
+import { apiList, orHelperError } from '#lib/api/client.js';
+import { PER_PAGE, type Cert } from '#lib/api/certs.js';
+import type { Site } from '#lib/api/sites.js';
 
 export async function load({ fetch, url }) {
 	const p = url.searchParams;

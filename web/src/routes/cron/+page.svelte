@@ -10,8 +10,8 @@
 	import Field from '#lib/components/Field.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api } from '#lib/api.js';
-	import { CUSTOM, KIND_LABEL, PRESETS, describeSchedule, type CronEntry } from '#lib/cron.js';
+	import { api } from '#lib/api/client.js';
+	import { CUSTOM, KIND_LABEL, PRESETS, describeSchedule, type CronEntry } from '#lib/api/cron.js';
 	import { cronSchema, validSchedule } from '#lib/schemas/cron.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
 

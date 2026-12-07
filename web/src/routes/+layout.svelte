@@ -7,7 +7,7 @@
 	import { Menu, X, Sun, Moon, Monitor, LogOut, Palette, Search, Settings, Plus, ChevronDown } from '@lucide/svelte';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { moreNav, nav, primaryNav } from '#lib/nav.js';
 	import { schemes, setScheme, theme } from '#lib/theme.svelte.js';
 	import type { LayoutProps } from './$types';

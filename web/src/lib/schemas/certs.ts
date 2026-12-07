@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { SiteRules } from '#lib/rules.js';
+import type { SiteRules } from '#lib/api/rules.js';
 import { domainSchema } from './sites.js';
 
 // Mirrors helper.ValidEmail / MaxCertPEM / MaxKeyPEM and the issueReq/uploadReq tags in internal/server/certs.go.

@@ -5,10 +5,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import RedirectsEditor from '#lib/components/RedirectsEditor.svelte';
 	import AuthFields from '#lib/components/AuthFields.svelte';
-	import { api } from '#lib/api.js';
-	import type { SiteRules } from '#lib/rules.js';
+	import { api } from '#lib/api/client.js';
+	import type { SiteRules } from '#lib/api/rules.js';
 	import { accessSchema } from '#lib/schemas/sites.js';
-	import { authBody, siteBody, siteFormError, type Site } from '#lib/sites.js';
+	import { authBody, siteBody, siteFormError, type Site } from '#lib/api/sites.js';
 
 	let { site, rules, saved }: { site: Site; rules: SiteRules; saved: () => Promise<void> } = $props();
 	let formError = $state('');

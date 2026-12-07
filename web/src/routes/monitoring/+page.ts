@@ -1,5 +1,5 @@
-import { api } from '#lib/api.js';
-import type { Channel, MonitorSettings, MonitoringStatus } from '#lib/monitoring.js';
+import { api } from '#lib/api/client.js';
+import type { Channel, MonitorSettings, MonitoringStatus } from '#lib/api/monitoring.js';
 
 export async function load({ fetch }) {
 	const [status, channels, settings] = await Promise.all([

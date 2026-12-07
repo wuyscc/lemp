@@ -8,11 +8,11 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
-	import type { SiteRules } from '#lib/rules.js';
+	import type { SiteRules } from '#lib/api/rules.js';
 	import { channelBody, channelSchema, type ChannelForm } from '#lib/schemas/monitoring.js';
-	import { CHANNEL_LABEL, testErrorText, type Channel, type ChannelTest, type ChannelType } from '#lib/monitoring.js';
+	import { CHANNEL_LABEL, testErrorText, type Channel, type ChannelTest, type ChannelType } from '#lib/api/monitoring.js';
 
 	let { channels, siteRules }: { channels: Channel[]; siteRules: SiteRules } = $props();
 

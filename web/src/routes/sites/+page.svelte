@@ -13,9 +13,9 @@
 	import RedirectsEditor from '#lib/components/RedirectsEditor.svelte';
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
-	import { api, ApiError } from '#lib/api.js';
+	import { api, ApiError } from '#lib/api/client.js';
 	import { createSiteSchema, domainSchema } from '#lib/schemas/sites.js';
-	import { authBody, siteFormError, type Site } from '#lib/sites.js';
+	import { authBody, siteFormError, type Site } from '#lib/api/sites.js';
 	import ImportSites from '#lib/components/ImportSites.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 

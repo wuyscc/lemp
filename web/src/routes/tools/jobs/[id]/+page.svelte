@@ -6,9 +6,9 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
-	import { api, ApiError } from '#lib/api.js';
-	import type { Site } from '#lib/sites.js';
-	import { duration, toolLabel, type ToolJobStatus } from '#lib/tools.js';
+	import { api, ApiError } from '#lib/api/client.js';
+	import type { Site } from '#lib/api/sites.js';
+	import { duration, toolLabel, type ToolJobStatus } from '#lib/api/tools.js';
 
 	let { data } = $props();
 

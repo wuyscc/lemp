@@ -7,9 +7,9 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import ServiceBadge from '#lib/components/ServiceBadge.svelte';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import type { Service, ServiceAction } from '#lib/system.js';
+	import type { Service, ServiceAction } from '#lib/api/system.js';
 
 	let { data } = $props();
 	let busy = $state<string | null>(null); // "unit action"

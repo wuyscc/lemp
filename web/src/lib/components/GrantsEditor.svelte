@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { isPreset, joinPrivList, parsePrivList, PRIV_LABEL, type Database } from '#lib/databases.js';
+	import { isPreset, joinPrivList, parsePrivList, PRIV_LABEL, type Database } from '#lib/api/databases.js';
 
 	/**
 	 * value maps database id to a grant: a preset name or a comma separated list

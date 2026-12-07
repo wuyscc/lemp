@@ -9,7 +9,7 @@
 	import AccessTab from './AccessTab.svelte';
 	import SnippetsTab from './SnippetsTab.svelte';
 	import FileBrowser from '#lib/components/FileBrowser.svelte';
-	import type { Site } from '#lib/sites.js';
+	import type { Site } from '#lib/api/sites.js';
 
 	let { data } = $props();
 	const tabs = [

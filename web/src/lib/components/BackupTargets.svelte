@@ -9,11 +9,11 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
-	import type { BackupRules } from '#lib/rules.js';
+	import type { BackupRules } from '#lib/api/rules.js';
 	import { targetBody, targetSchema, type TargetForm } from '#lib/schemas/backups.js';
-	import { TARGET_LABEL, errorText, type BackupTarget, type TargetTest, type TargetType } from '#lib/backups.js';
+	import { TARGET_LABEL, errorText, type BackupTarget, type TargetTest, type TargetType } from '#lib/api/backups.js';
 
 	let { targets, rules }: { targets: BackupTarget[]; rules: BackupRules } = $props();
 

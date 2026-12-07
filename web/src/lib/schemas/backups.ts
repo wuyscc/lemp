@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { BackupRules, CronRules } from '#lib/rules.js';
+import type { BackupRules, CronRules } from '#lib/api/rules.js';
 import { validSchedule } from './cron.js';
 
 const noControl = (s: string) => !/[\u0000-\u001f\u007f-\u009f]/.test(s);

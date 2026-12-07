@@ -1,5 +1,5 @@
-import { api, apiList } from '#lib/api.js';
-import { PER_PAGE, type Database, type DBUser, type DbLive, type DbServer } from '#lib/databases.js';
+import { api, apiList } from '#lib/api/client.js';
+import { PER_PAGE, type Database, type DBUser, type DbLive, type DbServer } from '#lib/api/databases.js';
 
 export async function load({ fetch, url }) {
 	const p = url.searchParams;

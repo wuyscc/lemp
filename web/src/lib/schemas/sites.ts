@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { PHPRules, SiteRules } from '#lib/rules.js';
+import type { PHPRules, SiteRules } from '#lib/api/rules.js';
 import { iniSchema } from './php.js';
 
 export type Redirect = { from: string; to: string; code: 301 | 302 };

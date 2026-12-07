@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import * as Command from '#lib/components/ui/command/index.js';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
 	import { nav } from '#lib/nav.js';
 

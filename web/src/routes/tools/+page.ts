@@ -1,6 +1,6 @@
-import { api, apiList, orHelperError } from '#lib/api.js';
-import type { Site } from '#lib/sites.js';
-import type { Tool, ToolJob } from '#lib/tools.js';
+import { api, apiList, orHelperError } from '#lib/api/client.js';
+import type { Site } from '#lib/api/sites.js';
+import type { Tool, ToolJob } from '#lib/api/tools.js';
 
 export async function load({ fetch }) {
 	// The catalog is the panel's own; the job list lives in the helper.

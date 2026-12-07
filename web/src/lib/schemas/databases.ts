@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { DbServer } from '#lib/databases.js';
+import type { DbServer } from '#lib/api/databases.js';
 
 // The rules (name and password patterns, reserved names, presets, privilege order) come from
 // GET /db-server, which serves internal/core/stack/db/names.go; nothing is copied here.

@@ -1,6 +1,6 @@
-import { api, apiList } from '#lib/api.js';
-import type { CronEntry } from '#lib/cron.js';
-import type { Site } from '#lib/sites.js';
+import { api, apiList } from '#lib/api/client.js';
+import type { CronEntry } from '#lib/api/cron.js';
+import type { Site } from '#lib/api/sites.js';
 
 export async function load({ fetch, url }) {
 	const sites = (await apiList<Site>('sites?per_page=100&sort=domain', fetch)).data;

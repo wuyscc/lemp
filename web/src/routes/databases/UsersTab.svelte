@@ -13,9 +13,9 @@
 	import AdoptList from '#lib/components/AdoptList.svelte';
 	import GrantsEditor from '#lib/components/GrantsEditor.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
-	import { api, ApiError } from '#lib/api.js';
+	import { api, ApiError } from '#lib/api/client.js';
 	import { createUserSchema, setPasswordSchema } from '#lib/schemas/databases.js';
-	import { privLabel, type Database, type DBUser, type DbLive, type DbServer } from '#lib/databases.js';
+	import { privLabel, type Database, type DBUser, type DbLive, type DbServer } from '#lib/api/databases.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
 
 	let {

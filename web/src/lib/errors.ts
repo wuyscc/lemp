@@ -1,5 +1,5 @@
 import { setError } from 'sveltekit-superforms';
-import { ApiError } from '#lib/api.js';
+import { ApiError } from '#lib/api/client.js';
 
 export type SuperForm = Parameters<typeof setError>[0];
 export type FieldRename = Record<string, string> | ((field: string) => string);

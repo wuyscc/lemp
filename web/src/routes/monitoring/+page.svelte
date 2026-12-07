@@ -15,10 +15,10 @@
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import MonitoringChannels from '#lib/components/MonitoringChannels.svelte';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { formError as mapFormError } from '#lib/errors.js';
 	import { settingsSchema } from '#lib/schemas/monitoring.js';
-	import { KIND_LABEL, STATUS_DOT, STATUS_LABEL, ago, duration, errorText, stamp } from '#lib/monitoring.js';
+	import { KIND_LABEL, STATUS_DOT, STATUS_LABEL, ago, duration, errorText, stamp } from '#lib/api/monitoring.js';
 
 	let { data } = $props();
 	const tab = $derived(page.url.searchParams.get('tab') === 'channels' ? 'channels' : page.url.searchParams.get('tab') === 'settings' ? 'settings' : 'status');

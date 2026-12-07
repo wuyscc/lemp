@@ -11,10 +11,10 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import QrCode from '#lib/components/QrCode.svelte';
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { formError, requestError } from '#lib/errors.js';
 	import { disableSchema, enableSchema, regenSchema } from '#lib/schemas/security.js';
-	import type { TotpStatus } from '#lib/security.js';
+	import type { TotpStatus } from '#lib/api/security.js';
 
 	let { status }: { status: TotpStatus } = $props();
 

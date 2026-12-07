@@ -7,7 +7,7 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import ToolRunDialog from '#lib/components/ToolRunDialog.svelte';
-	import { duration, GROUPS, toolLabel, type Tool } from '#lib/tools.js';
+	import { duration, GROUPS, toolLabel, type Tool } from '#lib/api/tools.js';
 
 	let { data } = $props();
 	let picked = $state<Tool | null>(null);

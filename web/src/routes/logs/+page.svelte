@@ -5,9 +5,9 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import { GROUP_LABEL, LINE_CHOICES, MAX_BUFFER, MAX_QUERY, type LogFile } from '#lib/system.js';
+	import { GROUP_LABEL, LINE_CHOICES, MAX_BUFFER, MAX_QUERY, type LogFile } from '#lib/api/system.js';
 
 	let { data } = $props();
 	const groups = $derived(

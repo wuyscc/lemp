@@ -4,9 +4,9 @@
 	import { Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import IniFields from '#lib/components/IniFields.svelte';
-	import { api, ApiError } from '#lib/api.js';
+	import { api, ApiError } from '#lib/api/client.js';
 	import { iniFromApi, iniSchema, iniToApi } from '#lib/schemas/php.js';
-	import type { PhpInfo } from '#lib/sites.js';
+	import type { PhpInfo } from '#lib/api/sites.js';
 
 	let { version, limits }: { version: PhpInfo['versions'][number]; limits: PhpInfo['ini_limits'] } = $props();
 	let formError = $state('');

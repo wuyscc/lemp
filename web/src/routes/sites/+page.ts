@@ -1,5 +1,5 @@
-import { api, apiList } from '#lib/api.js';
-import type { ImportableSite, Site } from '#lib/sites.js';
+import { api, apiList } from '#lib/api/client.js';
+import type { ImportableSite, Site } from '#lib/api/sites.js';
 
 const PER_PAGE = 20;
 

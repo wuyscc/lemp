@@ -14,8 +14,8 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import SortHeader from '#lib/components/SortHeader.svelte';
-	import { api } from '#lib/api.js';
-	import { daysText, meterValue, SOURCE_LABEL, STATUS_DOT, STATUS_LABEL, type Cert } from '#lib/certs.js';
+	import { api } from '#lib/api/client.js';
+	import { daysText, meterValue, SOURCE_LABEL, STATUS_DOT, STATUS_LABEL, type Cert } from '#lib/api/certs.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
 	import { formError, requestError } from '#lib/errors.js';
 

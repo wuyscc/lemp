@@ -9,7 +9,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
-	import { api, ApiError } from '#lib/api.js';
+	import { api, ApiError } from '#lib/api/client.js';
 	import { passwordSchema, usernameSchema } from '#lib/schemas/auth.js';
 
 	let { data } = $props();

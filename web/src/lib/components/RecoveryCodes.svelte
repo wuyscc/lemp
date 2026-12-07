@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Check, Copy, Download } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { copyText } from '#lib/security.js';
+	import { copyText } from '#lib/api/security.js';
 	import Modal from './Modal.svelte';
 
 	/** Shows recovery codes once. They live only in this prop and are dropped when the dialog closes. */

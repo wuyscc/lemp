@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { STATE_LABEL, type JobState } from '#lib/tools.js';
+	import { STATE_LABEL, type JobState } from '#lib/api/tools.js';
 	let { state }: { state: JobState } = $props();
 </script>
 

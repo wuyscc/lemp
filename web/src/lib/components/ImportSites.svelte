@@ -3,8 +3,8 @@
 	import { Download } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Modal from '#lib/components/Modal.svelte';
-	import { api, ApiError } from '#lib/api.js';
-	import type { ImportableSite } from '#lib/sites.js';
+	import { api, ApiError } from '#lib/api/client.js';
+	import type { ImportableSite } from '#lib/api/sites.js';
 
 	let { candidates }: { candidates: ImportableSite[] } = $props();
 	let open = $state(false);

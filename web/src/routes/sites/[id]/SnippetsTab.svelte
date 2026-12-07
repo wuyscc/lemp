@@ -4,11 +4,11 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Chip from '#lib/components/Chip.svelte';
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
-	import { api } from '#lib/api.js';
+	import { api } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import { initialValues, type SiteSnippetInfo, type SiteSnippets, type SnippetApplied, type SnippetPreview } from '#lib/nginx.js';
+	import { initialValues, type SiteSnippetInfo, type SiteSnippets, type SnippetApplied, type SnippetPreview } from '#lib/api/nginx.js';
 	import { checkSnippetVars } from '#lib/schemas/nginx.js';
-	import type { Site } from '#lib/sites.js';
+	import type { Site } from '#lib/api/sites.js';
 
 	let { site }: { site: Site } = $props();
 

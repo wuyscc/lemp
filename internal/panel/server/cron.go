@@ -74,7 +74,7 @@ func (cj *cronJobs) push(ctx context.Context, site *Site, entries []CronEntry) e
 	for _, e := range entries {
 		es = append(es, rpc.CronEntry{Schedule: e.Schedule, Kind: e.Kind, Script: e.Script, Enabled: e.Enabled})
 	}
-	if err := cj.h.Call(ctx, rpc.ActionCronWrite, rpc.CronWriteArgs{Domain: site.Domain, Entries: es}, nil); err != nil {
+	if err := cj.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain, Entries: es}); err != nil {
 		return cronErr(err)
 	}
 	return nil

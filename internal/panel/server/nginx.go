@@ -54,8 +54,8 @@ type nginxFileReq struct {
 func (n *nginxCfg) listFiles(c fiber.Ctx) error {
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var out rpc.NginxFileListResult
-	if err := n.h.Call(ctx, rpc.ActionNginxFileList, struct{}{}, &out); err != nil {
+	out, err := n.h.NginxFileList(ctx)
+	if err != nil {
 		return nginxErr(err)
 	}
 	return api.OK(c, out.Files)
@@ -68,8 +68,8 @@ func (n *nginxCfg) readFile(c fiber.Ctx) error {
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var out rpc.NginxFileReadResult
-	if err := n.h.Call(ctx, rpc.ActionNginxFileRead, rpc.NginxFileArgs{Name: name}, &out); err != nil {
+	out, err := n.h.NginxFileRead(ctx, name)
+	if err != nil {
 		return nginxErr(err)
 	}
 	return api.OK(c, out)
@@ -84,8 +84,8 @@ func (n *nginxCfg) testFile(c fiber.Ctx) error {
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var out rpc.NginxFileTestResult
-	if err := n.h.Call(ctx, rpc.ActionNginxFileTest, rpc.NginxFileSaveArgs{Name: in.Name, Content: in.Content}, &out); err != nil {
+	out, err := n.h.NginxFileTest(ctx, rpc.NginxFileSaveArgs{Name: in.Name, Content: in.Content})
+	if err != nil {
 		return nginxErr(err)
 	}
 	return api.OK(c, fiber.Map{"ok": true, "output": out.Output})
@@ -120,16 +120,16 @@ type siteSnippetReq struct {
 func (n *nginxCfg) catalogue(c fiber.Ctx) error {
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var out rpc.NginxSnippetListResult
-	if err := n.h.Call(ctx, rpc.ActionNginxSnippetList, rpc.NginxSnippetListArgs{}, &out); err != nil {
+	out, err := n.h.NginxSnippetList(ctx, "")
+	if err != nil {
 		return nginxErr(err)
 	}
 	return api.OK(c, out.Snippets)
 }
 
 func (n *nginxCfg) preview(ctx context.Context, domain, name string, vars map[string]string) (*rpc.NginxSnippetResult, error) {
-	var out rpc.NginxSnippetResult
-	if err := n.h.Call(ctx, rpc.ActionNginxSnippetPreview, rpc.NginxSnippetArgs{Domain: domain, Name: name, Vars: vars}, &out); err != nil {
+	out, err := n.h.NginxSnippetPreview(ctx, rpc.NginxSnippetArgs{Domain: domain, Name: name, Vars: vars})
+	if err != nil {
 		return nil, nginxErr(err)
 	}
 	return &out, nil

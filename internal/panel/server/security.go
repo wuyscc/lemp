@@ -194,21 +194,20 @@ func (s *security) revokeSession(c fiber.Ctx) error {
 // ---- read-only host status ----
 
 func (s *security) fail2ban(c fiber.Ctx) error {
-	var res rpc.Fail2banResult
-	return s.hostStatus(c, rpc.ActionSecurityFail2ban, &res, &res)
+	return callSecurityStatus(c, "fail2ban", s.h.SecurityFail2ban)
 }
 
 func (s *security) firewall(c fiber.Ctx) error {
-	var res rpc.FirewallResult
-	return s.hostStatus(c, rpc.ActionSecurityFirewall, &res, &res)
+	return callSecurityStatus(c, "firewall", s.h.SecurityFirewall)
 }
 
-func (s *security) hostStatus(c fiber.Ctx, action string, out, data any) error {
+func callSecurityStatus[T any](c fiber.Ctx, name string, fn func(context.Context) (T, error)) error {
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
-	if err := s.h.Call(ctx, action, struct{}{}, out); err != nil {
-		log.Printf("security: %s: %v", action, err)
+	res, err := fn(ctx)
+	if err != nil {
+		log.Printf("security: %s: %v", name, err)
 		return api.Err(fiber.StatusBadGateway, "helper_failed", "could not read the status")
 	}
-	return api.OK(c, data)
+	return api.OK(c, res)
 }

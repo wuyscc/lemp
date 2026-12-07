@@ -225,8 +225,8 @@ func (t *tools) run(c fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
 	defer cancel()
-	var res rpc.ToolRunResult
-	if err := t.h.Call(ctx, rpc.ActionToolsRun, a, &res); err != nil {
+	res, err := t.h.ToolsRun(ctx, a)
+	if err != nil {
 		return toolErr(err)
 	}
 	auditActor(c, nil, "tool "+id) // a catalog id, never user input
@@ -236,8 +236,8 @@ func (t *tools) run(c fiber.Ctx) error {
 func (t *tools) jobs(c fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
 	defer cancel()
-	var res rpc.ToolListResult
-	if err := t.h.Call(ctx, rpc.ActionToolsList, struct{}{}, &res); err != nil {
+	res, err := t.h.ToolsList(ctx)
+	if err != nil {
 		return toolErr(err)
 	}
 	return api.OK(c, res.Jobs)
@@ -260,8 +260,8 @@ func (t *tools) job(c fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
 	defer cancel()
-	var res rpc.ToolStatusResult
-	if err := t.h.Call(ctx, rpc.ActionToolsStatus, rpc.ToolStatusArgs{Job: id, Offset: off}, &res); err != nil {
+	res, err := t.h.ToolsStatus(ctx, rpc.ToolStatusArgs{Job: id, Offset: off})
+	if err != nil {
 		return toolErr(err)
 	}
 	return api.OK(c, res)

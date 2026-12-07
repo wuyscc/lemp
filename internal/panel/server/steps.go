@@ -12,7 +12,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
-	"meow/internal/panel/helper/rpc"
 )
 
 // undoTimeout bounds the whole rollback. The inverses run on their own
@@ -85,22 +84,6 @@ func unfinished(err error, undone []string) error {
 	return api.Err(fiber.StatusInternalServerError, "internal", "internal error."+note)
 }
 
-// helperUndo adapts one helper call into a step's inverse.
-func helperUndo(h *rpc.Client, action string, args any) func(context.Context) error {
-	return func(ctx context.Context) error { return h.Call(ctx, action, args, nil) }
-}
-
-// helperDo adapts one helper call into a forward step function: a failure is passed through
-// mapErr, so the step returns the error the API should answer with.
-func helperDo(ctx context.Context, h *rpc.Client, mapErr func(error) error, action string, args any) func() error {
-	return func() error {
-		if err := h.Call(ctx, action, args, nil); err != nil {
-			return mapErr(err)
-		}
-		return nil
-	}
-}
-
 // mutate serialises a panel-to-host mutation under mu with a detached helper
 // timeout context.
 func mutate(mu sync.Locker, fn func(context.Context) error) error {
@@ -123,39 +106,39 @@ func mutateResult[T any](mu sync.Locker, fn func(context.Context) (T, error)) (T
 // stepPlan builds and runs a sequence of forward/undo steps for one mutation.
 type stepPlan struct {
 	ctx    context.Context
-	h      *rpc.Client
 	mapErr func(error) error
 	steps  []step
 }
 
-func newStepPlan(ctx context.Context, h *rpc.Client, mapErr func(error) error) *stepPlan {
-	return &stepPlan{ctx: ctx, h: h, mapErr: mapErr}
+func newStepPlan(ctx context.Context, mapErr func(error) error) *stepPlan {
+	return &stepPlan{ctx: ctx, mapErr: mapErr}
 }
 
 func (p *stepPlan) do(name string, do func() error, undo func(context.Context) error) {
 	p.steps = append(p.steps, step{name: name, do: do, undo: undo})
 }
 
-func (p *stepPlan) call(name, action string, args any, undoAction string, undoArgs any) {
-	p.addCall(name, false, p.mapErr, action, args, undoAction, undoArgs)
+func (p *stepPlan) call(name string, do func(context.Context) error, undo func(context.Context) error) {
+	p.addCall(name, false, p.mapErr, do, undo)
 }
 
-func (p *stepPlan) callWithErr(name string, mapErr func(error) error, action string, args any, undoAction string, undoArgs any) {
-	p.addCall(name, false, mapErr, action, args, undoAction, undoArgs)
+func (p *stepPlan) callWithErr(name string, mapErr func(error) error, do func(context.Context) error, undo func(context.Context) error) {
+	p.addCall(name, false, mapErr, do, undo)
 }
 
-func (p *stepPlan) callReversible(name, action string, args any, undoAction string, undoArgs any) {
-	p.addCall(name, true, p.mapErr, action, args, undoAction, undoArgs)
+func (p *stepPlan) callReversible(name string, do func(context.Context) error, undo func(context.Context) error) {
+	p.addCall(name, true, p.mapErr, do, undo)
 }
 
-func (p *stepPlan) addCall(name string, undoFailed bool, mapErr func(error) error, action string, args any, undoAction string, undoArgs any) {
-	var undo func(context.Context) error
-	if undoAction != "" {
-		undo = helperUndo(p.h, undoAction, undoArgs)
-	}
+func (p *stepPlan) addCall(name string, undoFailed bool, mapErr func(error) error, do func(context.Context) error, undo func(context.Context) error) {
 	p.steps = append(p.steps, step{
-		name:       name,
-		do:         helperDo(p.ctx, p.h, mapErr, action, args),
+		name: name,
+		do: func() error {
+			if err := do(p.ctx); err != nil {
+				return mapErr(err)
+			}
+			return nil
+		},
 		undo:       undo,
 		undoFailed: undoFailed,
 	})

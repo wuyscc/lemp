@@ -295,7 +295,7 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 				Fields: []api.FieldError{{Field: "domain", Message: "already exists"}}}
 		}
 		var id int64
-		plan := newStepPlan(ctx, s.h, helperErr)
+		plan := newStepPlan(ctx, helperErr)
 		s.planTransition(plan, nil, st)
 		plan.do("insert site row", func() error {
 			now := time.Now().Unix()
@@ -335,7 +335,7 @@ func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
 		if err != nil {
 			return nil, err
 		}
-		plan := newStepPlan(ctx, s.h, helperErr)
+		plan := newStepPlan(ctx, helperErr)
 		s.planTransition(plan, prev, st)
 		plan.do("update site row", func() error {
 			_, err := s.db.Exec(`UPDATE sites SET domain = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
@@ -471,7 +471,7 @@ func (s *sites) deleteSite(id string) error {
 			return err
 		}
 		hadCron := cronCount(s.db, prev.ID) > 0
-		plan := newStepPlan(ctx, s.h, helperErr)
+		plan := newStepPlan(ctx, helperErr)
 		s.planTransition(plan, prev, nil)
 		plan.do("delete site row", func() error {
 			_, err := s.db.Exec(`DELETE FROM sites WHERE id = ?`, prev.ID)
@@ -520,35 +520,51 @@ func (s *sites) planTransition(plan *stepPlan, old, new *Site) {
 		op = "" // no panel pool exists for it
 	}
 	if np != "" {
-		undoAction, undoArgs := rpc.ActionPHPDeletePool, any(rpc.DeletePoolArgs{Domain: new.Domain, PHP: np})
-		if op == np {
-			undoAction, undoArgs = rpc.ActionPHPWritePool, poolArgs(old, op)
+		undo := func(ctx context.Context) error {
+			return s.h.DeletePool(ctx, rpc.DeletePoolArgs{Domain: new.Domain, PHP: np})
 		}
-		plan.call("write php pool "+new.Domain, rpc.ActionPHPWritePool, poolArgs(new, np), undoAction, undoArgs)
+		if op == np {
+			prevPool := poolArgs(old, op)
+			undo = func(ctx context.Context) error { return s.h.WritePool(ctx, prevPool) }
+		}
+		nextPool := poolArgs(new, np)
+		plan.call("write php pool "+new.Domain,
+			func(ctx context.Context) error { return s.h.WritePool(ctx, nextPool) },
+			undo)
 	}
 	if nv {
-		var undoAction string
-		var undoArgs any
+		var undo func(context.Context) error
 		switch {
 		case adopt:
 			// installer's vhost cannot be restored once replaced
 		case ov:
-			undoAction, undoArgs = rpc.ActionNginxWriteVhost, vhostArgs(old, op, false)
+			prevVhost := vhostArgs(old, op, false)
+			undo = func(ctx context.Context) error { return s.h.WriteVhost(ctx, prevVhost) }
 		default:
-			undoAction, undoArgs = rpc.ActionNginxDeleteVhost, rpc.DeleteVhostArgs{Domain: new.Domain}
+			delArgs := rpc.DeleteVhostArgs{Domain: new.Domain}
+			undo = func(ctx context.Context) error { return s.h.DeleteVhost(ctx, delArgs) }
 		}
-		plan.call("write nginx vhost "+new.Domain, rpc.ActionNginxWriteVhost, vhostArgs(new, np, adopt), undoAction, undoArgs)
+		nextVhost := vhostArgs(new, np, adopt)
+		plan.call("write nginx vhost "+new.Domain,
+			func(ctx context.Context) error { return s.h.WriteVhost(ctx, nextVhost) },
+			undo)
 	} else if ov {
-		var undoAction string
-		var undoArgs any
+		var undo func(context.Context) error
 		if !adopt {
-			undoAction, undoArgs = rpc.ActionNginxWriteVhost, vhostArgs(old, op, false)
+			prevVhost := vhostArgs(old, op, false)
+			undo = func(ctx context.Context) error { return s.h.WriteVhost(ctx, prevVhost) }
 		}
-		plan.call("delete nginx vhost "+old.Domain, rpc.ActionNginxDeleteVhost, rpc.DeleteVhostArgs{Domain: old.Domain, Adopt: adopt}, undoAction, undoArgs)
+		delArgs := rpc.DeleteVhostArgs{Domain: old.Domain, Adopt: adopt}
+		plan.call("delete nginx vhost "+old.Domain,
+			func(ctx context.Context) error { return s.h.DeleteVhost(ctx, delArgs) },
+			undo)
 	}
 	if op != "" && op != np {
-		plan.call("delete php pool "+old.Domain, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: old.Domain, PHP: op},
-			rpc.ActionPHPWritePool, poolArgs(old, op))
+		delArgs := rpc.DeletePoolArgs{Domain: old.Domain, PHP: op}
+		prevPool := poolArgs(old, op)
+		plan.call("delete php pool "+old.Domain,
+			func(ctx context.Context) error { return s.h.DeletePool(ctx, delArgs) },
+			func(ctx context.Context) error { return s.h.WritePool(ctx, prevPool) })
 	}
 }
 

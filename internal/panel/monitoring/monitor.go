@@ -238,9 +238,8 @@ func (m *Monitor) collect(ctx context.Context, s Settings) ([]result, []string) 
 	out = append(out, m.diskResult(s))
 	out = append(out, m.siteResults(ctx)...)
 
-	var certs rpc.CertListResult
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	err := m.h.Call(cctx, rpc.ActionCertList, struct{}{}, &certs)
+	certs, err := m.h.CertList(cctx)
 	cancel()
 	switch {
 	case err == nil:
@@ -267,9 +266,8 @@ func (m *Monitor) collect(ctx context.Context, s Settings) ([]result, []string) 
 			out = append(out, r)
 			continue
 		}
-		var res rpc.SvcControlResult
 		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		err := m.h.Call(sctx, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: v.unit, Op: "status"}, &res)
+		res, err := m.h.SvcControl(sctx, rpc.SvcControlArgs{Unit: v.unit, Op: "status"})
 		cancel()
 		switch {
 		case err != nil && isTransport(err):

@@ -82,7 +82,7 @@ func (s *sites) putIni(c fiber.Ctx) error {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	if err := s.h.Call(ctx, rpc.ActionPHPWriteIni, rpc.IniArgs{PHP: ver, Ini: in.Ini}, nil); err != nil {
+	if err := s.h.WriteIni(ctx, rpc.IniArgs{PHP: ver, Ini: in.Ini}); err != nil {
 		return helperErr(err)
 	}
 	b, _ := json.Marshal(in.Ini)

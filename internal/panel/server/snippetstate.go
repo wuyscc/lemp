@@ -118,8 +118,8 @@ type snippetDisableResult struct {
 
 // catalogue reads the catalogue with the files' state for domain.
 func (o *snippetState) catalogue(ctx context.Context, domain string) ([]rpc.NginxSnippetInfo, error) {
-	var cat rpc.NginxSnippetListResult
-	if err := o.h.Call(ctx, rpc.ActionNginxSnippetList, rpc.NginxSnippetListArgs{Domain: domain}, &cat); err != nil {
+	cat, err := o.h.NginxSnippetList(ctx, domain)
+	if err != nil {
 		return nil, nginxErr(err)
 	}
 	return cat.Snippets, nil
@@ -163,8 +163,8 @@ func (o *snippetState) preview(siteID, name string, vars map[string]string) (*rp
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var out rpc.NginxSnippetResult
-	if err := o.h.Call(ctx, rpc.ActionNginxSnippetPreview, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars}, &out); err != nil {
+	out, err := o.h.NginxSnippetPreview(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars})
+	if err != nil {
 		return nil, nginxErr(err)
 	}
 	return &out, nil
@@ -176,8 +176,7 @@ func rowIndex(list []SiteSnippet, name string) int {
 
 // vhostState reads the site vhost's ownership state ("" when there is none).
 func (o *snippetState) vhostState(ctx context.Context, domain string) (string, error) {
-	var out rpc.NginxFileReadResult
-	err := o.h.Call(ctx, rpc.ActionNginxFileRead, rpc.NginxFileArgs{Name: domain + ".conf"}, &out)
+	out, err := o.h.NginxFileRead(ctx, domain+".conf")
 	var he *rpc.Error
 	switch {
 	case errors.As(err, &he) && he.Code == rpc.CodeNotFound:
@@ -204,7 +203,7 @@ func (o *snippetState) rerender(ctx context.Context, st *Site, list []SiteSnippe
 	}
 	cp := *st
 	cp.Snippets, cp.resetEdited = list, false
-	if err := o.h.Call(ctx, rpc.ActionNginxWriteVhost, vhostArgs(&cp, cp.PHPVersion, false), nil); err != nil {
+	if err := o.h.WriteVhost(ctx, vhostArgs(&cp, cp.PHPVersion, false)); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -226,20 +225,24 @@ func (o *snippetState) enable(siteID, name string, vars map[string]string, reset
 		prev := st.Snippets
 		prevIdx := rowIndex(prev, name)
 		// undoFiles puts the snippet files back to the state before this request.
-		undoFiles := helperUndo(o.h, rpc.ActionNginxSnippetRemove, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
+		undoFiles := func(ctx context.Context) error {
+			return o.h.NginxSnippetRemove(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
+		}
 		if prevIdx >= 0 {
-			undoFiles = helperUndo(o.h, rpc.ActionNginxSnippetApply,
-				rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: prev[prevIdx].Vars, Reset: true})
+			prevVars := prev[prevIdx].Vars
+			undoFiles = func(ctx context.Context) error {
+				_, err := o.h.NginxSnippetApply(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: prevVars, Reset: true})
+				return err
+			}
 		}
 		w := vhostWarning(st, state)
 		var res rpc.NginxSnippetResult
 		var rendered bool
 		var list []SiteSnippet
 		label := stepLabel(st.Domain, name)
-		plan := newStepPlan(ctx, o.h, nginxErr)
-		plan.do(label("apply files"), func() error {
-			if err := o.h.Call(ctx, rpc.ActionNginxSnippetApply,
-				rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars, Reset: reset}, &res); err != nil {
+		plan := newStepPlan(ctx, nginxErr)
+		plan.do(label("apply files"), func() (err error) {
+			if res, err = o.h.NginxSnippetApply(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars, Reset: reset}); err != nil {
 				return nginxErr(err)
 			}
 			return nil
@@ -300,7 +303,7 @@ func (o *snippetState) disable(siteID, name string, reset bool) (*snippetDisable
 			if j := slices.IndexFunc(cat, func(x rpc.NginxSnippetInfo) bool { return x.Name == name }); j < 0 || !cat[j].Applied {
 				return nil, api.Err(fiber.StatusNotFound, "not_found", "this snippet is not enabled for the site")
 			}
-			if err := o.h.Call(ctx, rpc.ActionNginxSnippetRemove, removeArgs, nil); err != nil {
+			if err := o.h.NginxSnippetRemove(ctx, removeArgs); err != nil {
 				return nil, nginxErr(err)
 			}
 			return &snippetDisableResult{Name: name, Warning: w, WarningMessage: warningText[w]}, nil
@@ -314,7 +317,7 @@ func (o *snippetState) disable(siteID, name string, reset bool) (*snippetDisable
 			_, err := o.rerender(ctx, st, prev, state)
 			return err
 		}
-		plan := newStepPlan(ctx, o.h, nginxErr)
+		plan := newStepPlan(ctx, nginxErr)
 		plan.do(label("re-render vhost"), func() (err error) {
 			if rendered, err = o.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
@@ -323,7 +326,7 @@ func (o *snippetState) disable(siteID, name string, reset bool) (*snippetDisable
 		}, restoreVhost)
 		plan.do(label("store row"), func() error { return o.storeRow(st.ID, list) },
 			func(context.Context) error { return o.storeRow(st.ID, prev) })
-		plan.call(label("remove files"), rpc.ActionNginxSnippetRemove, removeArgs, "", nil)
+		plan.call(label("remove files"), func(ctx context.Context) error { return o.h.NginxSnippetRemove(ctx, removeArgs) }, nil)
 		if err := plan.run(); err != nil {
 			return nil, err
 		}
@@ -351,7 +354,7 @@ func (o *snippetState) resetVhost(siteID string) error {
 		}
 		cp := *st
 		cp.resetEdited = true
-		if err := o.h.Call(ctx, rpc.ActionNginxWriteVhost, vhostArgs(&cp, cp.PHPVersion, false), nil); err != nil {
+		if err := o.h.WriteVhost(ctx, vhostArgs(&cp, cp.PHPVersion, false)); err != nil {
 			return nginxErr(err)
 		}
 		return nil
@@ -361,11 +364,11 @@ func (o *snippetState) resetVhost(siteID string) error {
 // saveFile stages, writes, reloads and rolls back an nginx file under sites.mu.
 func (o *snippetState) saveFile(name, content string) (*rpc.NginxFileReadResult, error) {
 	return mutateResult(&o.sites.mu, func(ctx context.Context) (*rpc.NginxFileReadResult, error) {
-		if err := o.h.Call(ctx, rpc.ActionNginxFileSave, rpc.NginxFileSaveArgs{Name: name, Content: content}, nil); err != nil {
+		if err := o.h.NginxFileSave(ctx, rpc.NginxFileSaveArgs{Name: name, Content: content}); err != nil {
 			return nil, nginxErr(err)
 		}
-		var out rpc.NginxFileReadResult
-		if err := o.h.Call(ctx, rpc.ActionNginxFileRead, rpc.NginxFileArgs{Name: name}, &out); err != nil {
+		out, err := o.h.NginxFileRead(ctx, name)
+		if err != nil {
 			return nil, nginxErr(err)
 		}
 		return &out, nil

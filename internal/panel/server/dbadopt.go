@@ -89,8 +89,8 @@ func (d *dbs) live(c fiber.Ctx) error {
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var l rpc.DBListResult
-	if err := d.h.Call(ctx, rpc.ActionDBList, struct{}{}, &l); err != nil {
+	l, err := d.h.DBList(ctx)
+	if err != nil {
 		return helperErr(err)
 	}
 	dbNames, users, userNames, err := d.registered()
@@ -152,8 +152,8 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 		if (in.Type == "database" && dbNames[in.Name]) || (in.Type == "user" && userNames[in.Name]) {
 			return nil, conflict("name", "is already managed by the panel")
 		}
-		var l rpc.DBListResult
-		if err := d.h.Call(ctx, rpc.ActionDBList, struct{}{}, &l); err != nil {
+		l, err := d.h.DBList(ctx)
+		if err != nil {
 			return nil, helperErr(err)
 		}
 		now := time.Now().Unix()
@@ -177,7 +177,7 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 			insertArgs, args = []any{in.Name, in.Host, now, now}, rpc.DBAdoptArgs{User: in.Name, Host: in.Host}
 		}
 		var id int64
-		plan := newStepPlan(ctx, d.h, helperErr)
+		plan := newStepPlan(ctx, helperErr)
 		plan.do("insert registry row for "+in.Name, func() error {
 			res, err := d.db.Exec(insert, insertArgs...)
 			if err == nil {
@@ -185,7 +185,7 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 			}
 			return err
 		}, func(context.Context) error { _, err := d.db.Exec(remove, id); return err })
-		plan.call("adopt "+in.Name+" on the server", rpc.ActionDBAdopt, args, "", nil)
+		plan.call("adopt "+in.Name+" on the server", func(ctx context.Context) error { return d.h.DBAdopt(ctx, args) }, nil)
 		if err := plan.run(); err != nil {
 			return nil, err
 		}

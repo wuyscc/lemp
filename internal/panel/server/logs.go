@@ -72,8 +72,8 @@ func (l *logs) tail(c fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
-	var res rpc.LogTailResult
-	if err := l.h.Call(ctx, rpc.ActionLogTail, rpc.LogTailArgs{ID: id, Lines: lines, Q: q}, &res); err != nil {
+	res, err := l.h.LogTail(ctx, rpc.LogTailArgs{ID: id, Lines: lines, Q: q})
+	if err != nil {
 		return logErr(err)
 	}
 	return api.OK(c, fiber.Map{"lines": res.Lines})
@@ -92,11 +92,10 @@ func (l *logs) stream(c fiber.Ctx) error {
 		return api.FieldErr("q", fmt.Sprintf("must be at most %d characters", rpc.MaxQueryLen))
 	}
 	call := func(ctx context.Context, a rpc.LogTailArgs) (rpc.LogTailResult, error) {
-		var res rpc.LogTailResult
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		a.ID, a.Q = id, q
-		return res, l.h.Call(cctx, rpc.ActionLogTail, a, &res)
+		return l.h.LogTail(cctx, a)
 	}
 	// Validate before switching to a stream so errors use the normal envelope.
 	first, err := call(c.Context(), rpc.LogTailArgs{Lines: 1})

@@ -282,11 +282,15 @@ func (d *dbs) createDatabase(in dbReq) (*Database, error) {
 			return nil, conflict("name", "already exists")
 		}
 		var id int64
-		plan := newStepPlan(ctx, d.h, helperErr)
+		plan := newStepPlan(ctx, helperErr)
 		plan.callWithErr("create database "+in.Name,
 			func(err error) error { return dbHelperErr(err, "name") },
-			rpc.ActionDBCreate, rpc.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation},
-			rpc.ActionDBDrop, rpc.DBNameArgs{Name: in.Name})
+			func(ctx context.Context) error {
+				return d.h.DBCreate(ctx, rpc.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation})
+			},
+			func(ctx context.Context) error {
+				return d.h.DBDrop(ctx, rpc.DBNameArgs{Name: in.Name})
+			})
 		plan.do("insert database row", func() error {
 			res, err := d.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`,
 				in.Name, in.Charset, in.Collation, time.Now().Unix())
@@ -326,13 +330,20 @@ func (d *dbs) deleteDatabase(id, confirm string) error {
 		}
 		// Each revoke's inverse is recorded before its call, so one that fails
 		// part-way is restored too.
-		plan := newStepPlan(ctx, d.h, helperErr)
+		plan := newStepPlan(ctx, helperErr)
 		for _, g := range x.Grants {
+			g := g
 			plan.callReversible("revoke "+x.Name+" from "+g.User+"@"+g.Host,
-				rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: x.Name, User: g.User, Host: g.Host},
-				rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})
+				func(ctx context.Context) error {
+					return d.h.DBGrantRevoke(ctx, rpc.DBGrantRef{DB: x.Name, User: g.User, Host: g.Host})
+				},
+				func(ctx context.Context) error {
+					return d.h.DBGrantSet(ctx, rpc.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})
+				})
 		}
-		plan.call("drop database "+x.Name, rpc.ActionDBDrop, rpc.DBNameArgs{Name: x.Name}, "", nil)
+		plan.call("drop database "+x.Name,
+			func(ctx context.Context) error { return d.h.DBDrop(ctx, rpc.DBNameArgs{Name: x.Name}) },
+			nil)
 		if err := plan.run(); err != nil {
 			return err
 		}
@@ -535,15 +546,23 @@ func (d *dbs) createDBUser(in dbUserReq, pw string) (*DBUser, error) {
 			return nil, conflict("name", "already exists")
 		}
 		// Dropping the user also drops whatever grants were applied.
-		plan := newStepPlan(ctx, d.h, helperErr)
+		plan := newStepPlan(ctx, helperErr)
 		plan.callWithErr("create user "+in.Name+"@"+in.Host,
 			func(err error) error { return dbHelperErr(err, "name") },
-			rpc.ActionDBUserCreate, rpc.DBUserArgs{User: in.Name, Host: in.Host, Password: pw},
-			rpc.ActionDBUserDrop, rpc.DBUserRef{User: in.Name, Host: in.Host})
+			func(ctx context.Context) error {
+				return d.h.DBUserCreate(ctx, rpc.DBUserArgs{User: in.Name, Host: in.Host, Password: pw})
+			},
+			func(ctx context.Context) error {
+				return d.h.DBUserDrop(ctx, rpc.DBUserRef{User: in.Name, Host: in.Host})
+			})
 		for _, g := range in.Grants {
-			plan.call("grant "+names[g.DatabaseID]+" to "+in.Name+"@"+in.Host,
-				rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: names[g.DatabaseID], User: in.Name, Host: in.Host, Privileges: g.Privileges},
-				"", nil)
+			g := g
+			dbName := names[g.DatabaseID]
+			plan.call("grant "+dbName+" to "+in.Name+"@"+in.Host,
+				func(ctx context.Context) error {
+					return d.h.DBGrantSet(ctx, rpc.DBGrantArgs{DB: dbName, User: in.Name, Host: in.Host, Privileges: g.Privileges})
+				},
+				nil)
 		}
 		var id int64
 		plan.do("insert user row", func() (err error) { id, err = d.insertUser(in); return err }, nil)
@@ -602,7 +621,7 @@ func (d *dbs) setDBUserPassword(id, pw string) (*DBUser, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := d.h.Call(ctx, rpc.ActionDBUserSetPassword, rpc.DBUserArgs{User: u.Name, Host: u.Host, Password: pw}, nil); err != nil {
+		if err := d.h.DBUserSetPassword(ctx, rpc.DBUserArgs{User: u.Name, Host: u.Host, Password: pw}); err != nil {
 			return nil, helperErr(err)
 		}
 		if _, err := d.db.Exec(`UPDATE db_users SET updated_at = ? WHERE id = ?`, time.Now().Unix(), u.ID); err != nil {
@@ -649,31 +668,40 @@ func (d *dbs) setDBUserGrants(id string, grants []grantReq) (*DBUser, error) {
 		}
 		// Each change's inverse is recorded before its call, so a call that
 		// fails part-way is restored too.
-		restore := func(dbID int64, name string) (string, any) {
+		restore := func(dbID int64, name string) func(context.Context) error {
 			if g, ok := old[dbID]; ok {
-				return rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges}
+				privs := g.Privileges
+				return func(ctx context.Context) error {
+					return d.h.DBGrantSet(ctx, rpc.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: privs})
+				}
 			}
-			return rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: name, User: u.Name, Host: u.Host}
+			return func(ctx context.Context) error {
+				return d.h.DBGrantRevoke(ctx, rpc.DBGrantRef{DB: name, User: u.Name, Host: u.Host})
+			}
 		}
-		plan := newStepPlan(ctx, d.h, helperErr)
+		plan := newStepPlan(ctx, helperErr)
 		for _, g := range grants {
 			if old[g.DatabaseID].Privileges == g.Privileges {
 				continue
 			}
+			g := g
 			name := names[g.DatabaseID]
-			undoAction, undoArgs := restore(g.DatabaseID, name)
 			plan.callReversible("set grant on "+name+" for "+u.Name+"@"+u.Host,
-				rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges},
-				undoAction, undoArgs)
+				func(ctx context.Context) error {
+					return d.h.DBGrantSet(ctx, rpc.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges})
+				},
+				restore(g.DatabaseID, name))
 		}
 		for _, g := range u.Grants {
 			if _, keep := want[g.DatabaseID]; keep {
 				continue
 			}
-			undoAction, undoArgs := restore(g.DatabaseID, g.Database)
+			g := g
 			plan.callReversible("revoke grant on "+g.Database+" for "+u.Name+"@"+u.Host,
-				rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: g.Database, User: u.Name, Host: u.Host},
-				undoAction, undoArgs)
+				func(ctx context.Context) error {
+					return d.h.DBGrantRevoke(ctx, rpc.DBGrantRef{DB: g.Database, User: u.Name, Host: u.Host})
+				},
+				restore(g.DatabaseID, g.Database))
 		}
 		plan.do("replace grant rows", func() error { return d.replaceGrants(u.ID, grants) }, nil)
 		if err := plan.run(); err != nil {
@@ -720,7 +748,7 @@ func (d *dbs) deleteDBUser(id string) error {
 		if err != nil {
 			return err
 		}
-		if err := d.h.Call(ctx, rpc.ActionDBUserDrop, rpc.DBUserRef{User: u.Name, Host: u.Host}, nil); err != nil {
+		if err := d.h.DBUserDrop(ctx, rpc.DBUserRef{User: u.Name, Host: u.Host}); err != nil {
 			return helperErr(err)
 		}
 		if _, err := d.db.Exec(`DELETE FROM db_users WHERE id = ?`, u.ID); err != nil {

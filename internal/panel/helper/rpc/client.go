@@ -71,14 +71,6 @@ func (c *Client) SvcControl(ctx context.Context, args SvcControlArgs) (SvcContro
 	return callResult[SvcControlResult](ctx, c, ActionSvcControl, args)
 }
 
-func (c *Client) NginxTestReload(ctx context.Context) (NginxTestReloadResult, error) {
-	return callResult[NginxTestReloadResult](ctx, c, ActionNginxTestReload, struct{}{})
-}
-
-func (c *Client) FSWriteAtomic(ctx context.Context, args WriteAtomicArgs) error {
-	return c.Call(ctx, ActionFSWriteAtomic, args, nil)
-}
-
 func (c *Client) SiteScan(ctx context.Context) (SiteScanResult, error) {
 	return callResult[SiteScanResult](ctx, c, ActionSiteScan, struct{}{})
 }
@@ -127,8 +119,8 @@ func (c *Client) NginxSnippetPreview(ctx context.Context, args NginxSnippetArgs)
 	return callResult[NginxSnippetResult](ctx, c, ActionNginxSnippetPreview, args)
 }
 
-func (c *Client) NginxSnippetApply(ctx context.Context, args NginxSnippetArgs) error {
-	return c.Call(ctx, ActionNginxSnippetApply, args, nil)
+func (c *Client) NginxSnippetApply(ctx context.Context, args NginxSnippetArgs) (NginxSnippetResult, error) {
+	return callResult[NginxSnippetResult](ctx, c, ActionNginxSnippetApply, args)
 }
 
 func (c *Client) NginxSnippetRemove(ctx context.Context, args NginxSnippetArgs) error {
@@ -235,10 +227,6 @@ func (c *Client) BackupRun(ctx context.Context, args BackupRunArgs) (BackupInfo,
 	return callResult[BackupInfo](ctx, c, ActionBackupRun, args)
 }
 
-func (c *Client) BackupList(ctx context.Context, domain string) (BackupListResult, error) {
-	return callResult[BackupListResult](ctx, c, ActionBackupList, DomainArgs{Domain: domain})
-}
-
 func (c *Client) BackupDelete(ctx context.Context, id string) error {
 	return c.Call(ctx, ActionBackupDelete, BackupIDArgs{ID: id}, nil)
 }
@@ -253,10 +241,6 @@ func (c *Client) BackupPush(ctx context.Context, args BackupPushArgs) (BackupPus
 
 func (c *Client) BackupPull(ctx context.Context, args BackupPullArgs) (BackupPullResult, error) {
 	return callResult[BackupPullResult](ctx, c, ActionBackupPull, args)
-}
-
-func (c *Client) BackupRemoteList(ctx context.Context, args BackupRemoteListArgs) (BackupListResult, error) {
-	return callResult[BackupListResult](ctx, c, ActionBackupRemoteList, args)
 }
 
 func (c *Client) BackupRemoteDelete(ctx context.Context, args BackupRemoteDeleteArgs) error {

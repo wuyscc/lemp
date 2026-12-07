@@ -68,8 +68,8 @@ func (s *certs) decorate(i rpc.CertInfo) Cert {
 }
 
 func (s *certs) fetch(ctx context.Context) ([]rpc.CertInfo, error) {
-	var res rpc.CertListResult
-	if err := s.h.Call(ctx, rpc.ActionCertList, struct{}{}, &res); err != nil {
+	res, err := s.h.CertList(ctx)
+	if err != nil {
 		return nil, certErr(err)
 	}
 	return res.Certs, nil
@@ -138,8 +138,8 @@ func (s *certs) issue(c fiber.Ctx) error {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	var info rpc.CertInfo
-	if err := s.h.Call(ctx, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: in.Domain, Email: in.Email}, &info); err != nil {
+	info, err := s.h.CertIssue(ctx, rpc.CertIssueArgs{Domain: in.Domain, Email: in.Email})
+	if err != nil {
 		return certErr(err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: s.decorate(info)})
@@ -157,8 +157,8 @@ func (s *certs) upload(c fiber.Ctx) error {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	var info rpc.CertInfo
-	if err := s.h.Call(ctx, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: in.Domain, Cert: in.Cert, Key: in.Key}, &info); err != nil {
+	info, err := s.h.CertUpload(ctx, rpc.CertUploadArgs{Domain: in.Domain, Cert: in.Cert, Key: in.Key})
+	if err != nil {
 		return certErr(err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: s.decorate(info)})
@@ -182,8 +182,8 @@ func (s *certs) renew(c fiber.Ctx) error {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	var info rpc.CertInfo
-	if err := s.h.Call(ctx, rpc.ActionCertRenew, rpc.DomainArgs{Domain: d}, &info); err != nil {
+	info, err := s.h.CertRenew(ctx, d)
+	if err != nil {
 		return certErr(err)
 	}
 	return api.OK(c, s.decorate(info))
@@ -198,7 +198,7 @@ func (s *certs) remove(c fiber.Ctx) error {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	if err := s.h.Call(ctx, rpc.ActionCertRemove, rpc.DomainArgs{Domain: d}, nil); err != nil {
+	if err := s.h.CertRemove(ctx, d); err != nil {
 		return certErr(err)
 	}
 	return api.OK(c, fiber.Map{})

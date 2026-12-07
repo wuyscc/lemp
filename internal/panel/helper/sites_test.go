@@ -167,7 +167,7 @@ func TestWriteVhost(t *testing.T) {
 	}
 	conf := readOr(filepath.Join(f.nginx, "example.com.conf"), "")
 	for _, want := range []string{"root " + f.www + "/example.com/public/web;", "fastcgi_pass unix:/run/php/lemp-example.com-php83.sock;",
-		"auth_basic_user_file " + f.htpasswd + "/example.com;", "access_log /var/log/nginx/example.com.access.log;"} {
+		"auth_basic_user_file " + f.htpasswd + "/example.com;", "access_log /var/log/nginx/example.com.access.log meow_json buffer=32k flush=5s;"} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("vhost lacks %q:\n%s", want, conf)
 		}

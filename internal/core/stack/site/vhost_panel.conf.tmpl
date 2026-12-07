@@ -39,7 +39,7 @@ server {
     include {{.Snippet}};   # upload size and PHP timeout: meow php set
 {{- end}}
 
-    access_log {{.LogDir}}/{{.Domain}}.access.log;
+    access_log {{.LogDir}}/{{.Domain}}.access.log meow_json buffer=32k flush=5s;
     error_log {{.LogDir}}/{{.Domain}}.error.log;
 {{- if .BasicAuth}}
 

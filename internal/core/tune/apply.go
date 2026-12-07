@@ -259,6 +259,25 @@ gzip_min_length 1024;
 gzip_types text/plain text/css text/xml text/javascript application/javascript application/json
     application/xml application/rss+xml application/atom+xml application/wasm image/svg+xml
     font/ttf font/otf application/vnd.ms-fontobject;
+
+log_format meow_json escape=json '{'
+    '"time":"$time_iso8601",'
+    '"host":"$host",'
+    '"remote_addr":"$remote_addr",'
+    '"x_forwarded_for":"$http_x_forwarded_for",'
+    '"method":"$request_method",'
+    '"uri":"$request_uri",'
+    '"status":$status,'
+    '"bytes":$body_bytes_sent,'
+    '"request_time":$request_time,'
+    '"upstream_time":"$upstream_response_time",'
+    '"upstream_addr":"$upstream_addr",'
+    '"referer":"$http_referer",'
+    '"user_agent":"$http_user_agent",'
+    '"request_id":"$request_id",'
+    '"scheme":"$scheme",'
+    '"protocol":"$server_protocol"'
+'}';
 `
 
 var (

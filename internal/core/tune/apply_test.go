@@ -268,7 +268,25 @@ const wantTune = "# managed by lemp: http-level tuning (nginx.org's nginx.conf i
 	"gzip on;\ngzip_vary on;\ngzip_proxied any;\ngzip_comp_level 5;\ngzip_min_length 1024;\n" +
 	"gzip_types text/plain text/css text/xml text/javascript application/javascript application/json\n" +
 	"    application/xml application/rss+xml application/atom+xml application/wasm image/svg+xml\n" +
-	"    font/ttf font/otf application/vnd.ms-fontobject;\n"
+	"    font/ttf font/otf application/vnd.ms-fontobject;\n\n" +
+	"log_format meow_json escape=json '{'\n" +
+	"    '\"time\":\"$time_iso8601\",'\n" +
+	"    '\"host\":\"$host\",'\n" +
+	"    '\"remote_addr\":\"$remote_addr\",'\n" +
+	"    '\"x_forwarded_for\":\"$http_x_forwarded_for\",'\n" +
+	"    '\"method\":\"$request_method\",'\n" +
+	"    '\"uri\":\"$request_uri\",'\n" +
+	"    '\"status\":$status,'\n" +
+	"    '\"bytes\":$body_bytes_sent,'\n" +
+	"    '\"request_time\":$request_time,'\n" +
+	"    '\"upstream_time\":\"$upstream_response_time\",'\n" +
+	"    '\"upstream_addr\":\"$upstream_addr\",'\n" +
+	"    '\"referer\":\"$http_referer\",'\n" +
+	"    '\"user_agent\":\"$http_user_agent\",'\n" +
+	"    '\"request_id\":\"$request_id\",'\n" +
+	"    '\"scheme\":\"$scheme\",'\n" +
+	"    '\"protocol\":\"$server_protocol\"'\n" +
+	"'}';\n"
 
 func TestNginxBytes(t *testing.T) {
 	e := newEnv(t, "", false)

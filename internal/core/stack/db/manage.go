@@ -148,7 +148,7 @@ func checkUser(user, host string) error {
 	case !ValidUser(user):
 		return invalid("invalid or reserved user name")
 	case !ValidHost(host):
-		return invalid("host must be localhost or 127.0.0.1")
+		return invalid("host must be an IP address or hostname")
 	}
 	return nil
 }

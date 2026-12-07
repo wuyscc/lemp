@@ -163,7 +163,7 @@ func TestDBActionsRejectHostileInput(t *testing.T) {
 			tc{rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "app", Host: "localhost", Password: pw}},
 			tc{rpc.ActionDBUserSetPassword, rpc.DBUserArgs{User: "app", Host: "localhost", Password: pw}})
 	}
-	for _, h := range []string{"", "%", "10.0.0.1", "localhost'", "localhost\n", "LOCALHOST", "::1", "example.com"} {
+	for _, h := range []string{"", "%", "10.0.0.%", "localhost'", "localhost\n", "-localhost", "::1%eth0", "example_com"} {
 		cases = append(cases,
 			tc{rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "app", Host: h, Password: testPass}},
 			tc{rpc.ActionDBUserDrop, rpc.DBUserRef{User: "app", Host: h}},
@@ -563,7 +563,7 @@ func TestDBAdoptAction(t *testing.T) {
 	n := len(fx.calls)
 	for _, a := range []rpc.DBAdoptArgs{{DB: "mysql"}, {DB: "sys"}, {DB: "information_schema"}, {DB: "performance_schema"},
 		{DB: "test_x"}, {DB: "Bad-Name"}, {DB: "a`b"}, {User: "mysql", Host: "localhost"}, {User: "wp", Host: "%"},
-		{User: "wp", Host: "10.0.0.1"}, {User: "wp'--", Host: "localhost"}, {}, {DB: "wordpress", User: "wp", Host: "localhost"}} {
+		{User: "wp", Host: "10.0.0.1/24"}, {User: "wp'--", Host: "localhost"}, {}, {DB: "wordpress", User: "wp", Host: "localhost"}} {
 		wantCode(t, do(s, rpc.ActionDBAdopt, a), rpc.CodeInvalidArgs)
 	}
 	if len(fx.calls) != n {

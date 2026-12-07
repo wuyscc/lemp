@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,7 +15,7 @@ import (
 //     allowlist can end a quoted token, start a comment or escape anything.
 //   - In GRANT/REVOKE, '_' in a database name is a LIKE wildcard ("shop_a"
 //     would also match "shopXa"), so it is escaped as "\_" there.
-//   - Hosts and privileges come from fixed enums or allowlists; privileges are
+//   - Hosts are validated addresses or DNS names; privileges come from an allowlist and are
 //     always scoped to one database (`db`.*): never global, never GRANT OPTION.
 //   - Passwords: neither engine accepts a hex literal (X'..') in IDENTIFIED BY
 //     (the grammar wants a quoted string), so instead the password alphabet is
@@ -94,7 +95,25 @@ func ValidName(n string) bool {
 }
 func ValidUser(n string) bool     { return identRe.MatchString(n) && !slices.Contains(reserved, n) }
 func ValidPassword(p string) bool { return passRe.MatchString(p) }
-func ValidHost(h string) bool     { return slices.Contains(Hosts, h) }
+
+var dottedNumericHost = regexp.MustCompile(`^[0-9.]+$`)
+
+var hostLabel = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+func ValidHost(h string) bool {
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return addr.Zone() == ""
+	}
+	if len(h) == 0 || len(h) > 253 || strings.Contains(h, ":") || dottedNumericHost.MatchString(h) {
+		return false
+	}
+	for _, label := range strings.Split(h, ".") {
+		if !hostLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
 func ValidCollation(charset, collation string) bool {
 	return slices.Contains(Charsets[charset], collation)
 }

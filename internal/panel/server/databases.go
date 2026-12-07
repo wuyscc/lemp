@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -460,7 +461,23 @@ func password(pw string, generate bool) (string, error) {
 	case generate && pw != "":
 		return "", invalid(api.FieldError{Field: "password", Message: "must be empty when generate_password is true"})
 	case generate:
-		return rand.Text(), nil // 26 chars of base32, 130 bits
+		const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$&*+~-"
+		bound := big.NewInt(int64(len(alphabet)))
+		for {
+			candidate := make([]byte, 26)
+			for i := range candidate {
+				index, err := rand.Int(rand.Reader, bound)
+				if err != nil {
+					return "", err
+				}
+				candidate[i] = alphabet[index.Int64()]
+			}
+			value := string(candidate)
+			if strings.ContainsAny(value, alphabet[:26]) && strings.ContainsAny(value, alphabet[26:52]) &&
+				strings.ContainsAny(value, alphabet[52:62]) && strings.ContainsAny(value, alphabet[62:]) {
+				return value, nil
+			}
+		}
 	case pw == "":
 		return "", invalid(api.FieldError{Field: "password", Message: "is required unless generate_password is true"})
 	}

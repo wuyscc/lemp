@@ -87,7 +87,7 @@ func TestDBAdoptRefusals(t *testing.T) {
 		{"type": "database", "name": "sys"}, {"type": "database", "name": "performance_schema"},
 		{"type": "database", "name": "test_x"}, {"type": "database", "name": "Bad`Name"},
 		{"type": "user", "name": "mysql"}, {"type": "user", "name": "wp", "host": "%"},
-		{"type": "thing", "name": "x"}, {"type": "database"}, {"type": "database", "name": "x", "host": "10.0.0.1"},
+		{"type": "thing", "name": "x"}, {"type": "database"}, {"type": "database", "name": "x", "host": "10.0.0.%"},
 	} {
 		code, out := de.req(t, "POST", "/api/v1/db-server/adopt", b)
 		if c, _, _ := errOf(out); code != 422 || c != "validation_failed" {

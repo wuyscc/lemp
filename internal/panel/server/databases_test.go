@@ -310,7 +310,7 @@ func TestDBUserValidation(t *testing.T) {
 		{map[string]any{"name": "root", "generate_password": true}, "name"},
 		{map[string]any{"name": "app'@'%", "generate_password": true}, "name"},
 		{map[string]any{"name": "app", "host": "%", "generate_password": true}, "host"},
-		{map[string]any{"name": "app", "host": "10.0.0.1", "generate_password": true}, "host"},
+		{map[string]any{"name": "app", "host": "10.0.0.%", "generate_password": true}, "host"},
 		{map[string]any{"name": "app"}, "password"},
 		{map[string]any{"name": "app", "password": "long-enough-pw", "generate_password": true}, "password"},
 		{map[string]any{"name": "app", "password": "short"}, "password"},
@@ -691,5 +691,25 @@ func TestCreateUserUnfinishedRollbackIsReported(t *testing.T) {
 	c, msg, _ := errOf(out)
 	if code != 500 || c != "internal" || !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "app@localhost") {
 		t.Fatalf("%d %v", code, out)
+	}
+}
+
+func TestRemoteDBUserGrant(t *testing.T) {
+	de := newDBEnv(t)
+	database := de.mustCreate(t, "/api/v1/databases", map[string]any{"name": "remote_db"})
+	user := de.mustCreate(t, "/api/v1/db-users", map[string]any{
+		"name": "remote_app", "host": "2001:db8::42", "generate_password": true,
+		"grants": []any{map[string]any{"database_id": database["id"], "privileges": "all"}},
+	})
+	password := user["password"].(string)
+	if user["host"] != "2001:db8::42" ||
+		!strings.ContainsAny(password, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") ||
+		!strings.ContainsAny(password, "abcdefghijklmnopqrstuvwxyz") ||
+		!strings.ContainsAny(password, "0123456789") ||
+		!strings.ContainsAny(password, "!#$&*+~-") {
+		t.Fatal("remote account or generated password did not meet requirements")
+	}
+	if !strings.Contains(strings.Join(de.x.stdin, ""), "TO 'remote_app'@'2001:db8::42';") {
+		t.Fatal("grant did not target the remote account")
 	}
 }

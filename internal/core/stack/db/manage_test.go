@@ -285,7 +285,7 @@ func TestManageRejectsHostileInput(t *testing.T) {
 	for _, pw := range hostilePasswords {
 		errs = append(errs, s.CreateUser(ctx, "app", "localhost", pw), s.SetPassword(ctx, "app", "localhost", pw))
 	}
-	for _, h := range []string{"", "%", "10.0.0.1", "localhost'", "localhost\n", "LOCALHOST", "::1"} {
+	for _, h := range []string{"", "%", "10.0.0.%", "localhost'", "localhost\n", "-localhost", "::1%eth0"} {
 		errs = append(errs, s.CreateUser(ctx, "app", h, testPass), s.DropUser(ctx, "app", h),
 			s.Grant(ctx, "shop", "app", h, Privileges{Preset: "all"}))
 	}
@@ -439,7 +439,7 @@ func TestAdopt(t *testing.T) {
 			t.Errorf("AdoptDB(%q) = %v", n, err)
 		}
 	}
-	for _, u := range [][2]string{{"mysql", "localhost"}, {"sys", "localhost"}, {"wp", "%"}, {"wp", "10.0.0.1"}, {"x'", "localhost"}} {
+	for _, u := range [][2]string{{"mysql", "localhost"}, {"sys", "localhost"}, {"wp", "%"}, {"wp", "10.0.0.1/24"}, {"x'", "localhost"}} {
 		var inv *InvalidError
 		if err := s.AdoptUser(ctx, u[0], u[1]); !errors.As(err, &inv) {
 			t.Errorf("AdoptUser(%v) = %v", u, err)

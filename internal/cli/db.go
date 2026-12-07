@@ -146,7 +146,7 @@ func newDBCmd(h Host) *cobra.Command {
 
 	user := &cobra.Command{Use: "user", Short: "add | passwd | drop   manage database users"}
 	add := &cobra.Command{Use: "add USER", Short: "create a user (password is generated unless --password-stdin)", Args: cobra.ExactArgs(1)}
-	host := add.Flags().String("host", "localhost", "localhost or 127.0.0.1")
+	host := add.Flags().String("host", "localhost", "an IP address or hostname")
 	stdinPW := add.Flags().Bool("password-stdin", false, "read the password from stdin instead of generating one")
 	onDB := add.Flags().String("db", "", "also grant access to this database")
 	priv := add.Flags().String("priv", "read_write", "with --db: read_only, read_write, all or SELECT,INSERT,...")
@@ -182,7 +182,7 @@ func newDBCmd(h Host) *cobra.Command {
 	})
 
 	passwd := &cobra.Command{Use: "passwd USER", Short: "set a new password (generated unless --password-stdin)", Args: cobra.ExactArgs(1)}
-	phost := passwd.Flags().String("host", "localhost", "localhost or 127.0.0.1")
+	phost := passwd.Flags().String("host", "localhost", "an IP address or hostname")
 	pstdin := passwd.Flags().Bool("password-stdin", false, "read the password from stdin instead of generating one")
 	passwd.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, a []string) error {
 		pw, generated, err := e.dbPassword(*pstdin)
@@ -200,7 +200,7 @@ func newDBCmd(h Host) *cobra.Command {
 	})
 
 	udrop := &cobra.Command{Use: "drop USER", Short: "drop a user created by meow", Args: cobra.ExactArgs(1)}
-	dhost := udrop.Flags().String("host", "localhost", "localhost or 127.0.0.1")
+	dhost := udrop.Flags().String("host", "localhost", "an IP address or hostname")
 	udrop.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, a []string) error {
 		if err := srv.DropUser(e.ctx, a[0], *dhost); err != nil {
 			return dbMsg("user "+a[0]+"@"+*dhost, err)
@@ -212,7 +212,7 @@ func newDBCmd(h Host) *cobra.Command {
 	root.AddCommand(user)
 
 	grant := &cobra.Command{Use: "grant USER NAME", Short: "give a user privileges on one database", Args: cobra.ExactArgs(2)}
-	ghost := grant.Flags().String("host", "localhost", "localhost or 127.0.0.1")
+	ghost := grant.Flags().String("host", "localhost", "an IP address or hostname")
 	gpriv := grant.Flags().String("priv", "", "read_only, read_write, all or SELECT,INSERT,... (required)")
 	grant.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, a []string) error {
 		p, err := db.ParsePrivileges(*gpriv)
@@ -226,7 +226,7 @@ func newDBCmd(h Host) *cobra.Command {
 		return nil
 	})
 	revoke := &cobra.Command{Use: "revoke USER NAME", Short: "remove all of a user's privileges on one database", Args: cobra.ExactArgs(2)}
-	rhost := revoke.Flags().String("host", "localhost", "localhost or 127.0.0.1")
+	rhost := revoke.Flags().String("host", "localhost", "an IP address or hostname")
 	revoke.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, a []string) error {
 		if err := srv.Revoke(e.ctx, a[1], a[0], *rhost); err != nil {
 			return dbMsg("database "+a[1]+" or user "+a[0]+"@"+*rhost, err)

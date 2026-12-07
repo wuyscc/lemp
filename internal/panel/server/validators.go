@@ -21,7 +21,7 @@ func newValidator() *api.Validator {
 	ident := fmt.Sprintf("must be 1-%d lowercase letters, digits or '_', start with a letter, and not be a reserved name", db.MaxIdent)
 	v.Register("db_name", db.ValidName, ident+" or start with '"+db.ReservedPrefix+"'")
 	v.Register("db_user", db.ValidUser, ident)
-	v.Register("db_host", db.ValidHost, "must be one of: "+strings.Join(db.Hosts, ", "))
+	v.Register("db_host", db.ValidHost, "must be an IP address or hostname")
 	v.Register("db_privileges", func(s string) bool { _, err := db.ParsePrivileges(s); return err == nil },
 		"must be read_only, read_write, all, or a comma separated list of allowed privileges")
 	v.Register("db_password", db.ValidPassword, fmt.Sprintf("must be %d-%d printable ASCII characters without spaces, quotes or backslashes",

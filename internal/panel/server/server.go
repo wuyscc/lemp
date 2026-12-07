@@ -206,7 +206,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Post("/tools/:tool/run", sessionOnly, tl.run)
 	v1.Get("/tools/jobs", sessionOnly, tl.jobs)
 	v1.Get("/tools/jobs/:id", sessionOnly, tl.job)
-	mh := &monitorHandler{mon: o.monitor, ntf: o.notifier}
+	mh := &monitorHandler{mon: o.monitor}
 	v1.Get("/monitoring/status", mh.status)
 	v1.Get("/monitoring/settings", mh.getSettings)
 	v1.Put("/monitoring/settings", mh.putSettings)

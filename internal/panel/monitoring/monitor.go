@@ -86,20 +86,41 @@ type result struct {
 	err             string
 }
 
-// AlertNotifier delivers monitoring events to configured notification channels.
+// HelperClient queries certificate and service state from the privileged helper.
+type HelperClient interface {
+	CertList(ctx context.Context) (rpc.CertListResult, error)
+	SvcControl(ctx context.Context, args rpc.SvcControlArgs) (rpc.SvcControlResult, error)
+}
+
+// DiskFunc returns total and free bytes for the monitored filesystem.
+type DiskFunc func() (total, free uint64, err error)
+
+// NowFunc returns the current time.
+type NowFunc func() time.Time
+
+// AlertNotifier delivers monitoring events to configured notification channels
+// and reports how many channels are currently enabled.
 type AlertNotifier interface {
 	Notify(ctx context.Context, ev Event) bool
+	EnabledCount() (int, error)
+}
+
+// MonitorOptions configures optional dependencies for NewMonitorWith.
+type MonitorOptions struct {
+	Now            NowFunc
+	Disk           DiskFunc
+	ProbeTransport http.RoundTripper
 }
 
 // Monitor runs the checks, keeps their state and sends alerts.
 type Monitor struct {
 	db       *sql.DB
-	h        *rpc.Client
+	h        HelperClient
 	env      *state.Env
-	now      func() time.Time
+	now      NowFunc
 	notifier AlertNotifier
 
-	disk  func() (total, free uint64, err error) // sites_root filesystem
+	disk  DiskFunc // sites_root filesystem
 	probe *http.Client
 
 	mu   sync.Mutex // one pass at a time
@@ -107,9 +128,19 @@ type Monitor struct {
 }
 
 // NewMonitor builds the monitor. notifier delivers alerts (nil disables outbound alerts).
-func NewMonitor(db *sql.DB, h *rpc.Client, e *state.Env, notifier AlertNotifier, now func() time.Time) *Monitor {
+func NewMonitor(db *sql.DB, h HelperClient, e *state.Env, notifier AlertNotifier, now NowFunc) *Monitor {
+	return NewMonitorWith(db, h, e, notifier, MonitorOptions{Now: now})
+}
+
+// NewMonitorWith builds the monitor with optional dependency overrides.
+func NewMonitorWith(db *sql.DB, h HelperClient, e *state.Env, notifier AlertNotifier, opts MonitorOptions) *Monitor {
+	now := opts.Now
 	if now == nil {
 		now = time.Now
+	}
+	disk := opts.Disk
+	if disk == nil {
+		disk = func() (uint64, uint64, error) { return sysinfo.DiskUsage(e.SitesRoot) }
 	}
 	return &Monitor{
 		db:       db,
@@ -117,19 +148,10 @@ func NewMonitor(db *sql.DB, h *rpc.Client, e *state.Env, notifier AlertNotifier,
 		env:      e,
 		now:      now,
 		notifier: notifier,
-		disk:     func() (uint64, uint64, error) { return sysinfo.DiskUsage(e.SitesRoot) },
-		probe:    newProbeClient(nil),
+		disk:     disk,
+		probe:    newProbeClient(opts.ProbeTransport),
 	}
 }
-
-// SetDiskFunc overrides the filesystem usage probe (tests).
-func (m *Monitor) SetDiskFunc(fn func() (total, free uint64, err error)) { m.disk = fn }
-
-// SetProbeTransport overrides the HTTP transport used for site uptime probes (tests).
-func (m *Monitor) SetProbeTransport(rt http.RoundTripper) { m.probe = newProbeClient(rt) }
-
-// SetNow overrides the clock function (tests).
-func (m *Monitor) SetNow(fn func() time.Time) { m.now = fn }
 
 // newProbeClient never follows a redirect off the probed host and gives up after probeRedirects.
 func newProbeClient(rt http.RoundTripper) *http.Client {
@@ -617,6 +639,11 @@ func (m *Monitor) Status() (Status, error) {
 	}
 	if resp.Recent, err = m.incidents("closed_at IS NOT NULL", recentClosed); err != nil {
 		return resp, err
+	}
+	if m.notifier != nil {
+		if n, err := m.notifier.EnabledCount(); err == nil {
+			resp.Channels = n
+		}
 	}
 	return resp, nil
 }

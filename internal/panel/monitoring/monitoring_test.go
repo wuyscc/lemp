@@ -35,8 +35,9 @@ type stubHelper struct{}
 func (stubHelper) Call(context.Context, string, any, any) error { return nil }
 
 type stubNotifier struct {
-	mu     sync.Mutex
-	events []Event
+	mu       sync.Mutex
+	events   []Event
+	channels int
 }
 
 func (s *stubNotifier) Notify(_ context.Context, ev Event) bool {
@@ -44,6 +45,10 @@ func (s *stubNotifier) Notify(_ context.Context, ev Event) bool {
 	defer s.mu.Unlock()
 	s.events = append(s.events, ev)
 	return true
+}
+
+func (s *stubNotifier) EnabledCount() (int, error) {
+	return s.channels, nil
 }
 
 type rtFunc func(*http.Request) (*http.Response, error)
@@ -152,8 +157,10 @@ func newMonTestEnv(t *testing.T, withChannel bool) *monTestEnv {
 	now := func() time.Time { return env.clock }
 	env.ntf = NewNotifier(db, sealer, now)
 	env.ntf.SetHTTPTransport(env.hook.rt())
-	env.mon = NewMonitor(db, rpc.NewClientWithCaller(env.h), &state.Env{}, env.ntf, now)
-	env.mon.SetDiskFunc(func() (uint64, uint64, error) { return 100, uint64(100 - env.diskPC), nil })
+	env.mon = NewMonitorWith(db, rpc.NewClientWithCaller(env.h), &state.Env{}, env.ntf, MonitorOptions{
+		Now:  now,
+		Disk: func() (uint64, uint64, error) { return 100, uint64(100 - env.diskPC), nil },
+	})
 	if withChannel {
 		if _, err := env.ntf.CreateChannel(ChannelInput{
 			Name:    "hook",
@@ -260,7 +267,7 @@ func TestMonitorHysteresisAndRecovery(t *testing.T) {
 		t.Errorf("message %q", m)
 	}
 	st, err := e.mon.Status()
-	if err != nil || len(st.Open) != 0 || len(st.Recent) != 1 {
+	if err != nil || len(st.Open) != 0 || len(st.Recent) != 1 || st.Channels != 1 {
 		t.Fatalf("status %+v err=%v", st, err)
 	}
 }
@@ -375,28 +382,32 @@ func TestMonitorSiteProbe(t *testing.T) {
 	e.db.Exec(`INSERT INTO sites (domain, status, root, monitor, pm, max_children, created_at, updated_at) VALUES ('off.example.com', 'active', 'p', 0, 'ondemand', 5, 0, 0)`)
 	var mu sync.Mutex
 	var seen []string
-	e.mon.SetProbeTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
-		mu.Lock()
-		seen = append(seen, r.Method+" "+r.URL.String())
-		mu.Unlock()
-		switch r.URL.Hostname() {
-		case "five.example.com":
-			return resp(503), nil
-		case "tls.example.com":
-			return nil, errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority")
-		case "slow.example.com":
-			return nil, context.DeadlineExceeded
-		case "away.example.com":
-			h := resp(302)
-			h.Header.Set("Location", "http://169.254.169.254/latest")
-			return h, nil
-		case "loop.example.com":
-			h := resp(301)
-			h.Header.Set("Location", "/again")
-			return h, nil
-		}
-		return resp(404), nil // below 500 is up
-	}))
+	e.mon = NewMonitorWith(e.db, rpc.NewClientWithCaller(e.h), &state.Env{}, e.ntf, MonitorOptions{
+		Now:  func() time.Time { return e.clock },
+		Disk: func() (uint64, uint64, error) { return 100, uint64(100 - e.diskPC), nil },
+		ProbeTransport: rtFunc(func(r *http.Request) (*http.Response, error) {
+			mu.Lock()
+			seen = append(seen, r.Method+" "+r.URL.String())
+			mu.Unlock()
+			switch r.URL.Hostname() {
+			case "five.example.com":
+				return resp(503), nil
+			case "tls.example.com":
+				return nil, errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority")
+			case "slow.example.com":
+				return nil, context.DeadlineExceeded
+			case "away.example.com":
+				h := resp(302)
+				h.Header.Set("Location", "http://169.254.169.254/latest")
+				return h, nil
+			case "loop.example.com":
+				h := resp(301)
+				h.Header.Set("Location", "/again")
+				return h, nil
+			}
+			return resp(404), nil // below 500 is up
+		}),
+	})
 	e.pass(t)
 	e.pass(t)
 	for k, want := range map[string][2]string{
@@ -436,13 +447,15 @@ func TestMonitorSiteProbe(t *testing.T) {
 func TestMonitorSchedulerRuns(t *testing.T) {
 	e := newMonTestEnv(t, true)
 	var passes atomic.Int32
-	e.mon.SetDiskFunc(func() (uint64, uint64, error) { passes.Add(1); return 100, 90, nil })
 	var clk atomic.Int64
 	clk.Store(e.clock.Unix())
-	e.mon.SetNow(func() time.Time { return time.Unix(clk.Load(), 0) })
+	mon := NewMonitorWith(e.db, rpc.NewClientWithCaller(e.h), &state.Env{}, e.ntf, MonitorOptions{
+		Now:  func() time.Time { return time.Unix(clk.Load(), 0) },
+		Disk: func() (uint64, uint64, error) { passes.Add(1); return 100, 90, nil },
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { e.mon.RunScheduler(ctx, time.Millisecond); close(done) }()
+	go func() { mon.RunScheduler(ctx, time.Millisecond); close(done) }()
 	waitFor := func(n int32) {
 		t.Helper()
 		for i := 0; i < 2000 && passes.Load() < n; i++ {
@@ -471,10 +484,13 @@ func TestMonitorDisabledSkipsPasses(t *testing.T) {
 	e := newMonTestEnv(t, true)
 	e.db.Exec(`UPDATE monitoring_settings SET enabled = 0`)
 	var passes atomic.Int32
-	e.mon.SetDiskFunc(func() (uint64, uint64, error) { passes.Add(1); return 100, 90, nil })
+	mon := NewMonitorWith(e.db, rpc.NewClientWithCaller(e.h), &state.Env{}, e.ntf, MonitorOptions{
+		Now:  func() time.Time { return e.clock },
+		Disk: func() (uint64, uint64, error) { passes.Add(1); return 100, 90, nil },
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	e.mon.RunScheduler(ctx, time.Millisecond)
+	mon.RunScheduler(ctx, time.Millisecond)
 	if passes.Load() != 0 {
 		t.Fatal("ran while disabled")
 	}
@@ -482,9 +498,11 @@ func TestMonitorDisabledSkipsPasses(t *testing.T) {
 
 func TestMonitorWithStubAlertNotifier(t *testing.T) {
 	e := newMonTestEnv(t, false)
-	stub := &stubNotifier{}
-	mon := NewMonitor(e.db, rpc.NewClientWithCaller(e.h), &state.Env{}, stub, func() time.Time { return e.clock })
-	mon.SetDiskFunc(func() (uint64, uint64, error) { return 100, 5, nil }) // 95% > 85%
+	stub := &stubNotifier{channels: 2}
+	mon := NewMonitorWith(e.db, rpc.NewClientWithCaller(e.h), &state.Env{}, stub, MonitorOptions{
+		Now:  func() time.Time { return e.clock },
+		Disk: func() (uint64, uint64, error) { return 100, 5, nil }, // 95% > 85%
+	})
 
 	mon.RunOnce(context.Background())
 	e.clock = e.clock.Add(time.Minute)
@@ -492,6 +510,9 @@ func TestMonitorWithStubAlertNotifier(t *testing.T) {
 
 	if len(stub.events) != 1 || stub.events[0].Event != "opened" || stub.events[0].Key != "disk" {
 		t.Fatalf("unexpected stub events: %+v", stub.events)
+	}
+	if st, err := mon.Status(); err != nil || st.Channels != 2 {
+		t.Fatalf("status channels=%d err=%v", st.Channels, err)
 	}
 }
 

@@ -41,9 +41,9 @@ func (u *UI) DebugReportFailed(reason, failed string) string {
 	if failed != "" {
 		fmt.Fprintf(&sb, "failed command: %s\n", failed)
 	}
-	if u.o.LogPath != "" {
-		fmt.Fprintf(&sb, "\n--- last 100 lines of %s\n", u.o.LogPath)
-		if b, err := os.ReadFile(u.o.LogPath); err == nil {
+	if path := u.LogPath(); path != "" {
+		fmt.Fprintf(&sb, "\n--- last 100 lines of %s\n", path)
+		if b, err := os.ReadFile(path); err == nil {
 			sb.WriteString(tailLines(string(b), 100))
 		}
 	}

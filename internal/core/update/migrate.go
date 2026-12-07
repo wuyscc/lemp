@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"meow/internal/core/applog"
 	"meow/internal/core/render"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/nginx"
@@ -146,6 +147,11 @@ func MigrateServer(ctx context.Context, opts MigrateOptions) (MigrateResult, err
 		}
 	}
 
+	if !opts.DryRun && (opts.Root != "" || binDir == DefaultBinDir) {
+		if err := applog.InstallRetention(opts.Root); err != nil {
+			return res, err
+		}
+	}
 	return res, nil
 }
 

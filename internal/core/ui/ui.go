@@ -14,15 +14,18 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.uber.org/zap"
+	"meow/internal/core/applog"
 	"meow/internal/core/sys"
 )
 
 // Options configures a UI. Zero values are usable except Out and Err.
 type Options struct {
 	Out, Err io.Writer // stdout / stderr
-	LogPath  string    // "" = no log file; appended, write failures are ignored
-	DebugDir string    // default /var/log
-	TTY      bool      // spinner and table header only when true
+	LogDir   string
+	LogPath  string // "" = no log file; appended, write failures are ignored
+	DebugDir string // default /var/log
+	TTY      bool   // spinner and table header only when true
 	Colour   bool
 	Unicode  bool
 	DryRun   bool
@@ -34,6 +37,7 @@ type Options struct {
 // UI prints user-facing output and keeps the log.
 type UI struct {
 	o         Options
+	logger    *zap.Logger
 	b, dim    string
 	red, grn  string
 	ylw, cyn  string
@@ -64,7 +68,7 @@ func New(o Options) *UI {
 	if o.Err == nil {
 		o.Err = io.Discard
 	}
-	u := &UI{o: o, symInfo: "*", symOK: "+", symWarn: "!", symErr: "x", symDot: "*", symRule: "-"}
+	u := &UI{o: o, logger: applog.New(o.LogDir, "cli"), symInfo: "*", symOK: "+", symWarn: "!", symErr: "x", symDot: "*", symRule: "-"}
 	if o.Colour {
 		u.b, u.dim, u.red, u.grn = "\033[1m", "\033[2m", "\033[31m", "\033[32m"
 		u.ylw, u.cyn, u.rst = "\033[33m", "\033[36m", "\033[0m"
@@ -149,6 +153,7 @@ func (u *UI) Step(s string) {
 	u.stepN++
 	fmt.Fprintf(u.o.Out, "\n%s[%d/%d]%s %s%s%s\n", u.dim, u.stepN, u.stepTotal, u.rst, u.b, s, u.rst)
 	u.log("STEP %d/%d %s", u.stepN, u.stepTotal, s)
+	u.logger.Info("installation step", zap.String("operation", s), zap.Int("step", u.stepN), zap.Int("total", u.stepTotal))
 }
 
 // Summary prints an aligned key/value block; empty values are skipped and
@@ -241,11 +246,22 @@ func (u *UI) spin(desc string, t0 time.Time, stop <-chan struct{}, done chan<- s
 // shows a spinner. On failure it prints the last 15 log lines to Err, writes
 // the debug report and returns "Failed: desc (full log: PATH)".
 func (u *UI) Run(ctx context.Context, desc string, c sys.Cmd) error {
+	return u.run(ctx, desc, c, false)
+}
+
+// RunWithDiagnostics includes captured output when the caller has no log file.
+// Use it for commands whose output is safe to show to the operator.
+func (u *UI) RunWithDiagnostics(ctx context.Context, desc string, c sys.Cmd) error {
+	return u.run(ctx, desc, c, true)
+}
+
+func (u *UI) run(ctx context.Context, desc string, c sys.Cmd, diagnostics bool) error {
 	if u.DrySkip(fmt.Sprintf("%s: %s", desc, c)) {
 		return nil
 	}
 	u.log("INFO %s", desc)
 	u.log("RUN %s", c)
+	u.logger.Info("command started", zap.String("program", filepath.Base(c.Name)), zap.String("operation", desc))
 	t0 := time.Now()
 	var stop, done chan struct{}
 	if u.o.TTY {
@@ -255,6 +271,16 @@ func (u *UI) Run(ctx context.Context, desc string, c sys.Cmd) error {
 		fmt.Fprintf(u.o.Out, "  %s%s%s %s\n", u.cyn, u.symInfo, u.rst, desc)
 	}
 	res, err := u.o.Runner.Run(ctx, c)
+	fields := []zap.Field{zap.String("program", filepath.Base(c.Name)), zap.String("operation", desc), zap.Duration("elapsed", time.Since(t0))}
+	if err != nil {
+		var exit *sys.ExitError
+		if errors.As(err, &exit) {
+			fields = append(fields, zap.Int("exit_code", exit.Code))
+		}
+		u.logger.Error("command failed", fields...)
+	} else {
+		u.logger.Info("command completed", fields...)
+	}
 	u.logRaw(res.Stdout)
 	u.logRaw(res.Stderr)
 	if done != nil {
@@ -274,18 +300,29 @@ func (u *UI) Run(ctx context.Context, desc string, c sys.Cmd) error {
 		fmt.Fprintf(u.o.Err, "%s  --- last 15 log lines ---%s\n", u.dim, u.rst)
 		fmt.Fprint(u.o.Err, tail)
 	}
+	if diagnostics && u.o.LogPath == "" {
+		if tail := u.Tail(string(res.Stdout)+string(res.Stderr), 15); strings.TrimSpace(tail) != "" {
+			u.ErrRaw(tail)
+		}
+		return fmt.Errorf("failed: %s: %w", desc, err)
+	}
 	code := "?"
 	var ee *sys.ExitError
 	if errors.As(err, &ee) {
 		code = fmt.Sprint(ee.Code)
 	}
-	u.DebugReportFailed("Failed: "+desc, fmt.Sprintf("%s (exit %s)", c, code))
+	u.DebugReportFailed("Failed: "+desc, fmt.Sprintf("%s (exit %s)", filepath.Base(c.Name), code))
 	//lint:ignore ST1005 message text is mandated by the brief (matches bash)
-	return fmt.Errorf("Failed: %s (full log: %s)", desc, u.o.LogPath)
+	return fmt.Errorf("Failed: %s (full log: %s)", desc, u.LogPath())
 }
 
 // LogPath is the log file path ("" = none).
-func (u *UI) LogPath() string { return u.o.LogPath }
+func (u *UI) LogPath() string {
+	if u.o.LogDir != "" {
+		return applog.Path(u.o.LogDir, u.o.Now())
+	}
+	return u.o.LogPath
+}
 
 // TailLog returns the last n lines of the log file, each newline-terminated;
 // "" when there is no log or it cannot be read.

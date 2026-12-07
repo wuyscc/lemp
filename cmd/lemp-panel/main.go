@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"log"
+	"meow/internal/core/applog"
 	"net"
 	"os"
 	"os/signal"
@@ -14,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
-	"meow/internal/panel/auth"
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
+	"meow/internal/panel/auth"
 	"meow/internal/panel/backups"
 	"meow/internal/panel/helper"
 	"meow/internal/panel/helper/rpc"
@@ -29,6 +30,9 @@ import (
 func main() {
 	if len(os.Args) < 2 {
 		usage()
+	}
+	if dir := os.Getenv("LOGS_DIRECTORY"); dir != "" {
+		log.SetOutput(io.MultiWriter(os.Stderr, applog.ServiceWriter(dir, os.Args[1])))
 	}
 	switch os.Args[1] {
 	case "serve":

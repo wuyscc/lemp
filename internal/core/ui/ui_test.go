@@ -171,7 +171,7 @@ func TestRunFailure(t *testing.T) {
 	}
 	b, _ := os.ReadFile(files[0])
 	s := string(b)
-	if !strings.Contains(s, "failed command: "+c.String()+" (exit 3)") {
+	if !strings.Contains(s, "failed command: sh (exit 3)") {
 		t.Errorf("report: %s", s)
 	}
 	if strings.Contains(s, "hunter2") || strings.Contains(s, "apr1") {

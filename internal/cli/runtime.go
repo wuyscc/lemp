@@ -128,16 +128,16 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 	runner := h.Runner
 	tty := func() bool { return h.IsTTY(out) }
 
-	logPath := r.Path("var/log/meow-lemp.log")
-	if !hostRoot {
-		logPath = ""
+	logDir := r.Path("var/log/meow-lemp/cli")
+	if !hostRoot || dry {
+		logDir = ""
 	}
 	isTTY := tty()
 	u := ui.New(ui.Options{
 		Out:      out,
 		Err:      errOut,
-		LogPath:  logPath,
-		DebugDir: r.Path("var/log"),
+		LogDir:   logDir,
+		DebugDir: logDir,
 		TTY:      isTTY,
 		Colour:   isTTY && getenv("NO_COLOR") == "",
 		Unicode:  isTTY && isUTF8Locale(getenv),

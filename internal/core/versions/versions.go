@@ -21,8 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"meow/internal/core/osinfo"
-	"meow/internal/core/prompt"
+	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
 
@@ -38,7 +37,7 @@ type Row struct {
 // Distro is what Finder needs from the distro adapter: the family (to pick
 // products and suites) and the URLs to probe. HTTP stays here.
 type Distro interface {
-	Info() osinfo.Info
+	Info() sys.OSInfo
 	RepoProbeURL(product, version string) string
 	PHPIndexURL() string
 }
@@ -317,14 +316,14 @@ func Status(eol string, today time.Time) string {
 // Pick asks which version of product to install. Databases offer only LTS,
 // non-EOL rows; a preset outside that list is an error. PHP offers any
 // non-EOL row; an EOL preset needs allowEOL.
-func (f *Finder) Pick(ctx context.Context, p *prompt.Prompter, name, product, question string, allowEOL bool) (string, error) {
+func (f *Finder) Pick(ctx context.Context, p *ui.Prompter, name, product, question string, allowEOL bool) (string, error) {
 	res, err := f.Load(ctx, product)
 	if err != nil {
 		return "", err
 	}
 	today := f.now()
 	cutoff := today.AddDate(0, -6, 0).Format("2006-01-02")
-	var opts []prompt.Option
+	var opts []ui.Option
 	var offered []string
 	def := ""
 	for _, r := range res.Rows {
@@ -343,7 +342,7 @@ func (f *Finder) Pick(ctx context.Context, p *prompt.Prompter, name, product, qu
 		if eol == "" {
 			eol = "n/a"
 		}
-		opts = append(opts, prompt.Option{Value: r.Version, Label: fmt.Sprintf("%s%s  EOL %s  (%s)", r.Version, tag, eol, status)})
+		opts = append(opts, ui.Option{Value: r.Version, Label: fmt.Sprintf("%s%s  EOL %s  (%s)", r.Version, tag, eol, status)})
 		offered = append(offered, r.Version)
 	}
 	if len(opts) == 0 {

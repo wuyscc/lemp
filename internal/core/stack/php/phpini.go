@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"meow/internal/core/fsx"
+	"meow/internal/core/sys"
 )
 
 // IniDefaults are the install-time values of the install layer.
@@ -67,7 +67,7 @@ func (i Ini) WriteInstall(ver string) error {
 	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 		return fmt.Errorf("write install ini: %w", err)
 	}
-	if err := fsx.WriteFile(f, []byte(b.String()), 0o644); err != nil {
+	if err := sys.WriteFile(f, []byte(b.String()), 0o644); err != nil {
 		return fmt.Errorf("write install ini: %w", err)
 	}
 	return nil
@@ -127,7 +127,7 @@ func (i Ini) Set(ver, key, value string) error {
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
 			return fmt.Errorf("create user ini: %w", err)
 		}
-		if err := fsx.WriteFile(f, []byte(userHeader), 0o644); err != nil {
+		if err := sys.WriteFile(f, []byte(userHeader), 0o644); err != nil {
 			return fmt.Errorf("create user ini: %w", err)
 		}
 	}
@@ -169,5 +169,5 @@ func SetKey(path, key, value string) error {
 	if !done {
 		ls = append(ls, key+" = "+value)
 	}
-	return fsx.WriteFile(path, []byte(strings.Join(ls, "\n")+"\n"), st.Mode().Perm())
+	return sys.WriteFile(path, []byte(strings.Join(ls, "\n")+"\n"), st.Mode().Perm())
 }

@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
@@ -39,8 +38,10 @@ func (d *fakeDistro) SELinuxPath(_ context.Context, dir, typ string) error {
 func (d *fakeDistro) NginxFixLabels(_ context.Context) error { return nil }
 func (d *fakeDistro) PHPFPMBin(ver string) string            { return "php-fpm" + ver }
 func (d *fakeDistro) PHPFPMService(ver string) string        { return "php" + ver + "-fpm" }
-func (d *fakeDistro) PHPPoolFile(ver string) string          { return "/etc/php/" + ver + "/fpm/pool.d/www.conf" }
-func (d *fakeDistro) PHPIniDir(ver string) string            { return "/etc/php/" + ver + "/fpm/conf.d" }
+func (d *fakeDistro) PHPPoolFile(ver string) string {
+	return "/etc/php/" + ver + "/fpm/pool.d/www.conf"
+}
+func (d *fakeDistro) PHPIniDir(ver string) string { return "/etc/php/" + ver + "/fpm/conf.d" }
 
 type fakeSvc struct {
 	reloads []string
@@ -116,7 +117,7 @@ func newTestEnv(t *testing.T, dryRun bool) *testEnv {
 		Runner: runner,
 		DryRun: dryRun,
 	})
-	pr := &prompt.Prompter{
+	pr := &ui.Prompter{
 		UI: u,
 		Getenv: func(k string) string {
 			return te.envMap[k]
@@ -559,7 +560,7 @@ func TestDryRun(t *testing.T) {
 	dryMgr := &Manager{
 		Runner:   dryRunner,
 		UI:       dryUI,
-		Prompter: &prompt.Prompter{UI: dryUI, Getenv: func(k string) string { return "y" }},
+		Prompter: &ui.Prompter{UI: dryUI, Getenv: func(k string) string { return "y" }},
 		Distro:   dryDistro,
 		Layout:   seed.mgr.Layout,
 		State:    seed.mgr.State,

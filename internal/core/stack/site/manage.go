@@ -14,8 +14,6 @@ import (
 	"slices"
 	"strings"
 
-	"meow/internal/core/fsx"
-	"meow/internal/core/prompt"
 	"meow/internal/core/render"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
@@ -216,7 +214,7 @@ type Entry struct {
 type Manager struct {
 	Runner   sys.Runner
 	UI       *ui.UI
-	Prompter *prompt.Prompter
+	Prompter *ui.Prompter
 	Distro   Distro
 	Layout   nginx.Layout
 	State    state.Store
@@ -317,7 +315,7 @@ func (m *Manager) mkdirAll(dir string, mode os.FileMode) error {
 
 func (m *Manager) askYN(name, question string, defYes bool) (bool, error) {
 	if m.Prompter == nil {
-		return false, prompt.ErrNoInput
+		return false, ui.ErrNoInput
 	}
 	return m.Prompter.AskYN(name, question, defYes)
 }
@@ -606,7 +604,7 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 			MaxSpareServers: 3,
 			MaxRequests:     500,
 		})
-		if err := fsx.WriteFile(poolFile, []byte(poolBody), 0o644); err != nil {
+		if err := sys.WriteFile(poolFile, []byte(poolBody), 0o644); err != nil {
 			_ = m.Txn.Rollback()
 			return AddResult{}, err
 		}

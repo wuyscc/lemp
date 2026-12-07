@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 
-	"meow/internal/core/htpasswd"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
@@ -51,10 +50,10 @@ func (m *Manager) CreateWith(fileKey, username, password string) (string, error)
 		}
 	}
 	htPath := m.Layout.Htpasswd(fileKey)
-	if err := htpasswd.Set(htPath, username, pass); err != nil {
+	if err := Set(htPath, username, pass); err != nil {
 		return "", err
 	}
-	// htpasswd.Set writes mode 0640; grant group read to nginx workers when the
+	// Set writes mode 0640; grant group read to nginx workers when the
 	// web user exists on the host (skipped in unprivileged unit tests).
 	_ = sys.ChownGroup(context.Background(), nil, htPath, nginx.WebUser)
 	if err := m.Store.Set(fileKey+"_htpasswd_user", username); err != nil {

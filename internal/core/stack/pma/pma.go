@@ -18,8 +18,6 @@ import (
 	"regexp"
 	"strings"
 
-	"meow/internal/core/fsx"
-	"meow/internal/core/prompt"
 	"meow/internal/core/render"
 	"meow/internal/core/stack/login"
 	"meow/internal/core/stack/nginx"
@@ -51,19 +49,19 @@ type Distro interface {
 
 // Manager installs, attaches, and removes phpMyAdmin.
 type Manager struct {
-	Dir        string // default /usr/share/phpmyadmin
-	VarDir     string // default /var/lib/phpmyadmin
-	Root       string
-	Version    string // injected MEOW_PMA_VERSION
-	HTTP       HTTPDoer
-	Runner     sys.Runner
-	UI         *ui.UI
-	Prompter   *prompt.Prompter
-	Distro     Distro
-	Layout     nginx.Layout
-	Vhosts     site.Vhosts
-	Txn        *txn.Txn
-	Login      *login.Manager
+	Dir           string // default /usr/share/phpmyadmin
+	VarDir        string // default /var/lib/phpmyadmin
+	Root          string
+	Version       string // injected MEOW_PMA_VERSION
+	HTTP          HTTPDoer
+	Runner        sys.Runner
+	UI            *ui.UI
+	Prompter      *ui.Prompter
+	Distro        Distro
+	Layout        nginx.Layout
+	Vhosts        site.Vhosts
+	Txn           *txn.Txn
+	Login         *login.Manager
 	DefaultPHP    string
 	WebUser       string // default nginx.WebUser
 	ConfirmRemove bool   // skip interactive REMOVE confirmation prompt
@@ -155,7 +153,7 @@ func (m *Manager) EnsureSnippet(phpVer string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := fsx.WriteFile(f, []byte(body), 0o644); err != nil {
+	if err := sys.WriteFile(f, []byte(body), 0o644); err != nil {
 		return "", err
 	}
 	return f, nil
@@ -277,7 +275,7 @@ $cfg['Servers'][$i]['host'] = 'localhost';
 $cfg['Servers'][$i]['AllowNoPassword'] = false;
 $cfg['TempDir'] = '/var/lib/phpmyadmin/tmp';
 `, secret)
-	if err := fsx.WriteFile(filepath.Join(pmaDir, "config.inc.php"), []byte(cfg), 0o640); err != nil {
+	if err := sys.WriteFile(filepath.Join(pmaDir, "config.inc.php"), []byte(cfg), 0o640); err != nil {
 		return err
 	}
 
@@ -416,7 +414,7 @@ func (m *Manager) Remove(ctx context.Context) error {
 	u := m.ui()
 	if !m.ConfirmRemove {
 		if m.Prompter == nil {
-			return prompt.ErrNoInput
+			return ui.ErrNoInput
 		}
 		ok, err := m.Prompter.AskYN("REMOVE", "Remove phpMyAdmin and its /pma login?", false)
 		if err != nil {

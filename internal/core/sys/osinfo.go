@@ -1,7 +1,7 @@
 //lint:file-ignore ST1005 error texts are mandated verbatim by the bash oracle (init/lib/os.sh)
 
 // Package osinfo detects the host distribution (port of init/lib/os.sh).
-package osinfo
+package sys
 
 import (
 	"context"
@@ -9,42 +9,39 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-
-	"meow/internal/core/fsx"
-	"meow/internal/core/sys"
 )
 
-// Info describes the host OS. Family is "debian" or "rhel".
-type Info struct {
+// OSInfo describes the host OS. Family is "debian" or "rhel".
+type OSInfo struct {
 	ID, Version, Codename, Family, Arch string
 	Major                               int
 }
 
-// Detect reads root+/etc/os-release, asks r for the architecture and checks
+// DetectOS reads root+/etc/os-release, asks r for the architecture and checks
 // that systemd is present.
-func Detect(root string, r sys.Runner) (Info, error) {
-	b, err := fsx.NewRoot(root).ReadFile("etc/os-release")
+func DetectOS(root string, r Runner) (OSInfo, error) {
+	b, err := NewRoot(root).ReadFile("etc/os-release")
 	if err != nil {
-		return Info{}, errors.New("Cannot read /etc/os-release.")
+		return OSInfo{}, errors.New("Cannot read /etc/os-release.")
 	}
-	in, err := Parse(string(b))
+	in, err := ParseOSRelease(string(b))
 	if err != nil {
-		return Info{}, err
+		return OSInfo{}, err
 	}
 	ctx := context.Background()
-	res, err := r.Run(ctx, sys.Cmd{Name: "uname", Args: []string{"-m"}})
+	res, err := r.Run(ctx, Cmd{Name: "uname", Args: []string{"-m"}})
 	if err != nil {
-		return Info{}, fmt.Errorf("uname -m: %w", err)
+		return OSInfo{}, fmt.Errorf("uname -m: %w", err)
 	}
 	in.Arch = strings.TrimSpace(string(res.Stdout))
-	if _, err := r.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"--version"}}); err != nil {
-		return Info{}, errors.New("systemd is required.")
+	if _, err := r.Run(ctx, Cmd{Name: "systemctl", Args: []string{"--version"}}); err != nil {
+		return OSInfo{}, errors.New("systemd is required.")
 	}
 	return in, nil
 }
 
-// Parse interprets os-release content and enforces supported distros.
-func Parse(osRelease string) (Info, error) {
+// ParseOSRelease interprets os-release content and enforces supported distros.
+func ParseOSRelease(osRelease string) (OSInfo, error) {
 	kv := map[string]string{}
 	for _, line := range strings.Split(osRelease, "\n") {
 		line = strings.TrimSpace(line)
@@ -58,7 +55,7 @@ func Parse(osRelease string) (Info, error) {
 		}
 		kv[strings.TrimSpace(k)] = v
 	}
-	in := Info{ID: kv["ID"], Version: kv["VERSION_ID"], Codename: kv["VERSION_CODENAME"]}
+	in := OSInfo{ID: kv["ID"], Version: kv["VERSION_ID"], Codename: kv["VERSION_CODENAME"]}
 	if in.ID == "" {
 		in.ID = "unknown"
 	}
@@ -71,20 +68,20 @@ func Parse(osRelease string) (Info, error) {
 	case "ubuntu":
 		in.Family = "debian"
 		if in.Major < 22 {
-			return Info{}, errors.New("Ubuntu 22.04+ required.")
+			return OSInfo{}, errors.New("Ubuntu 22.04+ required.")
 		}
 	case "debian":
 		in.Family = "debian"
 		if in.Major < 11 {
-			return Info{}, errors.New("Debian 11+ required.")
+			return OSInfo{}, errors.New("Debian 11+ required.")
 		}
 	case "rocky", "almalinux", "rhel", "centos":
 		in.Family = "rhel"
 		if in.Major < 8 {
-			return Info{}, errors.New("EL 8+ required.")
+			return OSInfo{}, errors.New("EL 8+ required.")
 		}
 	default:
-		return Info{}, fmt.Errorf("Unsupported OS: %s %s (supported: Ubuntu, Debian, Rocky, AlmaLinux).", in.ID, in.Version)
+		return OSInfo{}, fmt.Errorf("Unsupported OS: %s %s (supported: Ubuntu, Debian, Rocky, AlmaLinux).", in.ID, in.Version)
 	}
 	return in, nil
 }

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -27,7 +26,7 @@ func newELRand(t *testing.T, id string, major int, rnd io.Reader, dry bool) *env
 	u := ui.New(ui.Options{Out: out, Err: errb, DebugDir: "/nonexistent-meow-test", Runner: f, DryRun: dry})
 	root := t.TempDir()
 	d, err := New(Options{
-		Info:   osinfo.Info{ID: id, Major: major, Family: "rhel", Arch: "x86_64"},
+		Info:   sys.OSInfo{ID: id, Major: major, Family: "rhel", Arch: "x86_64"},
 		Root:   root,
 		Runner: f,
 		UI:     u,
@@ -57,14 +56,14 @@ func (e *env) write(t *testing.T, p, s string) {
 var bg = context.Background()
 
 func TestNewRhel(t *testing.T) {
-	d, err := New(Options{Info: osinfo.Info{Family: "rhel", Major: 9}})
+	d, err := New(Options{Info: sys.OSInfo{Family: "rhel", Major: 9}})
 	if err != nil || d == nil {
 		t.Fatalf("%v", err)
 	}
 	if _, ok := d.(*rhel); !ok {
 		t.Fatalf("%T", d)
 	}
-	if _, err := New(Options{Info: osinfo.Info{Family: "bsd"}}); err == nil {
+	if _, err := New(Options{Info: sys.OSInfo{Family: "bsd"}}); err == nil {
 		t.Fatal("want error")
 	}
 }
@@ -448,7 +447,7 @@ func TestELRepoProbeURL(t *testing.T) {
 			t.Errorf("got %q want %q", got, want)
 		}
 	}
-	a, _ := New(Options{Info: osinfo.Info{Family: "rhel", Major: 8, Arch: "arm64"}})
+	a, _ := New(Options{Info: sys.OSInfo{Family: "rhel", Major: 8, Arch: "arm64"}})
 	if got := a.RepoProbeURL("php", "8.4"); got != "https://rpms.remirepo.net/enterprise/8/php84/aarch64/repodata/repomd.xml" {
 		t.Fatal(got)
 	}
@@ -542,7 +541,7 @@ func TestELMySQLRootDefaultsFile(t *testing.T) {
 	f := &inspect{Fake: sys.NewFake(), t: t}
 	u := ui.New(ui.Options{Out: io.Discard, Err: io.Discard, DebugDir: "/nonexistent-meow-test", Runner: f})
 	root := t.TempDir()
-	d, _ := New(Options{Info: osinfo.Info{Family: "rhel", Major: 9}, Root: root, Runner: f, UI: u})
+	d, _ := New(Options{Info: sys.OSInfo{Family: "rhel", Major: 9}, Root: root, Runner: f, UI: u})
 	if err := os.MkdirAll(filepath.Join(root, "var/log"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +595,7 @@ func TestELMySQLRootFailureCleansUp(t *testing.T) {
 	var path string
 	f := &failing{Fake: e.f, path: &path}
 	u := ui.New(ui.Options{Out: io.Discard, Err: io.Discard, DebugDir: "/nonexistent-meow-test", Runner: f})
-	d, _ := New(Options{Info: osinfo.Info{Family: "rhel", Major: 9}, Root: e.root, Runner: f, UI: u})
+	d, _ := New(Options{Info: sys.OSInfo{Family: "rhel", Major: 9}, Root: e.root, Runner: f, UI: u})
 	if _, err := d.MySQLRoot(bg); err == nil {
 		t.Fatal("want error")
 	}

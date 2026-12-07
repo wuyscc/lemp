@@ -1,6 +1,6 @@
 // Package fresh decides whether a server is fresh enough for `meow install`
 // and whether a later command may run (port of init/lib/fresh.sh).
-package fresh
+package stack
 
 import (
 	"context"
@@ -13,20 +13,19 @@ import (
 	"strconv"
 	"strings"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/state"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 )
 
-// Packages is what Checker needs from the distro adapter.
-type Packages interface {
+// FreshPackages is what FreshChecker needs from the distro adapter.
+type FreshPackages interface {
 	PkgInstalled(ctx context.Context, pattern string) bool
 }
 
-// Checker inspects the host. Root prefixes filesystem paths (tests); "" = real /.
-type Checker struct {
-	Distro Packages
+// FreshChecker inspects the host. Root prefixes filesystem paths (tests); "" = real /.
+type FreshChecker struct {
+	Distro FreshPackages
 	Svc    svc.Manager
 	State  state.Store
 	Runner sys.Runner
@@ -40,7 +39,7 @@ var defaultPages = []string{"index*.html", "404.html", "50x.html", "*.png"}
 // Reasons lists why the server is not fresh, in the order bash reports them.
 // It stops probing once ctx is done and then returns what it has so far, which
 // is incomplete: callers must check ctx.Err() after Reasons (Check does).
-func (c Checker) Reasons(ctx context.Context) []string {
+func (c FreshChecker) Reasons(ctx context.Context) []string {
 	var why []string
 	for _, p := range []string{"nginx", "apache2", "httpd", "mariadb*", "mysql*", "percona*", "php*"} {
 		if ctx.Err() != nil {
@@ -72,7 +71,7 @@ func (c Checker) Reasons(ctx context.Context) []string {
 			why = append(why, "port "+strconv.Itoa(port)+" is listening")
 		}
 	}
-	root := fsx.NewRoot(c.Root)
+	root := sys.NewRoot(c.Root)
 	for _, d := range []string{"/var/www", "/usr/share/nginx/html"} {
 		if hasContent(root.Path(d)) {
 			why = append(why, d+" holds site content")
@@ -89,7 +88,7 @@ func (c Checker) Reasons(ctx context.Context) []string {
 
 // Check returns nil on a fresh server, else an error listing every reason.
 // A done ctx is an error, never "fresh": the probes fail open when cancelled.
-func (c Checker) Check(ctx context.Context) error {
+func (c FreshChecker) Check(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("checking the server: %w", err)
 	}
@@ -104,7 +103,7 @@ func (c Checker) Check(ctx context.Context) error {
 }
 
 // RequireInstalled is nil when the state file exists.
-func (c Checker) RequireInstalled() error {
+func (c FreshChecker) RequireInstalled() error {
 	if exists(c.State.File()) {
 		return nil
 	}

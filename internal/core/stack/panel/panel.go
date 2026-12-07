@@ -21,8 +21,6 @@ import (
 	"strings"
 	"time"
 
-	"meow/internal/core/fsx"
-	"meow/internal/core/prompt"
 	"meow/internal/core/render"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/login"
@@ -74,7 +72,7 @@ type Manager struct {
 	Arch      string // from osinfo.Info.Arch
 	Runner    sys.Runner
 	UI        *ui.UI
-	Prompter  *prompt.Prompter
+	Prompter  *ui.Prompter
 	HTTP      HTTPDoer
 	Distro    Distro
 	Layout    nginx.Layout
@@ -239,7 +237,7 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 		if err != nil {
 			return err
 		}
-		if err := fsx.WriteFile(filepath.Join(unitDir, unit), []byte(body), 0o644); err != nil {
+		if err := sys.WriteFile(filepath.Join(unitDir, unit), []byte(body), 0o644); err != nil {
 			return err
 		}
 	}

@@ -1,4 +1,4 @@
-package fresh
+package stack
 
 import (
 	"context"
@@ -55,15 +55,15 @@ func (r stubRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 	return sys.Result{}, nil
 }
 
-func setup(t *testing.T, pkg string, r stubRunner) (Checker, string) {
+func setup(t *testing.T, pkg string, r stubRunner) (FreshChecker, string) {
 	t.Helper()
 	root := t.TempDir()
 	write(t, root, "/var/www/html/index.nginx-debian.html", "hi")
 	return mk(root, pkg, r), root
 }
 
-func mk(root, pkg string, r stubRunner) Checker {
-	return Checker{
+func mk(root, pkg string, r stubRunner) FreshChecker {
+	return FreshChecker{
 		Distro: stubDistro{pkg: pkg},
 		Svc:    svc.Manager{Runner: r},
 		State:  state.Store{Root: root},
@@ -83,7 +83,7 @@ func write(t *testing.T, root, p, s string) {
 	}
 }
 
-func wantErr(t *testing.T, c Checker, reasons ...string) {
+func wantErr(t *testing.T, c FreshChecker, reasons ...string) {
 	t.Helper()
 	err := c.Check(context.Background())
 	want := "meow install needs a fresh server. Found:"

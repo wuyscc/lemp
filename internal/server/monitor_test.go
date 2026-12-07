@@ -447,4 +447,3 @@ func TestMonitorWithStubAlertNotifier(t *testing.T) {
 		t.Fatalf("unexpected stub events: %+v", stub.events)
 	}
 }
-

@@ -10,7 +10,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/sys"
 )
 
@@ -51,7 +50,7 @@ func (e *cliEnv) runDoctor() error {
 		e.ui.OK("OS: %s %s (%s, %s), systemd ok", e.stack.Info.ID, e.stack.Info.Version, e.stack.Info.Family, e.stack.Info.Arch)
 	}
 
-	root := fsx.NewRoot(e.root)
+	root := sys.NewRoot(e.root)
 	if !e.checkDisk(root.String(), "/") {
 		failed = true
 	}

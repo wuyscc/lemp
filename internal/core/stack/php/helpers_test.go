@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/osinfo"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -25,8 +24,8 @@ type stubDistro struct {
 func (s stubDistro) mark(ctx context.Context, name string) error {
 	return s.u.Run(ctx, name, sys.Cmd{Name: "stub", Args: []string{name}})
 }
-func (s stubDistro) Info() osinfo.Info {
-	return osinfo.Info{ID: "debian", Version: "12", Family: "debian"}
+func (s stubDistro) Info() sys.OSInfo {
+	return sys.OSInfo{ID: "debian", Version: "12", Family: "debian"}
 }
 func (s stubDistro) PHPRepo(ctx context.Context) error { return s.mark(ctx, "repo") }
 func (s stubDistro) PkgExists(ctx context.Context, p string) bool {

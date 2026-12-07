@@ -3,9 +3,9 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"meow/internal/core/fsx"
-	"meow/internal/core/prompt"
 	"meow/internal/core/stack"
+	"meow/internal/core/sys"
+	"meow/internal/core/ui"
 )
 
 func newTuneCmd(h Host) *cobra.Command {
@@ -32,7 +32,7 @@ func (e *cliEnv) runTune(showOnly bool) error {
 	role := "web"
 	if haveDB {
 		var err error
-		role, err = e.prompter.Choose("ROLE", "What will this server mainly do?", "shared", []prompt.Option{
+		role, err = e.prompter.Choose("ROLE", "What will this server mainly do?", "shared", []ui.Option{
 			{Value: "web", Label: "Mostly websites (small database)"},
 			{Value: "shared", Label: "Websites and database together (balanced)"},
 			{Value: "db", Label: "Database-heavy"},
@@ -61,7 +61,7 @@ func (e *cliEnv) tunePHPOnly() error {
 }
 
 func (e *cliEnv) tuneOptions(role string) stack.TuneOptions {
-	root := fsx.NewRoot(e.root)
+	root := sys.NewRoot(e.root)
 	return stack.TuneOptions{
 		Role:   role,
 		RAMMB:  getenvInt(e.getenv, "MEOW_RAM_MB"),

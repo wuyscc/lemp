@@ -12,10 +12,6 @@ import (
 	"time"
 
 	"meow/internal/core/distro"
-	"meow/internal/core/extras"
-	"meow/internal/core/fsx"
-	"meow/internal/core/osinfo"
-	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/composer"
@@ -29,7 +25,6 @@ import (
 	"meow/internal/core/stack/site"
 	"meow/internal/core/stack/wp"
 	"meow/internal/core/state"
-	"meow/internal/core/status"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/tune"
@@ -43,7 +38,7 @@ type Options struct {
 	Root      string
 	Runner    sys.Runner
 	UI        *ui.UI
-	Prompter  *prompt.Prompter
+	Prompter  *ui.Prompter
 	HTTP      *http.Client
 	State     state.Store
 	Creds     *secrets.Store
@@ -65,7 +60,7 @@ type Options struct {
 type Stack struct {
 	opts Options
 
-	Info   osinfo.Info
+	Info   sys.OSInfo
 	Distro distro.Distro
 	Env    *state.Env
 	Svc    svc.Manager
@@ -99,7 +94,7 @@ func (s *Stack) EnsureDistro() (distro.Distro, error) {
 	if s.Distro != nil {
 		return s.Distro, nil
 	}
-	info, err := osinfo.Detect(s.opts.Root, s.opts.Runner)
+	info, err := sys.DetectOS(s.opts.Root, s.opts.Runner)
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +418,7 @@ func (s *Stack) Status(ctx context.Context) error {
 	if s.Env != nil {
 		env = *s.Env
 	}
-	return status.Show(ctx, status.Deps{
+	return ShowStatus(ctx, StatusDeps{
 		UI:     s.opts.UI,
 		Runner: s.opts.Runner,
 		Info:   s.Info,
@@ -461,7 +456,7 @@ func (s *Stack) TunePlan(opts TuneOptions) (tune.Inputs, tune.Plan) {
 	}
 	readFile := opts.ReadFile
 	if readFile == nil {
-		readFile = fsx.NewRoot(s.opts.Root).ReadFile
+		readFile = sys.NewRoot(s.opts.Root).ReadFile
 	}
 	numCPU := opts.NumCPU
 	if numCPU == nil {
@@ -517,7 +512,7 @@ func (s *Stack) PHPShow(ver string) ([]php.KV, error) {
 	return s.PHPCfg().Show(ver), nil
 }
 
-var _ extras.Target = (*Stack)(nil)
+var _ ExtrasTarget = (*Stack)(nil)
 
 // InstallPMA installs phpMyAdmin.
 func (s *Stack) InstallPMA(ctx context.Context) error {

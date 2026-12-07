@@ -10,7 +10,6 @@ import (
 	"strings"
 	"syscall"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/sys"
 )
 
@@ -142,7 +141,7 @@ func (s *Server) writeAtomic(ctx context.Context, raw json.RawMessage) (any, err
 	}
 	st := owner.Sys().(*syscall.Stat_t)
 
-	if err := fsx.WriteFileRoot(dir, base, []byte(a.Content), perm, int(st.Uid), int(st.Gid)); err != nil {
+	if err := sys.WriteFileRoot(dir, base, []byte(a.Content), perm, int(st.Uid), int(st.Gid)); err != nil {
 		return nil, errf(CodeIO, err.Error())
 	}
 	return struct{}{}, nil

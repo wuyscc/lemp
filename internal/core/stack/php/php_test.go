@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"meow/internal/core/distro"
-	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
 )
 
@@ -115,7 +114,7 @@ func TestInstallDryRunRealDebianDistroFreshServer(t *testing.T) {
 	e := newEnv(t, true)
 	e.f.On("apt-cache policy php8.3-fpm", sys.Result{}, errors.New("exit 1"))
 	d, err := distro.New(distro.Options{
-		Info:   osinfo.Info{ID: "debian", Version: "12", Family: "debian"},
+		Info:   sys.OSInfo{ID: "debian", Version: "12", Family: "debian"},
 		Root:   e.root,
 		Runner: e.f,
 		UI:     e.u,

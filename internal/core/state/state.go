@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"meow/internal/core/fsx"
+	"meow/internal/core/sys"
 )
 
 // Store is meow's installed state: the key=value state file and the env.json
@@ -22,8 +22,8 @@ type Store struct {
 	Now          func() time.Time // nil = time.Now
 }
 
-func (s Store) File() string    { return fsx.NewRoot(s.Root).Path("etc/meow-lemp/state") }
-func (s Store) EnvFile() string { return fsx.NewRoot(s.Root).Path("etc/lemp/env.json") }
+func (s Store) File() string    { return sys.NewRoot(s.Root).Path("etc/meow-lemp/state") }
+func (s Store) EnvFile() string { return sys.NewRoot(s.Root).Path("etc/lemp/env.json") }
 
 // Get returns the last value for key, or "" when unset or unreadable.
 func (s Store) Get(key string) string {

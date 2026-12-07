@@ -17,8 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"meow/internal/core/fsx"
-	"meow/internal/core/prompt"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
@@ -50,7 +48,7 @@ type Options struct {
 type Manager struct {
 	Runner     sys.Runner
 	UI         *ui.UI
-	Prompter   *prompt.Prompter
+	Prompter   *ui.Prompter
 	HTTP       HTTPDoer
 	LookupHost func(ctx context.Context, host string) ([]string, error) // nil -> net.DefaultResolver.LookupHost
 	LookPath   func(file string) (string, error)                        // nil -> exec.LookPath
@@ -197,7 +195,7 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
 		return err
 	}
-	if err := fsx.WriteFile(hook, []byte("#!/bin/sh\nsystemctl reload nginx\n"), 0o755); err != nil {
+	if err := sys.WriteFile(hook, []byte("#!/bin/sh\nsystemctl reload nginx\n"), 0o755); err != nil {
 		return err
 	}
 

@@ -22,7 +22,6 @@ import (
 	"time"
 	"unicode"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/stack/wp"
@@ -427,7 +426,7 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 		Colour: false,
 	})
 	root := s.cfg.Root
-	r := fsx.NewRoot(root)
+	r := sys.NewRoot(root)
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	st := state.Store{Root: root}
 

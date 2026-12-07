@@ -1,4 +1,4 @@
-package status
+package stack
 
 import (
 	"bytes"
@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"meow/internal/core/distro"
-	"meow/internal/core/osinfo"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/panel"
 	"meow/internal/core/stack/pma"
@@ -45,7 +44,7 @@ func TestShowOracleParity(t *testing.T) {
 	fake.On("systemctl is-active php8.3-fpm", sys.Result{Stdout: []byte("inactive\n"), ExitCode: 3}, &sys.ExitError{Code: 3})
 	fake.On("mariadb --version", sys.Result{Stdout: []byte("mariadb from 11.8.2-MariaDB, client 15.2\n")}, nil)
 
-	info := osinfo.Info{ID: "debian", Version: "12", Family: "debian", Arch: "x86_64"}
+	info := sys.OSInfo{ID: "debian", Version: "12", Family: "debian", Arch: "x86_64"}
 	d, err := distro.New(distro.Options{Info: info, Runner: fake})
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +60,7 @@ func TestShowOracleParity(t *testing.T) {
 
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out})
-	err = Show(context.Background(), Deps{
+	err = ShowStatus(context.Background(), StatusDeps{
 		UI:               u,
 		Runner:           fake,
 		Info:             info,
@@ -73,7 +72,7 @@ func TestShowOracleParity(t *testing.T) {
 		CertbotInstalled: func() bool { return false },
 	})
 	if err != nil {
-		t.Fatalf("Show failed: %v", err)
+		t.Fatalf("ShowStatus failed: %v", err)
 	}
 
 	got := out.String()
@@ -102,10 +101,10 @@ func TestShowNoDBNoSitesAndExtrasInstalled(t *testing.T) {
 
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out})
-	err := Show(context.Background(), Deps{
+	err := ShowStatus(context.Background(), StatusDeps{
 		UI:               u,
 		Runner:           fake,
-		Info:             osinfo.Info{ID: "rocky", Version: "9", Family: "rhel", Arch: "aarch64"},
+		Info:             sys.OSInfo{ID: "rocky", Version: "9", Family: "rhel", Arch: "aarch64"},
 		Env:              state.Env{Family: "rhel"},
 		Sites:            stubSites{},
 		PMAInstalled:     func() bool { return true },
@@ -113,7 +112,7 @@ func TestShowNoDBNoSitesAndExtrasInstalled(t *testing.T) {
 		CertbotInstalled: func() bool { return true },
 	})
 	if err != nil {
-		t.Fatalf("Show failed: %v", err)
+		t.Fatalf("ShowStatus failed: %v", err)
 	}
 
 	got := out.String()
@@ -142,10 +141,10 @@ func TestShowTTYTableStaticSiteAndUnknownDBVersion(t *testing.T) {
 
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out, TTY: true})
-	err := Show(context.Background(), Deps{
+	err := ShowStatus(context.Background(), StatusDeps{
 		UI:     u,
 		Runner: fake,
-		Info:   osinfo.Info{ID: "almalinux", Version: "9", Family: "rhel", Arch: "x86_64"},
+		Info:   sys.OSInfo{ID: "almalinux", Version: "9", Family: "rhel", Arch: "x86_64"},
 		Env: state.Env{
 			Family: "rhel",
 			DB:     state.DB{Engine: "mysql", Service: "mysqld"},
@@ -157,7 +156,7 @@ func TestShowTTYTableStaticSiteAndUnknownDBVersion(t *testing.T) {
 		CertbotInstalled: func() bool { return false },
 	})
 	if err != nil {
-		t.Fatalf("Show failed: %v", err)
+		t.Fatalf("ShowStatus failed: %v", err)
 	}
 
 	got := out.String()
@@ -177,7 +176,7 @@ func TestShowTTYTableStaticSiteAndUnknownDBVersion(t *testing.T) {
 
 func TestShowPropagatesErrors(t *testing.T) {
 	listErr := errors.New("read failed")
-	if err := Show(context.Background(), Deps{
+	if err := ShowStatus(context.Background(), StatusDeps{
 		Sites:            stubSites{err: listErr},
 		CertbotInstalled: func() bool { return false },
 	}); !errors.Is(err, listErr) {
@@ -185,7 +184,7 @@ func TestShowPropagatesErrors(t *testing.T) {
 	}
 
 	panelErr := errors.New("panel failed")
-	if err := Show(context.Background(), Deps{
+	if err := ShowStatus(context.Background(), StatusDeps{
 		PanelDomain:      func() (string, error) { return "", panelErr },
 		CertbotInstalled: func() bool { return false },
 	}); !errors.Is(err, panelErr) {

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"syscall"
 
-	"meow/internal/core/fsx"
+	"meow/internal/core/sys"
 )
 
 // StoreContext binds the credentials file to its purpose.
@@ -86,7 +86,7 @@ func (s *Store) save(m map[string]string) error {
 	if err := ensureDir(dir); err != nil {
 		return err
 	}
-	return fsx.WriteFileWith(s.Path, sealed, 0o600, fsx.WriteOptions{
+	return sys.WriteFileWith(s.Path, sealed, 0o600, sys.WriteOptions{
 		SyncDir: true,
 		Rename:  rename,
 	})

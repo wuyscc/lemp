@@ -1,4 +1,4 @@
-package prompt
+package ui
 
 import (
 	"bytes"
@@ -6,14 +6,12 @@ import (
 	"io"
 	"strings"
 	"testing"
-
-	"meow/internal/core/ui"
 )
 
 func newP(in string, env map[string]string) (*Prompter, *bytes.Buffer, *bytes.Buffer) {
 	var out, errb bytes.Buffer
 	p := &Prompter{
-		UI:     ui.New(ui.Options{Out: &out, Err: &errb}),
+		UI:     New(Options{Out: &out, Err: &errb}),
 		In:     strings.NewReader(in),
 		Getenv: func(k string) string { return env[k] },
 	}
@@ -161,7 +159,7 @@ func TestEOFAndNilIn(t *testing.T) {
 
 func TestColourStyling(t *testing.T) {
 	var out bytes.Buffer
-	p := &Prompter{UI: ui.New(ui.Options{Out: &out, Colour: true}), In: strings.NewReader("\n"), Getenv: func(string) string { return "" }}
+	p := &Prompter{UI: New(Options{Out: &out, Colour: true}), In: strings.NewReader("\n"), Getenv: func(string) string { return "" }}
 	_, _ = p.Choose("C", "Q", "a", opts)
 	for _, s := range []string{"\033[1mQ\033[0m", "\033[36m1)\033[0m", "\033[36m>\033[0m Choose \033[2m[1]\033[0m: "} {
 		if !strings.Contains(out.String(), s) {

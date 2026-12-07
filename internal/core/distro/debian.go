@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 
-	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
 )
 
@@ -16,7 +15,7 @@ const nginxKeyring = "/usr/share/keyrings/nginx-archive-keyring.gpg"
 // debian implements Distro for Debian and Ubuntu (port of init/distro/debian.sh).
 type debian struct{ o Options }
 
-func (d *debian) Info() osinfo.Info { return d.o.Info }
+func (d *debian) Info() sys.OSInfo { return d.o.Info }
 
 func (d *debian) arch() string {
 	switch d.o.Info.Arch {

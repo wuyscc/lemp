@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/sys"
 )
 
@@ -145,7 +144,7 @@ func (t *Txn) Begin(files ...string) error {
 			if err != nil {
 				return err
 			}
-			return fsx.WriteFile(path, data, mode)
+			return sys.WriteFile(path, data, mode)
 		})
 	}
 	return nil

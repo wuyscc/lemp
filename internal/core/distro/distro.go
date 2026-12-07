@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -20,7 +19,7 @@ import (
 // defines the few methods it uses (php.Distro, db.Distro, txn.Distro, ...).
 // PHP versions are written "8.3".
 type Distro interface {
-	Info() osinfo.Info
+	Info() sys.OSInfo
 
 	// packages
 	PkgInstall(ctx context.Context, desc string, pkgs ...string) error
@@ -74,7 +73,7 @@ type Distro interface {
 // Runner and UI are required for every method that runs commands or writes
 // files; Rand is the entropy source for generated secrets (nil = crypto/rand).
 type Options struct {
-	Info   osinfo.Info
+	Info   sys.OSInfo
 	Root   string
 	Runner sys.Runner
 	UI     *ui.UI

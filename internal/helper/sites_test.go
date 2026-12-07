@@ -134,7 +134,7 @@ func newSiteFix(t *testing.T) *siteFix {
 		Roots:       []string{f.www},
 		NginxDir:    f.nginx, HtpasswdDir: f.htpasswd, CertDir: filepath.Join(base, "nginx", "lemp-certs"),
 		SitesRoot: f.www, SessionDir: f.sessions, WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(),
-		PHP:  []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: f.pool, IniDir: f.ini, SockDir: "/run/php"}},
+		PHP:    []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: f.pool, IniDir: f.ini, SockDir: "/run/php"}},
 		Runner: f.fx,
 	})
 	if err != nil {

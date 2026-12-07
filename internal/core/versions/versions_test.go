@@ -14,8 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/core/osinfo"
-	"meow/internal/core/prompt"
+	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
 
@@ -25,8 +24,8 @@ type fakeDistro struct {
 	base string
 }
 
-func (d fakeDistro) Info() osinfo.Info {
-	return osinfo.Info{ID: "debian", Version: "12", Major: 12, Family: "debian", Codename: "bookworm", Arch: "x86_64"}
+func (d fakeDistro) Info() sys.OSInfo {
+	return sys.OSInfo{ID: "debian", Version: "12", Major: 12, Family: "debian", Codename: "bookworm", Arch: "x86_64"}
 }
 func (d fakeDistro) RepoProbeURL(p, v string) string {
 	if p == "php" {
@@ -115,12 +114,12 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-func (e *env) prompter(env map[string]string) *prompt.Prompter {
+func (e *env) prompter(env map[string]string) *ui.Prompter {
 	m := map[string]string{"MEOW_YES": "1"}
 	for k, v := range env {
 		m[k] = v
 	}
-	return &prompt.Prompter{UI: e.f.UI, Getenv: func(k string) string { return m[k] }}
+	return &ui.Prompter{UI: e.f.UI, Getenv: func(k string) string { return m[k] }}
 }
 
 func (e *env) pick(env map[string]string, product string, allowEOL bool) (string, error) {

@@ -2,7 +2,7 @@
 
 // Package extras parses, selects, and runs optional add-ons offered at the end
 // of `meow install` (port of init/lib/extras.sh).
-package extras
+package stack
 
 import (
 	"context"
@@ -10,15 +10,14 @@ import (
 	"slices"
 	"strings"
 
-	"meow/internal/core/prompt"
 	"meow/internal/core/ui"
 )
 
-// All lists every supported optional extra in prompt order.
-var All = []string{"pma", "composer", "wp", "laravel", "certbot", "panel"}
+// AllExtras lists every supported optional extra in prompt order.
+var AllExtras = []string{"pma", "composer", "wp", "laravel", "certbot", "panel"}
 
-// Target executes individual optional extras during Run.
-type Target interface {
+// ExtrasTarget executes individual optional extras during RunExtras.
+type ExtrasTarget interface {
 	InstallPMA(ctx context.Context) error
 	InstallComposer(ctx context.Context, phpVer string) error
 	InstallCertbot(ctx context.Context) error
@@ -27,26 +26,26 @@ type Target interface {
 	InstallPanel(ctx context.Context, domain string) error
 }
 
-// Parse splits raw on commas (case-insensitive) and validates every entry
-// against All.
-func Parse(raw string) ([]string, error) {
+// ParseExtras splits raw on commas (case-insensitive) and validates every entry
+// against AllExtras.
+func ParseExtras(raw string) ([]string, error) {
 	var out []string
 	for _, part := range strings.Split(strings.ToLower(raw), ",") {
 		x := strings.TrimSpace(part)
 		if x == "" {
 			continue
 		}
-		if !slices.Contains(All, x) {
-			return nil, fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(All, " "))
+		if !slices.Contains(AllExtras, x) {
+			return nil, fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(AllExtras, " "))
 		}
 		out = append(out, x)
 	}
 	return out, nil
 }
 
-// Select returns the extras selected via MEOW_EXTRAS, MEOW_YES, or interactive
-// AskYN prompts for each entry in All.
-func Select(p *prompt.Prompter, getenv func(string) string) ([]string, error) {
+// SelectExtras returns the extras selected via MEOW_EXTRAS, MEOW_YES, or interactive
+// AskYN prompts for each entry in AllExtras.
+func SelectExtras(p *ui.Prompter, getenv func(string) string) ([]string, error) {
 	if getenv == nil {
 		if p != nil && p.Getenv != nil {
 			getenv = p.Getenv
@@ -55,17 +54,17 @@ func Select(p *prompt.Prompter, getenv func(string) string) ([]string, error) {
 		}
 	}
 	if raw := getenv("MEOW_EXTRAS"); raw != "" {
-		return Parse(raw)
+		return ParseExtras(raw)
 	}
 	if getenv("MEOW_YES") == "1" {
 		return nil, nil
 	}
 	if p == nil {
-		return nil, prompt.ErrNoInput
+		return nil, ui.ErrNoInput
 	}
 	fullEdition := getenv("MEOW_EDITION") == "full"
 	var out []string
-	for _, x := range All {
+	for _, x := range AllExtras {
 		if x == "panel" && fullEdition && getenv("MEOW_EXTRA_PANEL") == "" {
 			out = append(out, x)
 			continue
@@ -81,8 +80,8 @@ func Select(p *prompt.Prompter, getenv func(string) string) ([]string, error) {
 	return out, nil
 }
 
-// Run executes each extra in list against target.
-func Run(ctx context.Context, list []string, phpVer string, u *ui.UI, p *prompt.Prompter, target Target) error {
+// RunExtras executes each extra in list against target.
+func RunExtras(ctx context.Context, list []string, phpVer string, u *ui.UI, p *ui.Prompter, target ExtrasTarget) error {
 	for _, x := range list {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -120,18 +119,18 @@ func Run(ctx context.Context, list []string, phpVer string, u *ui.UI, p *prompt.
 				return err
 			}
 		default:
-			return fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(All, " "))
+			return fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(AllExtras, " "))
 		}
 	}
 	return nil
 }
 
-func runDomainExtra(ctx context.Context, x, phpVer string, p *prompt.Prompter, target Target) error {
+func runDomainExtra(ctx context.Context, x, phpVer string, p *ui.Prompter, target ExtrasTarget) error {
 	if target == nil {
 		return fmt.Errorf("extra %s target is not configured", x)
 	}
 	if p == nil {
-		return prompt.ErrNoInput
+		return ui.ErrNoInput
 	}
 	upper := strings.ToUpper(x)
 	domain, err := p.Ask(upper+"_DOMAIN", "Domain for "+x, "")
@@ -149,6 +148,6 @@ func runDomainExtra(ctx context.Context, x, phpVer string, p *prompt.Prompter, t
 	case "panel":
 		return target.InstallPanel(ctx, domain)
 	default:
-		return fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(All, " "))
+		return fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(AllExtras, " "))
 	}
 }

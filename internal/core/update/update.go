@@ -20,8 +20,6 @@ import (
 	"strings"
 	"time"
 
-	"meow/internal/core/fsx"
-	"meow/internal/core/prompt"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -133,7 +131,7 @@ type CheckResult struct {
 type Updater struct {
 	HTTP           HTTPDoer
 	UI             *ui.UI
-	Prompter       *prompt.Prompter
+	Prompter       *ui.Prompter
 	BaseURL        string
 	Ref            string
 	Arch           string
@@ -359,7 +357,7 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		if err := os.MkdirAll(filepath.Dir(u.ChecksumPath), 0o755); err != nil {
 			return err
 		}
-		if err := fsx.WriteFile(u.ChecksumPath, []byte(strings.ToLower(wantSum)+"  "+res.Asset+"\n"), 0o644); err != nil {
+		if err := sys.WriteFile(u.ChecksumPath, []byte(strings.ToLower(wantSum)+"  "+res.Asset+"\n"), 0o644); err != nil {
 			return err
 		}
 	}
@@ -370,7 +368,7 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 
 func (u *Updater) askUpdate(uOut *ui.UI) (bool, error) {
 	if u.Prompter == nil {
-		return false, prompt.ErrNoInput
+		return false, ui.ErrNoInput
 	}
 	p := u.Prompter
 	if p.UI == nil {

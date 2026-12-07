@@ -40,7 +40,9 @@ func List(c fiber.Ctx, data any, q ListQuery, total int) error {
 	return c.JSON(Envelope{Data: data, Meta: q.Meta(total)})
 }
 
-func Err(status int, code, msg string) *Error { return &Error{Status: status, Code: code, Message: msg} }
+func Err(status int, code, msg string) *Error {
+	return &Error{Status: status, Code: code, Message: msg}
+}
 
 // ErrorHandler is the single place errors become responses.
 func ErrorHandler(c fiber.Ctx, err error) error {

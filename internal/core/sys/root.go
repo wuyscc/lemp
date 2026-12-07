@@ -1,5 +1,5 @@
 // Package fsx provides filesystem path helpers for host and test roots.
-package fsx
+package sys
 
 import (
 	"os"

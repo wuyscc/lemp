@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"text/template"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
@@ -449,7 +448,7 @@ func (s *Server) put(dir, base, content string, perm fs.FileMode, gid int) txn.S
 		if gid < 0 {
 			gid = int(st.Gid)
 		}
-		if err := fsx.WriteFileRoot(d, base, []byte(content), perm, int(st.Uid), gid); err != nil {
+		if err := sys.WriteFileRoot(d, base, []byte(content), perm, int(st.Uid), gid); err != nil {
 			return nil, false, errf(CodeIO, err.Error())
 		}
 		return sn.restore, true, nil
@@ -487,5 +486,5 @@ func (sn snapshot) restore() error {
 		}
 		return nil
 	}
-	return fsx.WriteFileRoot(d, sn.base, sn.data, sn.perm, sn.uid, sn.gid)
+	return sys.WriteFileRoot(d, sn.base, sn.data, sn.perm, sn.uid, sn.gid)
 }

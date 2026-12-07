@@ -16,7 +16,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/login"
@@ -79,7 +78,7 @@ func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
 			"MEOW_PANEL_HTPASSWD": "y",
 		}
 	}
-	p := &prompt.Prompter{
+	p := &ui.Prompter{
 		UI:     u,
 		Getenv: func(k string) string { return envMap[k] },
 	}
@@ -506,11 +505,11 @@ func TestInstallContinuesOnCertbotFailure(t *testing.T) {
 
 func TestPanelInstallCustomAuthAndNoHTPasswd(t *testing.T) {
 	e := newTestEnv(t, false, map[string]string{
-		"MEOW_SSL_EMAIL":         "a@example.com",
-		"MEOW_YES":               "1",
-		"MEOW_PANEL_HTPASSWD":    "0",
-		"MEOW_PANEL_ADMIN_USER":  "meowadmin",
-		"MEOW_PANEL_ADMIN_PASS":  "supersecret123",
+		"MEOW_SSL_EMAIL":        "a@example.com",
+		"MEOW_YES":              "1",
+		"MEOW_PANEL_HTPASSWD":   "0",
+		"MEOW_PANEL_ADMIN_USER": "meowadmin",
+		"MEOW_PANEL_ADMIN_PASS": "supersecret123",
 	})
 	writeEnvJSON(t, e.mgr.State)
 	ctx := context.Background()

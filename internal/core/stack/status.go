@@ -1,6 +1,6 @@
 // Package status displays installed stack services, sites, and extras
 // (port of init/lib/status.sh).
-package status
+package stack
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"strings"
 
-	"meow/internal/core/osinfo"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
@@ -18,31 +17,31 @@ import (
 	"meow/internal/core/ui"
 )
 
-// Distro is what status needs from the distro adapter.
-type Distro interface {
+// StatusDistro is what status needs from the distro adapter.
+type StatusDistro interface {
 	PHPFPMService(ver string) string
 }
 
-// Sites lists managed nginx sites.
-type Sites interface {
+// StatusSites lists managed nginx sites.
+type StatusSites interface {
 	List() ([]site.Entry, error)
 }
 
-// Deps supplies the collaborators and state needed by Show.
-type Deps struct {
+// StatusDeps supplies the collaborators and state needed by ShowStatus.
+type StatusDeps struct {
 	UI               *ui.UI
 	Runner           sys.Runner
-	Info             osinfo.Info
+	Info             sys.OSInfo
 	Env              state.Env
-	Distro           Distro
-	Sites            Sites
+	Distro           StatusDistro
+	Sites            StatusSites
 	PMAInstalled     func() bool
 	PanelDomain      func() (string, error)
 	CertbotInstalled func() bool
 }
 
-// Show prints the system, service, site, and extras status report.
-func Show(ctx context.Context, deps Deps) error {
+// ShowStatus prints the system, service, site, and extras status report.
+func ShowStatus(ctx context.Context, deps StatusDeps) error {
 	u := deps.UI
 	if u == nil {
 		u = ui.New(ui.Options{Runner: deps.Runner})

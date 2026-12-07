@@ -11,8 +11,6 @@ import (
 	"sort"
 	"strings"
 
-	"meow/internal/core/fsx"
-	"meow/internal/core/osinfo"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -39,7 +37,7 @@ var poolEdits = []struct {
 
 // Distro is what Installer needs from the distro adapter.
 type Distro interface {
-	Info() osinfo.Info
+	Info() sys.OSInfo
 	PkgExists(ctx context.Context, pkg string) bool
 	PkgInstall(ctx context.Context, desc string, pkgs ...string) error
 	PkgRemove(ctx context.Context, desc string, pkgs ...string) error
@@ -121,13 +119,13 @@ func (i Installer) editPool(pool string) error {
 		return err
 	}
 	if _, err := os.Stat(pool + ".orig"); os.IsNotExist(err) {
-		if err := fsx.WriteFile(pool+".orig", b, st.Mode().Perm()); err != nil {
+		if err := sys.WriteFile(pool+".orig", b, st.Mode().Perm()); err != nil {
 			return fmt.Errorf("backup %s: %w", pool, err)
 		}
 	} else if err != nil {
 		return err
 	}
-	return fsx.WriteFile(pool, []byte(editPoolText(string(b))), st.Mode().Perm())
+	return sys.WriteFile(pool, []byte(editPoolText(string(b))), st.Mode().Perm())
 }
 
 func editPoolText(s string) string {

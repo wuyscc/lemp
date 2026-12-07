@@ -10,8 +10,6 @@ import (
 	"regexp"
 	"strings"
 
-	"meow/internal/core/fsx"
-	"meow/internal/core/prompt"
 	"meow/internal/core/stack/composer"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
@@ -29,7 +27,7 @@ type Manager struct {
 	Root     string
 	Runner   sys.Runner
 	UI       *ui.UI
-	Prompter *prompt.Prompter
+	Prompter *ui.Prompter
 	Distro   Distro
 	Composer *composer.Manager
 	Sites    *site.Manager
@@ -74,7 +72,7 @@ func SetEnv(path, key, value string) error {
 		lines = append(lines, key+"="+value)
 	}
 	out := strings.Join(lines, "\n") + "\n"
-	return fsx.WriteFile(path, []byte(out), 0o644)
+	return sys.WriteFile(path, []byte(out), 0o644)
 }
 
 // New creates a Laravel site using Composer and configures .env and optional
@@ -141,7 +139,7 @@ func (m *Manager) appHook(ctx context.Context, s site.Site) error {
 			}
 			line := fmt.Sprintf("* * * * * %s cd %s && %s artisan schedule:run >> /dev/null 2>&1\n",
 				m.webUser(), s.Base, m.Distro.PHPCLI(s.PHP))
-			if err := fsx.WriteFile(cronPath, []byte(line), 0o644); err != nil {
+			if err := sys.WriteFile(cronPath, []byte(line), 0o644); err != nil {
 				return err
 			}
 			u.OK("Scheduler cron: %s", cronPath)

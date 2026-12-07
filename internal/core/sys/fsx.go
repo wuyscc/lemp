@@ -1,5 +1,5 @@
 // Package fsx holds small filesystem helpers shared by the core packages.
-package fsx
+package sys
 
 import (
 	"crypto/rand"

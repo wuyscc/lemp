@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/htpasswd"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/nginx"
 )
@@ -43,7 +42,7 @@ func TestCreate(t *testing.T) {
 	if len(parts) < 4 || parts[1] != "apr1" {
 		t.Fatalf("expected apr1 hash, got %q", hash)
 	}
-	if want := htpasswd.Apr1(p1, parts[2]); want != hash {
+	if want := Apr1(p1, parts[2]); want != hash {
 		t.Fatalf("hash mismatch: Apr1 = %q, got %q", want, hash)
 	}
 
@@ -110,7 +109,7 @@ func TestCreateWith(t *testing.T) {
 	}
 	_, hash, _ := strings.Cut(line, ":")
 	parts := strings.Split(hash, "$")
-	if want := htpasswd.Apr1("my-secret-pw", parts[2]); want != hash {
+	if want := Apr1("my-secret-pw", parts[2]); want != hash {
 		t.Fatalf("hash mismatch: Apr1 = %q, got %q", want, hash)
 	}
 	if u, ok, err := store.Get("panel_htpasswd_user"); err != nil || !ok || u != "customuser" {

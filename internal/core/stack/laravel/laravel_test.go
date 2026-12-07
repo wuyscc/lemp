@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/composer"
 	"meow/internal/core/stack/db"
@@ -23,14 +22,14 @@ import (
 
 type fakeDistro struct{}
 
-func (fakeDistro) PHPCLI(ver string) string                    { return "php" + ver }
-func (fakeDistro) PHPSock(ver string) string                   { return "/run/php/php" + ver + "-fpm.sock" }
-func (fakeDistro) SELinuxPath(context.Context, string, string) error { return nil }
-func (fakeDistro) NginxFixLabels(context.Context) error        { return nil }
-func (fakeDistro) PHPFPMBin(ver string) string                 { return "php-fpm" + ver }
-func (fakeDistro) PHPFPMService(ver string) string             { return "php" + ver + "-fpm" }
-func (fakeDistro) PHPIniDir(ver string) string                 { return "/etc/php/" + ver + "/fpm/conf.d" }
-func (fakeDistro) PHPPoolFile(ver string) string               { return "/etc/php/" + ver + "/fpm/pool.d/www.conf" }
+func (fakeDistro) PHPCLI(ver string) string                            { return "php" + ver }
+func (fakeDistro) PHPSock(ver string) string                           { return "/run/php/php" + ver + "-fpm.sock" }
+func (fakeDistro) SELinuxPath(context.Context, string, string) error   { return nil }
+func (fakeDistro) NginxFixLabels(context.Context) error                { return nil }
+func (fakeDistro) PHPFPMBin(ver string) string                         { return "php-fpm" + ver }
+func (fakeDistro) PHPFPMService(ver string) string                     { return "php" + ver + "-fpm" }
+func (fakeDistro) PHPIniDir(ver string) string                         { return "/etc/php/" + ver + "/fpm/conf.d" }
+func (fakeDistro) PHPPoolFile(ver string) string                       { return "/etc/php/" + ver + "/fpm/pool.d/www.conf" }
 func (fakeDistro) PkgInstall(context.Context, string, ...string) error { return nil }
 
 type fakeSvc struct{}
@@ -71,7 +70,7 @@ func setupLaravel(t *testing.T, env map[string]string) (*Manager, string) {
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out, Runner: runner})
 	tx := txn.New(runner, u, fakeDistro{}, fakeSvc{})
-	p := &prompt.Prompter{
+	p := &ui.Prompter{
 		UI:     u,
 		Getenv: func(k string) string { return env[k] },
 	}

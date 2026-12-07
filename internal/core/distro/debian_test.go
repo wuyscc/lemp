@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -30,7 +29,7 @@ func newEnv(t *testing.T, id, codename string) *env {
 	u := ui.New(ui.Options{Out: out, Err: errb, DebugDir: "/nonexistent-meow-test", Runner: f})
 	root := t.TempDir()
 	d, err := New(Options{
-		Info:   osinfo.Info{ID: id, Codename: codename, Family: "debian", Arch: "x86_64"},
+		Info:   sys.OSInfo{ID: id, Codename: codename, Family: "debian", Arch: "x86_64"},
 		Root:   root,
 		Runner: f,
 		UI:     u,
@@ -176,7 +175,7 @@ func envWith(t *testing.T, r func(*sys.Fake) sys.Runner, id, cn string) (Distro,
 	rn := r(f)
 	u := ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, DebugDir: "/nonexistent-meow-test", Runner: rn})
 	root := t.TempDir()
-	d, err := New(Options{Info: osinfo.Info{ID: id, Codename: cn, Family: "debian"}, Root: root, Runner: rn, UI: u})
+	d, err := New(Options{Info: sys.OSInfo{ID: id, Codename: cn, Family: "debian"}, Root: root, Runner: rn, UI: u})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +250,7 @@ func TestDryRunWritesNothing(t *testing.T) {
 	root := t.TempDir()
 	ctx := context.Background()
 	for _, id := range []string{"debian", "ubuntu"} {
-		d, err := New(Options{Info: osinfo.Info{ID: id, Codename: "x", Family: "debian"}, Root: root, Runner: f, UI: u})
+		d, err := New(Options{Info: sys.OSInfo{ID: id, Codename: "x", Family: "debian"}, Root: root, Runner: f, UI: u})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -297,7 +296,7 @@ func TestNginxRepoCurlFails(t *testing.T) {
 	// match any curl by registering after discovering the temp name is unknowable: use failing runner
 	fr := failCurl{f}
 	u := ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, DebugDir: "/nonexistent-meow-test", Runner: fr})
-	d, _ := New(Options{Info: osinfo.Info{ID: "debian", Codename: "bookworm", Family: "debian"}, Root: e.root, Runner: fr, UI: u})
+	d, _ := New(Options{Info: sys.OSInfo{ID: "debian", Codename: "bookworm", Family: "debian"}, Root: e.root, Runner: fr, UI: u})
 	err := d.NginxRepo(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "Fetching the nginx.org signing key") {
 		t.Fatalf("err=%v", err)
@@ -462,7 +461,7 @@ func TestDBRepoCurlFails(t *testing.T) {
 	e := newEnv(t, "debian", "bookworm")
 	fr := failCurl{e.f}
 	u := ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, DebugDir: "/nonexistent-meow-test", Runner: fr})
-	d, _ := New(Options{Info: osinfo.Info{ID: "debian", Codename: "bookworm", Family: "debian"}, Root: e.root, Runner: fr, UI: u})
+	d, _ := New(Options{Info: sys.OSInfo{ID: "debian", Codename: "bookworm", Family: "debian"}, Root: e.root, Runner: fr, UI: u})
 	if err := d.MariaDBRepo(context.Background(), "11.4"); err == nil || !strings.Contains(err.Error(), "MariaDB signing key") {
 		t.Fatal(err)
 	}
@@ -539,7 +538,7 @@ func TestProbeURLs(t *testing.T) {
 
 func withArch(t *testing.T, e *env, arch string) Distro {
 	t.Helper()
-	d, err := New(Options{Info: osinfo.Info{ID: "ubuntu", Codename: "noble", Family: "debian", Arch: arch}, Root: e.root, Runner: e.f})
+	d, err := New(Options{Info: sys.OSInfo{ID: "ubuntu", Codename: "noble", Family: "debian", Arch: arch}, Root: e.root, Runner: e.f})
 	if err != nil {
 		t.Fatal(err)
 	}

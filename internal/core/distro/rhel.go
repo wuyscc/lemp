@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strings"
 
-	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
 )
 
@@ -27,7 +26,7 @@ var includeDirRe = regexp.MustCompile(`(?m)^[ \t\r\f\v]*!includedir[ \t\r\f\v]+/
 // comes from Remi (port of init/distro/rhel.sh).
 type rhel struct{ o Options }
 
-func (d *rhel) Info() osinfo.Info { return d.o.Info }
+func (d *rhel) Info() sys.OSInfo { return d.o.Info }
 
 func (d *rhel) arch() string {
 	switch d.o.Info.Arch {

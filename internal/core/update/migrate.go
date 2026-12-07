@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/render"
 	"meow/internal/core/secrets"
 	"meow/internal/core/sys"
@@ -180,7 +179,7 @@ func renderAndRestartPanelUnits(ctx context.Context, runner sys.Runner, panelBin
 		if err != nil {
 			return err
 		}
-		if err := fsx.WriteFile(filepath.Join(unitDir, unit), []byte(body), 0o644); err != nil {
+		if err := sys.WriteFile(filepath.Join(unitDir, unit), []byte(body), 0o644); err != nil {
 			return err
 		}
 	}

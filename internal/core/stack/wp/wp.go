@@ -18,8 +18,6 @@ import (
 	"regexp"
 	"strings"
 
-	"meow/internal/core/fsx"
-	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/sys"
@@ -63,7 +61,7 @@ type Manager struct {
 	HTTP            HTTPDoer
 	Runner          sys.Runner
 	UI              *ui.UI
-	Prompter        *prompt.Prompter
+	Prompter        *ui.Prompter
 	Distro          Distro
 	Store           *secrets.Store
 	Sites           *site.Manager
@@ -207,7 +205,7 @@ func (m *Manager) installWPCLI(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := fsx.WriteFile(bin, data, 0o755); err != nil {
+	if err := sys.WriteFile(bin, data, 0o755); err != nil {
 		return err
 	}
 	u.OK("wp-cli installed: %s", bin)
@@ -234,7 +232,7 @@ define('WP_DEBUG', false);
 if (!defined('ABSPATH')) { define('ABSPATH', __DIR__ . '/'); }
 require_once ABSPATH . 'wp-settings.php';
 `, dbName, dbUser, dbPass, salts)
-	return fsx.WriteFile(filepath.Join(docroot, "wp-config.php"), []byte(cfg), 0o640)
+	return sys.WriteFile(filepath.Join(docroot, "wp-config.php"), []byte(cfg), 0o640)
 }
 
 func (m *Manager) coreInstall(ctx context.Context, domain, docroot, phpVer string) error {
@@ -260,7 +258,7 @@ func (m *Manager) coreInstall(ctx context.Context, domain, docroot, phpVer strin
 	} else {
 		if m.getenv("MEOW_WP_ADMIN_USER") == "" {
 			if m.Prompter == nil {
-				return prompt.ErrNoInput
+				return ui.ErrNoInput
 			}
 			ok, err := m.Prompter.AskYN("WP_CORE", "Create the WordPress admin account now?", false)
 			if err != nil {
@@ -271,7 +269,7 @@ func (m *Manager) coreInstall(ctx context.Context, domain, docroot, phpVer strin
 			}
 		}
 		if m.Prompter == nil {
-			return prompt.ErrNoInput
+			return ui.ErrNoInput
 		}
 		user, err = m.Prompter.Ask("WP_ADMIN_USER", "Admin username", "admin")
 		if err != nil {

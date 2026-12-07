@@ -14,7 +14,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/sys"
 )
 
@@ -341,7 +340,7 @@ func (u *UI) WriteFile(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return fsx.WriteFile(path, data, mode)
+	return sys.WriteFile(path, data, mode)
 }
 
 // MkdirAll creates dir and its parents. It does nothing in dry-run.

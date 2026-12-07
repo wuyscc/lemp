@@ -1,4 +1,4 @@
-package extras
+package stack
 
 import (
 	"bytes"
@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/prompt"
 	"meow/internal/core/ui"
 )
 
@@ -16,10 +15,10 @@ func envFunc(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
 }
 
-func newPrompter(in string, env map[string]string) (*prompt.Prompter, *ui.UI, *bytes.Buffer) {
+func newPrompter(in string, env map[string]string) (*ui.Prompter, *ui.UI, *bytes.Buffer) {
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out})
-	p := &prompt.Prompter{
+	p := &ui.Prompter{
 		UI:     u,
 		In:     strings.NewReader(in),
 		Getenv: envFunc(env),
@@ -28,21 +27,21 @@ func newPrompter(in string, env map[string]string) (*prompt.Prompter, *ui.UI, *b
 }
 
 func TestParse(t *testing.T) {
-	got, err := Parse("pma,Composer, wp")
+	got, err := ParseExtras("pma,Composer, wp")
 	if err != nil {
-		t.Fatalf("Parse failed: %v", err)
+		t.Fatalf("ParseExtras failed: %v", err)
 	}
 	want := []string{"pma", "composer", "wp"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 
-	empty, err := Parse("")
+	empty, err := ParseExtras("")
 	if err != nil || len(empty) != 0 {
-		t.Fatalf("Parse empty: got %v, %v", empty, err)
+		t.Fatalf("ParseExtras empty: got %v, %v", empty, err)
 	}
 
-	_, err = Parse("pma,bogus")
+	_, err = ParseExtras("pma,bogus")
 	wantErr := "Unknown extra 'bogus'. Choose from: pma composer wp laravel certbot panel"
 	if err == nil || err.Error() != wantErr {
 		t.Fatalf("got err %v, want %q", err, wantErr)
@@ -52,18 +51,18 @@ func TestParse(t *testing.T) {
 func TestSelectPresetAndYes(t *testing.T) {
 	p, _, _ := newPrompter("", nil)
 
-	got, err := Select(p, envFunc(map[string]string{
+	got, err := SelectExtras(p, envFunc(map[string]string{
 		"MEOW_YES":    "1",
 		"MEOW_EXTRAS": "pma,panel",
 	}))
 	if err != nil {
-		t.Fatalf("Select preset failed: %v", err)
+		t.Fatalf("SelectExtras preset failed: %v", err)
 	}
 	if !slices.Equal(got, []string{"pma", "panel"}) {
 		t.Fatalf("got %v, want [pma panel]", got)
 	}
 
-	_, err = Select(p, envFunc(map[string]string{
+	_, err = SelectExtras(p, envFunc(map[string]string{
 		"MEOW_YES":    "1",
 		"MEOW_EXTRAS": "nope",
 	}))
@@ -71,9 +70,9 @@ func TestSelectPresetAndYes(t *testing.T) {
 		t.Fatalf("expected unknown extra error, got %v", err)
 	}
 
-	got, err = Select(p, envFunc(map[string]string{"MEOW_YES": "1"}))
+	got, err = SelectExtras(p, envFunc(map[string]string{"MEOW_YES": "1"}))
 	if err != nil {
-		t.Fatalf("Select yes failed: %v", err)
+		t.Fatalf("SelectExtras yes failed: %v", err)
 	}
 	if len(got) != 0 {
 		t.Fatalf("expected empty slice under MEOW_YES=1 without preset, got %v", got)
@@ -91,9 +90,9 @@ func TestSelectPerPromptAnswers(t *testing.T) {
 		"MEOW_EXTRA_PANEL":    "n",
 	}
 	p, _, _ := newPrompter("", env)
-	got, err := Select(p, envFunc(env))
+	got, err := SelectExtras(p, envFunc(env))
 	if err != nil {
-		t.Fatalf("Select failed: %v", err)
+		t.Fatalf("SelectExtras failed: %v", err)
 	}
 	if !slices.Equal(got, []string{"pma", "certbot"}) {
 		t.Fatalf("got %v, want [pma certbot]", got)
@@ -102,9 +101,9 @@ func TestSelectPerPromptAnswers(t *testing.T) {
 
 func TestSelectInteractive(t *testing.T) {
 	p, _, _ := newPrompter("n\ny\nn\nn\nn\ny\n", nil)
-	got, err := Select(p, nil)
+	got, err := SelectExtras(p, nil)
 	if err != nil {
-		t.Fatalf("Select interactive failed: %v", err)
+		t.Fatalf("SelectExtras interactive failed: %v", err)
 	}
 	if !slices.Equal(got, []string{"composer", "panel"}) {
 		t.Fatalf("got %v, want [composer panel]", got)
@@ -114,9 +113,9 @@ func TestSelectInteractive(t *testing.T) {
 func TestSelectFullEditionSkipsPanelPrompt(t *testing.T) {
 	// Only 5 answers needed because panel is auto-selected under MEOW_EDITION=full.
 	p, _, _ := newPrompter("n\ny\nn\nn\nn\n", map[string]string{"MEOW_EDITION": "full"})
-	got, err := Select(p, envFunc(map[string]string{"MEOW_EDITION": "full"}))
+	got, err := SelectExtras(p, envFunc(map[string]string{"MEOW_EDITION": "full"}))
 	if err != nil {
-		t.Fatalf("Select full edition failed: %v", err)
+		t.Fatalf("SelectExtras full edition failed: %v", err)
 	}
 	if !slices.Equal(got, []string{"composer", "panel"}) {
 		t.Fatalf("got %v, want [composer panel]", got)
@@ -167,8 +166,8 @@ func TestRunAllExtras(t *testing.T) {
 	p, u, out := newPrompter("", env)
 	target := &fakeTarget{}
 
-	if err := Run(context.Background(), All, "8.3", u, p, target); err != nil {
-		t.Fatalf("Run failed: %v", err)
+	if err := RunExtras(context.Background(), AllExtras, "8.3", u, p, target); err != nil {
+		t.Fatalf("RunExtras failed: %v", err)
 	}
 	want := []string{
 		"pma",
@@ -181,7 +180,7 @@ func TestRunAllExtras(t *testing.T) {
 	if !slices.Equal(target.called, want) {
 		t.Fatalf("called %v, want %v", target.called, want)
 	}
-	for _, x := range All {
+	for _, x := range AllExtras {
 		if !strings.Contains(out.String(), "Extra: "+x) {
 			t.Errorf("missing title for %s in output:\n%s", x, out.String())
 		}
@@ -190,7 +189,7 @@ func TestRunAllExtras(t *testing.T) {
 
 func TestRunDomainRequired(t *testing.T) {
 	p, u, _ := newPrompter("\n", nil)
-	err := Run(context.Background(), []string{"wp"}, "8.3", u, p, &fakeTarget{})
+	err := RunExtras(context.Background(), []string{"wp"}, "8.3", u, p, &fakeTarget{})
 	want := "A domain is required for wp (set MEOW_WP_DOMAIN)."
 	if err == nil || err.Error() != want {
 		t.Fatalf("got err %v, want %q", err, want)
@@ -201,9 +200,9 @@ func TestRunDryRunCertbotAndErrors(t *testing.T) {
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out, DryRun: true})
 	target := &fakeTarget{}
-	err := Run(context.Background(), []string{"certbot"}, "8.3", u, nil, target)
+	err := RunExtras(context.Background(), []string{"certbot"}, "8.3", u, nil, target)
 	if err != nil {
-		t.Fatalf("Run dry-run certbot failed: %v", err)
+		t.Fatalf("RunExtras dry-run certbot failed: %v", err)
 	}
 	if len(target.called) != 0 {
 		t.Fatalf("expected Certbot target to be skipped in dry-run, got %v", target.called)
@@ -213,11 +212,11 @@ func TestRunDryRunCertbotAndErrors(t *testing.T) {
 	}
 
 	hookErr := errors.New("boom")
-	if err := Run(context.Background(), []string{"pma"}, "8.3", nil, nil, &fakeTarget{err: hookErr}); !errors.Is(err, hookErr) {
+	if err := RunExtras(context.Background(), []string{"pma"}, "8.3", nil, nil, &fakeTarget{err: hookErr}); !errors.Is(err, hookErr) {
 		t.Fatalf("expected target error, got %v", err)
 	}
 
-	if err := Run(context.Background(), []string{"bogus"}, "8.3", nil, nil, nil); err == nil || !strings.Contains(err.Error(), "Unknown extra 'bogus'") {
+	if err := RunExtras(context.Background(), []string{"bogus"}, "8.3", nil, nil, nil); err == nil || !strings.Contains(err.Error(), "Unknown extra 'bogus'") {
 		t.Fatalf("expected unknown extra error, got %v", err)
 	}
 }

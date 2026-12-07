@@ -16,9 +16,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/distro"
-	"meow/internal/core/fresh"
-	"meow/internal/core/fsx"
-	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack"
 	"meow/internal/core/state"
@@ -97,7 +94,7 @@ type cliEnv struct {
 	numCPU   func() int
 
 	ui       *ui.UI
-	prompter *prompt.Prompter
+	prompter *ui.Prompter
 	runner   sys.Runner
 	http     *http.Client
 	state    state.Store
@@ -115,7 +112,7 @@ func (h Host) openEnv(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
 
 func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 	h = h.withDefaults()
-	r := fsx.NewRoot(h.Root)
+	r := sys.NewRoot(h.Root)
 	root := r.String()
 	hostRoot := r.IsHost()
 	getenv := h.Getenv
@@ -158,7 +155,7 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 		Version:      Version,
 	}
 	httpClient := &http.Client{Timeout: 30 * time.Second}
-	prompter := &prompt.Prompter{UI: u, In: in, Getenv: getenv}
+	prompter := &ui.Prompter{UI: u, In: in, Getenv: getenv}
 	stk := stack.New(stack.Options{
 		Root:         root,
 		Runner:       runner,
@@ -228,7 +225,7 @@ func cmdCtx(cmd *cobra.Command) context.Context {
 // migrateIfNeeded runs legacy bash-to-Go server migration when running as root
 // (or against a test root).
 func migrateIfNeeded(ctx context.Context, h Host, root string, creds *secrets.Store, errOut io.Writer, dry bool) error {
-	if fsx.NewRoot(root).IsHost() && h.Geteuid() != 0 {
+	if sys.NewRoot(root).IsHost() && h.Geteuid() != 0 {
 		return nil
 	}
 	migUI := ui.New(ui.Options{
@@ -250,7 +247,7 @@ func migrateIfNeeded(ctx context.Context, h Host, root string, creds *secrets.St
 
 // openCredsStore opens the encrypted credentials store.
 func openCredsStore(root string) *secrets.Store {
-	r := fsx.NewRoot(root)
+	r := sys.NewRoot(root)
 	encPath := r.Path(strings.TrimPrefix(secrets.DefaultStorePath, "/"))
 	keyPath := r.Path(strings.TrimPrefix(secrets.DefaultKeyPath, "/"))
 	plainPath := r.Path(strings.TrimPrefix(secrets.DefaultPlaintextPath, "/"))
@@ -299,12 +296,12 @@ func flagOrEnv(cmd *cobra.Command, flagName, envName, def string, getenv func(st
 	return def
 }
 
-func (e *cliEnv) freshChecker(d distro.Distro) fresh.Checker {
-	var pkg fresh.Packages
+func (e *cliEnv) freshChecker(d distro.Distro) stack.FreshChecker {
+	var pkg stack.FreshPackages
 	if d != nil {
 		pkg = d
 	}
-	return fresh.Checker{
+	return stack.FreshChecker{
 		Distro: pkg,
 		Svc:    e.stack.Svc,
 		State:  e.state,

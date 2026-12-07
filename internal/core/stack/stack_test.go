@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"meow/internal/core/distro"
-	"meow/internal/core/osinfo"
 	"meow/internal/core/stack/php"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
@@ -18,9 +17,9 @@ import (
 	"meow/internal/core/ui"
 )
 
-func newTestDistro(t *testing.T, root string, runner sys.Runner) (osinfo.Info, distro.Distro) {
+func newTestDistro(t *testing.T, root string, runner sys.Runner) (sys.OSInfo, distro.Distro) {
 	t.Helper()
-	info := osinfo.Info{ID: "debian", Version: "12", Family: "debian", Arch: "x86_64"}
+	info := sys.OSInfo{ID: "debian", Version: "12", Family: "debian", Arch: "x86_64"}
 	d, err := distro.New(distro.Options{Info: info, Root: root, Runner: runner})
 	if err != nil {
 		t.Fatalf("distro.New: %v", err)

@@ -1,5 +1,5 @@
 // Package htpasswd manages nginx basic-auth files without apache2-utils.
-package htpasswd
+package login
 
 import (
 	"crypto/rand"

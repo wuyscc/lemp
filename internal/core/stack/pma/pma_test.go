@@ -15,7 +15,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/login"
 	"meow/internal/core/stack/nginx"
@@ -27,11 +26,11 @@ import (
 
 type fakeDistro struct{}
 
-func (fakeDistro) PHPSock(ver string) string                { return "/run/php/php" + ver + "-fpm.sock" }
+func (fakeDistro) PHPSock(ver string) string                         { return "/run/php/php" + ver + "-fpm.sock" }
 func (fakeDistro) SELinuxPath(context.Context, string, string) error { return nil }
-func (fakeDistro) NginxFixLabels(context.Context) error     { return nil }
-func (fakeDistro) PHPFPMBin(ver string) string              { return "php-fpm" + ver }
-func (fakeDistro) PHPFPMService(ver string) string          { return "php" + ver + "-fpm" }
+func (fakeDistro) NginxFixLabels(context.Context) error              { return nil }
+func (fakeDistro) PHPFPMBin(ver string) string                       { return "php-fpm" + ver }
+func (fakeDistro) PHPFPMService(ver string) string                   { return "php" + ver + "-fpm" }
 
 type fakeSvc struct{ reloaded []string }
 
@@ -127,7 +126,7 @@ func setupPMA(t *testing.T, env map[string]string, runner *fakeRunner, httpClien
 	u := ui.New(ui.Options{Out: &out, Err: &out, Runner: runner})
 	svc := &fakeSvc{}
 	tx := txn.New(runner, u, fakeDistro{}, svc)
-	p := &prompt.Prompter{
+	p := &ui.Prompter{
 		UI: u,
 		Getenv: func(k string) string {
 			return env[k]
@@ -157,8 +156,8 @@ func TestInstallAndChecksum(t *testing.T) {
 		status int
 		body   []byte
 	}{
-		versionURL:     {body: []byte(`{"version":"5.2.1"}`)},
-		url:            {body: tgz},
+		versionURL:      {body: []byte(`{"version":"5.2.1"}`)},
+		url:             {body: tgz},
 		url + ".sha256": {body: []byte(sum + "  phpMyAdmin-5.2.1-all-languages.tar.gz\n")},
 	}}
 

@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/prompt"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/state"
 	"meow/internal/core/svc"
@@ -82,7 +81,7 @@ func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
 	if envMap == nil {
 		envMap = map[string]string{}
 	}
-	p := &prompt.Prompter{
+	p := &ui.Prompter{
 		UI:     u,
 		Getenv: func(k string) string { return envMap[k] },
 	}

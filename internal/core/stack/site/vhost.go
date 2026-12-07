@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/stack/nginx"
+	"meow/internal/core/sys"
 )
 
 func (d Vhosts) readOurs(domain string) (string, error) {
@@ -99,7 +99,7 @@ func (d Vhosts) Write(domain, typ, phpVer, root, body string) error {
 		b.WriteByte('\n')
 	}
 	b.WriteString(body)
-	return fsx.WriteFile(d.Path(domain), []byte(b.String()), 0o644)
+	return sys.WriteFile(d.Path(domain), []byte(b.String()), 0o644)
 }
 
 // IncludeHas reports whether domain is ours and contains an "include <inc>;" directive.
@@ -121,7 +121,7 @@ func (d Vhosts) IncludeAdd(domain, inc string, dropDirectives ...string) error {
 	if res == s {
 		return nil
 	}
-	return fsx.WriteFile(d.Path(domain), []byte(res), 0o644)
+	return sys.WriteFile(d.Path(domain), []byte(res), 0o644)
 }
 
 // IncludeRemove drops any "include <inc>;" lines matching any of incs. It fails
@@ -132,5 +132,5 @@ func (d Vhosts) IncludeRemove(domain string, incs ...string) error {
 		return err
 	}
 	res := nginx.RemoveInclude(s, incs...)
-	return fsx.WriteFile(d.Path(domain), []byte(res), 0o644)
+	return sys.WriteFile(d.Path(domain), []byte(res), 0o644)
 }

@@ -12,8 +12,8 @@ import (
 	"sort"
 	"strings"
 
-	"meow/internal/core/fsx"
 	"meow/internal/core/stack/nginx"
+	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 )
 
@@ -94,7 +94,7 @@ func (c Cfg) WriteSnippet(ver string) error {
 	data := "# managed by meow: follows 'meow php set' (post_max_size, max_execution_time); included by the site vhosts\n" +
 		"client_max_body_size " + body + ";\n" +
 		"fastcgi_read_timeout " + t + "s;\n"
-	if err := fsx.WriteFile(snip, []byte(data), 0o644); err != nil {
+	if err := sys.WriteFile(snip, []byte(data), 0o644); err != nil {
 		return fmt.Errorf("write nginx snippet: %w", err)
 	}
 	return nil
@@ -232,7 +232,7 @@ func (c Cfg) Upgrade() error {
 			return err
 		}
 		res := nginx.InsertInclude(string(b), snip, "client_max_body_size", "fastcgi_read_timeout")
-		if err := fsx.WriteFile(p, []byte(res), 0o644); err != nil {
+		if err := sys.WriteFile(p, []byte(res), 0o644); err != nil {
 			return err
 		}
 	}
@@ -261,7 +261,7 @@ func (c Cfg) Upgrade() error {
 		if hasNL {
 			res += "\n"
 		}
-		if err := fsx.WriteFile(p, []byte(res), 0o644); err != nil {
+		if err := sys.WriteFile(p, []byte(res), 0o644); err != nil {
 			return err
 		}
 	}

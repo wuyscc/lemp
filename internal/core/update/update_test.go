@@ -14,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/prompt"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -319,7 +318,7 @@ func TestRunCheckOnlyDryRunDecline(t *testing.T) {
 	t.Run("prompt decline cancels", func(t *testing.T) {
 		binDir := makeBin(t)
 		u, out, _ := newTestUI()
-		p := &prompt.Prompter{
+		p := &ui.Prompter{
 			UI:     u,
 			In:     strings.NewReader("n\n"),
 			Getenv: func(string) string { return "" },
@@ -394,7 +393,7 @@ func TestRunInstallCLIAndFull(t *testing.T) {
 
 		sumPath := filepath.Join(root, "state", "release.sha256")
 		u, out, _ := newTestUI()
-		p := &prompt.Prompter{
+		p := &ui.Prompter{
 			UI:     u,
 			Getenv: func(k string) string { return map[string]string{"MEOW_YES": "1"}[k] },
 		}
@@ -450,7 +449,7 @@ func TestRunInstallCLIAndFull(t *testing.T) {
 			t.Fatal(err)
 		}
 		u, _, _ := newTestUI()
-		p := &prompt.Prompter{
+		p := &ui.Prompter{
 			UI:     u,
 			Getenv: func(k string) string { return map[string]string{"MEOW_UPDATE": "y"}[k] },
 		}
@@ -502,7 +501,7 @@ func TestRunInstallCLIAndFull(t *testing.T) {
 
 		binDir := t.TempDir()
 		u, _, _ := newTestUI()
-		p := &prompt.Prompter{
+		p := &ui.Prompter{
 			UI:     u,
 			Getenv: func(k string) string { return map[string]string{"MEOW_YES": "1"}[k] },
 		}
@@ -577,7 +576,7 @@ func TestRunRejectsBadArchivesAndChecksums(t *testing.T) {
 				t.Fatal(err)
 			}
 			u, _, _ := newTestUI()
-			p := &prompt.Prompter{
+			p := &ui.Prompter{
 				UI:     u,
 				Getenv: func(k string) string { return map[string]string{"MEOW_YES": "1"}[k] },
 			}
@@ -647,7 +646,7 @@ func TestUpdaterRunFullRefreshesAndRestartsPanelUnits(t *testing.T) {
 
 	runner := sys.NewFake()
 	u, _, _ := newTestUI()
-	p := &prompt.Prompter{
+	p := &ui.Prompter{
 		UI:     u,
 		Getenv: func(k string) string { return map[string]string{"MEOW_YES": "1"}[k] },
 	}

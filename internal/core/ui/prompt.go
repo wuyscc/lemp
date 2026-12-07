@@ -1,6 +1,6 @@
 // Package prompt is the Go port of init/lib/prompt.sh: questions with
 // MEOW_<NAME> presets for unattended runs.
-package prompt
+package ui
 
 import (
 	"bufio"
@@ -9,8 +9,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-
-	"meow/internal/core/ui"
 )
 
 // ErrNoInput is returned when an interactive read is needed but impossible.
@@ -25,7 +23,7 @@ type Option struct{ Value, Label string }
 // A Prompter is not goroutine-safe. In is read through one buffered reader
 // created on first use, so reassigning In after the first read has no effect.
 type Prompter struct {
-	UI     *ui.UI
+	UI     *UI
 	In     io.Reader
 	Getenv func(string) string
 

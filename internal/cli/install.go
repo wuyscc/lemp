@@ -9,13 +9,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/distro"
-	"meow/internal/core/extras"
-	"meow/internal/core/prompt"
+	"meow/internal/core/stack"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/php"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
+	"meow/internal/core/ui"
 )
 
 func newInstallCmd(h Host) *cobra.Command {
@@ -58,7 +58,7 @@ func (e *cliEnv) runInstall() error {
 	start := time.Now()
 	e.ui.Title(fmt.Sprintf("meow install on %s %s", e.stack.Info.ID, e.stack.Info.Version))
 
-	dbEngine, err := e.prompter.Choose("DB_ENGINE", "Database engine", "mariadb", []prompt.Option{
+	dbEngine, err := e.prompter.Choose("DB_ENGINE", "Database engine", "mariadb", []ui.Option{
 		{Value: "mariadb", Label: "MariaDB"},
 		{Value: "mysql", Label: "MySQL"},
 		{Value: "none", Label: "None"},
@@ -184,14 +184,14 @@ func (e *cliEnv) runInstall() error {
 	}
 
 	e.ui.Step("Extras")
-	selected, err := extras.Select(e.prompter, e.getenv)
+	selected, err := stack.SelectExtras(e.prompter, e.getenv)
 	if err != nil {
 		return err
 	}
 	if len(selected) == 0 {
 		e.ui.Info("No extras selected")
 	}
-	if err := extras.Run(e.ctx, selected, phpVer, e.ui, e.prompter, e.stack); err != nil {
+	if err := stack.RunExtras(e.ctx, selected, phpVer, e.ui, e.prompter, e.stack); err != nil {
 		return err
 	}
 

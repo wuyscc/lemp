@@ -320,8 +320,10 @@ func TestSiteValidation(t *testing.T) {
 			t.Errorf("%s: %d %v", c.field, code, out["error"])
 		}
 	}
-	if len(se.h.calls) != 0 {
-		t.Fatalf("helper called for invalid input: %v", se.h.calls)
+	for _, c := range se.h.calls {
+		if c != rpc.ActionPHPList {
+			t.Fatalf("helper called for invalid input: %v", se.h.calls)
+		}
 	}
 
 	if code, _ := se.req(t, "POST", "/api/v1/sites", site("example.com")); code != 201 {
@@ -522,5 +524,67 @@ func TestPHPEndpoints(t *testing.T) {
 		if code, _ := se.req(t, "PUT", "/api/v1/php/"+v+"/ini", map[string]any{"ini": map[string]any{}}); code != 404 {
 			t.Errorf("%s: %d", v, code)
 		}
+	}
+}
+
+func TestPHPExtEndpoints(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.on = func(action string, args any) (any, bool) {
+		switch action {
+		case rpc.ActionPHPExtList:
+			return rpc.PHPExtListResult{Extensions: []string{"Core", "redis"}}, true
+		case rpc.ActionPHPExtAdd, rpc.ActionPHPExtRemove:
+			return rpc.ToolRunResult{Job: "job-1"}, true
+		}
+		return nil, false
+	}
+
+	// List extensions.
+	code, out := se.req(t, "GET", "/api/v1/php/8.3/extensions", nil)
+	if code != 200 {
+		t.Fatalf("GET extensions: %d %v", code, out)
+	}
+	exts := out["data"].(map[string]any)["extensions"].([]any)
+	if len(exts) != 2 || exts[0] != "Core" || exts[1] != "redis" {
+		t.Fatalf("unexpected extensions: %v", exts)
+	}
+
+	// Add extensions (202 async job).
+	se.h.calls = nil
+	code, out = se.req(t, "POST", "/api/v1/php/8.3/extensions", map[string]any{"extensions": []string{"redis", "imagick"}})
+	if code != 202 || !reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPExtAdd}) {
+		t.Fatalf("POST extensions: %d %v calls=%v", code, out, se.h.calls)
+	}
+
+	// Delete extension (202 async job).
+	se.h.calls = nil
+	code, out = se.req(t, "DELETE", "/api/v1/php/8.3/extensions/redis", nil)
+	if code != 202 || !reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPExtRemove}) {
+		t.Fatalf("DELETE extension: %d %v calls=%v", code, out, se.h.calls)
+	}
+
+	// Uninstalled PHP version -> 404.
+	for _, tc := range []struct{ method, path string; body any }{
+		{"GET", "/api/v1/php/7.4/extensions", nil},
+		{"POST", "/api/v1/php/7.4/extensions", map[string]any{"extensions": []string{"redis"}}},
+		{"DELETE", "/api/v1/php/7.4/extensions/redis", nil},
+	} {
+		if c, _ := se.req(t, tc.method, tc.path, tc.body); c != 404 {
+			t.Errorf("%s %s: got %d, want 404", tc.method, tc.path, c)
+		}
+	}
+
+	// Invalid extension names -> 422.
+	for _, body := range []any{
+		map[string]any{"extensions": []string{}},
+		map[string]any{"extensions": []string{"Redis"}},
+		map[string]any{"extensions": []string{"redis;rm"}},
+	} {
+		if c, _ := se.req(t, "POST", "/api/v1/php/8.3/extensions", body); c != 422 {
+			t.Errorf("POST %v: got %d, want 422", body, c)
+		}
+	}
+	if c, _ := se.req(t, "DELETE", "/api/v1/php/8.3/extensions/BadExt", nil); c != 422 {
+		t.Errorf("DELETE BadExt: got %d, want 422", c)
 	}
 }

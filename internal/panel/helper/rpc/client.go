@@ -71,6 +71,10 @@ func (c *Client) SvcControl(ctx context.Context, args SvcControlArgs) (SvcContro
 	return callResult[SvcControlResult](ctx, c, ActionSvcControl, args)
 }
 
+func (c *Client) SvcTest(ctx context.Context, unit string) (SvcTestResult, error) {
+	return callResult[SvcTestResult](ctx, c, ActionSvcTest, SvcTestArgs{Unit: unit})
+}
+
 func (c *Client) SiteScan(ctx context.Context) (SiteScanResult, error) {
 	return callResult[SiteScanResult](ctx, c, ActionSiteScan, struct{}{})
 }
@@ -93,6 +97,34 @@ func (c *Client) DeletePool(ctx context.Context, args DeletePoolArgs) error {
 
 func (c *Client) WriteIni(ctx context.Context, args IniArgs) error {
 	return c.Call(ctx, ActionPHPWriteIni, args, nil)
+}
+
+func (c *Client) PHPExtList(ctx context.Context, php string) (PHPExtListResult, error) {
+	return callResult[PHPExtListResult](ctx, c, ActionPHPExtList, PHPExtListArgs{PHP: php})
+}
+
+func (c *Client) PHPExtAdd(ctx context.Context, args PHPExtArgs) (ToolRunResult, error) {
+	return callResult[ToolRunResult](ctx, c, ActionPHPExtAdd, args)
+}
+
+func (c *Client) PHPExtRemove(ctx context.Context, args PHPExtArgs) (ToolRunResult, error) {
+	return callResult[ToolRunResult](ctx, c, ActionPHPExtRemove, args)
+}
+
+func (c *Client) PHPList(ctx context.Context) (PHPListResult, error) {
+	return callResult[PHPListResult](ctx, c, ActionPHPList, struct{}{})
+}
+
+func (c *Client) PHPInstall(ctx context.Context, ver string) (ToolRunResult, error) {
+	return callResult[ToolRunResult](ctx, c, ActionPHPInstall, PHPVersionArgs{PHP: ver})
+}
+
+func (c *Client) PHPRemove(ctx context.Context, ver string, force bool) (ToolRunResult, error) {
+	return callResult[ToolRunResult](ctx, c, ActionPHPRemove, PHPVersionArgs{PHP: ver, Force: force})
+}
+
+func (c *Client) PHPDefault(ctx context.Context, ver string) error {
+	return c.Call(ctx, ActionPHPDefault, PHPVersionArgs{PHP: ver}, nil)
 }
 
 func (c *Client) NginxFileList(ctx context.Context) (NginxFileListResult, error) {

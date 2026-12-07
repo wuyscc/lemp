@@ -2680,6 +2680,74 @@
     }
    }
   },
+  "/php/install": {
+   "post": {
+    "tags": [
+     "php"
+    ],
+    "summary": "Install an additional PHP version (async job)",
+    "responses": {
+     "202": {
+      "description": "Job started"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/php/{version}": {
+   "delete": {
+    "tags": [
+     "php"
+    ],
+    "summary": "Remove an installed PHP version (async job)",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Job started"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
+  "/php/{version}/default": {
+   "post": {
+    "tags": [
+     "php"
+    ],
+    "summary": "Set the default PHP version",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     }
+    }
+   }
+  },
   "/php/{version}/ini": {
    "put": {
     "tags": [
@@ -2730,6 +2798,192 @@
            }
           }
          ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/php/{version}/extensions": {
+   "get": {
+    "tags": [
+     "php"
+    ],
+    "summary": "List loaded PHP extensions for a version",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "description": "Installed PHP version, e.g. 8.3",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "extensions": {
+               "type": "array",
+               "items": {
+                "type": "string"
+               }
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "php"
+    ],
+    "summary": "Install PHP extensions for a version",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "description": "Installed PHP version, e.g. 8.3",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "extensions"
+        ],
+        "properties": {
+         "extensions": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Envelope"
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/php/{version}/extensions/{ext}": {
+   "delete": {
+    "tags": [
+     "php"
+    ],
+    "summary": "Remove a PHP extension for a version",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "description": "Installed PHP version, e.g. 8.3",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "ext",
+      "in": "path",
+      "required": true,
+      "description": "PHP extension name, e.g. redis",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Envelope"
         }
        }
       }
@@ -4007,6 +4261,79 @@
            "properties": {
             "data": {
              "$ref": "#/components/schemas/Service"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/services/{unit}/test": {
+   "post": {
+    "tags": [
+     "services"
+    ],
+    "summary": "Test service configuration (nginx -t or php-fpm -t)",
+    "parameters": [
+     {
+      "name": "unit",
+      "in": "path",
+      "required": true,
+      "description": "Unit name from GET /services (nginx or php-fpm)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "required": [
+              "ok",
+              "output"
+             ],
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              },
+              "output": {
+               "type": "string"
+              }
+             }
             }
            }
           }

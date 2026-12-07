@@ -19,7 +19,6 @@ import (
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/stack/wp"
-	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 	coreupdate "meow/internal/core/update"
@@ -41,7 +40,7 @@ func (s *Server) checkTool(a rpc.ToolRunArgs) (rpc.ToolSpec, error) {
 		return rpc.ToolSpec{}, err
 	}
 	sp, _ := rpc.LookupToolSpec(a.Tool)
-	if a.PHP != "" && s.php[a.PHP] == nil {
+	if a.PHP != "" && !s.hasPHP(a.PHP) {
 		return sp, toolErr("php", "version not installed")
 	}
 	if a.DB && s.cfg.DB.Engine == "" {
@@ -185,39 +184,25 @@ func (s *Server) runTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writer) 
 }
 
 func (s *Server) runCoreTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writer) error {
-	runner := s.cfg.Runner
-	if runner == nil {
-		runner = sys.Exec{}
-	}
-	u := ui.New(ui.Options{
-		Out:    out,
-		Err:    out,
-		Runner: runner,
-		Colour: false,
-	})
-	root := s.cfg.Root
-	r := sys.NewRoot(root)
-	httpClient := &http.Client{Timeout: 30 * time.Second}
-	st := state.Store{Root: root}
-
 	if a.Tool == rpc.ToolVerify {
+		runner := s.cfg.Runner
+		if runner == nil {
+			runner = sys.Exec{}
+		}
 		return coreupdate.VerifyBinary(ctx, coreupdate.VerifyOptions{
-			HTTP:   httpClient,
-			UI:     u,
+			HTTP: &http.Client{Timeout: 30 * time.Second},
+			UI: ui.New(ui.Options{
+				Out:    out,
+				Err:    out,
+				Runner: runner,
+				Colour: false,
+			}),
 			Arch:   runtime.GOARCH,
-			BinDir: r.Path("usr/local/bin"),
+			BinDir: sys.NewRoot(s.cfg.Root).Path("usr/local/bin"),
 		})
 	}
 
-	stk := stack.New(stack.Options{
-		Root:      root,
-		Runner:    runner,
-		UI:        u,
-		HTTP:      httpClient,
-		State:     st,
-		Creds:     s.cfg.CredsStore,
-		OwnedFile: s.cfg.OwnedFile,
-	})
+	stk := s.newStack(out)
 
 	if a.Tool == rpc.ToolVersions {
 		if _, err := stk.EnsureDistro(); err != nil {

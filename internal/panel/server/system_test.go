@@ -121,6 +121,51 @@ func TestServiceActions(t *testing.T) {
 	}
 }
 
+func TestServiceTestConfig(t *testing.T) {
+	se := newSiteEnv(t)
+	stateFake(se, map[string]string{"nginx": "active"})
+	prev := se.h.on
+	se.h.on = func(action string, args any) (any, bool) {
+		if action == rpc.ActionSvcTest {
+			a := args.(rpc.SvcTestArgs)
+			if a.Unit == "nginx" {
+				return rpc.SvcTestResult{OK: true, Output: "nginx: test is successful"}, true
+			}
+			return rpc.SvcTestResult{OK: false, Output: "ERROR: syntax error"}, true
+		}
+		return prev(action, args)
+	}
+
+	code, out := se.req(t, "POST", "/api/v1/services/nginx/test", nil)
+	if d, _ := out["data"].(map[string]any); code != 200 || d["ok"] != true || d["output"] != "nginx: test is successful" {
+		t.Fatalf("nginx: %d %v", code, out)
+	}
+
+	code, out = se.req(t, "POST", "/api/v1/services/php8.3-fpm/test", nil)
+	if d, _ := out["data"].(map[string]any); code != 200 || d["ok"] != false || d["output"] != "ERROR: syntax error" {
+		t.Fatalf("php-fpm: %d %v", code, out)
+	}
+
+	if code, out := se.req(t, "POST", "/api/v1/services/mariadb/test", nil); code != 422 {
+		t.Fatalf("mariadb: %d %v", code, out)
+	}
+	if code, out := se.req(t, "POST", "/api/v1/services/sshd/test", nil); code != 404 {
+		t.Fatalf("sshd: %d %v", code, out)
+	}
+
+	se.h.fail[rpc.ActionSvcTest] = &rpc.Error{Code: rpc.CodeInvalidArgs, Message: "unsupported"}
+	if code, out := se.req(t, "POST", "/api/v1/services/nginx/test", nil); code != 422 {
+		t.Fatalf("invalid args: %d %v", code, out)
+	}
+	se.h.fail[rpc.ActionSvcTest] = errors.New("helper down")
+	if code, out := se.req(t, "POST", "/api/v1/services/nginx/test", nil); code != 502 {
+		t.Fatalf("helper err: %d %v", code, out)
+	}
+	if res, _ := do(t, se.app, "POST", "/api/v1/services/nginx/test", "", se.tok, false); res.StatusCode != 403 {
+		t.Fatalf("csrf: %d", res.StatusCode)
+	}
+}
+
 func writeLog(t *testing.T, se *siteEnv, name, content string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(se.logDir, name), []byte(content), 0o644); err != nil {

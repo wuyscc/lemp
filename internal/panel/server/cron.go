@@ -69,20 +69,19 @@ func (cj *cronJobs) command(site *Site, e CronEntry) string {
 }
 
 // push renders the site's cron file from entries (none removes it).
-func (cj *cronJobs) push(ctx context.Context, site *Site, entries []CronEntry) error {
+func (cj *cronJobs) push(site *Site, entries []CronEntry) error {
 	es := make([]rpc.CronEntry, 0, len(entries))
 	for _, e := range entries {
 		es = append(es, rpc.CronEntry{Schedule: e.Schedule, Kind: e.Kind, Script: e.Script, Enabled: e.Enabled})
 	}
-	if err := cj.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain, Entries: es}); err != nil {
-		return cronErr(err)
-	}
-	return nil
+	return callHelperVoid(helperTimeout, cronErr, func(ctx context.Context) error {
+		return cj.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain, Entries: es})
+	})
 }
 
 // revert restores the cron file to entries after a failed DB write.
-func (cj *cronJobs) revert(ctx context.Context, site *Site, entries []CronEntry) {
-	if err := cj.push(ctx, site, entries); err != nil {
+func (cj *cronJobs) revert(site *Site, entries []CronEntry) {
+	if err := cj.push(site, entries); err != nil {
 		log.Printf("cron: revert failed: %v", err)
 	}
 }
@@ -150,16 +149,14 @@ func (cj *cronJobs) create(c fiber.Ctx) error {
 	if len(cur) >= rpc.MaxCronEntries {
 		return api.Err(fiber.StatusUnprocessableEntity, "too_many", "a site can have at most "+strconv.Itoa(rpc.MaxCronEntries)+" cron entries")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if err := cj.push(ctx, st, append(cur, e)); err != nil {
+	if err := cj.push(st, append(cur, e)); err != nil {
 		return err
 	}
 	now := time.Now().Unix()
 	res, err := cj.sites.db.Exec(`INSERT INTO cron_entries (site_id, schedule, kind, script, enabled, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, st.ID, e.Schedule, e.Kind, e.Script, e.Enabled, now, now)
 	if err != nil {
-		cj.revert(ctx, st, cur)
+		cj.revert(st, cur)
 		return err
 	}
 	id, _ := res.LastInsertId()
@@ -213,14 +210,12 @@ func (cj *cronJobs) update(c fiber.Ctx) error {
 	if !found {
 		return api.Err(fiber.StatusNotFound, "not_found", "cron entry not found")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if err := cj.push(ctx, st, next); err != nil {
+	if err := cj.push(st, next); err != nil {
 		return err
 	}
 	if _, err := cj.sites.db.Exec(`UPDATE cron_entries SET schedule = ?, kind = ?, script = ?, enabled = ?, updated_at = ?
 		WHERE id = ? AND site_id = ?`, e.Schedule, e.Kind, e.Script, e.Enabled, time.Now().Unix(), cid, st.ID); err != nil {
-		cj.revert(ctx, st, cur)
+		cj.revert(st, cur)
 		return err
 	}
 	return cj.respond(c, st, cid, fiber.StatusOK)
@@ -252,13 +247,11 @@ func (cj *cronJobs) remove(c fiber.Ctx) error {
 	if !found {
 		return api.Err(fiber.StatusNotFound, "not_found", "cron entry not found")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if err := cj.push(ctx, st, next); err != nil {
+	if err := cj.push(st, next); err != nil {
 		return err
 	}
 	if _, err := cj.sites.db.Exec(`DELETE FROM cron_entries WHERE id = ? AND site_id = ?`, cid, st.ID); err != nil {
-		cj.revert(ctx, st, cur)
+		cj.revert(st, cur)
 		return err
 	}
 	return api.OK(c, fiber.Map{})

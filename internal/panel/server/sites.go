@@ -265,6 +265,14 @@ func (s *sites) hasPHP(v string) bool {
 			return true
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
+	defer cancel()
+	vers, _ := s.currentPHPs(ctx)
+	for _, p := range vers {
+		if p.Version == v {
+			return true
+		}
+	}
 	return false
 }
 

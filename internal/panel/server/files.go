@@ -45,26 +45,6 @@ type renameReq struct {
 	To   string `json:"to" validate:"required,file_path"`
 }
 
-func callFileVoid(fn func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if err := fn(ctx); err != nil {
-		return fileErr(err)
-	}
-	return nil
-}
-
-func callFileResult[T any](fn func(context.Context) (T, error)) (T, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	res, err := fn(ctx)
-	if err != nil {
-		var zero T
-		return zero, fileErr(err)
-	}
-	return res, nil
-}
-
 // queryPath reads ?path=, which may be empty only if allowEmpty (the site root).
 func queryPath(c fiber.Ctx, allowEmpty bool) (string, error) {
 	p := c.Query("path")
@@ -83,7 +63,7 @@ func (f *fileMgr) list(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	res, err := callFileResult(func(ctx context.Context) (rpc.FSListResult, error) {
+	res, err := callHelper(helperTimeout, fileErr, func(ctx context.Context) (rpc.FSListResult, error) {
 		return f.h.FSList(ctx, rpc.FileArgs{Domain: st.Domain, Path: p})
 	})
 	if err != nil {
@@ -105,7 +85,7 @@ func (f *fileMgr) read(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	res, err := callFileResult(func(ctx context.Context) (rpc.FSReadResult, error) {
+	res, err := callHelper(helperTimeout, fileErr, func(ctx context.Context) (rpc.FSReadResult, error) {
 		return f.h.FSRead(ctx, rpc.FileArgs{Domain: st.Domain, Path: p})
 	})
 	if err != nil {
@@ -126,7 +106,7 @@ func (f *fileMgr) write(c fiber.Ctx) error {
 	if len(in.Content) > rpc.MaxEditBytes {
 		return errTooLarge
 	}
-	if err := callFileVoid(func(ctx context.Context) error {
+	if err := callHelperVoid(helperTimeout, fileErr, func(ctx context.Context) error {
 		return f.h.FSWrite(ctx, rpc.FSWriteArgs{Domain: st.Domain, Path: in.Path, Content: in.Content})
 	}); err != nil {
 		return err
@@ -143,7 +123,7 @@ func (f *fileMgr) mkdir(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := callFileVoid(func(ctx context.Context) error {
+	if err := callHelperVoid(helperTimeout, fileErr, func(ctx context.Context) error {
 		return f.h.FSMkdir(ctx, rpc.FileArgs{Domain: st.Domain, Path: in.Path})
 	}); err != nil {
 		return err
@@ -162,7 +142,7 @@ func (f *fileMgr) remove(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := callFileVoid(func(ctx context.Context) error {
+	if err := callHelperVoid(helperTimeout, fileErr, func(ctx context.Context) error {
 		return f.h.FSDelete(ctx, rpc.FSDeleteArgs{Domain: st.Domain, Path: p, Recursive: c.Query("recursive") == "true"})
 	}); err != nil {
 		return err
@@ -179,7 +159,7 @@ func (f *fileMgr) rename(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := callFileVoid(func(ctx context.Context) error {
+	if err := callHelperVoid(helperTimeout, fileErr, func(ctx context.Context) error {
 		return f.h.FSRename(ctx, rpc.FSRenameArgs{Domain: st.Domain, From: in.From, To: in.To})
 	}); err != nil {
 		return err
@@ -224,7 +204,7 @@ func (f *fileMgr) upload(c fiber.Ctx) error {
 	}
 	args := rpc.FSUploadArgs{Domain: st.Domain, Path: path.Join(dir, name), Data: base64.StdEncoding.EncodeToString(data),
 		Overwrite: c.FormValue("overwrite") == "true"}
-	if err := callFileVoid(func(ctx context.Context) error {
+	if err := callHelperVoid(helperTimeout, fileErr, func(ctx context.Context) error {
 		return f.h.FSUpload(ctx, args)
 	}); err != nil {
 		return err

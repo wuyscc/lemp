@@ -165,6 +165,61 @@ func TestSvcControlExecErrors(t *testing.T) {
 	wantCode(t, s.Handle(ctx, rpc.Request{Action: rpc.ActionSvcControl, Args: raw}), rpc.CodeTimeout)
 }
 
+func TestSvcTest(t *testing.T) {
+	fx := &fakeExec{out: map[string][]byte{}, fail: map[string]error{}}
+	s, err := New(Config{
+		AllowedUIDs: []uint32{uint32(os.Getuid())},
+		Units:       []string{"nginx", "php8.3-fpm", "mariadb"},
+		PHP:         []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3"}},
+		Runner:      fx,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// nginx -t succeeds
+	fx.out["nginx -t"] = []byte("nginx: configuration file /etc/nginx/nginx.conf test is successful\n")
+	r := do(s, rpc.ActionSvcTest, rpc.SvcTestArgs{Unit: "nginx"})
+	wantCode(t, r, "")
+	var res rpc.SvcTestResult
+	json.Unmarshal(r.Data, &res)
+	if !res.OK || res.Output != "nginx: configuration file /etc/nginx/nginx.conf test is successful" {
+		t.Fatalf("got %+v", res)
+	}
+
+	// nginx -t fails: RPC still succeeds with OK=false and diagnostic output
+	fx.out["nginx -t"] = []byte("nginx: [emerg] unexpected \"}\" in /etc/nginx/conf.d/bad.conf:3\n")
+	fx.fail["nginx -t"] = errors.New("exit status 1")
+	r = do(s, rpc.ActionSvcTest, rpc.SvcTestArgs{Unit: "nginx"})
+	wantCode(t, r, "")
+	res = rpc.SvcTestResult{}
+	json.Unmarshal(r.Data, &res)
+	if res.OK || !strings.Contains(res.Output, "unexpected") {
+		t.Fatalf("got %+v", res)
+	}
+
+	// php-fpm -t succeeds
+	fx.out["/usr/sbin/php-fpm8.3 -t"] = []byte("NOTICE: configuration file /etc/php/8.3/fpm/php-fpm.conf test is successful\n")
+	r = do(s, rpc.ActionSvcTest, rpc.SvcTestArgs{Unit: "php8.3-fpm"})
+	wantCode(t, r, "")
+	res = rpc.SvcTestResult{}
+	json.Unmarshal(r.Data, &res)
+	if !res.OK || !strings.Contains(res.Output, "test is successful") {
+		t.Fatalf("got %+v", res)
+	}
+
+	// unsupported / disallowed units
+	wantCode(t, do(s, rpc.ActionSvcTest, rpc.SvcTestArgs{Unit: "mariadb"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(s, rpc.ActionSvcTest, rpc.SvcTestArgs{Unit: "sshd"}), rpc.CodeInvalidArgs)
+
+	// canceled context returns timeout
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fx.fail["/usr/sbin/php-fpm8.3 -t"] = context.Canceled
+	raw, _ := json.Marshal(rpc.SvcTestArgs{Unit: "php8.3-fpm"})
+	wantCode(t, s.Handle(ctx, rpc.Request{Action: rpc.ActionSvcTest, Args: raw}), rpc.CodeTimeout)
+}
+
 func TestNginxTestReload(t *testing.T) {
 	s, fx := newTestServer(t)
 	wantCode(t, do(s, rpc.ActionNginxTestReload, nil), "")

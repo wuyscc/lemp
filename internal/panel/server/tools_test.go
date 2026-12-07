@@ -64,8 +64,10 @@ func TestToolsCatalog(t *testing.T) {
 	if seen[rpc.ToolPMARemove]["confirm"] != true {
 		t.Fatal("remove needs confirmation")
 	}
-	if len(se.h.calls) != 0 {
-		t.Fatalf("catalog must not call the helper: %v", se.h.calls)
+	for _, c := range se.h.calls {
+		if c != rpc.ActionPHPList {
+			t.Fatalf("catalog must not run mutating helper actions: %v", se.h.calls)
+		}
 	}
 }
 

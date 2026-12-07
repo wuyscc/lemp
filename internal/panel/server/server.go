@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"io/fs"
 	"time"
@@ -104,15 +105,18 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/security/tokens/:id", sessionOnly, sec.revokeToken)
 	v1.Get("/security/sessions", sessionOnly, sec.listSessions)
 	v1.Delete("/security/sessions/:id", sessionOnly, sec.revokeSession)
+	st := &sites{db: db, env: e, h: h}
 	v1.Get("/system/env", func(c fiber.Ctx) error {
-		vers := make([]string, 0, len(e.PHP))
-		for _, p := range e.PHP {
-			vers = append(vers, p.Ver)
+		ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
+		defer cancel()
+		phps, _ := st.currentPHPs(ctx)
+		vers := make([]string, 0, len(phps))
+		for _, p := range phps {
+			vers = append(vers, p.Version)
 		}
 		return api.OK(c, fiber.Map{"os": e.OS, "family": e.Family, "db": e.DB, "php": vers})
 	})
 	v1.Get("/system/rules", systemRules)
-	st := &sites{db: db, env: e, h: h}
 	v1.Get("/sites", st.list)
 	v1.Get("/sites/importable", st.listImportable)
 	v1.Post("/sites/import", st.importSites)
@@ -160,7 +164,13 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/sites/:id/snippets/:name", ng.disable)
 	v1.Post("/sites/:id/vhost/reset", ng.resetVhost)
 	v1.Get("/php", st.phpInfo)
+	v1.Post("/php/install", sessionOnly, st.installPHP)
+	v1.Delete("/php/:version", sessionOnly, st.removePHP)
+	v1.Post("/php/:version/default", sessionOnly, st.setDefaultPHP)
 	v1.Put("/php/:version/ini", st.putIni)
+	v1.Get("/php/:version/extensions", st.listExt)
+	v1.Post("/php/:version/extensions", st.addExt)
+	v1.Delete("/php/:version/extensions/:ext", st.deleteExt)
 	d := &dbs{db: db, env: e, h: h}
 	v1.Get("/db-server", d.info)
 	v1.Get("/db-server/live", d.live)
@@ -185,6 +195,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Get("/system/metrics", metrics(sysinfo.New(e.SitesRoot)))
 	sv := &services{env: e, h: h}
 	v1.Get("/services", sv.list)
+	v1.Post("/services/:unit/test", sv.testConfig)
 	v1.Post("/services/:unit/:action", sv.act)
 	lg := newLogs(h)
 	v1.Get("/logs", lg.list)

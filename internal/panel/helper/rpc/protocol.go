@@ -15,6 +15,7 @@ import (
 
 const (
 	ActionSvcControl      = "svc.control"
+	ActionSvcTest         = "svc.test"
 	ActionNginxTestReload = "nginx.test_reload"
 	ActionFSWriteAtomic   = "fs.write_atomic"
 
@@ -34,6 +35,13 @@ const (
 	ActionPHPWritePool  = "php.write_pool"
 	ActionPHPDeletePool = "php.delete_pool"
 	ActionPHPWriteIni   = "php.write_ini"
+	ActionPHPExtList    = "php.ext.list"
+	ActionPHPExtAdd     = "php.ext.add"
+	ActionPHPExtRemove  = "php.ext.remove"
+	ActionPHPList       = "php.list"
+	ActionPHPInstall    = "php.install"
+	ActionPHPRemove     = "php.remove"
+	ActionPHPDefault    = "php.default"
 
 	ActionDBCreate          = "db.create"
 	ActionDBDrop            = "db.drop"
@@ -155,6 +163,17 @@ type SvcControlArgs struct {
 // SvcControlResult.State is the systemd ActiveState, set only for Op status.
 type SvcControlResult struct {
 	State string `json:"state,omitempty"`
+}
+
+// SvcTestArgs: Unit must be an allowlisted nginx or php-fpm unit.
+type SvcTestArgs struct {
+	Unit string `json:"unit"`
+}
+
+// SvcTestResult is the output of `nginx -t` or `<fpm_bin> -t`.
+type SvcTestResult struct {
+	OK     bool   `json:"ok"`
+	Output string `json:"output"`
 }
 
 // NginxTestReloadResult.Output is the output of `nginx -t`.
@@ -354,6 +373,22 @@ type DeletePoolArgs struct {
 type IniArgs struct {
 	PHP string         `json:"php"`
 	Ini map[string]int `json:"ini"`
+}
+
+// PHPExtListArgs lists loaded PHP modules for PHP.
+type PHPExtListArgs struct {
+	PHP string `json:"php"`
+}
+
+// PHPExtListResult is the sorted list of loaded PHP modules.
+type PHPExtListResult struct {
+	Extensions []string `json:"extensions"`
+}
+
+// PHPExtArgs installs or removes PHP extensions for PHP.
+type PHPExtArgs struct {
+	PHP        string   `json:"php"`
+	Extensions []string `json:"extensions"`
 }
 
 // DB actions: the helper builds every SQL statement itself from these typed,
@@ -780,6 +815,23 @@ type ToolJob struct {
 type ToolSecret struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
+}
+
+type PHPVersionInfo struct {
+	Version    string `json:"version"`
+	FPMService string `json:"fpm_service"`
+	Active     bool   `json:"active"`
+	Default    bool   `json:"default"`
+}
+
+type PHPListResult struct {
+	Versions  []PHPVersionInfo `json:"versions"`
+	Available []string         `json:"available"`
+}
+
+type PHPVersionArgs struct {
+	PHP   string `json:"php"`
+	Force bool   `json:"force,omitempty"`
 }
 
 // ToolStatusResult: Output is the captured text from byte Offset (clamped to

@@ -38,7 +38,7 @@ func (s *Server) svcControl(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if !s.units[a.Unit] {
+	if !s.hasUnit(a.Unit) {
 		return nil, errf(rpc.CodeInvalidArgs, "unit not allowed")
 	}
 	if !svcOps[a.Op] {
@@ -55,6 +55,38 @@ func (s *Server) svcControl(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, err
 	}
 	return rpc.SvcControlResult{}, nil
+}
+
+func (s *Server) svcTest(ctx context.Context, raw json.RawMessage) (any, error) {
+	a, err := decodeArgs[rpc.SvcTestArgs](raw)
+	if err != nil {
+		return nil, err
+	}
+	if !s.hasUnit(a.Unit) {
+		return nil, errf(rpc.CodeInvalidArgs, "unit not allowed")
+	}
+	var bin string
+	if a.Unit == "nginx" {
+		bin = "nginx"
+	} else {
+		for _, p := range s.phpVersions() {
+			if p.FPMService == a.Unit && p.FPMBin != "" {
+				bin = p.FPMBin
+				break
+			}
+		}
+	}
+	if bin == "" {
+		return nil, errf(rpc.CodeInvalidArgs, "config test is only supported for nginx and php-fpm")
+	}
+	res, err := s.cfg.Runner.Run(ctx, s.cmd(bin, "-t"))
+	if err != nil && ctx.Err() != nil {
+		return nil, errf(rpc.CodeTimeout, bin+": "+ctx.Err().Error())
+	}
+	return rpc.SvcTestResult{
+		OK:     err == nil,
+		Output: strings.TrimSpace(string(combinedOutput(res))),
+	}, nil
 }
 
 func (s *Server) nginxTestReload(ctx context.Context, raw json.RawMessage) (any, error) {

@@ -1,14 +1,68 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"log"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
+
+// toolHelperTimeout bounds one helper call; starting a job and reading its
+// status both return immediately.
+const toolHelperTimeout = 15 * time.Second
+
+// callHelper runs fn with a detached helperTimeout/toolHelperTimeout context and
+// maps any error through mapErr (defaulting to helperErr when mapErr is nil).
+func callHelper[T any](timeout time.Duration, mapErr func(error) error, fn func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	res, err := fn(ctx)
+	if err != nil {
+		var zero T
+		if mapErr != nil {
+			return zero, mapErr(err)
+		}
+		return zero, helperErr(err)
+	}
+	return res, nil
+}
+
+func callHelperVoid(timeout time.Duration, mapErr func(error) error, fn func(context.Context) error) error {
+	_, err := callHelper(timeout, mapErr, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, fn(ctx)
+	})
+	return err
+}
+
+// asyncJobErr maps helper errors for background-job actions (tools and PHP
+// install/extension jobs). invalid_args errors carry a structured Field and
+// fixed Message (never echoing a value), so they can be shown.
+func asyncJobErr(err error) error {
+	var he *rpc.Error
+	if !errors.As(err, &he) {
+		return helperErr(err)
+	}
+	switch he.Code {
+	case rpc.CodeBusy:
+		return api.Err(fiber.StatusConflict, "busy", "another tool is still running; wait for it to finish")
+	case rpc.CodeNotFound:
+		return api.Err(fiber.StatusNotFound, "not_found", "no such job (jobs are forgotten when the helper restarts)")
+	case rpc.CodeConflict:
+		return api.Err(fiber.StatusConflict, "site_exists", "a site for this domain already exists; the installer only creates new sites")
+	case rpc.CodeNoSite:
+		return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no site yet")
+	case rpc.CodeInvalidArgs:
+		if he.Field != "" {
+			return api.FieldErr(he.Field, he.Message)
+		}
+	}
+	return helperErr(err)
+}
 
 // helperErr maps helper failures to fixed API errors; the helper's message
 // (command output, paths) is logged, never sent to the browser.

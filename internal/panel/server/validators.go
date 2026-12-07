@@ -34,7 +34,7 @@ func newValidator() *api.Validator {
 	v.Register("acme_email", rpc.ValidEmail, "must be a valid email address")
 
 	v.Register("domain", rpc.ValidDomain, fmt.Sprintf("must be a lowercase domain name (at most %d chars)", rpc.MaxDomainLen))
-	v.Register("site_root", rpc.ValidRoot, "must be a relative path of letters, digits, '.', '_' and '-' segments")
+	v.Register("site_root", rpc.ValidRelDocRoot, "must be a relative path of letters, digits, '.', '_' and '-' segments")
 	v.Register("redirect_from", rpc.ValidRedirectFrom, "must be an absolute path like /old-page")
 	v.Register("redirect_to", rpc.ValidRedirectTo, "must be an absolute path or an http(s) URL")
 	v.Register("monitor_path", validMonitorPath, "must start with / and use URL path characters only (at most 200)")
@@ -46,6 +46,7 @@ func newValidator() *api.Validator {
 
 	v.Register("nginx_name", rpc.ValidNginxName, "must be NAME.conf or snippets/NAME.conf (letters, digits, '.', '_' and '-')")
 	v.Register("snippet_name", snippets.ValidName, "must be a snippet name from the catalogue")
+	v.Register("php_ext", rpc.ValidPHPExt, "must be 1-64 lowercase letters, digits, '_' or '-' starting with a letter or digit")
 
 	return v
 }

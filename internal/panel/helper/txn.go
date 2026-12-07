@@ -27,14 +27,14 @@ func (h helperTxn) NginxFixLabels(ctx context.Context) error {
 }
 
 func (h helperTxn) PHPFPMBin(ver string) string {
-	if p := h.s.php[ver]; p != nil {
+	if p := h.s.phpInfo(ver); p != nil {
 		return p.FPMBin
 	}
 	return "php-fpm" + ver
 }
 
 func (h helperTxn) PHPFPMService(ver string) string {
-	if p := h.s.php[ver]; p != nil {
+	if p := h.s.phpInfo(ver); p != nil {
 		return p.FPMService
 	}
 	return "php" + ver + "-fpm"

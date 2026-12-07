@@ -2,9 +2,7 @@ package server
 
 import (
 	"context"
-	"errors"
 	"strconv"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -22,10 +20,6 @@ import (
 // the most powerful thing the panel does, a bearer token (scoped, long-lived,
 // possibly in scripts) should not be able to start one, and job status hands
 // out generated credentials once, which only a logged-in person should see.
-
-// toolHelperTimeout bounds one helper call; starting a job and reading its
-// status both return immediately.
-const toolHelperTimeout = 15 * time.Second
 
 type toolArg struct {
 	Name     string             `json:"name"` // the request field: domain | php | db | pma | admin | settings
@@ -106,10 +100,11 @@ var toolCatalogMeta = map[string]toolMeta{
 	},
 }
 
-func toolCatalog(e *state.Env) []toolDef {
-	vers := make([]string, 0, len(e.PHP))
-	for _, p := range e.PHP {
-		vers = append(vers, p.Ver)
+func toolCatalog(ctx context.Context, e *state.Env, h *rpc.Client) []toolDef {
+	phps, _ := livePHPs(ctx, e, h)
+	vers := make([]string, 0, len(phps))
+	for _, p := range phps {
+		vers = append(vers, p.Version)
 	}
 	phpArg := toolArg{Name: "php", Type: "php", Label: "PHP version", Help: "Default: the installer's first PHP.", Options: vers}
 	pmaArg := toolArg{Name: "pma", Type: "bool", Label: "Enable phpMyAdmin on this site", Help: "Needs phpMyAdmin installed."}
@@ -178,36 +173,16 @@ type toolRunReq struct {
 }
 
 type tools struct {
-	h       *rpc.Client
-	catalog []toolDef
+	env *state.Env
+	h   *rpc.Client
 }
 
-func newTools(e *state.Env, h *rpc.Client) *tools { return &tools{h: h, catalog: toolCatalog(e)} }
+func newTools(e *state.Env, h *rpc.Client) *tools { return &tools{env: e, h: h} }
 
-func (t *tools) list(c fiber.Ctx) error { return api.OK(c, t.catalog) }
-
-// toolErr maps helper errors. invalid_args errors from the tools actions carry
-// a structured Field and fixed Message (never echoing a value), so they can be shown.
-func toolErr(err error) error {
-	var he *rpc.Error
-	if !errors.As(err, &he) {
-		return helperErr(err)
-	}
-	switch he.Code {
-	case rpc.CodeBusy:
-		return api.Err(fiber.StatusConflict, "busy", "another tool is still running; wait for it to finish")
-	case rpc.CodeNotFound:
-		return api.Err(fiber.StatusNotFound, "not_found", "no such job (jobs are forgotten when the helper restarts)")
-	case rpc.CodeConflict:
-		return api.Err(fiber.StatusConflict, "site_exists", "a site for this domain already exists; the installer only creates new sites")
-	case rpc.CodeNoSite:
-		return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no site yet")
-	case rpc.CodeInvalidArgs:
-		if he.Field != "" {
-			return api.FieldErr(he.Field, he.Message)
-		}
-	}
-	return helperErr(err)
+func (t *tools) list(c fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
+	defer cancel()
+	return api.OK(c, toolCatalog(ctx, t.env, t.h))
 }
 
 func (t *tools) run(c fiber.Ctx) error {
@@ -223,22 +198,20 @@ func (t *tools) run(c fiber.Ctx) error {
 	if in.Admin != nil {
 		a.Admin = &rpc.WPAdmin{User: in.Admin.User, Email: in.Admin.Email, Password: in.Admin.Password, Title: in.Admin.Title}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
-	defer cancel()
-	res, err := t.h.ToolsRun(ctx, a)
+	res, err := callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
+		return t.h.ToolsRun(ctx, a)
+	})
 	if err != nil {
-		return toolErr(err)
+		return err
 	}
 	auditActor(c, nil, "tool "+id) // a catalog id, never user input
 	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job, "tool": id}})
 }
 
 func (t *tools) jobs(c fiber.Ctx) error {
-	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
-	defer cancel()
-	res, err := t.h.ToolsList(ctx)
+	res, err := callHelper(toolHelperTimeout, asyncJobErr, t.h.ToolsList)
 	if err != nil {
-		return toolErr(err)
+		return err
 	}
 	return api.OK(c, res.Jobs)
 }
@@ -258,11 +231,11 @@ func (t *tools) job(c fiber.Ctx) error {
 			return api.FieldErr("offset", "must be a non-negative integer")
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
-	defer cancel()
-	res, err := t.h.ToolsStatus(ctx, rpc.ToolStatusArgs{Job: id, Offset: off})
+	res, err := callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolStatusResult, error) {
+		return t.h.ToolsStatus(ctx, rpc.ToolStatusArgs{Job: id, Offset: off})
+	})
 	if err != nil {
-		return toolErr(err)
+		return err
 	}
 	return api.OK(c, res)
 }

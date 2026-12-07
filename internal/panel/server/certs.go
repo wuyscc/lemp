@@ -67,25 +67,16 @@ func (s *certs) decorate(i rpc.CertInfo) Cert {
 	return Cert{CertInfo: i, DaysLeft: days, Status: st}
 }
 
-func (s *certs) fetch(ctx context.Context) ([]rpc.CertInfo, error) {
-	res, err := s.h.CertList(ctx)
-	if err != nil {
-		return nil, certErr(err)
-	}
-	return res.Certs, nil
-}
-
 func (s *certs) list(c fiber.Ctx) error {
 	q, err := api.ParseList(c, certSort, certFilter, "not_after")
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	infos, err := s.fetch(ctx)
+	res, err := callHelper(helperTimeout, certErr, s.h.CertList)
 	if err != nil {
 		return err
 	}
+	infos := res.Certs
 	rows := []Cert{}
 	needle := strings.ToLower(q.Q)
 	for _, i := range infos {
@@ -136,11 +127,11 @@ func (s *certs) issue(c fiber.Ctx) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	info, err := s.h.CertIssue(ctx, rpc.CertIssueArgs{Domain: in.Domain, Email: in.Email})
+	info, err := callHelper(helperTimeout, certErr, func(ctx context.Context) (rpc.CertInfo, error) {
+		return s.h.CertIssue(ctx, rpc.CertIssueArgs{Domain: in.Domain, Email: in.Email})
+	})
 	if err != nil {
-		return certErr(err)
+		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: s.decorate(info)})
 }
@@ -155,11 +146,11 @@ func (s *certs) upload(c fiber.Ctx) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	info, err := s.h.CertUpload(ctx, rpc.CertUploadArgs{Domain: in.Domain, Cert: in.Cert, Key: in.Key})
+	info, err := callHelper(helperTimeout, certErr, func(ctx context.Context) (rpc.CertInfo, error) {
+		return s.h.CertUpload(ctx, rpc.CertUploadArgs{Domain: in.Domain, Cert: in.Cert, Key: in.Key})
+	})
 	if err != nil {
-		return certErr(err)
+		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: s.decorate(info)})
 }
@@ -180,11 +171,11 @@ func (s *certs) renew(c fiber.Ctx) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	info, err := s.h.CertRenew(ctx, d)
+	info, err := callHelper(helperTimeout, certErr, func(ctx context.Context) (rpc.CertInfo, error) {
+		return s.h.CertRenew(ctx, d)
+	})
 	if err != nil {
-		return certErr(err)
+		return err
 	}
 	return api.OK(c, s.decorate(info))
 }
@@ -196,10 +187,10 @@ func (s *certs) remove(c fiber.Ctx) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if err := s.h.CertRemove(ctx, d); err != nil {
-		return certErr(err)
+	if err := callHelperVoid(helperTimeout, certErr, func(ctx context.Context) error {
+		return s.h.CertRemove(ctx, d)
+	}); err != nil {
+		return err
 	}
 	return api.OK(c, fiber.Map{})
 }

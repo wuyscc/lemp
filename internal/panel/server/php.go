@@ -9,6 +9,9 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/stack/php"
+	"meow/internal/core/state"
+	"meow/internal/core/versions"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
@@ -16,6 +19,8 @@ import (
 type phpVersion struct {
 	Version    string         `json:"version"`
 	FPMService string         `json:"fpm_service"`
+	Active     bool           `json:"active"`
+	Default    bool           `json:"default"`
 	Ini        map[string]int `json:"ini"` // panel overrides; unset keys keep the installer defaults
 }
 
@@ -23,20 +28,57 @@ type iniReq struct {
 	Ini map[string]int `json:"ini"`
 }
 
+func livePHPs(ctx context.Context, env *state.Env, h *rpc.Client) ([]rpc.PHPVersionInfo, []string) {
+	if h != nil {
+		if res, err := h.PHPList(ctx); err == nil && len(res.Versions) > 0 {
+			return res.Versions, res.Available
+		}
+	}
+	installed := make(map[string]bool, len(env.PHP))
+	vers := make([]rpc.PHPVersionInfo, 0, len(env.PHP))
+	for i, p := range env.PHP {
+		installed[p.Ver] = true
+		vers = append(vers, rpc.PHPVersionInfo{
+			Version:    p.Ver,
+			FPMService: p.FPMService,
+			Default:    i == 0,
+		})
+	}
+	now := time.Now()
+	var avail []string
+	for _, r := range versions.FallbackRows("php") {
+		if !installed[r.Version] && versions.Status(r.EOL, now) != "EOL" {
+			avail = append(avail, r.Version)
+		}
+	}
+	if avail == nil {
+		avail = []string{}
+	}
+	return vers, avail
+}
+
+func (s *sites) currentPHPs(ctx context.Context) ([]rpc.PHPVersionInfo, []string) {
+	return livePHPs(ctx, s.env, s.h)
+}
+
 // phpInfo is GET /php: installed versions with their overrides, plus the
 // bounds the UI needs for ini keys and per-site pool tuning.
 func (s *sites) phpInfo(c fiber.Ctx) error {
-	vers := make([]phpVersion, 0, len(s.env.PHP))
-	for _, p := range s.env.PHP {
-		v, err := s.phpVersion(p.Ver)
+	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
+	defer cancel()
+	list, avail := s.currentPHPs(ctx)
+	vers := make([]phpVersion, 0, len(list))
+	for _, p := range list {
+		v, err := s.phpVersionWith(p.Version, p.FPMService, p.Active, p.Default)
 		if err != nil {
 			return err
 		}
 		vers = append(vers, *v)
 	}
 	return api.OK(c, fiber.Map{
-		"versions":   vers,
-		"ini_limits": rpc.IniLimits,
+		"versions":           vers,
+		"available_versions": avail,
+		"ini_limits":         rpc.IniLimits,
 		"pool_limits": fiber.Map{
 			"pm":           rpc.PMs,
 			"max_children": rpc.IniLimit{Min: rpc.MinChildren, Max: rpc.MaxChildren},
@@ -44,19 +86,30 @@ func (s *sites) phpInfo(c fiber.Ctx) error {
 	})
 }
 
+func (s *sites) phpVersionWith(ver, fpmService string, active, def bool) (*phpVersion, error) {
+	v := &phpVersion{Version: ver, FPMService: fpmService, Active: active, Default: def, Ini: map[string]int{}}
+	var ini string
+	err := s.db.QueryRow(`SELECT ini FROM php_settings WHERE version = ?`, ver).Scan(&ini)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	json.Unmarshal([]byte(ini), &v.Ini)
+	return v, nil
+}
+
 func (s *sites) phpVersion(ver string) (*phpVersion, error) {
-	for _, p := range s.env.PHP {
-		if p.Ver != ver {
-			continue
+	for i, p := range s.env.PHP {
+		if p.Ver == ver {
+			return s.phpVersionWith(p.Ver, p.FPMService, false, i == 0)
 		}
-		v := &phpVersion{Version: p.Ver, FPMService: p.FPMService, Ini: map[string]int{}}
-		var ini string
-		err := s.db.QueryRow(`SELECT ini FROM php_settings WHERE version = ?`, ver).Scan(&ini)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
+	defer cancel()
+	list, _ := s.currentPHPs(ctx)
+	for _, p := range list {
+		if p.Version == ver {
+			return s.phpVersionWith(p.Version, p.FPMService, p.Active, p.Default)
 		}
-		json.Unmarshal([]byte(ini), &v.Ini)
-		return v, nil
 	}
 	return nil, api.Err(fiber.StatusNotFound, "not_found", "php version not installed")
 }
@@ -80,10 +133,10 @@ func (s *sites) putIni(c fiber.Ctx) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	if err := s.h.WriteIni(ctx, rpc.IniArgs{PHP: ver, Ini: in.Ini}); err != nil {
-		return helperErr(err)
+	if err := callHelperVoid(helperTimeout, nil, func(ctx context.Context) error {
+		return s.h.WriteIni(ctx, rpc.IniArgs{PHP: ver, Ini: in.Ini})
+	}); err != nil {
+		return err
 	}
 	b, _ := json.Marshal(in.Ini)
 	if _, err := s.db.Exec(`INSERT INTO php_settings (version, ini, updated_at) VALUES (?, ?, ?)
@@ -95,4 +148,117 @@ func (s *sites) putIni(c fiber.Ctx) error {
 		return err
 	}
 	return api.OK(c, v)
+}
+
+type extReq struct {
+	Extensions []string `json:"extensions" validate:"required,min=1,max=50,dive,php_ext"`
+}
+
+func (s *sites) listExt(c fiber.Ctx) error {
+	ver := c.Params("version")
+	if _, err := s.phpVersion(ver); err != nil {
+		return err
+	}
+	res, err := callHelper(helperTimeout, nil, func(ctx context.Context) (rpc.PHPExtListResult, error) {
+		return s.h.PHPExtList(ctx, ver)
+	})
+	if err != nil {
+		return err
+	}
+	return api.OK(c, res)
+}
+
+func (s *sites) addExt(c fiber.Ctx) error {
+	ver := c.Params("version")
+	if _, err := s.phpVersion(ver); err != nil {
+		return err
+	}
+	in, err := api.Bind[extReq](c)
+	if err != nil {
+		return err
+	}
+	res, err := callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
+		return s.h.PHPExtAdd(ctx, rpc.PHPExtArgs{PHP: ver, Extensions: in.Extensions})
+	})
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job, "extensions": in.Extensions}})
+}
+
+func (s *sites) deleteExt(c fiber.Ctx) error {
+	ver := c.Params("version")
+	if _, err := s.phpVersion(ver); err != nil {
+		return err
+	}
+	ext := c.Params("ext")
+	if !rpc.ValidPHPExt(ext) {
+		return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
+			Fields: []api.FieldError{{Field: "ext", Message: "must be 1-64 lowercase letters, digits, '_' or '-' starting with a letter or digit"}}}
+	}
+	res, err := callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
+		return s.h.PHPExtRemove(ctx, rpc.PHPExtArgs{PHP: ver, Extensions: []string{ext}})
+	})
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job}})
+}
+
+type phpInstallReq struct {
+	Version string `json:"version" validate:"required,max=8"`
+}
+
+func (s *sites) installPHP(c fiber.Ctx) error {
+	in, err := api.Bind[phpInstallReq](c)
+	if err != nil {
+		return err
+	}
+	if !php.ValidVersion(in.Version) {
+		return api.FieldErr("version", "expected a PHP version like 8.3")
+	}
+	res, err := callHelper(toolHelperTimeout, func(err error) error {
+		var he *rpc.Error
+		if errors.As(err, &he) && he.Code == rpc.CodeConflict {
+			return api.Err(fiber.StatusConflict, "already_installed", he.Message)
+		}
+		return asyncJobErr(err)
+	}, func(ctx context.Context) (rpc.ToolRunResult, error) {
+		return s.h.PHPInstall(ctx, in.Version)
+	})
+	if err != nil {
+		return err
+	}
+	auditActor(c, nil, "php install "+in.Version)
+	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job, "version": in.Version}})
+}
+
+func (s *sites) removePHP(c fiber.Ctx) error {
+	ver := c.Params("version")
+	if _, err := s.phpVersion(ver); err != nil {
+		return err
+	}
+	force := c.Query("force") == "true" || c.Query("force") == "1"
+	res, err := callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
+		return s.h.PHPRemove(ctx, ver, force)
+	})
+	if err != nil {
+		return err
+	}
+	auditActor(c, nil, "php remove "+ver)
+	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job, "version": ver}})
+}
+
+func (s *sites) setDefaultPHP(c fiber.Ctx) error {
+	ver := c.Params("version")
+	if _, err := s.phpVersion(ver); err != nil {
+		return err
+	}
+	if err := callHelperVoid(helperTimeout, nil, func(ctx context.Context) error {
+		return s.h.PHPDefault(ctx, ver)
+	}); err != nil {
+		return err
+	}
+	auditActor(c, nil, "php default "+ver)
+	return api.OK(c, fiber.Map{"version": ver})
 }

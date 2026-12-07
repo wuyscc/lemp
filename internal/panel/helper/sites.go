@@ -13,12 +13,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"text/template"
 
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
-	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/panel/helper/rpc"
 )
@@ -303,95 +301,6 @@ func (s *Server) ensureSessionDir(domain string) error {
 	return nil
 }
 
-// snapshot is a managed file's state before a step changed it.
-type snapshot struct {
-	dir, base string
-	existed   bool
-	data      []byte
-	uid, gid  int
-	perm      fs.FileMode
-}
-
-type helperRunner struct{ s *Server }
-
-func (r helperRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
-	if c.Env == nil {
-		c.Env = helperEnv
-	}
-	return r.s.cfg.Runner.Run(ctx, c)
-}
-
-type helperDistro struct{ s *Server }
-
-func (d helperDistro) NginxFixLabels(ctx context.Context) error {
-	d.s.fixNginxLabels(ctx)
-	return nil
-}
-
-func (d helperDistro) PHPFPMBin(ver string) string {
-	if p := d.s.php[ver]; p != nil {
-		return p.FPMBin
-	}
-	return "php-fpm" + ver
-}
-
-func (d helperDistro) PHPFPMService(ver string) string {
-	if p := d.s.php[ver]; p != nil {
-		return p.FPMService
-	}
-	return "php" + ver + "-fpm"
-}
-
-type helperServices struct{ s *Server }
-
-func (sv helperServices) Reload(ctx context.Context, svc string) error {
-	_, err := sv.s.run(ctx, rpc.CodeExecFailed, "systemctl", "reload", "--", svc)
-	return err
-}
-
-func (sv helperServices) Restart(ctx context.Context, svc string) error {
-	_, err := sv.s.run(ctx, rpc.CodeExecFailed, "systemctl", "restart", "--", svc)
-	return err
-}
-
-// transact runs steps via core/txn and maps validation/reload failures to
-// helper protocol error codes.
-func (s *Server) transact(ctx context.Context, steps []txn.Step, targets ...string) error {
-	tx := txn.New(helperRunner{s}, nil, helperDistro{s}, helperServices{s})
-	err := tx.Transact(ctx, false, steps, targets...)
-	if err == nil {
-		return nil
-	}
-	var re *txn.ReloadError
-	if errors.As(err, &re) {
-		if re.RollbackErr != nil {
-			log.Printf("helper: rollback: %v", re.RollbackErr)
-		}
-		if re.ReapplyErr != nil {
-			log.Printf("helper: reload %s after rollback: %v", re.Service, re.ReapplyErr)
-		}
-	}
-	var he *rpc.Error
-	if errors.As(err, &he) {
-		return he
-	}
-	var ce *txn.CheckError
-	if errors.As(err, &ce) {
-		if ce.RollbackErr != nil {
-			log.Printf("helper: rollback: %v", ce.RollbackErr)
-		}
-		if ctx.Err() != nil {
-			return errf(rpc.CodeTimeout, ce.Cmd+": "+ctx.Err().Error())
-		}
-		code := rpc.CodeNginxTestFailed
-		if strings.HasPrefix(ce.Target, "php-fpm:") {
-			code = rpc.CodePHPTestFailed
-		}
-		return errf(code, strings.TrimSpace(ce.Cmd+": "+ce.Err.Error()+"\n"+string(ce.Output)))
-	}
-	return errf(rpc.CodeInternal, err.Error())
-}
-
 // fixNginxLabels repairs the SELinux label of /run/nginx.pid, which `nginx -t`
 // run as root can leave wrong (the confined service then cannot open it). Only
 // on the rhel family; best effort.
@@ -405,87 +314,4 @@ func (s *Server) fixNginxLabels(ctx context.Context) {
 	if _, err := s.cfg.Runner.Run(ctx, s.cmd("restorecon", "-F", "/run/nginx.pid")); err != nil {
 		log.Printf("helper: restorecon /run/nginx.pid: %v", err)
 	}
-}
-
-// take records the current state of dir/base. An existing entry must be a
-// regular file.
-func take(d *os.Root, dir, base string) (snapshot, error) {
-	sn := snapshot{dir: dir, base: base}
-	fi, err := d.Lstat(base)
-	if errors.Is(err, fs.ErrNotExist) {
-		return sn, nil
-	}
-	if err != nil {
-		return sn, errf(rpc.CodeIO, err.Error())
-	}
-	if !fi.Mode().IsRegular() {
-		return sn, errf(rpc.CodePathEscape, "managed file is not a regular file")
-	}
-	if sn.data, err = d.ReadFile(base); err != nil {
-		return sn, errf(rpc.CodeIO, err.Error())
-	}
-	st := fi.Sys().(*syscall.Stat_t)
-	sn.existed, sn.uid, sn.gid, sn.perm = true, int(st.Uid), int(st.Gid), fi.Mode().Perm()
-	return sn, nil
-}
-
-// put atomically writes dir/base owned by dir's owner (group gid if >= 0).
-func (s *Server) put(dir, base, content string, perm fs.FileMode, gid int) txn.Step {
-	return func() (func() error, bool, error) {
-		d, err := os.OpenRoot(dir)
-		if err != nil {
-			return nil, false, errf(rpc.CodeIO, err.Error())
-		}
-		defer d.Close()
-		sn, err := take(d, dir, base)
-		if err != nil {
-			return nil, false, err
-		}
-		fi, err := d.Stat(".")
-		if err != nil {
-			return nil, false, errf(rpc.CodeIO, err.Error())
-		}
-		st := fi.Sys().(*syscall.Stat_t)
-		if gid < 0 {
-			gid = int(st.Gid)
-		}
-		if err := sys.WriteFileRoot(d, base, []byte(content), perm, int(st.Uid), gid); err != nil {
-			return nil, false, errf(rpc.CodeIO, err.Error())
-		}
-		return sn.restore, true, nil
-	}
-}
-
-// remove deletes dir/base if present.
-func (s *Server) remove(dir, base string) txn.Step {
-	return func() (func() error, bool, error) {
-		d, err := os.OpenRoot(dir)
-		if err != nil {
-			return nil, false, errf(rpc.CodeIO, err.Error())
-		}
-		defer d.Close()
-		sn, err := take(d, dir, base)
-		if err != nil || !sn.existed {
-			return nil, false, err
-		}
-		if err := d.Remove(base); err != nil {
-			return nil, false, errf(rpc.CodeIO, err.Error())
-		}
-		return sn.restore, true, nil
-	}
-}
-
-func (sn snapshot) restore() error {
-	d, err := os.OpenRoot(sn.dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	if !sn.existed {
-		if err := d.Remove(sn.base); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	return sys.WriteFileRoot(d, sn.base, sn.data, sn.perm, sn.uid, sn.gid)
 }

@@ -1,0 +1,113 @@
+package helper
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"log"
+	"strings"
+
+	"meow/internal/core/sys"
+	"meow/internal/core/txn"
+	"meow/internal/panel/helper/rpc"
+)
+
+type helperTxn struct{ s *Server }
+
+func (h helperTxn) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+	if c.Env == nil {
+		c.Env = helperEnv
+	}
+	return h.s.cfg.Runner.Run(ctx, c)
+}
+
+func (h helperTxn) NginxFixLabels(ctx context.Context) error {
+	h.s.fixNginxLabels(ctx)
+	return nil
+}
+
+func (h helperTxn) PHPFPMBin(ver string) string {
+	if p := h.s.php[ver]; p != nil {
+		return p.FPMBin
+	}
+	return "php-fpm" + ver
+}
+
+func (h helperTxn) PHPFPMService(ver string) string {
+	if p := h.s.php[ver]; p != nil {
+		return p.FPMService
+	}
+	return "php" + ver + "-fpm"
+}
+
+func (h helperTxn) Reload(ctx context.Context, svc string) error {
+	_, err := h.s.run(ctx, rpc.CodeExecFailed, "systemctl", "reload", "--", svc)
+	return err
+}
+
+func (h helperTxn) Restart(ctx context.Context, svc string) error {
+	_, err := h.s.run(ctx, rpc.CodeExecFailed, "systemctl", "restart", "--", svc)
+	return err
+}
+
+// transact runs steps via core/txn and maps validation/reload failures to
+// helper protocol error codes.
+func (s *Server) transact(ctx context.Context, steps []txn.Step, targets ...string) error {
+	a := helperTxn{s}
+	tx := txn.New(a, nil, a, a)
+	err := tx.Transact(ctx, false, steps, targets...)
+	if err == nil {
+		return nil
+	}
+	var re *txn.ReloadError
+	if errors.As(err, &re) {
+		if re.RollbackErr != nil {
+			log.Printf("helper: rollback: %v", re.RollbackErr)
+		}
+		if re.ReapplyErr != nil {
+			log.Printf("helper: reload %s after rollback: %v", re.Service, re.ReapplyErr)
+		}
+	}
+	var he *rpc.Error
+	if errors.As(err, &he) {
+		return he
+	}
+	var ce *txn.CheckError
+	if errors.As(err, &ce) {
+		if ce.RollbackErr != nil {
+			log.Printf("helper: rollback: %v", ce.RollbackErr)
+		}
+		if ctx.Err() != nil {
+			return errf(rpc.CodeTimeout, ce.Cmd+": "+ctx.Err().Error())
+		}
+		code := rpc.CodeNginxTestFailed
+		if strings.HasPrefix(ce.Target, "php-fpm:") {
+			code = rpc.CodePHPTestFailed
+		}
+		return errf(code, strings.TrimSpace(ce.Cmd+": "+ce.Err.Error()+"\n"+string(ce.Output)))
+	}
+	return errf(rpc.CodeInternal, err.Error())
+}
+
+func wrapRootStep(step txn.Step) txn.Step {
+	return func() (func() error, bool, error) {
+		undo, changed, err := step()
+		if err != nil {
+			if errors.Is(err, txn.ErrNotRegular) {
+				return nil, false, errf(rpc.CodePathEscape, "managed file is not a regular file")
+			}
+			return nil, false, errf(rpc.CodeIO, err.Error())
+		}
+		return undo, changed, nil
+	}
+}
+
+// put atomically writes dir/base owned by dir's owner (group gid if >= 0).
+func (s *Server) put(dir, base, content string, perm fs.FileMode, gid int) txn.Step {
+	return wrapRootStep(txn.RootPut(dir, base, content, perm, gid))
+}
+
+// remove deletes dir/base if present.
+func (s *Server) remove(dir, base string) txn.Step {
+	return wrapRootStep(txn.RootRemove(dir, base))
+}

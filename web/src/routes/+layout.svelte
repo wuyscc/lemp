@@ -7,6 +7,7 @@
 	import { Menu, X, Sun, Moon, Monitor, LogOut, Palette, Search, Settings, Plus, ChevronDown } from '@lucide/svelte';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
+	import MeowLogo from '#lib/components/MeowLogo.svelte';
 	import Toaster from '#lib/components/Toaster.svelte';
 	import { logout as apiLogout } from '#lib/api/auth.js';
 	import { moreNav, nav, primaryNav } from '#lib/nav.js';
@@ -48,7 +49,7 @@
 	<header class="sticky top-0 z-30 border-b bg-card/95 backdrop-blur-xs">
 		<div class="mx-auto flex h-12 max-w-[1920px] items-stretch 2xl:border-x">
 			<a href="/" class="flex shrink-0 items-center gap-2 px-3 sm:px-4 text-xs font-semibold tracking-[0.2em] whitespace-nowrap uppercase transition-opacity duration-150 hover:opacity-80">
-				<span class="size-3 bg-primary" aria-hidden="true"></span>meow
+				<MeowLogo class="size-4 text-primary" />meow
 			</a>
 
 			<nav aria-label="Main" class="hidden min-w-0 flex-1 items-stretch border-l xl:flex">

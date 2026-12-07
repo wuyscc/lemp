@@ -114,7 +114,7 @@ type Server struct {
 
 	backupRunning atomic.Bool // a backup.run or backup.restore is in flight
 
-	tools *toolState
+	tools *jobRunner
 }
 
 func New(cfg Config) (*Server, error) {
@@ -133,7 +133,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.ToolTimeout <= 0 {
 		cfg.ToolTimeout = 30 * time.Minute
 	}
-	s := &Server{cfg: cfg, units: map[string]bool{}, ioTimeout: 5 * time.Second, tools: newToolState()}
+	s := &Server{cfg: cfg, units: map[string]bool{}, ioTimeout: 5 * time.Second, tools: newJobRunner()}
 	for _, u := range cfg.Units {
 		if !unitRe.MatchString(u) {
 			return nil, fmt.Errorf("helper: invalid unit name %q", u)

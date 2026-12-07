@@ -1,10 +1,7 @@
 package helper
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +10,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"text/tabwriter"
 	"time"
 	"unicode"
@@ -36,27 +31,6 @@ import (
 // Output is kept in memory only (jobs do not survive a helper restart). One
 // job runs at a time.
 
-const (
-	toolOutputCap = 256 << 10 // retained output bytes (trimmed to this once a quarter over)
-	maxToolJobs   = 20        // finished jobs kept for tools.list / tools.status
-	maxToolLine   = 8192
-)
-
-var (
-	toolJobRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
-	ansiRe    = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
-	adminUser = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,60}$`)
-)
-
-var toolSpecs = func() map[string]rpc.ToolSpec {
-	cat := rpc.ToolSpecs()
-	m := make(map[string]rpc.ToolSpec, len(cat))
-	for _, sp := range cat {
-		m[sp.ID] = sp
-	}
-	return m
-}()
-
 // toolErr: Field is the validated field name and Message is a fixed reason; it never echoes a value.
 func toolErr(field, reason string) error {
 	return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: field, Message: reason}
@@ -71,50 +45,17 @@ func printable(s string) bool {
 	return true
 }
 
-// checkTool validates a request against its spec.
+// checkTool validates a request against its spec and host state.
 func (s *Server) checkTool(a rpc.ToolRunArgs) (rpc.ToolSpec, error) {
-	sp, ok := toolSpecs[a.Tool]
-	if !ok {
-		return sp, toolErr("tool", "unknown tool")
+	if err := rpc.CheckToolRunArgs(a); err != nil {
+		return rpc.ToolSpec{}, err
 	}
-	switch {
-	case sp.Domain == "" && a.Domain != "":
-		return sp, toolErr("domain", "not used by this tool")
-	case sp.Domain != "" && !rpc.ValidDomain(a.Domain):
-		return sp, toolErr("domain", "must be a valid domain")
-	case !sp.PHP && a.PHP != "":
-		return sp, toolErr("php", "not used by this tool")
-	case a.PHP != "" && s.php[a.PHP] == nil:
+	sp, _ := rpc.LookupToolSpec(a.Tool)
+	if a.PHP != "" && s.php[a.PHP] == nil {
 		return sp, toolErr("php", "version not installed")
-	case !sp.DB && a.DB:
-		return sp, toolErr("db", "not used by this tool")
-	case a.DB && s.cfg.DB.Engine == "":
+	}
+	if a.DB && s.cfg.DB.Engine == "" {
 		return sp, toolErr("db", "no database server is installed")
-	case !sp.PMA && a.PMA:
-		return sp, toolErr("pma", "not used by this tool")
-	case !sp.Admin && a.Admin != nil:
-		return sp, toolErr("admin", "not used by this tool")
-	case !sp.Settings && a.Settings != nil:
-		return sp, toolErr("settings", "not used by this tool")
-	case sp.Settings && len(a.Settings) == 0:
-		return sp, toolErr("settings", "at least one setting is required")
-	}
-	for k, v := range a.Settings {
-		if !site.ValidSetting(k, v) {
-			return sp, toolErr("settings."+k, "not an allowed setting or value")
-		}
-	}
-	if ad := a.Admin; ad != nil {
-		switch {
-		case !adminUser.MatchString(ad.User):
-			return sp, toolErr("admin.user", "1-60 characters: letters, digits and . _ @ -")
-		case ad.Email != "" && !rpc.ValidEmail(ad.Email):
-			return sp, toolErr("admin.email", "must be a valid email address")
-		case ad.Password != "" && (len(ad.Password) < 8 || len(ad.Password) > 128 || !printable(ad.Password)):
-			return sp, toolErr("admin.password", "8-128 printable characters")
-		case len(ad.Title) > 100 || !printable(ad.Title):
-			return sp, toolErr("admin.title", "at most 100 printable characters")
-		}
 	}
 	return sp, nil
 }
@@ -134,80 +75,11 @@ func (s *Server) vhostExists(domain string) (bool, error) {
 	return false, errf(rpc.CodeIO, err.Error())
 }
 
-// ---- job state ----
-
-type toolJob struct {
-	mu        sync.Mutex
-	info      rpc.ToolJob
-	data      []byte // retained output
-	base      int64  // stream offset of data[0]
-	masks     []string
-	secrets   []rpc.ToolSecret // not yet handed out
-	credKeys  []credWant
-	prevCreds map[string]string
-}
-
 type credWant struct{ key, label string }
-
-type toolState struct {
-	mu      sync.Mutex
-	jobs    []*toolJob // oldest first
-	running bool
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
-}
-
-func newToolState() *toolState {
-	ctx, cancel := context.WithCancel(context.Background())
-	return &toolState{ctx: ctx, cancel: cancel}
-}
 
 // Close cancels a running tools job and waits for it. Call on helper shutdown.
 func (s *Server) Close() {
-	s.tools.cancel()
-	s.tools.wg.Wait()
-}
-
-func maskAll(line string, masks []string) string {
-	for _, m := range masks {
-		if len(m) >= 4 {
-			line = strings.ReplaceAll(line, m, strings.Repeat("*", len(m))) // same length: offsets stay valid
-		}
-	}
-	return line
-}
-
-func cleanLine(l string) string {
-	l = ansiRe.ReplaceAllString(l, "")
-	l = strings.ToValidUTF8(l, "?")
-	l = strings.Map(func(r rune) rune {
-		if r == '\t' || unicode.IsPrint(r) {
-			return r
-		}
-		return -1
-	}, l)
-	return strings.TrimRight(l, " \t")
-}
-
-func (j *toolJob) addLine(l string) {
-	if l = cleanLine(l); l == "" {
-		return
-	}
-	if len(l) > maxToolLine {
-		l = l[:maxToolLine]
-	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	j.data = append(j.data, maskAll(l, j.masks)...)
-	j.data = append(j.data, '\n')
-	if over := len(j.data) - toolOutputCap; over > toolOutputCap/4 {
-		if i := bytes.IndexByte(j.data[over:], '\n'); i >= 0 {
-			over += i + 1
-		}
-		j.base += int64(over)
-		j.data = append([]byte(nil), j.data[over:]...)
-	}
+	s.tools.Close()
 }
 
 func credKeyOf(domain string) string {
@@ -243,52 +115,37 @@ func wantedCreds(a rpc.ToolRunArgs) []credWant {
 
 // snapshotCreds records existing values for wanted keys before the job starts,
 // so harvest only surfaces credentials created or updated by this job.
-func (s *Server) snapshotCreds(j *toolJob) {
-	if s.cfg.CredsStore == nil || len(j.credKeys) == 0 {
-		return
+func (s *Server) snapshotCreds(credKeys []credWant) map[string]string {
+	if s.cfg.CredsStore == nil || len(credKeys) == 0 {
+		return nil
 	}
-	prev := make(map[string]string, len(j.credKeys))
-	for _, w := range j.credKeys {
+	prev := make(map[string]string, len(credKeys))
+	for _, w := range credKeys {
 		if v, ok, err := s.cfg.CredsStore.Get(w.key); err == nil && ok {
 			prev[w.key] = v
 		}
 	}
-	j.prevCreds = prev
+	return prev
 }
 
 // harvest reads newly generated or updated values from CredsStore (only the
 // wanted keys) so they can be shown once.
-func (s *Server) harvest(j *toolJob) {
-	if s.cfg.CredsStore == nil || len(j.credKeys) == 0 {
-		return
+func (s *Server) harvest(credKeys []credWant, prevCreds map[string]string) []rpc.ToolSecret {
+	if s.cfg.CredsStore == nil || len(credKeys) == 0 {
+		return nil
 	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	for _, w := range j.credKeys {
+	var out []rpc.ToolSecret
+	for _, w := range credKeys {
 		v, ok, err := s.cfg.CredsStore.Get(w.key)
 		if err != nil || !ok || v == "" || len(v) > 256 || !printable(v) {
 			continue
 		}
-		if prev, had := j.prevCreds[w.key]; had && prev == v {
+		if prev, had := prevCreds[w.key]; had && prev == v {
 			continue
 		}
-		j.secrets = append(j.secrets, rpc.ToolSecret{Label: w.label, Value: v})
-		j.masks = append(j.masks, v)
+		out = append(out, rpc.ToolSecret{Label: w.label, Value: v})
 	}
-	// Mask in what was already captured (same length, so offsets hold).
-	for _, sec := range j.secrets {
-		if len(sec.Value) >= 4 {
-			j.data = bytes.ReplaceAll(j.data, []byte(sec.Value), bytes.Repeat([]byte("*"), len(sec.Value)))
-		}
-	}
-}
-
-func newJobID() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b[:]), nil
+	return out
 }
 
 func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
@@ -313,68 +170,20 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 			return nil, errf(rpc.CodeConflict, "a vhost for this domain already exists")
 		}
 	}
-	id, err := newJobID()
-	if err != nil {
-		return nil, errf(rpc.CodeInternal, err.Error())
-	}
-	j := &toolJob{
-		info:     rpc.ToolJob{ID: id, Tool: a.Tool, Domain: a.Domain, State: rpc.ToolRunning, ExitCode: -1, StartedAt: time.Now().UTC()},
-		credKeys: wantedCreds(a),
-	}
-	s.snapshotCreds(j)
+	credKeys := wantedCreds(a)
+	prevCreds := s.snapshotCreds(credKeys)
+	var masks []string
 	if a.Admin != nil && a.Admin.Password != "" {
-		j.masks = append(j.masks, a.Admin.Password)
+		masks = append(masks, a.Admin.Password)
 	}
-
-	t := s.tools
-	t.mu.Lock()
-	if t.running || t.ctx.Err() != nil {
-		t.mu.Unlock()
-		return nil, errf(rpc.CodeBusy, "another tool is still running")
+	id, err := s.tools.Start(
+		a.Tool, a.Domain, s.cfg.ToolTimeout, masks,
+		func(ctx context.Context, out io.Writer) error { return s.runTool(ctx, a, out) },
+		func() []rpc.ToolSecret { return s.harvest(credKeys, prevCreds) },
+	)
+	if err != nil {
+		return nil, err
 	}
-	t.running = true
-	t.jobs = append(t.jobs, j)
-	if len(t.jobs) > maxToolJobs {
-		t.jobs = t.jobs[len(t.jobs)-maxToolJobs:]
-	}
-	t.wg.Add(1)
-	t.mu.Unlock()
-
-	go func() {
-		defer t.wg.Done()
-		ctx, cancel := context.WithTimeout(t.ctx, s.cfg.ToolTimeout)
-		defer cancel()
-		w := &lineWriter{on: j.addLine}
-		err := s.runTool(ctx, a, w)
-		if err != nil {
-			fmt.Fprintf(w, "%v\n", err)
-		}
-		w.Flush()
-		state := rpc.ToolOK
-		code := 0
-		switch {
-		case errors.Is(ctx.Err(), context.DeadlineExceeded):
-			state = rpc.ToolTimeout
-			code = -1
-		case err != nil:
-			state = rpc.ToolFailed
-			code = 1
-			var ee *sys.ExitError
-			if errors.As(err, &ee) && ee.Code >= 0 {
-				code = ee.Code
-			}
-		}
-		if state == rpc.ToolOK {
-			s.harvest(j)
-		}
-		now := time.Now().UTC()
-		j.mu.Lock()
-		j.info.State, j.info.ExitCode, j.info.FinishedAt = state, code, &now
-		j.mu.Unlock()
-		t.mu.Lock()
-		t.running = false
-		t.mu.Unlock()
-	}()
 	return rpc.ToolRunResult{Job: id}, nil
 }
 
@@ -502,60 +311,17 @@ func (s *Server) runCoreTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writ
 	}
 }
 
-func (t *toolState) find(id string) *toolJob {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, j := range t.jobs {
-		if j.info.ID == id {
-			return j
-		}
-	}
-	return nil
-}
-
 func (s *Server) toolsStatus(_ context.Context, raw json.RawMessage) (any, error) {
 	a, err := decodeArgs[rpc.ToolStatusArgs](raw)
 	if err != nil {
 		return nil, err
 	}
-	if !toolJobRe.MatchString(a.Job) || a.Offset < 0 {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid job or offset")
-	}
-	j := s.tools.find(a.Job)
-	if j == nil {
-		return nil, errf(rpc.CodeNotFound, "no such job")
-	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	res := rpc.ToolStatusResult{ToolJob: j.info, NextOffset: j.base + int64(len(j.data))}
-	off := a.Offset
-	if off < j.base {
-		off, res.Truncated = j.base, true
-	}
-	if off > res.NextOffset {
-		off = res.NextOffset
-	}
-	res.Offset = off
-	res.Output = string(j.data[off-j.base:])
-	if j.info.State != rpc.ToolRunning && len(j.secrets) > 0 {
-		res.Secrets, j.secrets = j.secrets, nil // handed out once
-	}
-	return res, nil
+	return s.tools.Status(a.Job, a.Offset)
 }
 
 func (s *Server) toolsList(_ context.Context, raw json.RawMessage) (any, error) {
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	t := s.tools
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	res := rpc.ToolListResult{Jobs: make([]rpc.ToolJob, 0, len(t.jobs))}
-	for i := len(t.jobs) - 1; i >= 0; i-- {
-		j := t.jobs[i]
-		j.mu.Lock()
-		res.Jobs = append(res.Jobs, j.info)
-		j.mu.Unlock()
-	}
-	return res, nil
+	return rpc.ToolListResult{Jobs: s.tools.List()}, nil
 }

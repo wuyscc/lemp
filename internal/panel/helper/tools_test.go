@@ -120,7 +120,7 @@ func (f *toolFix) status(t *testing.T, job string, off int64) rpc.ToolStatusResu
 func (f *toolFix) wait(t *testing.T, job string) rpc.ToolStatusResult {
 	t.Helper()
 	for i := 0; i < 500; i++ {
-		f.s.tools.wg.Wait()
+		f.s.tools.Wait()
 		if st := f.status(t, job, 0); st.State != rpc.ToolRunning {
 			return st
 		}

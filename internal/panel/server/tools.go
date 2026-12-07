@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"regexp"
 	"strconv"
 	"time"
 
@@ -211,18 +210,9 @@ func toolErr(err error) error {
 	return helperErr(err)
 }
 
-func (t *tools) known(id string) bool {
-	for _, d := range t.catalog {
-		if d.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
 func (t *tools) run(c fiber.Ctx) error {
 	id := c.Params("tool")
-	if !t.known(id) {
+	if _, ok := rpc.LookupToolSpec(id); !ok {
 		return api.Err(fiber.StatusNotFound, "not_found", "unknown tool")
 	}
 	in, err := api.Bind[toolRunReq](c)
@@ -253,14 +243,12 @@ func (t *tools) jobs(c fiber.Ctx) error {
 	return api.OK(c, res.Jobs)
 }
 
-var jobIDRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
-
 // job returns the status and the output from ?offset= (default 0). When the
 // job has ended successfully the first call also carries `secrets` (database
 // or login passwords meow generated); the helper forgets them after that.
 func (t *tools) job(c fiber.Ctx) error {
 	id := c.Params("id")
-	if !jobIDRe.MatchString(id) {
+	if !rpc.ValidJobID(id) {
 		return api.Err(fiber.StatusNotFound, "not_found", "no such job")
 	}
 	var off int64

@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"meow/internal/core/distro"
@@ -44,6 +46,7 @@ type Options struct {
 	Creds     *secrets.Store
 	LookPath  func(string) (string, error)
 	Getenv    func(string) string
+	NumCPU    func() int
 	DryRun    bool
 	OwnedFile string // optional override for db.OwnedFile when Root == ""
 
@@ -450,7 +453,18 @@ type TuneOptions struct {
 
 // TunePlan detects host RAM/CPU and computes the sizing plan for the current stack.
 func (s *Stack) TunePlan(opts TuneOptions) (tune.Inputs, tune.Plan) {
+	ramMBOverride := opts.RAMMB
+	if ramMBOverride == 0 {
+		ramMBOverride = getenvInt(s.opts.Getenv, "MEOW_RAM_MB")
+	}
+	cpusOverride := opts.CPUs
+	if cpusOverride == 0 {
+		cpusOverride = getenvInt(s.opts.Getenv, "MEOW_CPUS")
+	}
 	avgMB := opts.AvgMB
+	if avgMB <= 0 {
+		avgMB = getenvInt(s.opts.Getenv, "MEOW_AVG_MB")
+	}
 	if avgMB <= 0 {
 		avgMB = 64
 	}
@@ -460,9 +474,12 @@ func (s *Stack) TunePlan(opts TuneOptions) (tune.Inputs, tune.Plan) {
 	}
 	numCPU := opts.NumCPU
 	if numCPU == nil {
+		numCPU = s.opts.NumCPU
+	}
+	if numCPU == nil {
 		numCPU = runtime.NumCPU
 	}
-	ramMB, cpus := tune.Detect(readFile, numCPU, opts.RAMMB, opts.CPUs)
+	ramMB, cpus := tune.Detect(readFile, numCPU, ramMBOverride, cpusOverride)
 	haveDB := s.Env != nil && s.Env.DB.Engine != ""
 	role := opts.Role
 	if role == "" {
@@ -544,4 +561,19 @@ func (s *Stack) InstallLaravel(ctx context.Context, domain, phpVer string) error
 // InstallPanel installs lemp-panel for domain.
 func (s *Stack) InstallPanel(ctx context.Context, domain string) error {
 	return s.Panel().Install(ctx, panel.InstallOptions{Domain: domain})
+}
+
+func getenvInt(getenv func(string) string, name string) int {
+	if getenv == nil {
+		return 0
+	}
+	s := strings.TrimSpace(getenv(name))
+	if s == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0
+	}
+	return n
 }

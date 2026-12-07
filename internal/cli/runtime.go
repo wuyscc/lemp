@@ -166,6 +166,7 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 		Creds:        creds,
 		LookPath:     h.LookPath,
 		Getenv:       getenv,
+		NumCPU:       h.NumCPU,
 		DryRun:       dry,
 		PMAVersion:   getenv("MEOW_PMA_VERSION"),
 		ACMEStaging:  getenv("MEOW_ACME_STAGING") == "1",

@@ -2,14 +2,12 @@ package cli
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/stack/php"
-	"meow/internal/core/state"
 )
 
 func newPHPCmd(h Host) *cobra.Command {
@@ -51,13 +49,6 @@ func newPHPCmd(h Host) *cobra.Command {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		ver := *setVer
-		if ver == "" {
-			ver = e.stack.DefaultPHP()
-		}
-		if ver == "" {
-			return fmt.Errorf("no PHP version installed")
-		}
 		kv := make(map[string]string, len(args))
 		for _, a := range args {
 			k, v, ok := strings.Cut(a, "=")
@@ -66,7 +57,7 @@ func newPHPCmd(h Host) *cobra.Command {
 			}
 			kv[k] = v
 		}
-		return e.stack.PHPCfg().Set(e.ctx, ver, kv)
+		return e.stack.SetPHPConfig(e.ctx, *setVer, kv)
 	})
 
 	root.AddCommand(
@@ -81,39 +72,28 @@ func newPHPCmd(h Host) *cobra.Command {
 	return root
 }
 
-func resolveInstalledPHP(e *cliEnv, ver string) (string, error) {
-	if ver == "" {
-		ver = e.stack.DefaultPHP()
-	}
-	if ver == "" {
-		return "", fmt.Errorf("no PHP version installed")
-	}
-	if !e.stack.HasPHP(ver) {
-		return "", fmt.Errorf("PHP %s is not installed", ver)
-	}
-	return ver, nil
-}
-
 func newPHPListCmd(h Host) *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
 		Short: "list installed PHP versions",
 		Args:  cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
-			env, err := e.loadInstalled()
+			if _, err := e.loadInstalled(); err != nil {
+				return err
+			}
+			rows, err := e.stack.ListPHP(e.ctx)
 			if err != nil {
 				return err
 			}
-			def := e.stack.DefaultPHP()
 			w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(w, "VERSION\tSERVICE\tSTATUS\tDEFAULT")
-			for _, p := range env.PHP {
+			for _, p := range rows {
 				status := "inactive"
-				if e.stack.Svc.Active(e.ctx, p.FPMService) {
+				if p.Active {
 					status = "active"
 				}
 				mark := ""
-				if p.Ver == def {
+				if p.Default {
 					mark = "*"
 				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Ver, p.FPMService, status, mark)
@@ -133,36 +113,10 @@ func newPHPInstallCmd(h Host) *cobra.Command {
 			if !php.ValidVersion(ver) {
 				return fmt.Errorf("bad PHP version: %s (expected like 8.3)", ver)
 			}
-			env, err := e.loadInstalled()
-			if err != nil {
+			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			if e.stack.HasPHP(ver) {
-				return fmt.Errorf("PHP %s is already installed", ver)
-			}
-			if err := e.stack.PHPInstaller().Install(e.ctx, ver); err != nil {
-				return err
-			}
-			if e.dry {
-				return nil
-			}
-			d := e.stack.Distro
-			entry := state.PHP{
-				Ver:        ver,
-				FPMService: d.PHPFPMService(ver),
-				FPMBin:     d.PHPFPMBin(ver),
-				PoolDir:    filepath.Dir(d.PHPPoolFile(ver)),
-				IniDir:     d.PHPIniDir(ver),
-				SockDir:    filepath.Dir(d.PHPSock(ver)),
-			}
-			phps := append(append([]state.PHP{}, env.PHP...), entry)
-			if err := e.state.UpdatePHP(env, phps); err != nil {
-				return err
-			}
-			if loaded, err := e.state.LoadEnv(); err == nil {
-				e.stack.Env = loaded
-			}
-			return e.tunePHPOnly()
+			return e.stack.InstallPHP(e.ctx, ver, e.getenv("MEOW_ROLE"), e.dry)
 		}),
 	}
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")
@@ -178,45 +132,10 @@ func newPHPRemoveCmd(h Host) *cobra.Command {
 	force := cmd.Flags().Bool("force", false, "remove even if sites still reference this PHP version")
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")
 	cmd.RunE = cliRun(h, func(e *cliEnv, args []string) error {
-		ver := args[0]
-		env, err := e.loadInstalled()
-		if err != nil {
+		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		if !e.stack.HasPHP(ver) {
-			return fmt.Errorf("PHP %s is not installed", ver)
-		}
-		if len(env.PHP) <= 1 {
-			return fmt.Errorf("cannot remove PHP %s: it is the only installed PHP version", ver)
-		}
-		if !*force {
-			sites, err := e.stack.Site().List()
-			if err != nil {
-				return err
-			}
-			var usedBy []string
-			for _, s := range sites {
-				if s.PHP == ver {
-					usedBy = append(usedBy, s.Domain)
-				}
-			}
-			if len(usedBy) > 0 {
-				return fmt.Errorf("PHP %s is in use by site(s): %s (use --force to remove anyway)", ver, strings.Join(usedBy, ", "))
-			}
-		}
-		if err := e.stack.PHPInstaller().Remove(e.ctx, ver); err != nil {
-			return err
-		}
-		if e.dry {
-			return nil
-		}
-		remaining := make([]state.PHP, 0, len(env.PHP)-1)
-		for _, p := range env.PHP {
-			if p.Ver != ver {
-				remaining = append(remaining, p)
-			}
-		}
-		return e.state.UpdatePHP(env, remaining)
+		return e.stack.RemovePHP(e.ctx, args[0], *force, e.dry)
 	})
 	return cmd
 }
@@ -228,21 +147,10 @@ func newPHPDefaultCmd(h Host) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			ver := args[0]
-			env, err := e.loadInstalled()
-			if err != nil {
+			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			if !e.stack.HasPHP(ver) {
-				return fmt.Errorf("PHP %s is not installed", ver)
-			}
-			reordered := make([]state.PHP, 0, len(env.PHP))
-			reordered = append(reordered, e.stack.PHPInfo(ver))
-			for _, p := range env.PHP {
-				if p.Ver != ver {
-					reordered = append(reordered, p)
-				}
-			}
-			if err := e.state.UpdatePHP(env, reordered); err != nil {
+			if err := e.stack.SetDefaultPHP(ver); err != nil {
 				return err
 			}
 			e.ui.OK("Default PHP version set to %s", ver)
@@ -267,11 +175,7 @@ func newPHPExtCmd(h Host) *cobra.Command {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		ver, err := resolveInstalledPHP(e, *listVer)
-		if err != nil {
-			return err
-		}
-		mods, err := e.stack.PHPInstaller().ListExt(e.ctx, ver)
+		mods, err := e.stack.ListPHPExt(e.ctx, *listVer)
 		if err != nil {
 			return err
 		}
@@ -292,11 +196,7 @@ func newPHPExtCmd(h Host) *cobra.Command {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		ver, err := resolveInstalledPHP(e, *addVer)
-		if err != nil {
-			return err
-		}
-		return e.stack.PHPInstaller().AddExt(e.ctx, ver, args)
+		return e.stack.AddPHPExt(e.ctx, *addVer, args)
 	})
 
 	remove := &cobra.Command{
@@ -310,11 +210,7 @@ func newPHPExtCmd(h Host) *cobra.Command {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		ver, err := resolveInstalledPHP(e, *removeVer)
-		if err != nil {
-			return err
-		}
-		return e.stack.PHPInstaller().RemoveExt(e.ctx, ver, args)
+		return e.stack.RemovePHPExt(e.ctx, *removeVer, args)
 	})
 
 	extCmd.AddCommand(list, add, remove)

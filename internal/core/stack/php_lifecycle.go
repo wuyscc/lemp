@@ -1,0 +1,192 @@
+package stack
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"meow/internal/core/stack/php"
+	"meow/internal/core/state"
+)
+
+// PHPStatus describes an installed PHP version and its FPM service state.
+type PHPStatus struct {
+	state.PHP
+	Active  bool
+	Default bool
+}
+
+func (s *Stack) phpEntry(ver string) state.PHP {
+	d := s.Distro
+	return state.PHP{
+		Ver:        ver,
+		FPMService: d.PHPFPMService(ver),
+		FPMBin:     d.PHPFPMBin(ver),
+		PoolDir:    filepath.Dir(d.PHPPoolFile(ver)),
+		IniDir:     d.PHPIniDir(ver),
+		SockDir:    filepath.Dir(d.PHPSock(ver)),
+	}
+}
+
+// ResolveInstalledPHP returns ver if installed, falling back to DefaultPHP when ver is empty.
+func (s *Stack) ResolveInstalledPHP(ver string) (string, error) {
+	if ver == "" {
+		ver = s.DefaultPHP()
+	}
+	if ver == "" {
+		return "", fmt.Errorf("no PHP version installed")
+	}
+	if !s.HasPHP(ver) {
+		return "", fmt.Errorf("PHP %s is not installed", ver)
+	}
+	return ver, nil
+}
+
+// ListPHP returns all installed PHP versions with their active and default status.
+func (s *Stack) ListPHP(ctx context.Context) ([]PHPStatus, error) {
+	if s.Env == nil {
+		return nil, nil
+	}
+	def := s.DefaultPHP()
+	out := make([]PHPStatus, 0, len(s.Env.PHP))
+	for _, p := range s.Env.PHP {
+		out = append(out, PHPStatus{
+			PHP:     p,
+			Active:  s.Svc.Active(ctx, p.FPMService),
+			Default: p.Ver == def,
+		})
+	}
+	return out, nil
+}
+
+// InstallPHP installs an additional PHP version, updates env.json, and re-tunes PHP-FPM.
+func (s *Stack) InstallPHP(ctx context.Context, ver, tuneRole string, dry bool) error {
+	if !php.ValidVersion(ver) {
+		return fmt.Errorf("bad PHP version: %s (expected like 8.3)", ver)
+	}
+	if s.Env == nil {
+		return fmt.Errorf("environment not loaded")
+	}
+	if s.HasPHP(ver) {
+		return fmt.Errorf("PHP %s is already installed", ver)
+	}
+	if err := s.PHPInstaller().Install(ctx, ver); err != nil {
+		return err
+	}
+	if dry {
+		return nil
+	}
+	phps := append(append([]state.PHP{}, s.Env.PHP...), s.phpEntry(ver))
+	if err := s.opts.State.UpdatePHP(s.Env, phps); err != nil {
+		return err
+	}
+	if loaded, err := s.opts.State.LoadEnv(); err == nil {
+		s.Env = loaded
+	}
+	if tuneRole == "" {
+		tuneRole = "shared"
+	}
+	return s.TunePHP(ctx, TuneOptions{Role: tuneRole})
+}
+
+// RemovePHP removes an installed PHP version unless it is the only version or in use by sites without force.
+func (s *Stack) RemovePHP(ctx context.Context, ver string, force, dry bool) error {
+	if !s.HasPHP(ver) {
+		return fmt.Errorf("PHP %s is not installed", ver)
+	}
+	if len(s.Env.PHP) <= 1 {
+		return fmt.Errorf("cannot remove PHP %s: it is the only installed PHP version", ver)
+	}
+	if !force {
+		sites, err := s.Site().List()
+		if err != nil {
+			return err
+		}
+		var usedBy []string
+		for _, st := range sites {
+			if st.PHP == ver {
+				usedBy = append(usedBy, st.Domain)
+			}
+		}
+		if len(usedBy) > 0 {
+			return fmt.Errorf("PHP %s is in use by site(s): %s (use --force to remove anyway)", ver, strings.Join(usedBy, ", "))
+		}
+	}
+	if err := s.PHPInstaller().Remove(ctx, ver); err != nil {
+		return err
+	}
+	if dry {
+		return nil
+	}
+	remaining := make([]state.PHP, 0, len(s.Env.PHP)-1)
+	for _, p := range s.Env.PHP {
+		if p.Ver != ver {
+			remaining = append(remaining, p)
+		}
+	}
+	if err := s.opts.State.UpdatePHP(s.Env, remaining); err != nil {
+		return err
+	}
+	if loaded, err := s.opts.State.LoadEnv(); err == nil {
+		s.Env = loaded
+	}
+	return nil
+}
+
+// SetDefaultPHP promotes ver to index 0 in env.json.
+func (s *Stack) SetDefaultPHP(ver string) error {
+	if !s.HasPHP(ver) {
+		return fmt.Errorf("PHP %s is not installed", ver)
+	}
+	reordered := make([]state.PHP, 0, len(s.Env.PHP))
+	reordered = append(reordered, s.PHPInfo(ver))
+	for _, p := range s.Env.PHP {
+		if p.Ver != ver {
+			reordered = append(reordered, p)
+		}
+	}
+	if err := s.opts.State.UpdatePHP(s.Env, reordered); err != nil {
+		return err
+	}
+	if loaded, err := s.opts.State.LoadEnv(); err == nil {
+		s.Env = loaded
+	}
+	return nil
+}
+
+// SetPHPConfig updates PHP settings for ver (or the default PHP version if ver is empty).
+func (s *Stack) SetPHPConfig(ctx context.Context, ver string, kv map[string]string) error {
+	ver, err := s.ResolveInstalledPHP(ver)
+	if err != nil {
+		return err
+	}
+	return s.PHPCfg().Set(ctx, ver, kv)
+}
+
+// ListPHPExt returns loaded PHP modules for ver (or the default PHP version if ver is empty).
+func (s *Stack) ListPHPExt(ctx context.Context, ver string) ([]string, error) {
+	ver, err := s.ResolveInstalledPHP(ver)
+	if err != nil {
+		return nil, err
+	}
+	return s.PHPInstaller().ListExt(ctx, ver)
+}
+
+// AddPHPExt installs PHP extensions for ver (or the default PHP version if ver is empty).
+func (s *Stack) AddPHPExt(ctx context.Context, ver string, exts []string) error {
+	ver, err := s.ResolveInstalledPHP(ver)
+	if err != nil {
+		return err
+	}
+	return s.PHPInstaller().AddExt(ctx, ver, exts)
+}
+
+// RemovePHPExt removes PHP extensions for ver (or the default PHP version if ver is empty).
+func (s *Stack) RemovePHPExt(ctx context.Context, ver string, exts []string) error {
+	ver, err := s.ResolveInstalledPHP(ver)
+	if err != nil {
+		return err
+	}
+	return s.PHPInstaller().RemoveExt(ctx, ver, exts)
+}

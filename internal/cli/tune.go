@@ -27,16 +27,20 @@ func newTuneCmd(h Host) *cobra.Command {
 	return cmd
 }
 
+func chooseTuneRole(prompter *ui.Prompter) (string, error) {
+	return prompter.Choose("ROLE", "What will this server mainly do?", "shared", []ui.Option{
+		{Value: "web", Label: "Mostly websites (small database)"},
+		{Value: "shared", Label: "Websites and database together (balanced)"},
+		{Value: "db", Label: "Database-heavy"},
+	})
+}
+
 func (e *cliEnv) runTune(showOnly bool) error {
 	haveDB := e.stack.Env != nil && e.stack.Env.DB.Engine != ""
 	role := "web"
 	if haveDB {
 		var err error
-		role, err = e.prompter.Choose("ROLE", "What will this server mainly do?", "shared", []ui.Option{
-			{Value: "web", Label: "Mostly websites (small database)"},
-			{Value: "shared", Label: "Websites and database together (balanced)"},
-			{Value: "db", Label: "Database-heavy"},
-		})
+		role, err = chooseTuneRole(e.prompter)
 		if err != nil {
 			return err
 		}

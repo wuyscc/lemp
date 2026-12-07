@@ -2,19 +2,11 @@ package cli
 
 import (
 	"fmt"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"meow/internal/core/distro"
 	"meow/internal/core/stack"
-	"meow/internal/core/stack/db"
-	"meow/internal/core/stack/nginx"
-	"meow/internal/core/stack/php"
-	"meow/internal/core/state"
-	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
 
@@ -75,7 +67,7 @@ func (e *cliEnv) runInstall() error {
 			return err
 		}
 	}
-	if err := e.preflightDB(d, dbEngine); err != nil {
+	if err := e.stack.PreflightDB(e.ctx, dbEngine); err != nil {
 		return err
 	}
 
@@ -83,6 +75,14 @@ func (e *cliEnv) runInstall() error {
 	phpVer, err := finder.Pick(e.ctx, e.prompter, "PHP_VERSION", "php", "PHP version", allowEOL)
 	if err != nil {
 		return err
+	}
+
+	tuneRole := "web"
+	if dbEngine != "none" {
+		tuneRole, err = chooseTuneRole(e.prompter)
+		if err != nil {
+			return err
+		}
 	}
 
 	dbLabel := ""
@@ -94,92 +94,14 @@ func (e *cliEnv) runInstall() error {
 	}
 	e.ui.StepsTotal(6)
 
-	e.ui.Step("Preparing the system")
-	if err := d.Base(e.ctx); err != nil {
-		return err
-	}
-	if _, err := e.lookPath("jq"); err != nil {
-		if err := d.PkgInstall(e.ctx, "Installing jq", "jq"); err != nil {
-			return err
-		}
-	}
-
-	e.ui.Step("Installing nginx")
-	if err := (nginx.Installer{D: d, S: e.stack.Svc, UI: e.ui, State: e.state}).Install(e.ctx); err != nil {
-		return err
-	}
-
-	e.ui.Step("Installing the database")
-	var dbService string
-	switch dbEngine {
-	case "mariadb":
-		srv, err := (db.Installer{D: d, S: e.stack.Svc, UI: e.ui, Runner: e.runner, Creds: e.creds}).InstallMariaDB(e.ctx, dbVer)
-		if err != nil {
-			return err
-		}
-		dbService = srv.Service
-		e.stack.DB = &srv
-	case "mysql":
-		srv, err := (db.Installer{D: d, S: e.stack.Svc, UI: e.ui, Runner: e.runner, Creds: e.creds}).InstallMySQL(e.ctx, dbVer)
-		if err != nil {
-			return err
-		}
-		dbService = srv.Service
-		e.stack.DB = &srv
-	default:
-		dbEngine = ""
-		e.ui.Info("No database selected")
-	}
-
-	e.ui.Step("Installing PHP " + phpVer)
-	if err := (php.Installer{D: d, S: e.stack.Svc, UI: e.ui, Ini: e.stack.PHPIni(), Root: e.root}).Install(e.ctx, phpVer); err != nil {
-		return err
-	}
-	if err := d.SELinux(e.ctx, e.state.SitesRoot()); err != nil {
-		return err
-	}
-
-	envIn := state.EnvInput{
-		Family:    e.stack.Info.Family,
-		OSID:      e.stack.Info.ID,
-		OSVersion: e.stack.Info.Version,
-		NginxDir:  e.stack.Layout.Dir,
-		WebUser:   nginx.WebUser,
-		DBEngine:  dbEngine,
-		DBService: dbService,
-		PHP: []state.PHP{{
-			Ver:        phpVer,
-			FPMService: d.PHPFPMService(phpVer),
-			FPMBin:     d.PHPFPMBin(phpVer),
-			PoolDir:    filepath.Dir(d.PHPPoolFile(phpVer)),
-			IniDir:     d.PHPIniDir(phpVer),
-			SockDir:    filepath.Dir(d.PHPSock(phpVer)),
-		}},
-	}
-	if !e.dry {
-		if err := e.state.WriteEnv(envIn); err != nil {
-			return err
-		}
-		if loaded, err := e.state.LoadEnv(); err == nil {
-			e.stack.Env = loaded
-		}
-	} else {
-		e.stack.Env = &state.Env{
-			Family:       e.stack.Info.Family,
-			OS:           e.stack.Info.ID + " " + e.stack.Info.Version,
-			NginxConfDir: e.stack.Layout.Dir,
-			SitesRoot:    e.state.SitesRoot(),
-			WebUser:      nginx.WebUser,
-			PHP:          envIn.PHP,
-			DB:           state.DB{Engine: dbEngine, Service: dbService},
-		}
-	}
-
-	e.ui.Step("Tuning for this server")
-	if err := e.runTune(false); err != nil {
-		return err
-	}
-	if err := e.state.WriteInstalled(e.dry); err != nil {
+	res, err := e.stack.Install(e.ctx, stack.InstallPlan{
+		DBEngine:   dbEngine,
+		DBVersion:  dbVer,
+		PHPVersion: phpVer,
+		TuneRole:   tuneRole,
+		Dry:        e.dry,
+	})
+	if err != nil {
 		return err
 	}
 
@@ -191,61 +113,18 @@ func (e *cliEnv) runInstall() error {
 	if len(selected) == 0 {
 		e.ui.Info("No extras selected")
 	}
-	if err := stack.RunExtras(e.ctx, selected, phpVer, e.ui, e.prompter, e.stack); err != nil {
+	if err := stack.RunExtras(e.ctx, selected, res.PHPVersion, e.ui, e.prompter, e.stack); err != nil {
 		return err
 	}
 
 	e.ui.Summary("meow install finished",
-		"nginx", e.nginxVersion(),
+		"nginx", res.NginxVersion,
 		"Database", dbLabel,
-		"PHP", phpVer,
+		"PHP", res.PHPVersion,
 		"Duration", time.Since(start).Round(time.Second).String(),
 		"Next", "meow site add example.com --db",
 		"Status", "meow status",
 		"Log", e.ui.LogPath(),
 	)
 	return nil
-}
-
-func (e *cliEnv) preflightDB(d distro.Distro, engine string) error {
-	var want string
-	switch engine {
-	case "mariadb":
-		want = "mariadb"
-	case "mysql":
-		want = d.MySQLService()
-	default:
-		return nil
-	}
-	for _, s := range []string{"mariadb", "mysql", "mysqld"} {
-		if !e.stack.Svc.Active(e.ctx, s) {
-			continue
-		}
-		realName := s
-		if res, err := e.runner.Run(e.ctx, sys.Cmd{Name: "systemctl", Args: []string{"show", "-p", "Id", "--value", s}}); err == nil {
-			if id := strings.TrimSpace(string(res.Stdout)); id != "" {
-				realName = strings.TrimSuffix(id, ".service")
-			}
-		}
-		if realName == want {
-			continue
-		}
-		return fmt.Errorf("a different database server is already running (%s); remove it first or choose 'none'", realName)
-	}
-	return nil
-}
-
-func (e *cliEnv) nginxVersion() string {
-	res, err := e.runner.Run(e.ctx, sys.Cmd{Name: "nginx", Args: []string{"-v"}})
-	if err != nil {
-		return ""
-	}
-	out := strings.TrimSpace(string(res.Stderr))
-	if out == "" {
-		out = strings.TrimSpace(string(res.Stdout))
-	}
-	if _, ver, ok := strings.Cut(out, "nginx/"); ok {
-		return strings.TrimSpace(ver)
-	}
-	return out
 }

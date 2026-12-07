@@ -78,7 +78,7 @@
 			</nav>
 
 			<div class="ml-auto flex items-stretch xl:ml-0">
-				<button class={cell} aria-label="Search" type="button" onclick={() => (searchOpen = true)}><Search class="size-4" /></button>
+				<button class={cell} aria-label="Search" type="button" onclick={() => (searchOpen = true)}><Search class="size-4" /><kbd class="hidden sm:inline-block ml-1.5 border px-1 text-[10px] leading-4 text-muted-foreground">⌘K</kbd></button>
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger class={cell} aria-label="Theme">
 						<Palette class="size-4" />

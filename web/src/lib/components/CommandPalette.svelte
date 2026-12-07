@@ -11,6 +11,14 @@
 		['db_user', 'Database users'],
 		['backup_job', 'Backup jobs']
 	];
+	const QUICK_ACTIONS = [
+		{ label: 'Add site', href: '/sites' },
+		{ label: 'Manage PHP & extensions', href: '/php' },
+		{ label: 'Test nginx / service config', href: '/services' },
+		{ label: 'Run backup', href: '/backups' },
+		{ label: 'Inspect logs', href: '/logs' },
+		{ label: 'Security & 2FA', href: '/security' }
+	];
 	const DEBOUNCE_MS = 200;
 	const MIN_Q = 2;
 
@@ -24,6 +32,7 @@
 	const term = $derived(query.trim());
 	const searching = $derived(term.length >= MIN_Q);
 	const pages = $derived(nav.filter((n) => n.label.toLowerCase().includes(term.toLowerCase())));
+	const actions = $derived(QUICK_ACTIONS.filter((a) => a.label.toLowerCase().includes(term.toLowerCase())));
 	const grouped = $derived(GROUPS.map(([type, label]) => ({ label, items: hits.filter((h) => h.type === type) })).filter((g) => g.items.length > 0));
 
 	$effect(() => {
@@ -81,12 +90,19 @@
 				{/each}
 			</Command.Group>
 		{/each}
-		{#if searching && (loading || error || (grouped.length === 0 && pages.length === 0))}
+		{#if searching && (loading || error || (grouped.length === 0 && pages.length === 0 && actions.length === 0))}
 			<div class="py-4 text-center text-sm text-muted-foreground" role="status">
 				{#if error}<span class="text-destructive">{error}</span>
 				{:else if loading}Searching…
 				{:else}No results.{/if}
 			</div>
+		{/if}
+		{#if actions.length > 0}
+			<Command.Group heading="Quick actions">
+				{#each actions as action (action.label)}
+					<Command.Item value="action-{action.label}" onSelect={() => go(action.href)}>{action.label}</Command.Item>
+				{/each}
+			</Command.Group>
 		{/if}
 		{#if pages.length > 0}
 			<Command.Group heading="Go to">
@@ -95,7 +111,7 @@
 				{/each}
 			</Command.Group>
 		{/if}
-		{#if !searching && pages.length === 0}
+		{#if !searching && pages.length === 0 && actions.length === 0}
 			<div class="py-4 text-center text-sm text-muted-foreground">No results.</div>
 		{/if}
 	</Command.List>

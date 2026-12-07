@@ -3,7 +3,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ArrowDown, ArrowUp, Plus, Power, Search, Trash2 } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp, LayoutGrid, List, Plus, Power, Search, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -16,6 +16,8 @@
 	import { ApiError } from '#lib/api/client.js';
 	import { authBody, createSiteSchema, domainSchema, siteBody, siteFormError } from '#lib/schemas/sites.js';
 	import { createSite, getSite, updateSite, type Site } from '#lib/api/sites.js';
+	import { daysText, STATUS_LABEL } from '#lib/api/certs.js';
+	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { runTool } from '#lib/api/tools.js';
 	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.svelte.js';
@@ -30,6 +32,7 @@
 	const params = $derived(page.url.searchParams);
 	const sort = $derived(params.get('sort') ?? 'domain');
 	let q = $state(page.url.searchParams.get('q') ?? '');
+	let view = $state<'cards' | 'table'>('cards');
 	let createOpen = $state(false);
 	let toDelete = $state<Site | null>(null);
 	let formError = $state('');
@@ -195,6 +198,24 @@
 		</select>
 	</div>
 	<Button type="submit" variant="outline" class="h-9 text-[11px] tracking-[0.14em] uppercase"><Search />Search</Button>
+	<div role="group" aria-label="View mode" class="ml-auto flex h-9 border border-input">
+		<button
+			type="button"
+			aria-pressed={view === 'cards'}
+			onclick={() => (view = 'cards')}
+			class="flex items-center gap-1.5 border-r border-input px-3 text-[11px] tracking-[0.14em] uppercase transition-colors {view === 'cards' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'}"
+		>
+			<LayoutGrid class="size-3.5" />Cards
+		</button>
+		<button
+			type="button"
+			aria-pressed={view === 'table'}
+			onclick={() => (view = 'table')}
+			class="flex items-center gap-1.5 px-3 text-[11px] tracking-[0.14em] uppercase transition-colors {view === 'table' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'}"
+		>
+			<List class="size-3.5" />Table
+		</button>
+	</div>
 </form>
 
 {#if data.sites.length === 0}
@@ -208,55 +229,107 @@
 		{/if}
 	</div>
 {:else}
-	<div class="border bg-card">
-		<table class="w-full text-sm max-md:block">
-			<thead class="border-b max-md:sr-only">
-				<tr>
-					{#each cols as [f, label]}
-						<th scope="col" aria-sort={ariaSort(f)} class="p-0">
-							<button type="button" onclick={() => toggleSort(f)} class="{th} flex w-full items-center gap-1 hover:text-foreground">
-								{label}
-								{#if sort === f}<ArrowUp class="size-3" />{:else if sort === `-${f}`}<ArrowDown class="size-3" />{/if}
-							</button>
-						</th>
-					{/each}
-					<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody class="max-md:block">
-				{#each data.sites as s (s.id)}
-					<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-						<td class="px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5">
-							<a href="/sites/{s.id}" class="font-medium text-primary underline-offset-4 hover:underline">{s.domain}</a>
-						</td>
-						<td class="px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5">
-							<span class="text-muted-foreground md:hidden">PHP </span>{s.php_version || 'none'}
-						</td>
-						<td class="px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5"><StatusBadge status={s.status} /></td>
-						<td class="px-3 py-2 text-muted-foreground max-md:block max-md:px-0 max-md:py-0.5">
-							<span class="md:hidden">Created </span><time datetime={s.created_at}>{s.created_at.slice(0, 10)}</time>
-						</td>
-						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							<span class="inline-flex items-center gap-1">
-								<Button
-									variant="outline"
-									size="sm"
-									disabled={!!toggling[s.id]}
-									onclick={() => toggleStatus(s)}
-									class="h-8 text-[10px] tracking-[0.12em] uppercase"
-								>
-									<Power class="size-3" />{toggling[s.id] ? 'Saving…' : s.status === 'active' ? 'Disable' : 'Enable'}
-								</Button>
-								<Button variant="outline" size="icon-sm" aria-label="Delete {s.domain}" onclick={() => (toDelete = s)}>
-									<Trash2 />
-								</Button>
-							</span>
-						</td>
+	{#if view === 'cards'}
+		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+			{#each data.sites as s (s.id)}
+				{@const cert = data.certsByDomain[s.domain]}
+				<div class="flex flex-col border bg-card">
+					<div class="flex items-start justify-between gap-2 border-b p-4">
+						<div class="min-w-0">
+							<a href="/sites/{s.id}" class="block truncate font-medium text-primary underline-offset-4 hover:underline">{s.domain}</a>
+							<p class="truncate text-xs text-muted-foreground">{s.root || '/'}</p>
+						</div>
+						<StatusBadge status={s.status} />
+					</div>
+					<dl class="grid flex-1 gap-2 p-4 text-xs">
+						<div class="flex items-center justify-between gap-2">
+							<dt class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">PHP</dt>
+							<dd>{s.php_version ? `PHP ${s.php_version}` : 'Static'}</dd>
+						</div>
+						<div class="flex items-center justify-between gap-2">
+							<dt class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">SSL</dt>
+							<dd class="flex items-center gap-1.5">
+								{#if cert}
+									<span class="size-1.5 {CERT_STATUS_DOT[cert.status]}"></span>
+									<span>{STATUS_LABEL[cert.status]} · {daysText(cert)}</span>
+								{:else}
+									<span class="text-muted-foreground">{s.ssl ? 'HTTPS (no cert)' : 'HTTP only'}</span>
+								{/if}
+							</dd>
+						</div>
+						<div class="flex items-center justify-between gap-2">
+							<dt class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Created</dt>
+							<dd class="text-muted-foreground"><time datetime={s.created_at}>{s.created_at.slice(0, 10)}</time></dd>
+						</div>
+					</dl>
+					<div class="flex items-center justify-between gap-2 border-t px-4 py-2.5">
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={!!toggling[s.id]}
+							onclick={() => toggleStatus(s)}
+							class="h-8 text-[10px] tracking-[0.12em] uppercase"
+						>
+							<Power class="size-3" />{toggling[s.id] ? 'Saving…' : s.status === 'active' ? 'Disable' : 'Enable'}
+						</Button>
+						<Button variant="outline" size="icon-sm" aria-label="Delete {s.domain}" onclick={() => (toDelete = s)}>
+							<Trash2 />
+						</Button>
+					</div>
+				</div>
+			{/each}
+		</div>
+	{:else}
+		<div class="border bg-card">
+			<table class="w-full text-sm max-md:block">
+				<thead class="border-b max-md:sr-only">
+					<tr>
+						{#each cols as [f, label]}
+							<th scope="col" aria-sort={ariaSort(f)} class="p-0">
+								<button type="button" onclick={() => toggleSort(f)} class="{th} flex w-full items-center gap-1 hover:text-foreground">
+									{label}
+									{#if sort === f}<ArrowUp class="size-3" />{:else if sort === `-${f}`}<ArrowDown class="size-3" />{/if}
+								</button>
+							</th>
+						{/each}
+						<th scope="col" class={th}><span class="sr-only">Actions</span></th>
 					</tr>
-				{/each}
-			</tbody>
-		</table>
-	</div>
+				</thead>
+				<tbody class="max-md:block">
+					{#each data.sites as s (s.id)}
+						<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
+							<td class="px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5">
+								<a href="/sites/{s.id}" class="font-medium text-primary underline-offset-4 hover:underline">{s.domain}</a>
+							</td>
+							<td class="px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5">
+								<span class="text-muted-foreground md:hidden">PHP </span>{s.php_version || 'none'}
+							</td>
+							<td class="px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5"><StatusBadge status={s.status} /></td>
+							<td class="px-3 py-2 text-muted-foreground max-md:block max-md:px-0 max-md:py-0.5">
+								<span class="md:hidden">Created </span><time datetime={s.created_at}>{s.created_at.slice(0, 10)}</time>
+							</td>
+							<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+								<span class="inline-flex items-center gap-1">
+									<Button
+										variant="outline"
+										size="sm"
+										disabled={!!toggling[s.id]}
+										onclick={() => toggleStatus(s)}
+										class="h-8 text-[10px] tracking-[0.12em] uppercase"
+									>
+										<Power class="size-3" />{toggling[s.id] ? 'Saving…' : s.status === 'active' ? 'Disable' : 'Enable'}
+									</Button>
+									<Button variant="outline" size="icon-sm" aria-label="Delete {s.domain}" onclick={() => (toDelete = s)}>
+										<Trash2 />
+									</Button>
+								</span>
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
 	<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
 		<span>{data.meta.total} {data.meta.total === 1 ? 'site' : 'sites'} · page {data.meta.page} of {Math.max(data.meta.total_pages, 1)}</span>
 		<span class="flex gap-2">

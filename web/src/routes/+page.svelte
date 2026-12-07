@@ -42,6 +42,8 @@
 	const memPct = $derived(metrics?.mem ? pct(metrics.mem.used, metrics.mem.total) : undefined);
 	const diskPct = $derived(metrics?.disk ? pct(metrics.disk.used, metrics.disk.total) : undefined);
 	const fmt = (n: number | null | undefined) => (n == null ? undefined : n.toFixed(0));
+	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
+	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
 
 	onMount(() => {
 		let stopped = false;
@@ -305,17 +307,30 @@
 			{:else if audit.length === 0}
 				<p class="text-xs text-muted-foreground">No activity yet.</p>
 			{:else}
-				<ul class="grid gap-2 text-sm">
-					{#each audit as a (a.id)}
-						<li class="flex items-center justify-between gap-3">
-							<span class="min-w-0">
-								<span class="block truncate"><span class="text-muted-foreground">{a.method}</span> {a.path}</span>
-								<span class="block truncate text-xs text-muted-foreground">{new Date(a.ts).toLocaleString()} · {a.username || 'unknown'}</span>
-							</span>
-							<span class="shrink-0 border px-1.5 py-0.5 text-[10px] tabular-nums {a.status >= 400 ? 'border-destructive text-destructive' : 'border-ok text-ok'}">{a.status}</span>
-						</li>
-					{/each}
-				</ul>
+				<table class="w-full text-sm max-md:block">
+					<thead class="border-b max-md:sr-only">
+						<tr>
+							<th scope="col" class={th}>Request</th>
+							<th scope="col" class={th}>Actor</th>
+							<th scope="col" class={th}>IP</th>
+							<th scope="col" class={th}>Time</th>
+							<th scope="col" class="{th} text-right">Status</th>
+						</tr>
+					</thead>
+					<tbody class="max-md:block">
+						{#each audit as a (a.id)}
+							<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:py-2.5">
+								<td class="{td} max-w-xs truncate"><span class="text-muted-foreground">{a.method}</span> {a.path}</td>
+								<td class="{td} text-xs">{a.username || 'unknown'}</td>
+								<td class="{td} text-xs text-muted-foreground tabular-nums">{a.ip || '—'}</td>
+								<td class="{td} text-xs text-muted-foreground whitespace-nowrap">{new Date(a.ts).toLocaleString()}</td>
+								<td class="{td} md:text-right">
+									<span class="inline-block border px-1.5 py-0.5 text-[10px] tabular-nums {a.status >= 400 ? 'border-destructive text-destructive' : 'border-ok text-ok'}">{a.status}</span>
+								</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
 			{/if}
 		</Panel>
 	</div>

@@ -4,6 +4,7 @@
 	import { Plus } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
+	import PasskeysCard from '#lib/components/PasskeysCard.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import OverviewTab from './OverviewTab.svelte';
 	import AuditTab from './AuditTab.svelte';
@@ -37,7 +38,10 @@
 </div>
 
 {#if data.tab === 'overview'}
-	<OverviewTab totp={data.totp} sessions={data.sessions} fail2ban={data.fail2ban} firewall={data.firewall} />
+	<div class="grid gap-6">
+		<OverviewTab totp={data.totp} sessions={data.sessions} fail2ban={data.fail2ban} firewall={data.firewall} />
+		<PasskeysCard passkeys={data.passkeys} />
+	</div>
 {:else if data.tab === 'audit'}
 	<AuditTab audit={data.audit} meta={data.meta} ongo={go} />
 {:else}

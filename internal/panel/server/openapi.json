@@ -252,6 +252,152 @@
     "security": []
    }
   },
+  "/auth/login/passkey/begin": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Begin passkey login",
+    "description": "Starts a WebAuthn assertion challenge for an active mfa_token.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "mfa_token": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "mfa_token"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "WebAuthn request options and challenge token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PasskeyChallengeResponse"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    },
+    "security": []
+   }
+  },
+  "/auth/login/passkey/finish": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Complete passkey login",
+    "description": "Verifies the WebAuthn assertion and sets the session cookie.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "mfa_token": {
+          "type": "string"
+         },
+         "challenge_token": {
+          "type": "string"
+         },
+         "credential": {
+          "type": "object"
+         }
+        },
+        "required": [
+         "mfa_token",
+         "challenge_token",
+         "credential"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Logged in, session cookie set",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/User"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
+     }
+    },
+    "security": []
+   }
+  },
   "/auth/me": {
    "get": {
     "tags": [
@@ -728,6 +874,224 @@
      },
      "429": {
       "$ref": "#/components/responses/TooMany"
+     }
+    }
+   }
+  },
+  "/auth/passkeys": {
+   "get": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "List registered passkeys",
+    "description": "Session only.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/PasskeyInfo"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/auth/passkeys/register/begin": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Begin passkey registration",
+    "description": "Session only.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "WebAuthn creation options and challenge token",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PasskeyChallengeResponse"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/auth/passkeys/register/finish": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Complete passkey registration",
+    "description": "Session only.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "challenge_token": {
+          "type": "string"
+         },
+         "name": {
+          "type": "string",
+          "maxLength": 64
+         },
+         "credential": {
+          "type": "object"
+         }
+        },
+        "required": [
+         "challenge_token",
+         "credential"
+        ]
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Registered passkey",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PasskeyInfo"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/auth/passkeys/{id}": {
+   "delete": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Delete a passkey",
+    "description": "Session only.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
      }
     }
    }
@@ -7126,6 +7490,9 @@
      },
      "totp_enabled": {
       "type": "boolean"
+     },
+     "passkey_count": {
+      "type": "integer"
      }
     }
    },
@@ -7160,6 +7527,12 @@
        },
        "mfa_token": {
         "type": "string"
+       },
+       "mfa_methods": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
        }
       },
       "required": [
@@ -7168,6 +7541,39 @@
       ]
      }
     ]
+   },
+   "PasskeyInfo": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "integer"
+     },
+     "name": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "last_used_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     }
+    }
+   },
+   "PasskeyChallengeResponse": {
+    "type": "object",
+    "properties": {
+     "options": {
+      "type": "object"
+     },
+     "challenge_token": {
+      "type": "string"
+     }
+    }
    },
    "Login2faRequest": {
     "type": "object",

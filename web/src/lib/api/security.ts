@@ -2,6 +2,9 @@ import { api, apiList } from './client.js';
 
 export type TotpStatus = { enabled: boolean; recovery_remaining: number };
 
+export type Passkey = { id: number; name: string; created_at: string; last_used_at: string | null };
+export type PasskeyChallenge = { options: unknown; challenge_token: string };
+
 export type SessionInfo = { id: number; created_at: string; expires_at: string; ip: string; current: boolean };
 
 export type ApiToken = {
@@ -88,3 +91,12 @@ export const listSessions = (f: typeof fetch = fetch) => api<SessionInfo[]>('GET
 export const revokeSession = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `security/sessions/${id}`, undefined, f);
 export const getFail2ban = (f: typeof fetch = fetch) => api<Fail2ban>('GET', 'security/fail2ban', undefined, f);
 export const getFirewall = (f: typeof fetch = fetch) => api<Firewall>('GET', 'security/firewall', undefined, f);
+
+export const listPasskeys = (f: typeof fetch = fetch) => api<Passkey[]>('GET', 'auth/passkeys', undefined, f);
+export const beginPasskeyRegister = (f: typeof fetch = fetch) =>
+	api<PasskeyChallenge>('POST', 'auth/passkeys/register/begin', undefined, f);
+export const finishPasskeyRegister = (
+	body: { challenge_token: string; name: string; credential: unknown },
+	f: typeof fetch = fetch
+) => api<Passkey>('POST', 'auth/passkeys/register/finish', body, f);
+export const deletePasskey = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `auth/passkeys/${id}`, undefined, f);

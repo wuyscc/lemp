@@ -1,7 +1,9 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
+	"net"
 	"strings"
 	"time"
 
@@ -118,15 +120,8 @@ func login(a *auth.Service) fiber.Handler {
 		if err != nil {
 			return err
 		}
-		tok, u, err := a.Login(in.Username, c.IP(), in.Password)
+		res, err := a.Authenticate(in.Username, c.IP(), in.Password)
 		switch {
-		case errors.Is(err, auth.ErrMFARequired):
-			mt, err := a.IssueMFAToken(u.ID)
-			if err != nil {
-				return err
-			}
-			auditActor(c, u, "mfa required")
-			return api.OK(c, fiber.Map{"mfa_required": true, "mfa_token": mt})
 		case errors.Is(err, auth.ErrLocked):
 			auditAttempt(c, a, in.Username, "locked")
 			return api.Err(fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later")
@@ -136,9 +131,13 @@ func login(a *auth.Service) fiber.Handler {
 		case err != nil:
 			return err
 		}
-		auditActor(c, u, "")
-		setSessionCookie(c, tok, auth.SessionTTL)
-		return api.OK(c, u)
+		if res.MFARequired {
+			auditActor(c, res.User, "mfa required")
+			return api.OK(c, fiber.Map{"mfa_required": true, "mfa_token": res.MFAToken, "mfa_methods": res.MFAMethods})
+		}
+		auditActor(c, res.User, "")
+		setSessionCookie(c, res.SessionToken, auth.SessionTTL)
+		return api.OK(c, res.User)
 	}
 }
 
@@ -165,6 +164,79 @@ func login2fa(a *auth.Service) fiber.Handler {
 			return api.Err(fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later")
 		case errors.Is(err, auth.ErrInvalidCode):
 			return api.Err(fiber.StatusUnauthorized, "invalid_code", "invalid code")
+		case err != nil:
+			return err
+		}
+		auditActor(c, u, "")
+		setSessionCookie(c, tok, auth.SessionTTL)
+		return api.OK(c, u)
+	}
+}
+
+func webauthnRP(c fiber.Ctx) (rpID, origin string) {
+	host := c.Host()
+	rpID = host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		rpID = h
+	} else {
+		rpID = strings.Trim(host, "[]")
+	}
+	proto := c.Scheme()
+	if proto == "" {
+		proto = "http"
+	}
+	if strings.EqualFold(c.Get("X-Forwarded-Proto"), "https") {
+		proto = "https"
+	}
+	origin = proto + "://" + host
+	return rpID, origin
+}
+
+type passkeyLoginBeginReq struct {
+	MFAToken string `json:"mfa_token" validate:"required,max=128"`
+}
+
+type passkeyLoginFinishReq struct {
+	MFAToken       string          `json:"mfa_token" validate:"required,max=128"`
+	ChallengeToken string          `json:"challenge_token" validate:"required,max=128"`
+	Credential     json.RawMessage `json:"credential" validate:"required"`
+}
+
+func loginPasskeyBegin(a *auth.Service) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		in, err := api.Bind[passkeyLoginBeginReq](c)
+		if err != nil {
+			return err
+		}
+		rpID, _ := webauthnRP(c)
+		opts, ctok, err := a.BeginPasskeyLogin(in.MFAToken, rpID)
+		switch {
+		case errors.Is(err, auth.ErrInvalidMFAToken):
+			return api.Err(fiber.StatusUnauthorized, "invalid_mfa_token", "the login expired, sign in again")
+		case errors.Is(err, auth.ErrNotFound):
+			return api.Err(fiber.StatusNotFound, "not_found", "no passkeys registered")
+		case err != nil:
+			return err
+		}
+		return api.OK(c, fiber.Map{"options": opts, "challenge_token": ctok})
+	}
+}
+
+func loginPasskeyFinish(a *auth.Service) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		in, err := api.Bind[passkeyLoginFinishReq](c)
+		if err != nil {
+			return err
+		}
+		rpID, origin := webauthnRP(c)
+		tok, u, err := a.FinishPasskeyLogin(in.MFAToken, in.ChallengeToken, c.IP(), rpID, origin, in.Credential)
+		switch {
+		case errors.Is(err, auth.ErrInvalidMFAToken):
+			return api.Err(fiber.StatusUnauthorized, "invalid_mfa_token", "the login expired, sign in again")
+		case errors.Is(err, auth.ErrLocked):
+			return api.Err(fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later")
+		case errors.Is(err, auth.ErrInvalidWebAuthn):
+			return api.Err(fiber.StatusUnauthorized, "invalid_passkey", "passkey verification failed")
 		case err != nil:
 			return err
 		}

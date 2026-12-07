@@ -1,8 +1,8 @@
 import { api } from './client.js';
-import type { TotpStatus } from './security.js';
+import type { PasskeyChallenge, TotpStatus } from './security.js';
 
-export type User = { id: number; username: string; must_change: boolean; totp_enabled: boolean };
-export type LoginResult = { mfa_required?: boolean; mfa_token?: string };
+export type User = { id: number; username: string; must_change: boolean; totp_enabled: boolean; passkey_count?: number };
+export type LoginResult = { mfa_required?: boolean; mfa_token?: string; mfa_methods?: string[] };
 export type TotpSetup = { secret: string; uri: string };
 
 export const me = (f: typeof fetch = fetch) => api<User>('GET', 'auth/me', undefined, f);
@@ -12,6 +12,14 @@ export const login = (body: { username: string; password: string }, f: typeof fe
 
 export const login2fa = (body: { mfa_token: string; code?: string; recovery_code?: string }, f: typeof fetch = fetch) =>
 	api<void>('POST', 'auth/login/2fa', body, f);
+
+export const beginPasskeyLogin = (body: { mfa_token: string }, f: typeof fetch = fetch) =>
+	api<PasskeyChallenge>('POST', 'auth/login/passkey/begin', body, f);
+
+export const finishPasskeyLogin = (
+	body: { mfa_token: string; challenge_token: string; credential: unknown },
+	f: typeof fetch = fetch
+) => api<User>('POST', 'auth/login/passkey/finish', body, f);
 
 export const logout = (f: typeof fetch = fetch) => api<void>('POST', 'auth/logout', undefined, f);
 

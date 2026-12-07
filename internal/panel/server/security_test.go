@@ -1,7 +1,12 @@
 package server
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -238,6 +243,8 @@ func TestTokensCannotManageSecurity(t *testing.T) {
 		{"POST", "/api/v1/auth/password"}, {"POST", "/api/v1/auth/logout"}, {"GET", "/api/v1/auth/2fa"},
 		{"POST", "/api/v1/auth/2fa/setup"}, {"POST", "/api/v1/auth/2fa/enable"}, {"POST", "/api/v1/auth/2fa/disable"},
 		{"POST", "/api/v1/auth/2fa/recovery/regenerate"},
+		{"GET", "/api/v1/auth/passkeys"}, {"POST", "/api/v1/auth/passkeys/register/begin"},
+		{"POST", "/api/v1/auth/passkeys/register/finish"}, {"DELETE", "/api/v1/auth/passkeys/1"},
 	} {
 		code, out := se.bearerReq(t, tok, c[0], c[1], `{}`, false)
 		if code != 403 || out["error"].(map[string]any)["code"] != "session_required" {
@@ -342,6 +349,9 @@ func TestTwoFactorFlow(t *testing.T) {
 	if code, _ := se.req(t, "POST", "/api/v1/auth/2fa/disable", map[string]any{"password": "secret-password", "code": rc[1]}); code != 409 {
 		t.Errorf("disable twice: %d", code)
 	}
+	if code, _ := se.req(t, "POST", "/api/v1/auth/2fa/recovery/regenerate", map[string]any{"code": "123456"}); code != 409 {
+		t.Errorf("regenerate when not enabled: %d", code)
+	}
 	// nothing sensitive in the audit log
 	raw, _ := json.Marshal(se.audit(t, ""))
 	if strings.Contains(string(raw), mt) || strings.Contains(string(raw), rc[0].(string)) {
@@ -410,4 +420,170 @@ type http_cookie = http.Cookie
 
 func b32decode(s string) ([]byte, error) {
 	return base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(s)
+}
+
+func TestPasskeyFlow(t *testing.T) {
+	se := newSiteEnv(t)
+
+	// Initially empty
+	code, out := se.req(t, "GET", "/api/v1/auth/passkeys", nil)
+	if code != 200 || len(out["data"].([]any)) != 0 {
+		t.Fatalf("initial list: %d %v", code, out)
+	}
+
+	// Begin registration
+	code, out = se.req(t, "POST", "/api/v1/auth/passkeys/register/begin", nil)
+	if code != 200 {
+		t.Fatalf("register begin: %d %v", code, out)
+	}
+	regData := out["data"].(map[string]any)
+	ctok := regData["challenge_token"].(string)
+	opts := regData["options"].(map[string]any)
+	challenge := opts["challenge"].(string)
+	rpID := opts["rp"].(map[string]any)["id"].(string)
+	origin := "http://" + rpID
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credID := []byte("server-test-cred-1")
+
+	// Construct COSE OKP Ed25519 key CBOR: {1: 1, 3: -8, -1: 6, -2: pub}
+	cborBytes := func(b []byte) []byte {
+		var hdr []byte
+		if len(b) < 24 {
+			hdr = []byte{0x40 | byte(len(b))}
+		} else {
+			hdr = []byte{0x58, byte(len(b))}
+		}
+		return append(hdr, b...)
+	}
+	cborText := func(s string) []byte {
+		return append([]byte{0x60 | byte(len(s))}, s...)
+	}
+	coseKey := []byte{0xa4} // map(4)
+	coseKey = append(coseKey, 0x01, 0x01)
+	coseKey = append(coseKey, 0x03, 0x27) // -8 = -1 - 7
+	coseKey = append(coseKey, 0x20, 0x06) // -1 = -1 - 0
+	coseKey = append(coseKey, 0x21)       // -2 = -1 - 1
+	coseKey = append(coseKey, cborBytes(pub)...)
+
+	rpHash := sha256.Sum256([]byte(rpID))
+	var authData []byte
+	authData = append(authData, rpHash[:]...)
+	authData = append(authData, 0x41) // UP | AT
+	authData = append(authData, 0, 0, 0, 0)
+	authData = append(authData, make([]byte, 16)...)
+	var cidLen [2]byte
+	binary.BigEndian.PutUint16(cidLen[:], uint16(len(credID)))
+	authData = append(authData, cidLen[:]...)
+	authData = append(authData, credID...)
+	authData = append(authData, coseKey...)
+
+	attObj := []byte{0xa2} // map(2)
+	attObj = append(attObj, cborText("fmt")...)
+	attObj = append(attObj, cborText("none")...)
+	attObj = append(attObj, cborText("authData")...)
+	attObj = append(attObj, cborBytes(authData)...)
+
+	cdCreate, _ := json.Marshal(map[string]any{
+		"type":      "webauthn.create",
+		"challenge": challenge,
+		"origin":    origin,
+	})
+	credPayload := map[string]any{
+		"id":    base64.RawURLEncoding.EncodeToString(credID),
+		"rawId": base64.RawURLEncoding.EncodeToString(credID),
+		"type":  "public-key",
+		"response": map[string]any{
+			"clientDataJSON":    base64.RawURLEncoding.EncodeToString(cdCreate),
+			"attestationObject": base64.RawURLEncoding.EncodeToString(attObj),
+			"transports":        []string{"internal"},
+		},
+	}
+
+	code, out = se.req(t, "POST", "/api/v1/auth/passkeys/register/finish", map[string]any{
+		"challenge_token": ctok,
+		"name":            "Laptop Key",
+		"credential":      credPayload,
+	})
+	if code != 200 {
+		t.Fatalf("register finish: %d %v", code, out)
+	}
+	pkID := out["data"].(map[string]any)["id"].(float64)
+
+	// /auth/me reflects passkey_count == 1
+	code, out = se.req(t, "GET", "/api/v1/auth/me", nil)
+	if code != 200 || out["data"].(map[string]any)["passkey_count"] != 1.0 {
+		t.Fatalf("me: %d %v", code, out)
+	}
+
+	// Login now requires MFA with passkey method
+	res, out := do(t, se.app, "POST", "/api/v1/auth/login", `{"username":"bob","password":"secret-password"}`, "", true)
+	if res.StatusCode != 200 {
+		t.Fatalf("login: %d %v", res.StatusCode, out)
+	}
+	ld := out["data"].(map[string]any)
+	if ld["mfa_required"] != true {
+		t.Fatalf("expected mfa_required: %v", ld)
+	}
+	methods := ld["mfa_methods"].([]any)
+	if len(methods) != 1 || methods[0] != "passkey" {
+		t.Fatalf("mfa_methods: %v", methods)
+	}
+	mt := ld["mfa_token"].(string)
+
+	// Begin passkey login
+	bBody, _ := json.Marshal(map[string]any{"mfa_token": mt})
+	res, out = do(t, se.app, "POST", "/api/v1/auth/login/passkey/begin", string(bBody), "", true)
+	if res.StatusCode != 200 {
+		t.Fatalf("login passkey begin: %d %v", res.StatusCode, out)
+	}
+	lData := out["data"].(map[string]any)
+	lctok := lData["challenge_token"].(string)
+	lChal := lData["options"].(map[string]any)["challenge"].(string)
+
+	cdGet, _ := json.Marshal(map[string]any{
+		"type":      "webauthn.get",
+		"challenge": lChal,
+		"origin":    origin,
+	})
+	var getAuthData []byte
+	getAuthData = append(getAuthData, rpHash[:]...)
+	getAuthData = append(getAuthData, 0x01, 0, 0, 0, 1) // UP, signCount=1
+	cdHash := sha256.Sum256(cdGet)
+	sig := ed25519.Sign(priv, append(append([]byte{}, getAuthData...), cdHash[:]...))
+
+	finishBody, _ := json.Marshal(map[string]any{
+		"mfa_token":       mt,
+		"challenge_token": lctok,
+		"credential": map[string]any{
+			"id":    base64.RawURLEncoding.EncodeToString(credID),
+			"rawId": base64.RawURLEncoding.EncodeToString(credID),
+			"type":  "public-key",
+			"response": map[string]any{
+				"clientDataJSON":    base64.RawURLEncoding.EncodeToString(cdGet),
+				"authenticatorData": base64.RawURLEncoding.EncodeToString(getAuthData),
+				"signature":         base64.RawURLEncoding.EncodeToString(sig),
+			},
+		},
+	})
+	res, out = do(t, se.app, "POST", "/api/v1/auth/login/passkey/finish", string(finishBody), "", true)
+	if res.StatusCode != 200 || len(res.Cookies()) == 0 || res.Cookies()[0].Name != "lemp_session" {
+		t.Fatalf("login passkey finish: %d %v cookies=%v", res.StatusCode, out, res.Cookies())
+	}
+
+	// Delete passkey
+	if code, _ := se.req(t, "DELETE", "/api/v1/auth/passkeys/"+itoa(pkID), nil); code != 200 {
+		t.Errorf("delete passkey: %d", code)
+	}
+	if code, _ := se.req(t, "DELETE", "/api/v1/auth/passkeys/"+itoa(pkID), nil); code != 404 {
+		t.Errorf("delete passkey twice: %d", code)
+	}
+
+	// Plain login works again
+	if res, _ := do(t, se.app, "POST", "/api/v1/auth/login", `{"username":"bob","password":"secret-password"}`, "", true); res.StatusCode != 200 || len(res.Cookies()) == 0 {
+		t.Errorf("plain login after delete: %d", res.StatusCode)
+	}
 }

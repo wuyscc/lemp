@@ -83,6 +83,8 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Get("/health", func(c fiber.Ctx) error { return api.OK(c, fiber.Map{"status": "ok"}) })
 	v1.Post("/auth/login", login(a))
 	v1.Post("/auth/login/2fa", login2fa(a))
+	v1.Post("/auth/login/passkey/begin", loginPasskeyBegin(a))
+	v1.Post("/auth/login/passkey/finish", loginPasskeyFinish(a))
 	// Default deny: everything registered below requires a session,
 	// including unknown /api/v1 paths (401 before 404).
 	v1.Use(requireAuth(a))
@@ -97,6 +99,10 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Post("/auth/2fa/enable", sessionOnly, sec.enable)
 	v1.Post("/auth/2fa/disable", sessionOnly, sec.disable)
 	v1.Post("/auth/2fa/recovery/regenerate", sessionOnly, sec.regenerate)
+	v1.Get("/auth/passkeys", sessionOnly, sec.listPasskeys)
+	v1.Post("/auth/passkeys/register/begin", sessionOnly, sec.beginPasskeyRegister)
+	v1.Post("/auth/passkeys/register/finish", sessionOnly, sec.finishPasskeyRegister)
+	v1.Delete("/auth/passkeys/:id", sessionOnly, sec.deletePasskey)
 	v1.Get("/security/audit", listAudit(db))
 	v1.Get("/security/fail2ban", sec.fail2ban)
 	v1.Get("/security/firewall", sec.firewall)

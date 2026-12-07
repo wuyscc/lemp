@@ -37,13 +37,16 @@ var (
 	ErrInvalidMFAToken    = errors.New("invalid or expired mfa token")
 	ErrNotFound           = errors.New("not found")
 	ErrConflict           = errors.New("conflict")
+	ErrNotEnabled         = errors.New("not enabled")
+	ErrInvalidWebAuthn    = errors.New("invalid webauthn credential")
 )
 
 type User struct {
-	ID         int64  `json:"id"`
-	Username   string `json:"username"`
-	MustChange bool   `json:"must_change"`
-	TOTP       bool   `json:"totp_enabled"`
+	ID           int64  `json:"id"`
+	Username     string `json:"username"`
+	MustChange   bool   `json:"must_change"`
+	TOTP         bool   `json:"totp_enabled"`
+	PasskeyCount int    `json:"passkey_count"`
 }
 
 type Service struct {
@@ -174,37 +177,83 @@ func (s *Service) newSession(userID int64, ip string, now int64) (string, error)
 	return tok, nil
 }
 
+// LoginResult is the outcome of a password authentication attempt.
+// When MFARequired is true, MFAToken and MFAMethods are populated and SessionToken is empty.
+type LoginResult struct {
+	SessionToken string
+	User         *User
+	MFARequired  bool
+	MFAToken     string
+	MFAMethods   []string
+}
+
+func (s *Service) verifyLogin(username, ip, pw string) (*User, string, int64, error) {
+	key := ip + "|" + username
+	now := s.now().Unix()
+	if s.locked(key, now) {
+		return nil, key, now, ErrLocked
+	}
+	var u User
+	var hash string
+	err := s.db.QueryRow(`SELECT id, username, hash, must_change, totp_enabled,
+		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) FROM users WHERE username = ?`, username).
+		Scan(&u.ID, &u.Username, &hash, &u.MustChange, &u.TOTP, &u.PasskeyCount)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, key, now, err
+	}
+	if err != nil || !VerifyPassword(hash, pw) {
+		if err := s.fail(key, now); err != nil {
+			return nil, key, now, err
+		}
+		return nil, key, now, ErrInvalidCredentials
+	}
+	return &u, key, now, nil
+}
+
+// Authenticate verifies credentials and returns a structured LoginResult containing either
+// a new session token and user, or an MFA challenge token and available MFA methods.
+func (s *Service) Authenticate(username, ip, pw string) (LoginResult, error) {
+	u, key, now, err := s.verifyLogin(username, ip, pw)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if u.TOTP || u.PasskeyCount > 0 {
+		mt, err := s.IssueMFAToken(u.ID)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		return LoginResult{
+			User:        u,
+			MFARequired: true,
+			MFAToken:    mt,
+			MFAMethods:  mfaMethodsList(u.TOTP, u.PasskeyCount),
+		}, nil
+	}
+	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
+	tok, err := s.newSession(u.ID, ip, now)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return LoginResult{SessionToken: tok, User: u}, nil
+}
+
 // Login verifies credentials and returns a new session token. Lockout is tracked per ip+username.
 // If the user has 2FA enabled it returns the user and ErrMFARequired instead (no session, and the
 // failure counter is kept so code guesses still count towards the lockout; see CompleteMFA).
 func (s *Service) Login(username, ip, pw string) (string, *User, error) {
-	key := ip + "|" + username
-	now := s.now().Unix()
-	if s.locked(key, now) {
-		return "", nil, ErrLocked
-	}
-	var u User
-	var hash string
-	err := s.db.QueryRow(`SELECT id, username, hash, must_change, totp_enabled FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &hash, &u.MustChange, &u.TOTP)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	u, key, now, err := s.verifyLogin(username, ip, pw)
+	if err != nil {
 		return "", nil, err
 	}
-	if err != nil || !VerifyPassword(hash, pw) {
-		if err := s.fail(key, now); err != nil {
-			return "", nil, err
-		}
-		return "", nil, ErrInvalidCredentials
-	}
-	if u.TOTP {
-		return "", &u, ErrMFARequired
+	if u.TOTP || u.PasskeyCount > 0 {
+		return "", u, ErrMFARequired
 	}
 	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
 	tok, err := s.newSession(u.ID, ip, now)
 	if err != nil {
 		return "", nil, err
 	}
-	return tok, &u, nil
+	return tok, u, nil
 }
 
 // Session returns the user for a live session token, or ErrUnauthenticated.
@@ -212,8 +261,9 @@ func (s *Service) Session(tok string) (*User, error) {
 	now := s.now().Unix()
 	s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, now)
 	var u User
-	err := s.db.QueryRow(`SELECT u.id, u.username, u.must_change, u.totp_enabled FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash(tok), now).Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP)
+	err := s.db.QueryRow(`SELECT u.id, u.username, u.must_change, u.totp_enabled,
+		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash(tok), now).Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP, &u.PasskeyCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUnauthenticated
 	}

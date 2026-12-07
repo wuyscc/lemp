@@ -32,14 +32,15 @@ func (s *Service) IssueMFAToken(userID int64) (string, error) {
 	return tok, err
 }
 
-// CompleteMFA finishes a login started with IssueMFAToken. Exactly one of code (TOTP) and
-// recovery is used. Failures count towards the same ip+username lockout as password failures,
-// and the token stays valid for another try until it expires or the lockout hits.
-func (s *Service) CompleteMFA(mfaToken, ip, code, recovery string) (string, *User, error) {
+// completeMFA runs the shared MFA-completion flow: validates mfaToken, enforces ip|username
+// lockout, invokes verify, records failures on ErrInvalidCode/ErrInvalidWebAuthn, and on
+// success consumes the MFA token, clears failures, and issues a new session.
+func (s *Service) completeMFA(mfaToken, ip string, verify func(u *User, now int64) error) (string, *User, error) {
 	now := s.now().Unix()
 	var u User
-	err := s.db.QueryRow(`SELECT u.id, u.username, u.must_change, u.totp_enabled FROM mfa_tokens m JOIN users u ON u.id = m.user_id
-		WHERE m.token_hash = ? AND m.expires_at > ?`, tokenHash(mfaToken), now).Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP)
+	err := s.db.QueryRow(`SELECT u.id, u.username, u.must_change, u.totp_enabled,
+		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) FROM mfa_tokens m JOIN users u ON u.id = m.user_id
+		WHERE m.token_hash = ? AND m.expires_at > ?`, tokenHash(mfaToken), now).Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP, &u.PasskeyCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, ErrInvalidMFAToken
 	} else if err != nil {
@@ -49,15 +50,13 @@ func (s *Service) CompleteMFA(mfaToken, ip, code, recovery string) (string, *Use
 	if s.locked(key, now) {
 		return "", nil, ErrLocked
 	}
-	ok, err := s.checkFactor(u.ID, code, recovery)
-	if err != nil {
-		return "", nil, err
-	}
-	if !ok {
-		if err := s.fail(key, now); err != nil {
-			return "", nil, err
+	if err := verify(&u, now); err != nil {
+		if errors.Is(err, ErrInvalidCode) || errors.Is(err, ErrInvalidWebAuthn) {
+			if fErr := s.fail(key, now); fErr != nil {
+				return "", nil, fErr
+			}
 		}
-		return "", nil, ErrInvalidCode
+		return "", nil, err
 	}
 	s.db.Exec(`DELETE FROM mfa_tokens WHERE token_hash = ?`, tokenHash(mfaToken))
 	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
@@ -66,6 +65,22 @@ func (s *Service) CompleteMFA(mfaToken, ip, code, recovery string) (string, *Use
 		return "", nil, err
 	}
 	return tok, &u, nil
+}
+
+// CompleteMFA finishes a login started with IssueMFAToken. Exactly one of code (TOTP) and
+// recovery is used. Failures count towards the same ip+username lockout as password failures,
+// and the token stays valid for another try until it expires or the lockout hits.
+func (s *Service) CompleteMFA(mfaToken, ip, code, recovery string) (string, *User, error) {
+	return s.completeMFA(mfaToken, ip, func(u *User, _ int64) error {
+		ok, err := s.checkFactor(u.ID, code, recovery)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrInvalidCode
+		}
+		return nil
+	})
 }
 
 // checkFactor verifies a TOTP code or a recovery code for an enabled user.
@@ -213,8 +228,12 @@ func (s *Service) EnableTOTP(userID int64, code string) ([]string, error) {
 // counting failures towards the ip+username lockout.
 func (s *Service) verifySensitive(userID int64, ip, password, code string, recoveryOK bool) error {
 	var username, hash string
-	if err := s.db.QueryRow(`SELECT username, hash FROM users WHERE id = ?`, userID).Scan(&username, &hash); err != nil {
+	var totpEnabled bool
+	if err := s.db.QueryRow(`SELECT username, hash, totp_enabled FROM users WHERE id = ?`, userID).Scan(&username, &hash, &totpEnabled); err != nil {
 		return err
+	}
+	if !totpEnabled {
+		return ErrNotEnabled
 	}
 	key := ip + "|" + username
 	now := s.now().Unix()
@@ -283,8 +302,9 @@ func (s *Service) RegenerateRecovery(userID int64, ip, code string) ([]string, e
 // Lookup returns the user named username, or ErrNotFound.
 func (s *Service) Lookup(username string) (*User, error) {
 	var u User
-	err := s.db.QueryRow(`SELECT id, username, must_change, totp_enabled FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP)
+	err := s.db.QueryRow(`SELECT id, username, must_change, totp_enabled,
+		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) FROM users WHERE username = ?`, username).
+		Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP, &u.PasskeyCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

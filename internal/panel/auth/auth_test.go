@@ -219,3 +219,26 @@ func TestChangeUsername(t *testing.T) {
 		t.Errorf("new username login failed: %v %+v", err, u2)
 	}
 }
+
+func TestAuthenticateAndNotEnabled(t *testing.T) {
+	s, _ := newSvc(t)
+	seed(t, s)
+
+	res, err := s.Authenticate("bob", "1.1.1.1", "secret-pass")
+	if err != nil {
+		t.Fatalf("Authenticate: %v", err)
+	}
+	if res.MFARequired || res.SessionToken == "" || res.User == nil || res.User.Username != "bob" {
+		t.Fatalf("unexpected Authenticate result: %+v", res)
+	}
+	if got, err := s.Session(res.SessionToken); err != nil || got.ID != res.User.ID {
+		t.Errorf("session invalid: %v %+v", err, got)
+	}
+
+	if err := s.DisableTOTP(res.User.ID, "1.1.1.1", "secret-pass", "000000"); err != ErrNotEnabled {
+		t.Errorf("DisableTOTP when not enabled: got %v, want ErrNotEnabled", err)
+	}
+	if _, err := s.RegenerateRecovery(res.User.ID, "1.1.1.1", "000000"); err != ErrNotEnabled {
+		t.Errorf("RegenerateRecovery when not enabled: got %v, want ErrNotEnabled", err)
+	}
+}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -36,6 +37,8 @@ func secondFactorErr(err error) error {
 		return api.FieldErr("password", "is incorrect")
 	case errors.Is(err, auth.ErrLocked):
 		return api.Err(fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later")
+	case errors.Is(err, auth.ErrNotEnabled):
+		return api.Err(fiber.StatusConflict, "not_enabled", "2FA is not enabled")
 	case errors.Is(err, secrets.ErrNoKey):
 		return api.Err(fiber.StatusServiceUnavailable, "encryption_unavailable", "the panel has no encryption key configured")
 	}
@@ -87,11 +90,6 @@ func (s *security) disable(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if st, err := s.a.TOTPStatus(me2(c).ID); err != nil {
-		return err
-	} else if !st.Enabled {
-		return api.Err(fiber.StatusConflict, "not_enabled", "2FA is not enabled")
-	}
 	if err := s.a.DisableTOTP(me2(c).ID, c.IP(), in.Password, in.Code); err != nil {
 		return secondFactorErr(err)
 	}
@@ -103,16 +101,69 @@ func (s *security) regenerate(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if st, err := s.a.TOTPStatus(me2(c).ID); err != nil {
-		return err
-	} else if !st.Enabled {
-		return api.Err(fiber.StatusConflict, "not_enabled", "2FA is not enabled")
-	}
 	rc, err := s.a.RegenerateRecovery(me2(c).ID, c.IP(), in.Code)
 	if err != nil {
 		return secondFactorErr(err)
 	}
 	return api.OK(c, fiber.Map{"recovery_codes": rc})
+}
+
+// ---- passkeys ----
+
+type passkeyRegisterFinishReq struct {
+	ChallengeToken string          `json:"challenge_token" validate:"required,max=128"`
+	Name           string          `json:"name" validate:"max=64"`
+	Credential     json.RawMessage `json:"credential" validate:"required"`
+}
+
+func (s *security) listPasskeys(c fiber.Ctx) error {
+	l, err := s.a.ListPasskeys(me2(c).ID)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, l)
+}
+
+func (s *security) beginPasskeyRegister(c fiber.Ctx) error {
+	rpID, _ := webauthnRP(c)
+	opts, ctok, err := s.a.BeginPasskeyRegistration(me2(c).ID, rpID)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, fiber.Map{"options": opts, "challenge_token": ctok})
+}
+
+func (s *security) finishPasskeyRegister(c fiber.Ctx) error {
+	in, err := api.Bind[passkeyRegisterFinishReq](c)
+	if err != nil {
+		return err
+	}
+	rpID, origin := webauthnRP(c)
+	info, err := s.a.FinishPasskeyRegistration(me2(c).ID, in.ChallengeToken, in.Name, rpID, origin, in.Credential)
+	switch {
+	case errors.Is(err, auth.ErrInvalidWebAuthn):
+		return api.FieldErr("credential", "invalid passkey credential")
+	case errors.Is(err, auth.ErrConflict):
+		return api.Err(fiber.StatusConflict, "already_registered", "this passkey is already registered")
+	case err != nil:
+		return err
+	}
+	auditActor(c, nil, fmt.Sprintf("passkey %d", info.ID))
+	return api.OK(c, info)
+}
+
+func (s *security) deletePasskey(c fiber.Ctx) error {
+	id, err := idParam(c, "passkey")
+	if err != nil {
+		return err
+	}
+	if err := s.a.DeletePasskey(me2(c).ID, id); errors.Is(err, auth.ErrNotFound) {
+		return api.Err(fiber.StatusNotFound, "not_found", "passkey not found")
+	} else if err != nil {
+		return err
+	}
+	auditActor(c, nil, fmt.Sprintf("passkey %d", id))
+	return api.OK(c, fiber.Map{})
 }
 
 // ---- tokens ----

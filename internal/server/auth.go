@@ -100,11 +100,16 @@ var mustChangeAllowed = map[string]bool{
 	"GET /api/v1/auth/me":        true,
 	"POST /api/v1/auth/password": true,
 	"POST /api/v1/auth/logout":   true,
+	"GET /api/v1/system/rules":   true,
+}
+
+func isHTTPSRequest(c fiber.Ctx) bool {
+	return c.Protocol() == "https" || strings.EqualFold(c.Get("X-Forwarded-Proto"), "https")
 }
 
 func setSessionCookie(c fiber.Ctx, value string, maxAge time.Duration) {
 	c.Cookie(&fiber.Cookie{Name: cookieName, Value: value, Path: "/", MaxAge: int(maxAge.Seconds()),
-		HTTPOnly: true, Secure: true, SameSite: fiber.CookieSameSiteStrictMode})
+		HTTPOnly: true, Secure: isHTTPSRequest(c), SameSite: fiber.CookieSameSiteStrictMode})
 }
 
 func login(a *auth.Service) fiber.Handler {

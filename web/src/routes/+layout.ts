@@ -21,6 +21,13 @@ export async function load({ fetch, url }) {
 	if (!user && !onLogin) redirect(307, '/login');
 	if (user && onLogin) redirect(307, '/');
 	if (user?.must_change && url.pathname !== '/password') redirect(307, '/password');
-	const rules = user ? (cachedRules ??= await api<SystemRules>('GET', 'system/rules', undefined, fetch)) : null;
+	let rules: SystemRules | null = null;
+	if (user && !user.must_change) {
+		try {
+			rules = cachedRules ??= await api<SystemRules>('GET', 'system/rules', undefined, fetch);
+		} catch (e) {
+			if (!(e instanceof ApiError && e.status === 403 && e.code === 'password_change_required')) throw e;
+		}
+	}
 	return { user, rules };
 }

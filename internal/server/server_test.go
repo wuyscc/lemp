@@ -106,13 +106,29 @@ func TestLoginCookieAndMe(t *testing.T) {
 		t.Fatalf("status %d", res.StatusCode)
 	}
 	c := res.Cookies()[0]
-	if c.Name != "lemp_session" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode {
-		t.Errorf("cookie %+v", c)
+	if c.Name != "lemp_session" || !c.HttpOnly || c.Secure || c.SameSite != http.SameSiteStrictMode {
+		t.Errorf("http cookie %+v", c)
 	}
 	_, out := do(t, app, "GET", "/api/v1/auth/me", "", c.Value, false)
 	d := out["data"].(map[string]any)
 	if d["username"] != "bob" || d["must_change"] != true {
 		t.Errorf("me %v", out)
+	}
+
+	req := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"bob","password":"secret-password"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Requested-With", "lemp-panel")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	httpsRes, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if httpsRes.StatusCode != 200 {
+		t.Fatalf("https login status %d", httpsRes.StatusCode)
+	}
+	httpsCookie := httpsRes.Cookies()[0]
+	if httpsCookie.Name != "lemp_session" || !httpsCookie.HttpOnly || !httpsCookie.Secure || httpsCookie.SameSite != http.SameSiteStrictMode {
+		t.Errorf("https cookie %+v", httpsCookie)
 	}
 }
 
@@ -287,6 +303,9 @@ func TestMustChangeEnforced(t *testing.T) {
 	}
 	if res, _ := do(t, app, "GET", "/api/v1/auth/me", "", tok, false); res.StatusCode != 200 {
 		t.Errorf("me: %d", res.StatusCode)
+	}
+	if res, _ := do(t, app, "GET", "/api/v1/system/rules", "", tok, false); res.StatusCode != 200 {
+		t.Errorf("system/rules while must_change: %d", res.StatusCode)
 	}
 	if res, _ := do(t, app, "POST", "/api/v1/auth/password", `{"current":"secret-password","new":"another-password"}`, tok, true); res.StatusCode != 200 {
 		t.Fatalf("password: %d", res.StatusCode)

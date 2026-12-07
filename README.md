@@ -2,7 +2,7 @@
 
 Set up and manage a LEMP server (nginx, MariaDB/MySQL, PHP-FPM) from one command, with an optional web panel.
 
-> **Status:** the Go rewrite of the bash `meow` is in progress (milestones 1-3 of 6 done). The installer and release pipeline work, but only part of the CLI is ported, so `meow` can not yet set up a server. Plan and details: [docs/GO-MIGRATION.md](docs/GO-MIGRATION.md).
+> **Status:** the Go rewrite of the bash `meow` is feature-complete (milestones 1-5 of 6 done; milestone 6 live-server verification in progress). All CLI commands and `lemp-panel` are wired to the core Go packages. Plan and details: [docs/GO-MIGRATION.md](docs/GO-MIGRATION.md).
 
 ## Requirements
 
@@ -77,19 +77,11 @@ meow version
 | 1. Scaffold: module, CI, two editions, `install.sh` | done |
 | 2. Foundations: `ui`, `sys`, `txn`, `state`, encrypted `secrets`, `render` | done |
 | 3. Distro and stack base: Debian and RHEL adapters, `versions`, `tune`, nginx, MariaDB/MySQL, PHP, `db` | done |
-| 4. Sites and apps: vhosts, `site`, `pma`, `composer`, `wp`, `laravel`, `ssl`, `panel install` | not started (`site` core package exists, no CLI yet) |
-| 5. Commands and integration: `install`, `update`, `verify`, `status`; panel switches from `exec meow` to the core packages | not started |
-| 6. Verification and migration from the bash version | not started |
+| 4. Sites and apps: vhosts, `site`, `pma`, `composer`, `wp`, `laravel`, `ssl`, `panel install` | done |
+| 5. Commands and integration: `install`, `update`, `verify`, `secret`, `status`; panel uses core packages directly | done |
+| 6. Verification and migration from the bash version | in progress (parity tests, smoke test and bash-to-Go migration implemented; live VM verification underway) |
 
-Commands today:
-
-| Command | State |
-|---|---|
-| `version`, `help` | works |
-| `db list \| create \| drop \| user \| grant \| revoke` | works |
-| `install`, `tune`, `php`, `site`, `pma`, `composer`, `wp`, `laravel`, `ssl`, `panel`, `versions`, `update`, `verify`, `status` | listed in `meow help`, prints "not yet implemented in this build" |
-
-The `lemp-panel` web UI (moved in from the old panel repo) already has database, nginx editor and per-site snippet pages backed by the new core packages.
+All commands (`install`, `php`, `tune`, `site`, `composer`, `laravel`, `panel`, `pma`, `ssl`, `wp`, `db`, `secret`, `status`, `update`, `verify`, `version`, `versions`) are wired to the Go core packages, and `lemp-panel` calls those core packages directly.
 
 ## Build from source
 

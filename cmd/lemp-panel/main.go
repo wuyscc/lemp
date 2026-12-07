@@ -142,8 +142,8 @@ func runHelper() {
 	}
 	cfg := helper.ConfigFor(e)
 	cfg.CredsStore = &secrets.Store{
-		Path:   "/root/.meow-lemp/credentials.enc",
-		Sealer: &secrets.Sealer{Path: "/etc/meow-lemp/credentials.key"},
+		Path:   secrets.DefaultStorePath,
+		Sealer: &secrets.Sealer{Path: secrets.DefaultKeyPath},
 	}
 	// Vhosts are written to <nginx_conf_dir>/conf.d, which the installer's nginx.conf includes.
 	// /var/lib/lemp holds the sessions dir and the DB ownership file (root-owned, 0755).

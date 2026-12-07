@@ -21,6 +21,14 @@ import (
 // StoreContext binds the credentials file to its purpose.
 const StoreContext = "credentials.enc/v1"
 
+// Default paths for the root-owned credentials store, sealing key, and
+// legacy plaintext credentials file.
+const (
+	DefaultStorePath     = "/root/.meow-lemp/credentials.enc"
+	DefaultKeyPath       = "/etc/meow-lemp/credentials.key"
+	DefaultPlaintextPath = "/root/.meow-lemp/credentials"
+)
+
 var nameRE = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // Store is an encrypted name=value credentials file: a sealed JSON object bound

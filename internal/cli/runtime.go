@@ -251,9 +251,9 @@ func migrateIfNeeded(ctx context.Context, h Host, root string, creds *secrets.St
 // openCredsStore opens the encrypted credentials store.
 func openCredsStore(root string) *secrets.Store {
 	r := fsx.NewRoot(root)
-	encPath := r.Path("root/.meow-lemp/credentials.enc")
-	keyPath := r.Path("etc/meow-lemp/credentials.key")
-	plainPath := r.Path("root/.meow-lemp/credentials")
+	encPath := r.Path(strings.TrimPrefix(secrets.DefaultStorePath, "/"))
+	keyPath := r.Path(strings.TrimPrefix(secrets.DefaultKeyPath, "/"))
+	plainPath := r.Path(strings.TrimPrefix(secrets.DefaultPlaintextPath, "/"))
 	return &secrets.Store{
 		Path:          encPath,
 		Sealer:        &secrets.Sealer{Path: keyPath},

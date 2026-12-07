@@ -75,17 +75,33 @@ func (s *Server) renderVhost(a VhostArgs, prev site.Vhost, certDir string) (stri
 	if prev.HasName("www." + a.Domain) {
 		names += " www." + a.Domain
 	}
-	v := struct {
-		VhostArgs
-		Header, Base, Names, DocRoot, Sock, LogDir, CertDir, Htpasswd, Snippet string
-		Snippets, HTTPSnippets                                                 []string
-	}{VhostArgs: a, Header: site.Header(site.TypeFor(a.PHP, prev), a.PHP, base), Base: base, Names: names, DocRoot: path.Join(base, a.Root), LogDir: LogDir,
-		CertDir: certDir, Htpasswd: s.cfg.HtpasswdDir + "/" + a.Domain, Snippet: s.vhosts().Snippet()}
-	if a.PHP != "" {
-		v.Sock = s.sock(a.PHP, a.Domain)
+	redirects := make([]site.PanelVhostRedirect, len(a.Redirects))
+	for i, r := range a.Redirects {
+		redirects[i] = site.PanelVhostRedirect{From: r.From, To: r.To, Code: r.Code}
 	}
-	v.Snippets, v.HTTPSnippets = s.snippetIncludes(a.Domain, a.Snippets)
-	return render("vhost.conf.tmpl", v)
+	snippets, httpSnippets := s.snippetIncludes(a.Domain, a.Snippets)
+	data := site.PanelVhostData{
+		Header:       site.Header(site.TypeFor(a.PHP, prev), a.PHP, base),
+		Domain:       a.Domain,
+		Names:        names,
+		DocRoot:      path.Join(base, a.Root),
+		LogDir:       LogDir,
+		CertDir:      certDir,
+		BasicAuth:    a.BasicAuth != nil,
+		Htpasswd:     s.cfg.HtpasswdDir + "/" + a.Domain,
+		Redirects:    redirects,
+		Snippet:      s.vhosts().Snippet(),
+		Snippets:     snippets,
+		HTTPSnippets: httpSnippets,
+	}
+	if a.PHP != "" {
+		data.Sock = s.sock(a.PHP, a.Domain)
+	}
+	out, err := site.RenderPanelVhost(data)
+	if err != nil {
+		return "", errf(CodeInternal, err.Error())
+	}
+	return out, nil
 }
 
 func (s *Server) renderPool(a PoolArgs) (string, error) {

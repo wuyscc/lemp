@@ -1,0 +1,45 @@
+package site
+
+import (
+	"bytes"
+	_ "embed"
+	"text/template"
+)
+
+//go:embed vhost_panel.conf.tmpl
+var panelVhostTmplSrc string
+
+var panelVhostTmpl = template.Must(template.New("vhost_panel.conf.tmpl").Option("missingkey=error").Parse(panelVhostTmplSrc))
+
+// PanelVhostRedirect is a single exact-match redirect rule in a panel vhost.
+type PanelVhostRedirect struct {
+	From string
+	To   string
+	Code int
+}
+
+// PanelVhostData holds the template inputs for rendering a lemp-panel nginx vhost.
+type PanelVhostData struct {
+	Header       string
+	Domain       string
+	Names        string
+	DocRoot      string
+	Sock         string
+	LogDir       string
+	CertDir      string
+	BasicAuth    bool
+	Htpasswd     string
+	Redirects    []PanelVhostRedirect
+	Snippet      string
+	Snippets     []string
+	HTTPSnippets []string
+}
+
+// RenderPanelVhost renders a lemp-panel nginx vhost configuration.
+func RenderPanelVhost(data PanelVhostData) (string, error) {
+	var b bytes.Buffer
+	if err := panelVhostTmpl.Execute(&b, data); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}

@@ -22,9 +22,6 @@ import (
 const (
 	defaultLegacyDir = "/opt/meow-lemp"
 	defaultUnitDir   = "/etc/systemd/system"
-	credsPlainRel    = "/root/.meow-lemp/credentials"
-	credsEncRel      = "/root/.meow-lemp/credentials.enc"
-	credsKeyRel      = "/etc/meow-lemp/credentials.key"
 )
 
 type panelState int
@@ -91,7 +88,7 @@ func MigrateServer(ctx context.Context, opts MigrateOptions) (MigrateResult, err
 	if unitDir == "" {
 		unitDir = rootPath(opts.Root, defaultUnitDir)
 	}
-	credsPlain := rootPath(opts.Root, credsPlainRel)
+	credsPlain := rootPath(opts.Root, secrets.DefaultPlaintextPath)
 
 	_, legacyErr := os.Lstat(legacyDir)
 	_, credsErr := os.Lstat(credsPlain)
@@ -130,8 +127,8 @@ func MigrateServer(ctx context.Context, opts MigrateOptions) (MigrateResult, err
 		store := opts.Creds
 		if store == nil {
 			store = &secrets.Store{
-				Path:   rootPath(opts.Root, credsEncRel),
-				Sealer: &secrets.Sealer{Path: rootPath(opts.Root, credsKeyRel)},
+				Path:   rootPath(opts.Root, secrets.DefaultStorePath),
+				Sealer: &secrets.Sealer{Path: rootPath(opts.Root, secrets.DefaultKeyPath)},
 			}
 		}
 		if err := migrateCredentials(u, store, credsPlain, ps, opts.DryRun, &res); err != nil {

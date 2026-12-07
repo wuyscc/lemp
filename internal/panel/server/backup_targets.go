@@ -19,29 +19,29 @@ import (
 // non-secret settings; credentials are write-only (SecretSet says whether
 // they are stored) and are sealed like job passphrases (see Backups).
 type BackupTarget struct {
-	ID        int64             `json:"id"`
-	Name      string            `json:"name"`
-	Type      string            `json:"type"`
+	ID        int64          `json:"id"`
+	Name      string         `json:"name"`
+	Type      string         `json:"type"`
 	Config    rpc.TargetSpec `json:"config"`
-	SecretSet bool              `json:"secret_set"`
-	Jobs      int               `json:"jobs"`          // jobs pushing to it
-	Copies    int               `json:"remote_copies"` // runs whose archive lives there
-	CreatedAt time.Time         `json:"created_at"`
-	UpdatedAt time.Time         `json:"updated_at"`
+	SecretSet bool           `json:"secret_set"`
+	Jobs      int            `json:"jobs"`          // jobs pushing to it
+	Copies    int            `json:"remote_copies"` // runs whose archive lives there
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
 
 	secret []byte
 }
 
 type targetReq struct {
-	Name    string               `json:"name" validate:"required,max=64"`
-	Type    string               `json:"type" validate:"required,oneof=s3 sftp"`
+	Name    string            `json:"name" validate:"required,max=64"`
+	Type    string            `json:"type" validate:"required,oneof=s3 sftp"`
 	Config  rpc.TargetSpec    `json:"config"`
 	Secrets rpc.TargetSecrets `json:"secrets"`
 }
 
 type targetTestReq struct {
-	ID      *int64               `json:"id" validate:"omitempty,min=1"` // an existing target supplies the secrets left empty
-	Type    string               `json:"type" validate:"required,oneof=s3 sftp"`
+	ID      *int64            `json:"id" validate:"omitempty,min=1"` // an existing target supplies the secrets left empty
+	Type    string            `json:"type" validate:"required,oneof=s3 sftp"`
 	Config  rpc.TargetSpec    `json:"config"`
 	Secrets rpc.TargetSecrets `json:"secrets"`
 }
@@ -105,7 +105,7 @@ func (b *Backups) targetSpec(id int64) (rpc.TargetSpec, error) {
 func asFieldErr(err error) error {
 	var fe *rpc.TargetFieldError
 	if errors.As(err, &fe) {
-		return queryErr(fe.Field, fe.Message)
+		return api.FieldErr(fe.Field, fe.Message)
 	}
 	return err
 }
@@ -165,10 +165,10 @@ func (b *Backups) store(in targetReq, prev *BackupTarget, prevSecrets rpc.Target
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		return "", nil, queryErr("name", "is required")
+		return "", nil, api.FieldErr("name", "is required")
 	}
 	if f, m := spec.CheckInput(true); f != "" {
-		return "", nil, queryErr(f, m)
+		return "", nil, api.FieldErr(f, m)
 	}
 	var id int64 = -1
 	if prev != nil {
@@ -176,7 +176,7 @@ func (b *Backups) store(in targetReq, prev *BackupTarget, prevSecrets rpc.Target
 	}
 	var one int
 	if b.db.QueryRow(`SELECT 1 FROM backup_targets WHERE name = ? AND id != ?`, in.Name, id).Scan(&one) == nil {
-		return "", nil, queryErr("name", "is already used by another target")
+		return "", nil, api.FieldErr("name", "is already used by another target")
 	}
 	raw, _ := json.Marshal(sec)
 	if secret, err = b.seal(string(raw)); err != nil {
@@ -217,7 +217,7 @@ func (b *Backups) UpdateTarget(id int64, in targetReq) (*BackupTarget, error) {
 		return nil, err
 	}
 	if in.Type != prev.Type && (prev.Jobs > 0 || prev.Copies > 0) {
-		return nil, queryErr("type", "cannot be changed while jobs or remote copies use this target")
+		return nil, api.FieldErr("type", "cannot be changed while jobs or remote copies use this target")
 	}
 	cfg, secret, err := b.store(in, prev, prevSecrets)
 	if err != nil {
@@ -272,7 +272,7 @@ func (b *Backups) TestTarget(ctx context.Context, in targetTestReq) (TargetTest,
 		return TargetTest{}, asFieldErr(err)
 	}
 	if f, m := spec.CheckInput(false); f != "" {
-		return TargetTest{}, queryErr(f, m)
+		return TargetTest{}, api.FieldErr(f, m)
 	}
 	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()

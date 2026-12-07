@@ -155,7 +155,7 @@ func login2fa(a *auth.Service) fiber.Handler {
 			return err
 		}
 		if (in.Code == "") == (in.RecoveryCode == "") {
-			return queryErr("code", "send either code or recovery_code")
+			return api.FieldErr("code", "send either code or recovery_code")
 		}
 		tok, u, err := a.CompleteMFA(in.MFAToken, c.IP(), in.Code, in.RecoveryCode)
 		switch {

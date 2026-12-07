@@ -25,8 +25,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"meow/internal/panel/api"
 	"meow/internal/core/secrets"
+	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -257,25 +257,25 @@ func (n *Notifier) build(in channelReq, prev *Channel) (channelConfig, channelSe
 	switch in.Type {
 	case channelEmail:
 		if !hostRe.MatchString(cfg.Host) && net.ParseIP(cfg.Host) == nil {
-			return cfg, sec, queryErr("config.host", "must be a host name or IP address")
+			return cfg, sec, api.FieldErr("config.host", "must be a host name or IP address")
 		}
 		if cfg.Port < 1 {
-			return cfg, sec, queryErr("config.port", "must be between 1 and 65535")
+			return cfg, sec, api.FieldErr("config.port", "must be between 1 and 65535")
 		}
 		if cfg.Security == "" {
-			return cfg, sec, queryErr("config.security", "must be starttls or tls")
+			return cfg, sec, api.FieldErr("config.security", "must be starttls or tls")
 		}
 		if !rpc.ValidEmail(cfg.From) {
-			return cfg, sec, queryErr("config.from", "must be a valid email address")
+			return cfg, sec, api.FieldErr("config.from", "must be a valid email address")
 		}
 		if !rpc.ValidEmail(cfg.To) {
-			return cfg, sec, queryErr("config.to", "must be a valid email address")
+			return cfg, sec, api.FieldErr("config.to", "must be a valid email address")
 		}
 		if strings.ContainsAny(cfg.Username, "\r\n\x00") {
-			return cfg, sec, queryErr("config.username", "is invalid")
+			return cfg, sec, api.FieldErr("config.username", "is invalid")
 		}
 		if cfg.Username != "" && sec.Password == "" {
-			return cfg, sec, queryErr("secrets.password", "is required with a username")
+			return cfg, sec, api.FieldErr("secrets.password", "is required with a username")
 		}
 		keepCfg = channelConfig{Host: cfg.Host, Port: cfg.Port, Security: cfg.Security, Username: cfg.Username, From: cfg.From, To: cfg.To}
 		if cfg.Username != "" {
@@ -283,15 +283,15 @@ func (n *Notifier) build(in channelReq, prev *Channel) (channelConfig, channelSe
 		}
 	case channelTelegram:
 		if !chatIDRe.MatchString(cfg.ChatID) {
-			return cfg, sec, queryErr("config.chat_id", "must be a numeric chat id or @channelname")
+			return cfg, sec, api.FieldErr("config.chat_id", "must be a numeric chat id or @channelname")
 		}
 		if !botTokenRe.MatchString(sec.BotToken) {
-			return cfg, sec, queryErr("secrets.bot_token", "must be a bot token like 123456:ABC...")
+			return cfg, sec, api.FieldErr("secrets.bot_token", "must be a bot token like 123456:ABC...")
 		}
 		keepCfg, keepSec = channelConfig{ChatID: cfg.ChatID}, channelSecrets{BotToken: sec.BotToken}
 	case channelWebhook:
 		if !validWebhookURL(sec.URL, cfg.AllowInsecure) {
-			return cfg, sec, queryErr("secrets.url", "must be an https URL (http only for localhost with allow_insecure)")
+			return cfg, sec, api.FieldErr("secrets.url", "must be an https URL (http only for localhost with allow_insecure)")
 		}
 		keepCfg, keepSec = channelConfig{AllowInsecure: cfg.AllowInsecure}, channelSecrets{URL: sec.URL, SigningSecret: sec.SigningSecret}
 	}
@@ -301,7 +301,7 @@ func (n *Notifier) build(in channelReq, prev *Channel) (channelConfig, channelSe
 func (n *Notifier) store(in channelReq, prev *Channel) (cfg string, secret []byte, err error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		return "", nil, queryErr("name", "is required")
+		return "", nil, api.FieldErr("name", "is required")
 	}
 	c, s, err := n.build(in, prev)
 	if err != nil {
@@ -313,7 +313,7 @@ func (n *Notifier) store(in channelReq, prev *Channel) (cfg string, secret []byt
 	}
 	var one int
 	if n.db.QueryRow(`SELECT 1 FROM notification_channels WHERE name = ? AND id != ?`, in.Name, id).Scan(&one) == nil {
-		return "", nil, queryErr("name", "is already used by another channel")
+		return "", nil, api.FieldErr("name", "is already used by another channel")
 	}
 	raw, _ := json.Marshal(s)
 	if secret, err = n.sealer.SealCtx("notify", raw); err != nil {

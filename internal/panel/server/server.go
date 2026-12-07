@@ -10,10 +10,10 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/requestid"
 
-	"meow/internal/panel/api"
-	"meow/internal/panel/auth"
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
+	"meow/internal/panel/api"
+	"meow/internal/panel/auth"
 	"meow/internal/panel/sysinfo"
 	"meow/web"
 )
@@ -67,7 +67,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 	app := fiber.New(fiber.Config{ErrorHandler: api.ErrorHandler, BodyLimit: 2 << 20, // 1 MiB uploads plus multipart framing; the files handler enforces the real caps
 		// nginx on loopback sets X-Real-IP; trust it only from loopback peers so clients cannot spoof their IP.
 		ProxyHeader: "X-Real-IP", TrustProxy: true, TrustProxyConfig: fiber.TrustProxyConfig{Loopback: true}})
-	app.Use(requestid.New(), recover.New())
+	app.Use(requestid.New(), recover.New(), api.WithValidator(newValidator()))
 	app.Use(func(c fiber.Ctx) error {
 		c.Set("X-Content-Type-Options", "nosniff")
 		c.Set("X-Frame-Options", "DENY")

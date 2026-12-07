@@ -9,9 +9,9 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"meow/internal/panel/api"
 	coresite "meow/internal/core/stack/site"
 	"meow/internal/core/state"
+	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -206,7 +206,7 @@ func toolErr(err error) error {
 			return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no site yet")
 		}
 		if he.Field != "" {
-			return queryErr(he.Field, he.Message)
+			return api.FieldErr(he.Field, he.Message)
 		}
 	}
 	return helperErr(err)
@@ -268,7 +268,7 @@ func (t *tools) job(c fiber.Ctx) error {
 	if v := c.Query("offset"); v != "" {
 		var err error
 		if off, err = strconv.ParseInt(v, 10, 64); err != nil || off < 0 {
-			return queryErr("offset", "must be a non-negative integer")
+			return api.FieldErr("offset", "must be a non-negative integer")
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)

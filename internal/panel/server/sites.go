@@ -9,7 +9,6 @@ import (
 	"log"
 	"path"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,8 +17,8 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"golang.org/x/crypto/bcrypt"
 
-	"meow/internal/panel/api"
 	"meow/internal/core/state"
+	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -32,37 +31,24 @@ type Helper interface {
 // from the request so a client disconnect cannot stop a half-applied change.
 const helperTimeout = 3 * time.Minute
 
-func init() {
-	api.Register("domain", rpc.ValidDomain, fmt.Sprintf("must be a lowercase domain name (at most %d chars)", rpc.MaxDomainLen))
-	api.Register("site_root", rpc.ValidRoot, "must be a relative path of letters, digits, '.', '_' and '-' segments")
-	api.Register("redirect_from", rpc.ValidRedirectFrom, "must be an absolute path like /old-page")
-	api.Register("redirect_to", rpc.ValidRedirectTo, "must be an absolute path or an http(s) URL")
-	api.Register("monitor_path", validMonitorPath, "must start with / and use URL path characters only (at most 200)")
-	api.Register("auth_user", rpc.ValidAuthUser, "must be 1-32 letters, digits, '.', '_' or '-'")
-	api.Register("auth_password", func(s string) bool { return authPasswordBounds.Contains(len(s)) },
-		fmt.Sprintf("must be %d-%d characters", authPasswordBounds.Min, authPasswordBounds.Max))
-	api.Register("pm", func(s string) bool { return slices.Contains(rpc.PMs, s) },
-		"must be one of: "+strings.Join(rpc.PMs, ", "))
-}
-
 type Site struct {
-	ID          int64             `json:"id"`
-	Domain      string            `json:"domain"`
-	Status      string            `json:"status"`
-	PHPVersion  string            `json:"php_version"`
-	Root        string            `json:"root"`
-	DocRoot     string            `json:"doc_root"`
+	ID          int64          `json:"id"`
+	Domain      string         `json:"domain"`
+	Status      string         `json:"status"`
+	PHPVersion  string         `json:"php_version"`
+	Root        string         `json:"root"`
+	DocRoot     string         `json:"doc_root"`
 	Redirects   []rpc.Redirect `json:"redirects"`
-	SSL         bool              `json:"ssl"`          // serve the domain's certificate over HTTPS
-	Imported    bool              `json:"imported"`     // installer vhost adopted as is; the first save re-renders it
-	BasicAuth   *siteAuth         `json:"basic_auth"`   // null = off
-	Monitor     bool              `json:"monitor"`      // opt-in uptime probe of the site's own domain
-	MonitorPath string            `json:"monitor_path"` // path (and query) the probe requests
-	Snippets    []SiteSnippet     `json:"snippets"`     // enabled nginx snippets; site saves keep them
-	Pool        pool              `json:"pool"`
-	Ini         map[string]int    `json:"ini"`
-	CreatedAt   time.Time         `json:"created_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
+	SSL         bool           `json:"ssl"`          // serve the domain's certificate over HTTPS
+	Imported    bool           `json:"imported"`     // installer vhost adopted as is; the first save re-renders it
+	BasicAuth   *siteAuth      `json:"basic_auth"`   // null = off
+	Monitor     bool           `json:"monitor"`      // opt-in uptime probe of the site's own domain
+	MonitorPath string         `json:"monitor_path"` // path (and query) the probe requests
+	Snippets    []SiteSnippet  `json:"snippets"`     // enabled nginx snippets; site saves keep them
+	Pool        pool           `json:"pool"`
+	Ini         map[string]int `json:"ini"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
 	authHash    string
 	resetEdited bool // write the vhost over a hand-edited file (set per request, never stored)
 }

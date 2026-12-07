@@ -6,15 +6,10 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"meow/internal/panel/api"
 	"meow/internal/core/stack/nginx/snippets"
+	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
-
-func init() {
-	api.Register("nginx_name", rpc.ValidNginxName, "must be NAME.conf or snippets/NAME.conf (letters, digits, '.', '_' and '-')")
-	api.Register("snippet_name", snippets.ValidName, "must be a snippet name from the catalogue")
-}
 
 // nginxCfg serves the nginx editor (/nginx/*) and the per-site snippets.
 type nginxCfg struct {

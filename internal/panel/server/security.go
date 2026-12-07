@@ -9,9 +9,9 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/secrets"
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
-	"meow/internal/core/secrets"
 	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/totp"
 )
@@ -31,9 +31,9 @@ func me2(c fiber.Ctx) *auth.User { return c.Locals(userKey).(*auth.User) }
 func secondFactorErr(err error) error {
 	switch {
 	case errors.Is(err, auth.ErrInvalidCode):
-		return queryErr("code", "is incorrect")
+		return api.FieldErr("code", "is incorrect")
 	case errors.Is(err, auth.ErrInvalidCredentials):
-		return queryErr("password", "is incorrect")
+		return api.FieldErr("password", "is incorrect")
 	case errors.Is(err, auth.ErrLocked):
 		return api.Err(fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later")
 	case errors.Is(err, secrets.ErrNoKey):

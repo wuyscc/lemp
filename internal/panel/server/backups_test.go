@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/panel/api"
 	"meow/internal/core/secrets"
+	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 

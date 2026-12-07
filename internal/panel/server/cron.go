@@ -15,12 +15,6 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-func init() {
-	api.Register("cron_schedule", rpc.ValidCronSchedule, "must be five numeric cron fields or @hourly, @daily, @weekly, @monthly, @yearly")
-	api.Register("cron_script", func(s string) bool { return s == "" || rpc.ValidCronScript(s) },
-		"must be a .php path inside the site (letters, digits, '.', '_' and '-' folders, up to 8 levels)")
-}
-
 // CronEntry is one scheduled job of a site. Command is what cron runs, shown
 // read-only; it is built by the helper from Kind and Script, never stored.
 type CronEntry struct {
@@ -107,9 +101,9 @@ func cronBuild(in cronReq) (CronEntry, error) {
 	e := CronEntry{Schedule: in.Schedule, Kind: in.Kind, Script: in.Script, Enabled: in.Enabled == nil || *in.Enabled}
 	switch {
 	case in.Kind == rpc.CronPHP && in.Script == "":
-		return e, queryErr("script", "is required for a PHP script")
+		return e, api.FieldErr("script", "is required for a PHP script")
 	case in.Kind == rpc.CronArtisan && in.Script != "":
-		return e, queryErr("script", "must be empty for Laravel schedule:run")
+		return e, api.FieldErr("script", "must be empty for Laravel schedule:run")
 	}
 	return e, nil
 }

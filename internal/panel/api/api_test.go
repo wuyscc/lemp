@@ -102,3 +102,28 @@ func TestRegisterAndNestedFieldNames(t *testing.T) {
 		t.Fatalf("%d %s", res.StatusCode, b)
 	}
 }
+
+func TestIsolatedValidatorMiddleware(t *testing.T) {
+	type isolated struct {
+		Code string `json:"code" validate:"only_ok"`
+	}
+	val := NewValidator()
+	val.Register("only_ok", func(s string) bool { return s == "ok" }, "must be ok")
+	a := fiber.New(fiber.Config{ErrorHandler: ErrorHandler})
+	a.Use(WithValidator(val))
+	a.Post("/iso", func(c fiber.Ctx) error {
+		if _, err := Bind[isolated](c); err != nil {
+			return err
+		}
+		return OK(c, nil)
+	})
+	req := httptest.NewRequest("POST", "/iso", strings.NewReader(`{"code":"bad"}`))
+	req.Header.Set("Content-Type", "application/json")
+	res, _ := a.Test(req)
+	b, _ := io.ReadAll(res.Body)
+	var e Envelope
+	json.Unmarshal(b, &e)
+	if res.StatusCode != 422 || len(e.Error.Fields) != 1 || e.Error.Fields[0] != (FieldError{"code", "must be ok"}) {
+		t.Fatalf("%d %s", res.StatusCode, b)
+	}
+}

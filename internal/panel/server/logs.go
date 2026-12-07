@@ -62,13 +62,13 @@ func (l *logs) tail(c fiber.Ctx) error {
 	if v := c.Query("lines"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
-			return queryErr("lines", "must be a positive integer")
+			return api.FieldErr("lines", "must be a positive integer")
 		}
 		lines = min(n, rpc.MaxTailLines)
 	}
 	q := c.Query("q")
 	if len(q) > rpc.MaxQueryLen {
-		return queryErr("q", fmt.Sprintf("must be at most %d characters", rpc.MaxQueryLen))
+		return api.FieldErr("q", fmt.Sprintf("must be at most %d characters", rpc.MaxQueryLen))
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
@@ -77,11 +77,6 @@ func (l *logs) tail(c fiber.Ctx) error {
 		return logErr(err)
 	}
 	return api.OK(c, fiber.Map{"lines": res.Lines})
-}
-
-func queryErr(field, msg string) error {
-	return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
-		Fields: []api.FieldError{{Field: field, Message: msg}}}
 }
 
 // stream follows a log over SSE: it sends the new lines (JSON string array) as
@@ -94,7 +89,7 @@ func (l *logs) stream(c fiber.Ctx) error {
 	}
 	q := c.Query("q")
 	if len(q) > rpc.MaxQueryLen {
-		return queryErr("q", fmt.Sprintf("must be at most %d characters", rpc.MaxQueryLen))
+		return api.FieldErr("q", fmt.Sprintf("must be at most %d characters", rpc.MaxQueryLen))
 	}
 	call := func(ctx context.Context, a rpc.LogTailArgs) (rpc.LogTailResult, error) {
 		var res rpc.LogTailResult

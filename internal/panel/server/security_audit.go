@@ -216,28 +216,28 @@ func listAudit(db *sql.DB) fiber.Handler {
 		if v, ok := q.Filter["method"]; ok {
 			v = strings.ToUpper(v)
 			if v != "POST" && v != "PUT" && v != "PATCH" && v != "DELETE" {
-				return queryErr("filter[method]", "must be POST, PUT, PATCH or DELETE")
+				return api.FieldErr("filter[method]", "must be POST, PUT, PATCH or DELETE")
 			}
 			where, args = append(where, "method = ?"), append(args, v)
 		}
 		if v, ok := q.Filter["status"]; ok {
 			lo, hi, ok := statusRange(v)
 			if !ok {
-				return queryErr("filter[status]", "must be a status code (200) or class (2xx)")
+				return api.FieldErr("filter[status]", "must be a status code (200) or class (2xx)")
 			}
 			where, args = append(where, "status >= ? AND status <= ?"), append(args, lo, hi)
 		}
 		if v, ok := q.Filter["from"]; ok {
 			t, _, err := parseWhen(v)
 			if err != nil {
-				return queryErr("filter[from]", "must be a date (2026-03-01) or RFC 3339 time")
+				return api.FieldErr("filter[from]", "must be a date (2026-03-01) or RFC 3339 time")
 			}
 			where, args = append(where, "ts >= ?"), append(args, t.Unix())
 		}
 		if v, ok := q.Filter["to"]; ok {
 			t, dateOnly, err := parseWhen(v)
 			if err != nil {
-				return queryErr("filter[to]", "must be a date (2026-03-01) or RFC 3339 time")
+				return api.FieldErr("filter[to]", "must be a date (2026-03-01) or RFC 3339 time")
 			}
 			if dateOnly { // the whole day
 				t = t.Add(24*time.Hour - time.Second)

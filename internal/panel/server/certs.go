@@ -23,10 +23,6 @@ const (
 	RenewWindow  = 30 * 24 * time.Hour
 )
 
-func init() {
-	api.Register("acme_email", rpc.ValidEmail, "must be a valid email address")
-}
-
 // Cert is a certificate's public metadata plus its expiry state.
 type Cert struct {
 	rpc.CertInfo

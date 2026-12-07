@@ -16,10 +16,6 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-func init() {
-	api.Register("file_path", rpc.ValidFilePath, "must be a relative path without '..', control characters or backslashes")
-}
-
 // fileMgr is the jailed file manager. Every route addresses one site by id
 // and a path relative to its directory; the helper does all file access.
 type fileMgr struct {
@@ -62,7 +58,7 @@ func (f *fileMgr) call(action string, args, out any) error {
 func queryPath(c fiber.Ctx, allowEmpty bool) (string, error) {
 	p := c.Query("path")
 	if !rpc.ValidFilePath(p) || (p == "" && !allowEmpty) {
-		return "", queryErr("path", "must be a relative path inside the site")
+		return "", api.FieldErr("path", "must be a relative path inside the site")
 	}
 	return p, nil
 }
@@ -178,27 +174,27 @@ func (f *fileMgr) upload(c fiber.Ctx) error {
 	}
 	dir := c.FormValue("path")
 	if !rpc.ValidFilePath(dir) {
-		return queryErr("path", "must be a relative path inside the site")
+		return api.FieldErr("path", "must be a relative path inside the site")
 	}
 	fh, err := c.FormFile("file")
 	if err != nil {
-		return queryErr("file", "is required")
+		return api.FieldErr("file", "is required")
 	}
 	if fh.Size > rpc.MaxUploadBytes {
 		return errTooLarge
 	}
 	name := fh.Filename
 	if name == "" || strings.Contains(name, "/") || !rpc.ValidFilePath(name) {
-		return queryErr("file", "has an invalid file name")
+		return api.FieldErr("file", "has an invalid file name")
 	}
 	rd, err := fh.Open()
 	if err != nil {
-		return queryErr("file", "cannot be read")
+		return api.FieldErr("file", "cannot be read")
 	}
 	defer rd.Close()
 	data, err := io.ReadAll(io.LimitReader(rd, rpc.MaxUploadBytes+1))
 	if err != nil {
-		return queryErr("file", "cannot be read")
+		return api.FieldErr("file", "cannot be read")
 	}
 	if len(data) > rpc.MaxUploadBytes {
 		return errTooLarge

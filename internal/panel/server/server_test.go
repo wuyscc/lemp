@@ -13,9 +13,9 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/state"
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
-	"meow/internal/core/state"
 	"meow/internal/panel/store"
 )
 

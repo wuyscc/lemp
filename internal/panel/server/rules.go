@@ -11,7 +11,7 @@ import (
 
 type serverSiteRules struct {
 	rpc.SiteRules
-	MonitorPathPattern string        `json:"monitor_path_pattern"`
+	MonitorPathPattern string     `json:"monitor_path_pattern"`
 	AuthPassword       rpc.Bounds `json:"auth_password"`
 }
 
@@ -19,14 +19,14 @@ type serverBackupRules struct {
 	rpc.BackupRules
 	KeepLast     rpc.Bounds `json:"keep_last"`
 	KeepDays     rpc.Bounds `json:"keep_days"`
-	MaxDatabases int           `json:"max_databases"`
+	MaxDatabases int        `json:"max_databases"`
 }
 
 type systemRulesResponse struct {
 	Site   serverSiteRules   `json:"site"`
-	PHP    rpc.PHPRules   `json:"php"`
+	PHP    rpc.PHPRules      `json:"php"`
 	Backup serverBackupRules `json:"backup"`
-	Cron   rpc.CronRules  `json:"cron"`
+	Cron   rpc.CronRules     `json:"cron"`
 }
 
 // Panel-only validation bounds shared between request validators and GET /system/rules.

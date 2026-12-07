@@ -15,22 +15,11 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"meow/internal/panel/api"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
+	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
-
-func init() {
-	ident := fmt.Sprintf("must be 1-%d lowercase letters, digits or '_', start with a letter, and not be a reserved name", db.MaxIdent)
-	api.Register("db_name", db.ValidName, ident+" or start with '"+db.ReservedPrefix+"'")
-	api.Register("db_user", db.ValidUser, ident)
-	api.Register("db_host", db.ValidHost, "must be one of: "+strings.Join(db.Hosts, ", "))
-	api.Register("db_privileges", func(v string) bool { _, err := db.ParsePrivileges(v); return err == nil },
-		"must be read_only, read_write, all, or a comma separated list of allowed privileges")
-	api.Register("db_password", db.ValidPassword, fmt.Sprintf("must be %d-%d printable ASCII characters without spaces, quotes or backslashes",
-		db.MinPassword, db.MaxPassword))
-}
 
 // Database is a panel-managed database. Grants list the panel users with access.
 type Database struct {

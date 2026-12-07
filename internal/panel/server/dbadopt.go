@@ -10,8 +10,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"meow/internal/panel/api"
 	"meow/internal/core/stack/db"
+	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 

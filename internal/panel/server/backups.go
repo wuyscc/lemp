@@ -16,8 +16,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"meow/internal/panel/api"
 	"meow/internal/core/secrets"
+	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -29,11 +29,6 @@ const (
 	maxFailedRuns = 20 // failed runs kept per job
 	secretSize    = 32
 )
-
-func init() {
-	api.Register("backup_passphrase", func(s string) bool { return s == "" || rpc.ValidBackupPassphrase(s) },
-		fmt.Sprintf("must be %d-%d characters without control characters", rpc.MinPassphrase, rpc.MaxPassphrase))
-}
 
 // BackupRun is one backup execution (and, after a restore, its outcome).
 // Error and RestoreError are fixed tokens (helper error codes), never helper text.
@@ -693,14 +688,14 @@ func (b *Backups) ListRuns(q api.ListQuery) ([]*BackupRun, int, error) {
 		if v, ok := q.Filter[k]; ok {
 			n, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
-				return nil, 0, queryErr("filter["+k+"]", "must be a number")
+				return nil, 0, api.FieldErr("filter["+k+"]", "must be a number")
 			}
 			where, args = append(where, col+" = ?"), append(args, n)
 		}
 	}
 	if v, ok := q.Filter["status"]; ok {
 		if !slices.Contains(runStatus, v) {
-			return nil, 0, queryErr("filter[status]", "must be running, ok or failed")
+			return nil, 0, api.FieldErr("filter[status]", "must be running, ok or failed")
 		}
 		where, args = append(where, "status = ?"), append(args, v)
 	}
@@ -744,11 +739,11 @@ func (b *Backups) RestoreRun(id int64, in restoreReq) (*BackupRun, error) {
 	}
 	switch {
 	case !in.Files && !in.DB:
-		return nil, queryErr("files", "choose files, the database or both")
+		return nil, api.FieldErr("files", "choose files, the database or both")
 	case r.Status != "ok" || r.ArchiveID == "" || (!r.LocalPresent && (r.RemoteStatus != "ok" || r.TargetID == nil)):
 		return nil, api.Err(fiber.StatusUnprocessableEntity, "no_archive", "this run has no archive to restore")
 	case in.DB && len(r.Databases) == 0:
-		return nil, queryErr("db", "the archive contains no database dump")
+		return nil, api.FieldErr("db", "the archive contains no database dump")
 	case r.RestoreStatus == "running" || r.RemoteStatus == "running":
 		return nil, errBusy
 	}
@@ -761,7 +756,7 @@ func (b *Backups) RestoreRun(id int64, in restoreReq) (*BackupRun, error) {
 		}
 	}
 	if r.Encrypted && pass == "" {
-		return nil, queryErr("passphrase", "is required to restore an encrypted backup")
+		return nil, api.FieldErr("passphrase", "is required to restore an encrypted backup")
 	}
 	if !b.busy.CompareAndSwap(false, true) {
 		return nil, errBusy

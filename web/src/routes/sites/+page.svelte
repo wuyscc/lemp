@@ -13,9 +13,10 @@
 	import RedirectsEditor from '#lib/components/RedirectsEditor.svelte';
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { createSiteSchema, domainSchema } from '#lib/schemas/sites.js';
-	import { authBody, siteFormError, type Site } from '#lib/api/sites.js';
+	import { authBody, createSite, siteFormError, type Site } from '#lib/api/sites.js';
+	import { runTool } from '#lib/api/tools.js';
 	import ImportSites from '#lib/components/ImportSites.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 
@@ -61,7 +62,7 @@
 			const d = form.data;
 			let site: Site;
 			try {
-				site = await api<Site>('POST', 'sites', {
+				site = await createSite({
 					domain: d.domain,
 					php_version: d.php_version,
 					root: d.root,
@@ -117,7 +118,7 @@
 		pBusy = true;
 		try {
 			const tool = preset === 'wordpress' ? 'wp_install' : 'laravel_new';
-			const r = await api<{ job: string }>('POST', `tools/${tool}/run`, {
+			const r = await runTool(tool, {
 				domain: pDomain,
 				php: pPhp || undefined,
 				...(preset === 'laravel' && pDb ? { db: true } : {})

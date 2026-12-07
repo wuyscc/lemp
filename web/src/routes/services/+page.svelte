@@ -7,9 +7,8 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import ServiceBadge from '#lib/components/ServiceBadge.svelte';
-	import { api } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import type { Service, ServiceAction } from '#lib/api/system.js';
+	import { serviceAction, type Service, type ServiceAction } from '#lib/api/system.js';
 
 	let { data } = $props();
 	let busy = $state<string | null>(null); // "unit action"
@@ -26,7 +25,7 @@
 		busy = `${s.unit} ${action}`;
 		error = '';
 		try {
-			await api('POST', `services/${encodeURIComponent(s.unit)}/${action}`);
+			await serviceAction(s.unit, action);
 			toStop = null;
 		} catch (e) {
 			error = `${s.name}: ${requestError(e)}`;

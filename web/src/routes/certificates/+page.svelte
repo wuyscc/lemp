@@ -14,8 +14,8 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import SortHeader from '#lib/components/SortHeader.svelte';
-	import { api } from '#lib/api/client.js';
-	import { daysText, meterValue, SOURCE_LABEL, STATUS_DOT, STATUS_LABEL, type Cert } from '#lib/api/certs.js';
+	import { daysText, deleteCert, issueCert, meterValue, renewCert, SOURCE_LABEL, STATUS_LABEL, uploadCert, type Cert } from '#lib/api/certs.js';
+	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
 	import { formError, requestError } from '#lib/errors.js';
 
@@ -57,7 +57,7 @@
 			issueError = '';
 			if (!form.valid) return;
 			try {
-				await api('POST', 'certificates', { domain: form.data.domain, email: form.data.email });
+				await issueCert({ domain: form.data.domain, email: form.data.email });
 			} catch (e) {
 				issueError = formError(form, e);
 				return;
@@ -75,7 +75,7 @@
 			uploadError = '';
 			if (!form.valid) return;
 			try {
-				await api('POST', 'certificates/upload', { domain: form.data.domain, cert: form.data.cert, key: form.data.key });
+				await uploadCert({ domain: form.data.domain, cert: form.data.cert, key: form.data.key });
 			} catch (e) {
 				uploadError = formError(form, e);
 				return;
@@ -102,11 +102,11 @@
 	let confirm = $state('');
 	let busy = $state(false);
 	let actionError = $state('');
-	async function act(method: 'POST' | 'DELETE', path: string, done: () => void) {
+	async function act(run: () => Promise<void>, done: () => void) {
 		busy = true;
 		actionError = '';
 		try {
-			await api(method, path);
+			await run();
 		} catch (e) {
 			actionError = requestError(e);
 			return;
@@ -116,8 +116,8 @@
 		done();
 		await invalidateAll();
 	}
-	const renew = () => toRenew && act('POST', `certificates/${toRenew.domain}/renew`, () => (toRenew = null));
-	const remove = () => toDelete && act('DELETE', `certificates/${toDelete.domain}`, () => (toDelete = null));
+	const renew = () => toRenew && act(() => renewCert(toRenew!.domain), () => (toRenew = null));
+	const remove = () => toDelete && act(() => deleteCert(toDelete!.domain), () => (toDelete = null));
 	const fmt = (iso: string) => iso.slice(0, 10);
 </script>
 
@@ -193,7 +193,7 @@
 						<td class="{td} font-medium">{c.domain}</td>
 						<td class={td}>
 							<span class="inline-flex items-center gap-1.5 text-xs">
-								<span class="size-1.5 {STATUS_DOT[c.status]}" aria-hidden="true"></span>
+								<span class="size-1.5 {CERT_STATUS_DOT[c.status]}" aria-hidden="true"></span>
 								{c.status === 'expiring' ? 'Expiring <14d' : STATUS_LABEL[c.status]}
 							</span>
 						</td>

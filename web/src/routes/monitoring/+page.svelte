@@ -15,10 +15,10 @@
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import MonitoringChannels from '#lib/components/MonitoringChannels.svelte';
-	import { api } from '#lib/api/client.js';
 	import { formError as mapFormError } from '#lib/errors.js';
 	import { settingsSchema } from '#lib/schemas/monitoring.js';
-	import { KIND_LABEL, STATUS_DOT, STATUS_LABEL, ago, duration, errorText, stamp } from '#lib/api/monitoring.js';
+	import { KIND_LABEL, STATUS_LABEL, ago, duration, errorText, stamp, updateMonitoringSettings } from '#lib/api/monitoring.js';
+	import { MONITOR_STATUS_DOT } from '#lib/status.js';
 
 	let { data } = $props();
 	const tab = $derived(page.url.searchParams.get('tab') === 'channels' ? 'channels' : page.url.searchParams.get('tab') === 'settings' ? 'settings' : 'status');
@@ -60,7 +60,7 @@
 			saved = false;
 			if (!form.valid) return;
 			try {
-				await api('PUT', 'monitoring/settings', form.data);
+				await updateMonitoringSettings(form.data);
 			} catch (e) {
 				formError = mapFormError(form, e);
 				return;
@@ -115,7 +115,7 @@
 							<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:py-2">
 								<td class="{td} font-medium">{c.name} <span class="ml-1 align-middle"><Chip>{KIND_LABEL[c.kind]}</Chip></span></td>
 								<td class={td}>
-									<span class="inline-flex items-center gap-1.5 text-xs"><span class="size-1.5 {STATUS_DOT[c.status]}" aria-hidden="true"></span>{STATUS_LABEL[c.status]}</span>
+									<span class="inline-flex items-center gap-1.5 text-xs"><span class="size-1.5 {MONITOR_STATUS_DOT[c.status]}" aria-hidden="true"></span>{STATUS_LABEL[c.status]}</span>
 								</td>
 								<td class="{td} text-xs {c.status === 'failing' ? 'text-destructive' : 'text-muted-foreground'}">{c.status === 'unknown' ? 'Cannot be determined right now' : errorText(c.error) || '—'}</td>
 								<td class="{td} text-xs tabular-nums">{stamp(c.since)}</td>

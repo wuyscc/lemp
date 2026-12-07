@@ -6,11 +6,10 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
 	import IniFields from '#lib/components/IniFields.svelte';
-	import { api } from '#lib/api/client.js';
 	import type { PHPRules } from '#lib/api/rules.js';
 	import { iniFromApi, iniToApi } from '#lib/schemas/php.js';
 	import { poolSchema } from '#lib/schemas/sites.js';
-	import { siteBody, siteFormError, type PhpInfo, type Site } from '#lib/api/sites.js';
+	import { siteBody, siteFormError, updateSite, type PhpInfo, type Site } from '#lib/api/sites.js';
 
 	let { site, php, rules, saved }: { site: Site; php: PhpInfo; rules: PHPRules; saved: () => Promise<void> } = $props();
 	let formError = $state('');
@@ -35,9 +34,8 @@
 			if (!form.valid) return;
 			const d = form.data;
 			try {
-				await api(
-					'PUT',
-					`sites/${site.id}`,
+				await updateSite(
+					site.id,
 					siteBody(site, { php_version: d.php_version, pool: { pm: d.pm, max_children: d.max_children }, ini: iniToApi(d.ini) })
 				);
 			} catch (e) {

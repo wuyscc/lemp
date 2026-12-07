@@ -6,9 +6,9 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
-	import type { Site } from '#lib/api/sites.js';
-	import { duration, toolLabel, type ToolJobStatus } from '#lib/api/tools.js';
+	import { ApiError } from '#lib/api/client.js';
+	import { importSites, type Site } from '#lib/api/sites.js';
+	import { duration, getToolJob, toolLabel, type ToolJobStatus } from '#lib/api/tools.js';
 
 	let { data } = $props();
 
@@ -41,7 +41,7 @@
 		importing = true;
 		importError = '';
 		try {
-			imported = (await api<Site[]>('POST', 'sites/import', { domains: [job.domain] }))[0];
+			imported = (await importSites([job.domain]))[0];
 		} catch (e) {
 			importError = e instanceof ApiError ? e.message : 'Import failed';
 		} finally {
@@ -64,7 +64,7 @@
 			let sawRunning = false;
 			while (!cancelled) {
 				try {
-					const r = await api<ToolJobStatus>('GET', `tools/jobs/${id}?offset=${offset}`);
+					const r = await getToolJob(id, offset);
 					if (cancelled) return;
 					error = '';
 					const stick = !view || view.scrollHeight - view.scrollTop - view.clientHeight < 40;

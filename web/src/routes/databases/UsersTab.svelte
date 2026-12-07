@@ -13,9 +13,20 @@
 	import AdoptList from '#lib/components/AdoptList.svelte';
 	import GrantsEditor from '#lib/components/GrantsEditor.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { createUserSchema, setPasswordSchema } from '#lib/schemas/databases.js';
-	import { privLabel, type Database, type DBUser, type DbLive, type DbServer } from '#lib/api/databases.js';
+	import {
+		adoptDbObject,
+		createDbUser,
+		deleteDbUser,
+		privLabel,
+		resetDbUserPassword,
+		updateDbUserGrants,
+		type Database,
+		type DBUser,
+		type DbLive,
+		type DbServer
+	} from '#lib/api/databases.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
 
 	let {
@@ -55,7 +66,7 @@
 			const d = form.data;
 			let u: DBUser;
 			try {
-				u = await api<DBUser>('POST', 'db-users', {
+				u = await createDbUser({
 					name: d.name,
 					host: d.host,
 					...(d.generate ? { generate_password: true } : { password: d.password }),
@@ -100,7 +111,7 @@
 			const d = form.data;
 			let u: DBUser;
 			try {
-				u = await api<DBUser>('POST', `db-users/${pwUser.id}/password`, d.generate ? { generate_password: true } : { password: d.password });
+				u = await resetDbUserPassword(pwUser.id, d.generate ? { generate_password: true } : { password: d.password });
 			} catch (e) {
 				pwError = mapFormError(form, e);
 				return;
@@ -137,7 +148,7 @@
 		grantBusy = true;
 		grantError = '';
 		try {
-			await api('PUT', `db-users/${grantUser.id}/grants`, { grants: grantsBody(grants) });
+			await updateDbUserGrants(grantUser.id, grantsBody(grants));
 		} catch (e) {
 			grantError =
 				e instanceof ApiError && e.fields.length
@@ -160,7 +171,7 @@
 	async function adopt(id: string) {
 		const u = found.find((f) => f.id === id)?.user;
 		if (!u) return;
-		await api('POST', 'db-server/adopt', { type: 'user', name: u.user, host: u.host });
+		await adoptDbObject({ type: 'user', name: u.user, host: u.host });
 		await invalidateAll();
 	}
 
@@ -173,7 +184,7 @@
 		delBusy = true;
 		delError = '';
 		try {
-			await api('DELETE', `db-users/${toDelete.id}`);
+			await deleteDbUser(toDelete.id);
 		} catch (e) {
 			delError = requestError(e);
 			return;

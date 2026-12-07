@@ -5,9 +5,8 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
-	import { api } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import { GROUP_LABEL, LINE_CHOICES, MAX_BUFFER, MAX_QUERY, type LogFile } from '#lib/api/system.js';
+	import { GROUP_LABEL, LINE_CHOICES, MAX_BUFFER, MAX_QUERY, tailLog, type LogFile } from '#lib/api/system.js';
 
 	let { data } = $props();
 	const groups = $derived(
@@ -51,7 +50,7 @@
 		live = false;
 		const qs = new URLSearchParams({ lines: String(n) });
 		if (search) qs.set('q', search);
-		api<{ lines: string[] }>('GET', `logs/${encodeURIComponent(file)}?${qs}`)
+		tailLog(file, qs.toString())
 			.then((r) => {
 				if (cancelled) return;
 				rows = r.lines;

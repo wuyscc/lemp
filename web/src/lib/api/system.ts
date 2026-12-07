@@ -1,3 +1,8 @@
+import { api } from './client.js';
+
+export type Env = { os: string; family: string; db: { engine: string; service: string }; php: string[] };
+export type SearchHit = { type: string; id: number; title: string; subtitle: string; href: string };
+
 export type Metrics = {
 	cpu_percent: number | null;
 	cores: number;
@@ -28,12 +33,6 @@ export const GROUP_LABEL: Record<LogFile['group'], string> = {
 };
 
 export const STATUS_LABEL: Record<ServiceStatus, string> = { active: 'Active', inactive: 'Inactive', failed: 'Failed', unknown: 'Unknown' };
-export const STATUS_DOT: Record<ServiceStatus, string> = {
-	active: 'bg-ok',
-	inactive: 'bg-muted-foreground',
-	failed: 'bg-destructive',
-	unknown: 'bg-muted-foreground'
-};
 
 // Mirrors helper.MaxTailLines; the API clamps anything larger.
 export const LINE_CHOICES = [100, 200, 500, 1000];
@@ -59,3 +58,14 @@ export function uptime(seconds: number): string {
 	const m = Math.floor((seconds % 3600) / 60);
 	return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
+
+export const getMetrics = (f: typeof fetch = fetch) => api<Metrics>('GET', 'system/metrics', undefined, f);
+export const getEnv = (f: typeof fetch = fetch) => api<Env>('GET', 'system/env', undefined, f);
+export const listServices = (f: typeof fetch = fetch) => api<Service[]>('GET', 'services', undefined, f);
+export const serviceAction = (unit: string, action: ServiceAction, f: typeof fetch = fetch) =>
+	api<void>('POST', `services/${encodeURIComponent(unit)}/${action}`, undefined, f);
+export const listLogs = (f: typeof fetch = fetch) => api<LogFile[]>('GET', 'logs', undefined, f);
+export const tailLog = (file: string, query: string, f: typeof fetch = fetch) =>
+	api<{ lines: string[] }>('GET', `logs/${encodeURIComponent(file)}?${query}`, undefined, f);
+export const search = (q: string, f: typeof fetch = fetch) =>
+	api<SearchHit[]>('GET', `search?q=${encodeURIComponent(q)}`, undefined, f);

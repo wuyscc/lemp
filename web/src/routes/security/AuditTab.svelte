@@ -5,7 +5,8 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import type { Meta } from '#lib/api/client.js';
 	import { stamp } from '#lib/api/backups.js';
-	import { statusDot, type AuditEntry } from '#lib/api/security.js';
+	import type { AuditEntry } from '#lib/api/security.js';
+	import { auditStatusDot } from '#lib/status.js';
 
 	let {
 		audit,
@@ -101,7 +102,7 @@
 						</td>
 						<td class="{td} text-xs"><span class="font-medium">{a.method}</span> <code class="break-all">{a.path}</code></td>
 						<td class={td}>
-							<span class="inline-flex items-center gap-1.5 text-xs tabular-nums"><span class="size-1.5 {statusDot(a.status)}" aria-hidden="true"></span>{a.status}</span>
+							<span class="inline-flex items-center gap-1.5 text-xs tabular-nums"><span class="size-1.5 {auditStatusDot(a.status)}" aria-hidden="true"></span>{a.status}</span>
 						</td>
 						<td class="{td} text-xs text-muted-foreground">{a.ip || '—'}</td>
 					</tr>

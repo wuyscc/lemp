@@ -1,3 +1,5 @@
+import { api } from './client.js';
+
 export type CronKind = 'php' | 'artisan';
 
 export type CronEntry = {
@@ -69,3 +71,12 @@ export function describeSchedule(s: string): string {
 	const text = parts.join(', ');
 	return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+export const listCronEntries = (siteId: number, f: typeof fetch = fetch) =>
+	api<CronEntry[]>('GET', `sites/${siteId}/cron`, undefined, f);
+export const createCronEntry = (siteId: number, body: unknown, f: typeof fetch = fetch) =>
+	api<void>('POST', `sites/${siteId}/cron`, body, f);
+export const updateCronEntry = (siteId: number, id: number, body: unknown, f: typeof fetch = fetch) =>
+	api<void>('PUT', `sites/${siteId}/cron/${id}`, body, f);
+export const deleteCronEntry = (siteId: number, id: number, f: typeof fetch = fetch) =>
+	api<void>('DELETE', `sites/${siteId}/cron/${id}`, undefined, f);

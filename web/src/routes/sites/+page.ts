@@ -1,5 +1,5 @@
-import { api, apiList } from '#lib/api/client.js';
-import type { ImportableSite, Site } from '#lib/api/sites.js';
+import { listImportableSites, listSites, type ImportableSite } from '#lib/api/sites.js';
+import { getEnv } from '#lib/api/system.js';
 
 const PER_PAGE = 20;
 
@@ -9,10 +9,10 @@ export async function load({ fetch, url }) {
 	if (p.get('q')) qs.set('q', p.get('q')!);
 	if (p.get('status')) qs.set('filter[status]', p.get('status')!);
 	const [list, env, importable] = await Promise.all([
-		apiList<Site>(`sites?${qs}`, fetch),
-		api<{ php: string[] }>('GET', 'system/env', undefined, fetch),
+		listSites(qs.toString(), fetch),
+		getEnv(fetch),
 		// Optional: without the helper the page still lists the panel's own sites.
-		api<ImportableSite[]>('GET', 'sites/importable', undefined, fetch).catch(() => [] as ImportableSite[])
+		listImportableSites(fetch).catch(() => [] as ImportableSite[])
 	]);
 	return { sites: list.data, meta: list.meta, php: env.php, importable };
 }

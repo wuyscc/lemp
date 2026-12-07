@@ -2,8 +2,8 @@
 	import { Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Modal from './Modal.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
-	import type { Site } from '#lib/api/sites.js';
+	import { ApiError } from '#lib/api/client.js';
+	import { deleteSite, type Site } from '#lib/api/sites.js';
 
 	let { site = $bindable(), ondone }: { site: Site | null; ondone: () => void | Promise<void> } = $props();
 	let open = $state(false);
@@ -22,7 +22,7 @@
 		busy = true;
 		error = '';
 		try {
-			await api('DELETE', `sites/${site.id}`);
+			await deleteSite(site.id);
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
 			error = e.message;

@@ -10,8 +10,16 @@
 	import Field from '#lib/components/Field.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api } from '#lib/api/client.js';
-	import { CUSTOM, KIND_LABEL, PRESETS, describeSchedule, type CronEntry } from '#lib/api/cron.js';
+	import {
+		createCronEntry,
+		CUSTOM,
+		deleteCronEntry,
+		describeSchedule,
+		KIND_LABEL,
+		PRESETS,
+		updateCronEntry,
+		type CronEntry
+	} from '#lib/api/cron.js';
 	import { cronSchema, validSchedule } from '#lib/schemas/cron.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
 
@@ -46,8 +54,8 @@
 			if (!form.valid || !data.site) return;
 			const body = { ...form.data, script: form.data.kind === 'artisan' ? '' : form.data.script };
 			try {
-				if (editing) await api('PUT', `sites/${data.site.id}/cron/${editing.id}`, body);
-				else await api('POST', `sites/${data.site.id}/cron`, body);
+				if (editing) await updateCronEntry(data.site.id, editing.id, body);
+				else await createCronEntry(data.site.id, body);
 			} catch (e) {
 				formError = mapFormError(form, e);
 				return;
@@ -82,7 +90,7 @@
 		busy = true;
 		actionError = '';
 		try {
-			await api('DELETE', `sites/${data.site.id}/cron/${toDelete.id}`);
+			await deleteCronEntry(data.site.id, toDelete.id);
 		} catch (e) {
 			actionError = requestError(e);
 			return;
@@ -96,7 +104,7 @@
 		if (!data.site) return;
 		toggleError = '';
 		try {
-			await api('PUT', `sites/${data.site.id}/cron/${e.id}`, { schedule: e.schedule, kind: e.kind, script: e.script, enabled: !e.enabled });
+			await updateCronEntry(data.site.id, e.id, { schedule: e.schedule, kind: e.kind, script: e.script, enabled: !e.enabled });
 		} catch (err) {
 			toggleError = requestError(err);
 		}

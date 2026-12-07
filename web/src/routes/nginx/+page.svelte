@@ -8,10 +8,17 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import FilesPanel from './FilesPanel.svelte';
 	import TemplatePicker from './TemplatePicker.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
 	import { fmtSize } from '#lib/api/files.js';
-	import { STATE_LABEL, type NginxFile, type NginxFileContent } from '#lib/api/nginx.js';
+	import {
+		getNginxFileContent,
+		listNginxFiles,
+		saveNginxFileContent,
+		STATE_LABEL,
+		testNginxFile,
+		type NginxFile
+	} from '#lib/api/nginx.js';
 	import { MAX_NGINX_BYTES, nginxContentSchema } from '#lib/schemas/nginx.js';
 
 	let { data } = $props();
@@ -25,7 +32,7 @@
 
 	async function reload() {
 		try {
-			files = await api<NginxFile[]>('GET', 'nginx/files');
+			files = await listNginxFiles();
 			listError = '';
 		} catch (e) {
 			listError = requestError(e);
@@ -68,7 +75,7 @@
 		if (current?.name === name || !guard(name)) return;
 		loadingFile = true;
 		try {
-			const f = await api<NginxFileContent>('GET', `nginx/files/content?name=${encodeURIComponent(name)}`);
+			const f = await getNginxFileContent(name);
 			current = { name, original: f.content, state: f.state, isNew: false };
 			text = f.content;
 			resetResults();
@@ -100,7 +107,7 @@
 		testError = testOutput = saveError = notice = '';
 		const content = text;
 		try {
-			const r = await api<{ ok: boolean; output: string }>('POST', 'nginx/files/test', { name: current.name, content });
+			const r = await testNginxFile(current.name, content);
 			tested = content;
 			testOutput = r.output;
 		} catch (e) {
@@ -117,7 +124,7 @@
 		saveError = notice = '';
 		const content = text;
 		try {
-			const r = await api<NginxFileContent>('PUT', 'nginx/files/content', { name: current.name, content });
+			const r = await saveNginxFileContent(current.name, content);
 			// The helper may mark a panel-rendered file as user-edited (it adds a header line).
 			current = { name: current.name, original: r.content, state: r.state, isNew: false };
 			text = r.content;

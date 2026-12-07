@@ -6,7 +6,8 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
-	import { api, ApiError } from '#lib/api/client.js';
+	import { login, login2fa } from '#lib/api/auth.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { loginSchema } from '#lib/schemas/auth.js';
 	import { mfaSchema } from '#lib/schemas/security.js';
 
@@ -23,7 +24,7 @@
 			formError = '';
 			if (!form.valid) return;
 			try {
-				const r = await api<{ mfa_required?: boolean; mfa_token?: string }>('POST', 'auth/login', form.data);
+				const r = await login(form.data);
 				if (r.mfa_required && r.mfa_token) {
 					mfaToken = r.mfa_token;
 					recovery = false;
@@ -50,7 +51,7 @@
 			if (!form.valid || !mfaToken) return;
 			const code = form.data.code.trim();
 			try {
-				await api('POST', 'auth/login/2fa', { mfa_token: mfaToken, ...(recovery ? { recovery_code: code } : { code }) });
+				await login2fa({ mfa_token: mfaToken, ...(recovery ? { recovery_code: code } : { code }) });
 			} catch (e) {
 				if (!(e instanceof ApiError)) throw e;
 				if (e.code === 'invalid_mfa_token') mfaToken = null; // expired: back to the password step

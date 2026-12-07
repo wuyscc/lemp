@@ -9,12 +9,22 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api } from '#lib/api/client.js';
 	import { formError, requestError } from '#lib/errors.js';
 	import { CUSTOM, PRESETS, describeSchedule } from '#lib/api/cron.js';
 	import { validSchedule } from '#lib/schemas/cron.js';
 	import { jobSchema } from '#lib/schemas/backups.js';
-	import { STATUS_DOT, STATUS_LABEL, errorText, stamp, type BackupJob, type BackupTarget } from '#lib/api/backups.js';
+	import {
+		createBackupJob,
+		deleteBackupJob,
+		errorText,
+		runBackupJob,
+		stamp,
+		STATUS_LABEL,
+		updateBackupJob,
+		type BackupJob,
+		type BackupTarget
+	} from '#lib/api/backups.js';
+	import { RUN_STATUS_DOT } from '#lib/status.js';
 	import type { SystemRules } from '#lib/api/rules.js';
 	import type { Site } from '#lib/api/sites.js';
 
@@ -57,8 +67,8 @@
 			jobError = '';
 			if (!form.valid) return;
 			try {
-				if (editing) await api('PUT', `backups/jobs/${editing.id}`, form.data);
-				else await api('POST', 'backups/jobs', form.data);
+				if (editing) await updateBackupJob(editing.id, form.data);
+				else await createBackupJob(form.data);
 			} catch (e) {
 				jobError = formError(form, e);
 				return;
@@ -106,7 +116,7 @@
 	async function toggle(j: BackupJob) {
 		toggleError = '';
 		try {
-			await api('PUT', `backups/jobs/${j.id}`, {
+			await updateBackupJob(j.id, {
 				site_id: j.site_id,
 				schedule: j.schedule,
 				keep_last: j.keep_last,
@@ -126,7 +136,7 @@
 	async function runNow(j: BackupJob) {
 		toggleError = '';
 		try {
-			await api('POST', `backups/jobs/${j.id}/run`);
+			await runBackupJob(j.id);
 		} catch (e) {
 			toggleError = requestError(e);
 		}
@@ -141,7 +151,7 @@
 		busy = true;
 		actionError = '';
 		try {
-			await api('DELETE', `backups/jobs/${jobToDelete.id}`);
+			await deleteBackupJob(jobToDelete.id);
 		} catch (e) {
 			actionError = requestError(e);
 			return;
@@ -193,7 +203,7 @@
 						<td class={td}>
 							{#if j.last_run}
 								<span class="inline-flex items-center gap-1.5 text-xs">
-									<span class="size-1.5 {STATUS_DOT[j.last_run.status]}" aria-hidden="true"></span>
+									<span class="size-1.5 {RUN_STATUS_DOT[j.last_run.status]}" aria-hidden="true"></span>
 									{STATUS_LABEL[j.last_run.status]}
 								</span>
 								<span class="block text-xs text-muted-foreground">

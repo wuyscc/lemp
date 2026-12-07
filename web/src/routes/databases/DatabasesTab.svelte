@@ -10,9 +10,8 @@
 	import Field from '#lib/components/Field.svelte';
 	import SortHeader from '#lib/components/SortHeader.svelte';
 	import AdoptList from '#lib/components/AdoptList.svelte';
-	import { api } from '#lib/api/client.js';
 	import { createDbSchema } from '#lib/schemas/databases.js';
-	import { privLabel, type Database, type DbLive, type DbServer } from '#lib/api/databases.js';
+	import { adoptDbObject, createDatabase, deleteDatabase, privLabel, type Database, type DbLive, type DbServer } from '#lib/api/databases.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
 
 	let {
@@ -40,7 +39,7 @@
 			formError = '';
 			if (!form.valid) return;
 			try {
-				await api('POST', 'databases', { name: form.data.name, charset: form.data.charset, collation: form.data.collation });
+				await createDatabase({ name: form.data.name, charset: form.data.charset, collation: form.data.collation });
 			} catch (e) {
 				formError = mapFormError(form, e);
 				return;
@@ -71,7 +70,7 @@
 		delBusy = true;
 		delError = '';
 		try {
-			await api('DELETE', `databases/${toDelete.id}?confirm=${encodeURIComponent(confirm)}`);
+			await deleteDatabase(toDelete.id, confirm);
 		} catch (e) {
 			delError = requestError(e);
 			return;
@@ -90,7 +89,7 @@
 			.map((d) => ({ id: d.name, label: d.name, detail: `${d.charset} ${d.collation}` }))
 	);
 	async function adopt(name: string) {
-		await api('POST', 'db-server/adopt', { type: 'database', name });
+		await adoptDbObject({ type: 'database', name });
 		await invalidateAll();
 	}
 </script>

@@ -7,7 +7,7 @@
 	import { Menu, X, Sun, Moon, Monitor, LogOut, Palette, Search, Settings, Plus, ChevronDown } from '@lucide/svelte';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
-	import { api } from '#lib/api/client.js';
+	import { logout as apiLogout } from '#lib/api/auth.js';
 	import { moreNav, nav, primaryNav } from '#lib/nav.js';
 	import { schemes, setScheme, theme } from '#lib/theme.svelte.js';
 	import type { LayoutProps } from './$types';
@@ -21,7 +21,7 @@
 		href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(href);
 
 	async function logout() {
-		await api('POST', 'auth/logout');
+		await apiLogout();
 		await invalidateAll();
 		await goto('/login');
 	}

@@ -1,5 +1,6 @@
 import { applyApiError, type SuperForm } from '#lib/errors.js';
 import type { Redirect } from '#lib/schemas/sites.js';
+import { api, apiList } from './client.js';
 
 export type Site = {
 	id: number;
@@ -71,3 +72,15 @@ export const SITE_FIELD_RENAMES: Record<string, string> = {
 export function siteFormError(form: SuperForm, e: unknown): string {
 	return applyApiError(form, e, SITE_FIELD_RENAMES);
 }
+
+export const listSites = (query: string, f: typeof fetch = fetch) => apiList<Site>(`sites?${query}`, f);
+export const getSite = (id: number | string, f: typeof fetch = fetch) => api<Site>('GET', `sites/${id}`, undefined, f);
+export const createSite = (body: unknown, f: typeof fetch = fetch) => api<Site>('POST', 'sites', body, f);
+export const updateSite = (id: number, body: unknown, f: typeof fetch = fetch) => api<void>('PUT', `sites/${id}`, body, f);
+export const deleteSite = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `sites/${id}`, undefined, f);
+export const listImportableSites = (f: typeof fetch = fetch) => api<ImportableSite[]>('GET', 'sites/importable', undefined, f);
+export const importSites = (domains: string[], f: typeof fetch = fetch) =>
+	api<Site[]>('POST', 'sites/import', { domains }, f);
+export const getPhpInfo = (f: typeof fetch = fetch) => api<PhpInfo>('GET', 'php', undefined, f);
+export const updatePhpIni = (version: string, body: { ini: Record<string, number> }, f: typeof fetch = fetch) =>
+	api<void>('PUT', `php/${version}/ini`, body, f);

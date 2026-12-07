@@ -1,3 +1,5 @@
+import { api, apiList } from './client.js';
+
 export type TotpStatus = { enabled: boolean; recovery_remaining: number };
 
 export type SessionInfo = { id: number; created_at: string; expires_at: string; ip: string; current: boolean };
@@ -68,8 +70,6 @@ export function tokenState(t: ApiToken): 'revoked' | 'expired' | 'active' {
 	return t.revoked ? 'revoked' : t.expired ? 'expired' : 'active';
 }
 
-export const statusDot = (status: number) => (status >= 500 ? 'bg-destructive' : status >= 400 ? 'bg-primary' : 'bg-ok');
-
 /** Copies text; resolves false when the clipboard is unavailable. */
 export async function copyText(text: string): Promise<boolean> {
 	try {
@@ -79,3 +79,12 @@ export async function copyText(text: string): Promise<boolean> {
 		return false;
 	}
 }
+
+export const listAudit = (query: string, f: typeof fetch = fetch) => apiList<AuditEntry>(`security/audit?${query}`, f);
+export const listTokens = (f: typeof fetch = fetch) => api<ApiToken[]>('GET', 'security/tokens', undefined, f);
+export const createToken = (body: unknown, f: typeof fetch = fetch) => api<CreatedToken>('POST', 'security/tokens', body, f);
+export const revokeToken = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `security/tokens/${id}`, undefined, f);
+export const listSessions = (f: typeof fetch = fetch) => api<SessionInfo[]>('GET', 'security/sessions', undefined, f);
+export const revokeSession = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `security/sessions/${id}`, undefined, f);
+export const getFail2ban = (f: typeof fetch = fetch) => api<Fail2ban>('GET', 'security/fail2ban', undefined, f);
+export const getFirewall = (f: typeof fetch = fetch) => api<Firewall>('GET', 'security/firewall', undefined, f);

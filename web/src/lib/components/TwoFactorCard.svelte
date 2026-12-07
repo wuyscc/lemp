@@ -11,7 +11,7 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import QrCode from '#lib/components/QrCode.svelte';
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
-	import { api } from '#lib/api/client.js';
+	import { disable2fa, enable2fa, regenerateRecoveryCodes, setup2fa, type TotpSetup } from '#lib/api/auth.js';
 	import { formError, requestError } from '#lib/errors.js';
 	import { disableSchema, enableSchema, regenSchema } from '#lib/schemas/security.js';
 	import type { TotpStatus } from '#lib/api/security.js';
@@ -23,7 +23,7 @@
 
 	// ---- setup ----
 	let setupOpen = $state(false);
-	let setup = $state<{ secret: string; uri: string } | null>(null);
+	let setup = $state<TotpSetup | null>(null);
 	let setupError = $state('');
 	const sf = superForm(defaults({ code: '' }, zod4(enableSchema)), {
 		SPA: true,
@@ -33,7 +33,7 @@
 			setupError = '';
 			if (!form.valid) return;
 			try {
-				const r = await api<{ recovery_codes: string[] }>('POST', 'auth/2fa/enable', form.data);
+				const r = await enable2fa(form.data);
 				codes = r.recovery_codes;
 			} catch (e) {
 				setupError = formError(form, e);
@@ -51,7 +51,7 @@
 		sReset({ data: { code: '' } });
 		setupOpen = true;
 		try {
-			setup = await api<{ secret: string; uri: string }>('POST', 'auth/2fa/setup');
+			setup = await setup2fa();
 		} catch (e) {
 			setupError = requestError(e);
 		}
@@ -68,7 +68,7 @@
 			disableError = '';
 			if (!form.valid) return;
 			try {
-				await api('POST', 'auth/2fa/disable', form.data);
+				await disable2fa(form.data);
 			} catch (e) {
 				disableError = formError(form, e);
 				return;
@@ -90,7 +90,7 @@
 			regenError = '';
 			if (!form.valid) return;
 			try {
-				const r = await api<{ recovery_codes: string[] }>('POST', 'auth/2fa/recovery/regenerate', form.data);
+				const r = await regenerateRecoveryCodes(form.data);
 				codes = r.recovery_codes;
 			} catch (e) {
 				regenError = formError(form, e);

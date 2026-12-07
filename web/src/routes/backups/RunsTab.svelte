@@ -10,10 +10,21 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api, type Meta } from '#lib/api/client.js';
+	import type { Meta } from '#lib/api/client.js';
 	import { formError, requestError } from '#lib/errors.js';
 	import { restoreSchema } from '#lib/schemas/backups.js';
-	import { REMOTE_LABEL, STATUS_DOT, STATUS_LABEL, durationText, errorText, sizeText, stamp, type BackupRun } from '#lib/api/backups.js';
+	import {
+		deleteBackupRun,
+		durationText,
+		errorText,
+		REMOTE_LABEL,
+		restoreBackupRun,
+		sizeText,
+		stamp,
+		STATUS_LABEL,
+		type BackupRun
+	} from '#lib/api/backups.js';
+	import { RUN_STATUS_DOT } from '#lib/status.js';
 	import type { BackupRules } from '#lib/api/rules.js';
 	import type { Site } from '#lib/api/sites.js';
 
@@ -49,7 +60,7 @@
 		busy = true;
 		actionError = '';
 		try {
-			await api('DELETE', `backups/runs/${runToDelete.id}`);
+			await deleteBackupRun(runToDelete.id);
 		} catch (e) {
 			actionError = requestError(e);
 			return;
@@ -72,7 +83,7 @@
 			restoreError = '';
 			if (!form.valid || !restoring || confirm !== restoring.domain) return;
 			try {
-				await api('POST', `backups/runs/${restoring.id}/restore`, form.data);
+				await restoreBackupRun(restoring.id, form.data);
 			} catch (e) {
 				restoreError = formError(form, e);
 				return;
@@ -136,7 +147,7 @@
 						</td>
 						<td class={td}>
 							<span class="inline-flex items-center gap-1.5 text-xs">
-								<span class="size-1.5 {STATUS_DOT[r.status]}" aria-hidden="true"></span>
+								<span class="size-1.5 {RUN_STATUS_DOT[r.status]}" aria-hidden="true"></span>
 								{STATUS_LABEL[r.status]}
 							</span>
 							{#if r.error}<span class="block text-xs text-destructive">{errorText(r.error, backupRules.error_labels)}</span>{/if}

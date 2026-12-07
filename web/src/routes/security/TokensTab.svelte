@@ -9,11 +9,19 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api } from '#lib/api/client.js';
 	import { formError, requestError } from '#lib/errors.js';
 	import { stamp } from '#lib/api/backups.js';
 	import { tokenSchema } from '#lib/schemas/security.js';
-	import { copyText, EXPIRY_CHOICES, SCOPE_LABEL, tokenState, type ApiToken, type CreatedToken } from '#lib/api/security.js';
+	import {
+		copyText,
+		createToken,
+		EXPIRY_CHOICES,
+		revokeToken,
+		SCOPE_LABEL,
+		tokenState,
+		type ApiToken,
+		type CreatedToken
+	} from '#lib/api/security.js';
 
 	let {
 		tokens,
@@ -45,7 +53,7 @@
 			createError = '';
 			if (!form.valid) return;
 			try {
-				created = await api<CreatedToken>('POST', 'security/tokens', form.data);
+				created = await createToken(form.data);
 			} catch (e) {
 				createError = formError(form, e);
 				return;
@@ -78,7 +86,7 @@
 		busy = true;
 		actionError = '';
 		try {
-			await api('DELETE', `security/tokens/${toRevoke.id}`);
+			await revokeToken(toRevoke.id);
 		} catch (e) {
 			actionError = requestError(e);
 			return;

@@ -1,3 +1,5 @@
+import { api, apiList } from './client.js';
+
 export type RunStatus = 'running' | 'ok' | 'failed';
 
 export type BackupRun = {
@@ -88,7 +90,6 @@ export type DbRef = { id: number; name: string };
 export const PER_PAGE = 20;
 
 export const STATUS_LABEL: Record<RunStatus, string> = { running: 'Running', ok: 'OK', failed: 'Failed' };
-export const STATUS_DOT: Record<RunStatus, string> = { running: 'bg-primary', ok: 'bg-ok', failed: 'bg-destructive' };
 
 export const errorText = (t: string, labels: Record<string, string>) => labels[t] ?? (t ? 'Failed' : '');
 
@@ -116,3 +117,25 @@ export const stamp = (iso: string) => iso.slice(0, 16).replace('T', ' ');
 /** The latest job outcome that needs a look: a failed last run, per job. */
 export const failedJobs = (jobs: BackupJob[]) =>
 	jobs.filter((j) => j.last_run?.status === 'failed' || j.last_run?.remote_status === 'failed');
+
+export const listBackupJobs = (query: string, f: typeof fetch = fetch) => apiList<BackupJob>(`backups/jobs?${query}`, f);
+export const createBackupJob = (body: unknown, f: typeof fetch = fetch) => api<void>('POST', 'backups/jobs', body, f);
+export const updateBackupJob = (id: number, body: unknown, f: typeof fetch = fetch) =>
+	api<void>('PUT', `backups/jobs/${id}`, body, f);
+export const runBackupJob = (id: number, f: typeof fetch = fetch) => api<void>('POST', `backups/jobs/${id}/run`, undefined, f);
+export const deleteBackupJob = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `backups/jobs/${id}`, undefined, f);
+
+export const listBackupRuns = (query: string, f: typeof fetch = fetch) => apiList<BackupRun>(`backups/runs?${query}`, f);
+export const deleteBackupRun = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `backups/runs/${id}`, undefined, f);
+export const restoreBackupRun = (id: number, body: unknown, f: typeof fetch = fetch) =>
+	api<void>('POST', `backups/runs/${id}/restore`, body, f);
+
+export const listBackupTargets = (query: string, f: typeof fetch = fetch) =>
+	apiList<BackupTarget>(`backup-targets?${query}`, f);
+export const createBackupTarget = (body: unknown, f: typeof fetch = fetch) => api<void>('POST', 'backup-targets', body, f);
+export const updateBackupTarget = (id: number, body: unknown, f: typeof fetch = fetch) =>
+	api<void>('PUT', `backup-targets/${id}`, body, f);
+export const testBackupTarget = (body: unknown, f: typeof fetch = fetch) =>
+	api<TargetTest>('POST', 'backup-targets/test', body, f);
+export const deleteBackupTarget = (id: number, f: typeof fetch = fetch) =>
+	api<void>('DELETE', `backup-targets/${id}`, undefined, f);

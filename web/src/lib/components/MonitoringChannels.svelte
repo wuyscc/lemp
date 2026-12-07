@@ -8,11 +8,19 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api } from '#lib/api/client.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
 	import type { SiteRules } from '#lib/api/rules.js';
 	import { channelBody, channelSchema, type ChannelForm } from '#lib/schemas/monitoring.js';
-	import { CHANNEL_LABEL, testErrorText, type Channel, type ChannelTest, type ChannelType } from '#lib/api/monitoring.js';
+	import {
+		CHANNEL_LABEL,
+		createChannel,
+		deleteChannel,
+		testChannel,
+		testErrorText,
+		updateChannel,
+		type Channel,
+		type ChannelType
+	} from '#lib/api/monitoring.js';
 
 	let { channels, siteRules }: { channels: Channel[]; siteRules: SiteRules } = $props();
 
@@ -58,8 +66,8 @@
 				return;
 			}
 			try {
-				if (editing) await api('PUT', `monitoring/channels/${editing.id}`, channelBody(d));
-				else await api('POST', 'monitoring/channels', channelBody(d));
+				if (editing) await updateChannel(editing.id, channelBody(d));
+				else await createChannel(channelBody(d));
 			} catch (e) {
 				formError = mapFormError(form, e, { rename: stripPrefix });
 				return;
@@ -93,7 +101,7 @@
 		result = null;
 		testing = c.id;
 		try {
-			const r = await api<ChannelTest>('POST', `monitoring/channels/${c.id}/test`);
+			const r = await testChannel(c.id);
 			result = { id: c.id, ok: r.ok, text: r.ok ? 'Test notification sent.' : testErrorText(r.error) };
 		} catch (e) {
 			result = { id: c.id, ok: false, text: requestError(e) };
@@ -111,7 +119,7 @@
 		busy = true;
 		delError = '';
 		try {
-			await api('DELETE', `monitoring/channels/${toDelete.id}`);
+			await deleteChannel(toDelete.id);
 		} catch (e) {
 			delError = requestError(e);
 			return;

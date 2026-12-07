@@ -1,14 +1,14 @@
-import { api, apiList, orHelperError } from '#lib/api/client.js';
-import type { NginxFile, SnippetInfo } from '#lib/api/nginx.js';
-import type { Site } from '#lib/api/sites.js';
+import { orHelperError } from '#lib/api/client.js';
+import { listNginxFiles, listSnippets, type NginxFile, type SnippetInfo } from '#lib/api/nginx.js';
+import { listSites } from '#lib/api/sites.js';
 
 export async function load({ fetch }) {
-	const sites = await apiList<Site>('sites?per_page=100&sort=domain', fetch);
+	const sites = await listSites('per_page=100&sort=domain', fetch);
 	return orHelperError(
 		async () => {
 			const [files, catalogue] = await Promise.all([
-				api<NginxFile[]>('GET', 'nginx/files', undefined, fetch),
-				api<SnippetInfo[]>('GET', 'nginx/snippets', undefined, fetch)
+				listNginxFiles(fetch),
+				listSnippets(fetch)
 			]);
 			return { files, catalogue, sites: sites.data };
 		},

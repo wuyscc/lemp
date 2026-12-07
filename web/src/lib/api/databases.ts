@@ -1,3 +1,5 @@
+import { api, apiList } from './client.js';
+
 export type Grant = { user_id: number; user: string; host: string; privileges: string };
 export type Database = {
 	id: number;
@@ -56,3 +58,27 @@ export const privLabel = (p: string) => PRIV_LABEL[p] ?? p;
 export const parsePrivList = (p: string, presets: string[]) => (p && !isPreset(p, presets) ? p.split(',').map((x) => x.trim()).filter(Boolean) : []);
 /** Canonical order, as the server stores it. */
 export const joinPrivList = (picked: string[], all: string[]) => all.filter((x) => picked.includes(x)).join(', ');
+
+export const getDbServer = (f: typeof fetch = fetch) => api<DbServer>('GET', 'db-server', undefined, f);
+export const getDbLive = (f: typeof fetch = fetch) => api<DbLive>('GET', 'db-server/live', undefined, f);
+export const adoptDbObject = (
+	body: { type: 'database'; name: string } | { type: 'user'; name: string; host: string },
+	f: typeof fetch = fetch
+) => api<void>('POST', 'db-server/adopt', body, f);
+
+export const listDatabases = (query: string, f: typeof fetch = fetch) => apiList<Database>(`databases?${query}`, f);
+export const createDatabase = (body: { name: string; charset: string; collation: string }, f: typeof fetch = fetch) =>
+	api<void>('POST', 'databases', body, f);
+export const deleteDatabase = (id: number, confirm: string, f: typeof fetch = fetch) =>
+	api<void>('DELETE', `databases/${id}?confirm=${encodeURIComponent(confirm)}`, undefined, f);
+
+export const listDbUsers = (query: string, f: typeof fetch = fetch) => apiList<DBUser>(`db-users?${query}`, f);
+export const createDbUser = (body: unknown, f: typeof fetch = fetch) => api<DBUser>('POST', 'db-users', body, f);
+export const resetDbUserPassword = (
+	id: number,
+	body: { generate_password: boolean } | { password: string },
+	f: typeof fetch = fetch
+) => api<DBUser>('POST', `db-users/${id}/password`, body, f);
+export const updateDbUserGrants = (id: number, grants: unknown[], f: typeof fetch = fetch) =>
+	api<void>('PUT', `db-users/${id}/grants`, { grants }, f);
+export const deleteDbUser = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `db-users/${id}`, undefined, f);

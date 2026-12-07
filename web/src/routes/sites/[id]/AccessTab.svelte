@@ -5,10 +5,9 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import RedirectsEditor from '#lib/components/RedirectsEditor.svelte';
 	import AuthFields from '#lib/components/AuthFields.svelte';
-	import { api } from '#lib/api/client.js';
 	import type { SiteRules } from '#lib/api/rules.js';
 	import { accessSchema } from '#lib/schemas/sites.js';
-	import { authBody, siteBody, siteFormError, type Site } from '#lib/api/sites.js';
+	import { authBody, siteBody, siteFormError, updateSite, type Site } from '#lib/api/sites.js';
 
 	let { site, rules, saved }: { site: Site; rules: SiteRules; saved: () => Promise<void> } = $props();
 	let formError = $state('');
@@ -32,7 +31,7 @@
 			formError = '';
 			if (!form.valid) return;
 			try {
-				await api('PUT', `sites/${site.id}`, siteBody(site, { redirects: form.data.redirects, basic_auth: authBody(form.data) }));
+				await updateSite(site.id, siteBody(site, { redirects: form.data.redirects, basic_auth: authBody(form.data) }));
 			} catch (e) {
 				formError = siteFormError(form, e);
 				return;

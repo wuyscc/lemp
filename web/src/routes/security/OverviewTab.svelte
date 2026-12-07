@@ -5,10 +5,9 @@
 	import Panel from '#lib/components/Panel.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import TwoFactorCard from '#lib/components/TwoFactorCard.svelte';
-	import { api } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
 	import { stamp } from '#lib/api/backups.js';
-	import type { Fail2ban, Firewall, SessionInfo, TotpStatus } from '#lib/api/security.js';
+	import { revokeSession as apiRevokeSession, type Fail2ban, type Firewall, type SessionInfo, type TotpStatus } from '#lib/api/security.js';
 
 	let {
 		totp,
@@ -28,7 +27,7 @@
 	async function revokeSession(s: SessionInfo) {
 		actionError = '';
 		try {
-			await api('DELETE', `security/sessions/${s.id}`);
+			await apiRevokeSession(s.id);
 		} catch (e) {
 			actionError = requestError(e);
 		}

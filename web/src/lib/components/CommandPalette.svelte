@@ -1,11 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import * as Command from '#lib/components/ui/command/index.js';
-	import { api } from '#lib/api/client.js';
+	import { search, type SearchHit } from '#lib/api/system.js';
 	import { requestError } from '#lib/errors.js';
 	import { nav } from '#lib/nav.js';
 
-	type Hit = { type: string; id: number; title: string; subtitle: string; href: string };
 	const GROUPS: [string, string][] = [
 		['site', 'Sites'],
 		['database', 'Databases'],
@@ -17,7 +16,7 @@
 
 	let { open = $bindable(false) }: { open: boolean } = $props();
 	let query = $state('');
-	let hits = $state<Hit[]>([]);
+	let hits = $state<SearchHit[]>([]);
 	let loading = $state(false);
 	let error = $state('');
 	let seq = 0; // responses for an older query are dropped
@@ -37,7 +36,7 @@
 		loading = true;
 		const timer = setTimeout(async () => {
 			try {
-				const r = await api<Hit[]>('GET', `search?q=${encodeURIComponent(q)}`);
+				const r = await search(q);
 				if (mine !== seq) return;
 				hits = r;
 			} catch (e) {

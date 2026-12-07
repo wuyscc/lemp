@@ -1,11 +1,10 @@
-import { api } from '#lib/api/client.js';
-import type { Channel, MonitorSettings, MonitoringStatus } from '#lib/api/monitoring.js';
+import { getMonitoringSettings, getMonitoringStatus, listChannels } from '#lib/api/monitoring.js';
 
 export async function load({ fetch }) {
 	const [status, channels, settings] = await Promise.all([
-		api<MonitoringStatus>('GET', 'monitoring/status', undefined, fetch),
-		api<Channel[]>('GET', 'monitoring/channels', undefined, fetch),
-		api<MonitorSettings>('GET', 'monitoring/settings', undefined, fetch)
+		getMonitoringStatus(fetch),
+		listChannels(fetch),
+		getMonitoringSettings(fetch)
 	]);
 	return { status, channels, settings };
 }

@@ -8,8 +8,23 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
-	import { crumbs, fmtDate, fmtSize, join, type FileContent, type FileEntry, type FileListing } from '#lib/api/files.js';
+	import { ApiError } from '#lib/api/client.js';
+	import {
+		createDir,
+		crumbs,
+		deleteFiles,
+		fmtDate,
+		fmtSize,
+		getFileContent,
+		join,
+		listFiles,
+		renameFile,
+		saveFileContent,
+		uploadFiles,
+		type FileContent,
+		type FileEntry,
+		type FileListing
+	} from '#lib/api/files.js';
 	import { newFolderSchema, renameSchema, MAX_EDIT_BYTES, MAX_UPLOAD_BYTES } from '#lib/schemas/files.js';
 	import { formError, requestError } from '#lib/errors.js';
 
@@ -18,7 +33,6 @@
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
-	const base = $derived(`sites/${siteId}/files`);
 
 	let path = $state('');
 	let listing = $state<FileListing | null>(null);
@@ -40,7 +54,7 @@
 		loading = true;
 		error = '';
 		try {
-			const res = await api<FileListing>('GET', `${base}?path=${encodeURIComponent(p)}`);
+			const res = await listFiles(siteId, p);
 			if (p === path) listing = res;
 		} catch (e) {
 			listing = null;
@@ -63,7 +77,7 @@
 		fd.set('path', path);
 		fd.set('overwrite', String(overwrite));
 		fd.set('file', file, file.name);
-		await api('POST', `${base}/upload`, fd);
+		await uploadFiles(siteId, fd);
 	}
 	async function uploadAll(files: File[]) {
 		error = notice = '';
@@ -125,7 +139,7 @@
 			folderError = '';
 			if (!form.valid) return;
 			try {
-				await api('POST', `${base}/dir`, { path: join(path, form.data.name) });
+				await createDir(siteId, join(path, form.data.name));
 			} catch (e) {
 				folderError = formError(form, e);
 				return;
@@ -153,7 +167,7 @@
 			renameError = '';
 			if (!form.valid || !renaming) return;
 			try {
-				await api('POST', `${base}/rename`, { from: join(path, renaming.name), to: join(path, form.data.name) });
+				await renameFile(siteId, join(path, renaming.name), join(path, form.data.name));
 			} catch (e) {
 				renameError = formError(form, e);
 				return;
@@ -188,7 +202,7 @@
 		try {
 			const q = new URLSearchParams({ path: join(path, toDelete.name) });
 			if (needTyped) q.set('recursive', 'true');
-			await api('DELETE', `${base}?${q}`);
+			await deleteFiles(siteId, q.toString());
 		} catch (e) {
 			if (e instanceof ApiError && e.code === 'not_empty') needTyped = true;
 			else deleteError = requestError(e);
@@ -211,7 +225,7 @@
 	async function edit(e: FileEntry) {
 		error = notice = '';
 		try {
-			const res = await api<FileContent>('GET', `${base}/content?path=${encodeURIComponent(join(path, e.name))}`);
+			const res = await getFileContent(siteId, join(path, e.name));
 			text = res.content;
 			editError = '';
 			discardWarn = false;
@@ -225,7 +239,7 @@
 		saving = true;
 		editError = '';
 		try {
-			await api('PUT', `${base}/content`, { path: editing.path, content: text });
+			await saveFileContent(siteId, editing.path, text);
 		} catch (e) {
 			editError = requestError(e);
 			return;

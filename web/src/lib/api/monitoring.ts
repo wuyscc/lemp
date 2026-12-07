@@ -1,3 +1,5 @@
+import { api } from './client.js';
+
 export type CheckStatus = 'ok' | 'failing' | 'unknown';
 export type CheckKind = 'helper' | 'service' | 'disk' | 'cert' | 'site';
 
@@ -60,7 +62,6 @@ export const CHANNEL_LABEL: Record<ChannelType, string> = { email: 'Email (SMTP)
 export const KIND_LABEL: Record<CheckKind, string> = { helper: 'Helper', service: 'Service', disk: 'Disk', cert: 'Certificate', site: 'Site' };
 
 export const STATUS_LABEL: Record<CheckStatus, string> = { ok: 'OK', failing: 'Failing', unknown: 'Unknown' };
-export const STATUS_DOT: Record<CheckStatus, string> = { ok: 'bg-ok', failing: 'bg-destructive', unknown: 'bg-muted-foreground' };
 
 const ERROR_TEXT: Record<string, string> = {
 	unreachable: 'Helper unreachable',
@@ -108,3 +109,17 @@ export function ago(iso: string, now = Date.now()): string {
 export function duration(from: string, to: string): string {
 	return ago(from, new Date(to).getTime());
 }
+
+export const getMonitoringStatus = (f: typeof fetch = fetch) => api<MonitoringStatus>('GET', 'monitoring/status', undefined, f);
+export const listChannels = (f: typeof fetch = fetch) => api<Channel[]>('GET', 'monitoring/channels', undefined, f);
+export const createChannel = (body: unknown, f: typeof fetch = fetch) => api<void>('POST', 'monitoring/channels', body, f);
+export const updateChannel = (id: number, body: unknown, f: typeof fetch = fetch) =>
+	api<void>('PUT', `monitoring/channels/${id}`, body, f);
+export const testChannel = (id: number, f: typeof fetch = fetch) =>
+	api<ChannelTest>('POST', `monitoring/channels/${id}/test`, undefined, f);
+export const deleteChannel = (id: number, f: typeof fetch = fetch) =>
+	api<void>('DELETE', `monitoring/channels/${id}`, undefined, f);
+export const getMonitoringSettings = (f: typeof fetch = fetch) =>
+	api<MonitorSettings>('GET', 'monitoring/settings', undefined, f);
+export const updateMonitoringSettings = (body: MonitorSettings, f: typeof fetch = fetch) =>
+	api<void>('PUT', 'monitoring/settings', body, f);

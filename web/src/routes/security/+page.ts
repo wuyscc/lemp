@@ -1,5 +1,19 @@
-import { api, apiList, type Meta } from '#lib/api/client.js';
-import { PER_PAGE, type ApiToken, type AuditEntry, type Fail2ban, type Firewall, type SessionInfo, type TotpStatus } from '#lib/api/security.js';
+import { totpStatus } from '#lib/api/auth.js';
+import type { Meta } from '#lib/api/client.js';
+import {
+	getFail2ban,
+	getFirewall,
+	listAudit,
+	listSessions,
+	listTokens,
+	PER_PAGE,
+	type ApiToken,
+	type AuditEntry,
+	type Fail2ban,
+	type Firewall,
+	type SessionInfo,
+	type TotpStatus
+} from '#lib/api/security.js';
 
 const orNull = <T>(p: Promise<T>) => p.catch(() => null);
 
@@ -21,17 +35,17 @@ export async function load({ fetch, url }) {
 		const qs = new URLSearchParams({ page: p.get('page') ?? '1', per_page: String(PER_PAGE), sort: '-ts' });
 		if (p.get('q')) qs.set('q', p.get('q')!);
 		for (const k of ['user', 'method', 'status', 'from', 'to']) if (p.get(k)) qs.set(`filter[${k}]`, p.get(k)!);
-		const audit = await apiList<AuditEntry>(`security/audit?${qs}`, fetch);
+		const audit = await listAudit(qs.toString(), fetch);
 		return { ...none, tab, audit: audit.data, meta: audit.meta };
 	}
 	if (tab === 'tokens') {
-		return { ...none, tab, tokens: await api<ApiToken[]>('GET', 'security/tokens', undefined, fetch) };
+		return { ...none, tab, tokens: await listTokens(fetch) };
 	}
 	const [totp, sessions, fail2ban, firewall] = await Promise.all([
-		api<TotpStatus>('GET', 'auth/2fa', undefined, fetch),
-		api<SessionInfo[]>('GET', 'security/sessions', undefined, fetch),
-		orNull(api<Fail2ban>('GET', 'security/fail2ban', undefined, fetch)),
-		orNull(api<Firewall>('GET', 'security/firewall', undefined, fetch))
+		totpStatus(fetch),
+		listSessions(fetch),
+		orNull(getFail2ban(fetch)),
+		orNull(getFirewall(fetch))
 	]);
 	return { ...none, tab, totp, sessions, fail2ban, firewall };
 }

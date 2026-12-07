@@ -1,3 +1,5 @@
+import { api } from './client.js';
+
 export type Bounds = { min: number; max: number };
 
 export type IniLimit = { min: number; max: number; unit?: string };
@@ -57,3 +59,5 @@ export type SystemRules = {
 	backup: BackupRules;
 	cron: CronRules;
 };
+
+export const getRules = (f: typeof fetch = fetch) => api<SystemRules>('GET', 'system/rules', undefined, f);

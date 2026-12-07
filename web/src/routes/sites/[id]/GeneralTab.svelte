@@ -5,10 +5,9 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
-	import { api } from '#lib/api/client.js';
 	import type { SiteRules } from '#lib/api/rules.js';
 	import { generalSchema } from '#lib/schemas/sites.js';
-	import { siteBody, siteFormError, type Site } from '#lib/api/sites.js';
+	import { siteBody, siteFormError, updateSite, type Site } from '#lib/api/sites.js';
 
 	let { site, rules, saved, ondelete }: { site: Site; rules: SiteRules; saved: () => Promise<void>; ondelete: () => void } = $props();
 	let formError = $state('');
@@ -25,7 +24,7 @@
 			formError = '';
 			if (!form.valid) return;
 			try {
-				await api('PUT', `sites/${site.id}`, siteBody(site, { status: form.data.status, root: form.data.root, ssl: form.data.ssl, monitor: form.data.monitor, monitor_path: form.data.monitor_path || '/' }));
+				await updateSite(site.id, siteBody(site, { status: form.data.status, root: form.data.root, ssl: form.data.ssl, monitor: form.data.monitor, monitor_path: form.data.monitor_path || '/' }));
 			} catch (e) {
 				formError = siteFormError(form, e);
 				return;

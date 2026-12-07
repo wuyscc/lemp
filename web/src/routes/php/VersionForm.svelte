@@ -4,9 +4,9 @@
 	import { Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import IniFields from '#lib/components/IniFields.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { iniFromApi, iniSchema, iniToApi } from '#lib/schemas/php.js';
-	import type { PhpInfo } from '#lib/api/sites.js';
+	import { updatePhpIni, type PhpInfo } from '#lib/api/sites.js';
 
 	let { version, limits }: { version: PhpInfo['versions'][number]; limits: PhpInfo['ini_limits'] } = $props();
 	let formError = $state('');
@@ -25,7 +25,7 @@
 			saved = false;
 			if (!form.valid) return;
 			try {
-				await api('PUT', `php/${version.version}/ini`, { ini: iniToApi(form.data) });
+				await updatePhpIni(version.version, { ini: iniToApi(form.data) });
 			} catch (e) {
 				if (!(e instanceof ApiError)) throw e;
 				if (e.fields.length) for (const f of e.fields) setError(form, f.field.replace(/^ini\./, '') as never, f.message);

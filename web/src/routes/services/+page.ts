@@ -1,5 +1,5 @@
-import { api, orHelperError } from '#lib/api/client.js';
-import type { Service } from '#lib/api/system.js';
+import { orHelperError } from '#lib/api/client.js';
+import { listServices, type Service } from '#lib/api/system.js';
 
 export const load = ({ fetch }) =>
-	orHelperError(async () => ({ services: await api<Service[]>('GET', 'services', undefined, fetch) }), { services: [] as Service[] });
+	orHelperError(async () => ({ services: await listServices(fetch) }), { services: [] as Service[] });

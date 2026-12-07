@@ -9,7 +9,8 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
-	import { api, ApiError } from '#lib/api/client.js';
+	import { changePassword, changeUsername } from '#lib/api/auth.js';
+	import { ApiError } from '#lib/api/client.js';
 	import { passwordSchema, usernameSchema } from '#lib/schemas/auth.js';
 
 	let { data } = $props();
@@ -31,7 +32,7 @@
 			formError = '';
 			if (!form.valid) return;
 			try {
-				await api('POST', 'auth/password', { current: form.data.current, new: form.data.new });
+				await changePassword({ current: form.data.current, new: form.data.new });
 			} catch (e) {
 				if (!(e instanceof ApiError)) throw e;
 				if (e.fields.length) for (const f of e.fields) setError(form, f.field as 'current' | 'new', f.message);
@@ -57,7 +58,7 @@
 			userSuccess = '';
 			if (!form.valid) return;
 			try {
-				await api('POST', 'auth/username', {
+				await changeUsername({
 					username: form.data.username,
 					current: form.data.current
 				});

@@ -5,10 +5,10 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
-	import { api, ApiError } from '#lib/api/client.js';
+	import { ApiError } from '#lib/api/client.js';
 	import type { SiteRules } from '#lib/api/rules.js';
 	import { emptyToolForm, toolFormSchema, toolRunBody, type ToolForm } from '#lib/schemas/tools.js';
-	import type { Tool } from '#lib/api/tools.js';
+	import { runTool, type Tool } from '#lib/api/tools.js';
 
 	/**
 	 * Run dialog generated from a tool's argument list (GET /tools). `sites` are the domains offered for
@@ -44,7 +44,7 @@
 		errors = {};
 		busy = true;
 		try {
-			const r = await api<{ job: string }>('POST', `tools/${tool.id}/run`, toolRunBody(tool, f));
+			const r = await runTool(tool.id, toolRunBody(tool, f));
 			tool = null;
 			await goto(`/tools/jobs/${r.job}`);
 		} catch (err) {

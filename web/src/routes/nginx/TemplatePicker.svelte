@@ -4,9 +4,8 @@
 	import Panel from '#lib/components/Panel.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
-	import { api } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import { initialValues, type SnippetInfo, type SnippetPreview } from '#lib/api/nginx.js';
+	import { initialValues, previewSnippet, type SnippetInfo, type SnippetPreview } from '#lib/api/nginx.js';
 	import type { Site } from '#lib/api/sites.js';
 	import { checkSnippetVars } from '#lib/schemas/nginx.js';
 
@@ -53,7 +52,7 @@
 		previewing = true;
 		try {
 			const vars = Object.fromEntries(Object.entries(pickValues).filter(([, v]) => v !== ''));
-			preview = await api<SnippetPreview>('POST', 'nginx/snippets/preview', { domain: pickDomain, name: picked.name, vars });
+			preview = await previewSnippet({ domain: pickDomain, name: picked.name, vars });
 		} catch (e) {
 			preview = null;
 			pickError = requestError(e);

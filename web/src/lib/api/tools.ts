@@ -1,3 +1,5 @@
+import { api } from './client.js';
+
 export type ToolArg = {
 	name: 'domain' | 'php' | 'db' | 'pma' | 'admin' | 'settings';
 	type: 'domain' | 'php' | 'bool' | 'wp_admin' | 'php_settings';
@@ -59,3 +61,10 @@ export function duration(start: string, end: string | null): string {
 	const s = Math.max(0, Math.round(((end ? new Date(end) : new Date()).getTime() - new Date(start).getTime()) / 1000));
 	return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
 }
+
+export const listTools = (f: typeof fetch = fetch) => api<Tool[]>('GET', 'tools', undefined, f);
+export const runTool = (id: string, body: unknown, f: typeof fetch = fetch) =>
+	api<{ job: string }>('POST', `tools/${id}/run`, body, f);
+export const listToolJobs = (f: typeof fetch = fetch) => api<ToolJob[]>('GET', 'tools/jobs', undefined, f);
+export const getToolJob = (id: string, offset: number, f: typeof fetch = fetch) =>
+	api<ToolJobStatus>('GET', `tools/jobs/${id}?offset=${offset}`, undefined, f);

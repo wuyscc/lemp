@@ -9,11 +9,19 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { api } from '#lib/api/client.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
 	import type { BackupRules } from '#lib/api/rules.js';
 	import { targetBody, targetSchema, type TargetForm } from '#lib/schemas/backups.js';
-	import { TARGET_LABEL, errorText, type BackupTarget, type TargetTest, type TargetType } from '#lib/api/backups.js';
+	import {
+		createBackupTarget,
+		deleteBackupTarget,
+		errorText,
+		TARGET_LABEL,
+		testBackupTarget,
+		updateBackupTarget,
+		type BackupTarget,
+		type TargetType
+	} from '#lib/api/backups.js';
 
 	let { targets, rules }: { targets: BackupTarget[]; rules: BackupRules } = $props();
 
@@ -57,8 +65,8 @@
 				return;
 			}
 			try {
-				if (editing) await api('PUT', `backup-targets/${editing.id}`, targetBody(d));
-				else await api('POST', 'backup-targets', targetBody(d));
+				if (editing) await updateBackupTarget(editing.id, targetBody(d));
+				else await createBackupTarget(targetBody(d));
 			} catch (e) {
 				formError = mapFormError(form, e, { rename: stripPrefix });
 				return;
@@ -109,7 +117,7 @@
 	async function send(body: Record<string, unknown>, id?: number) {
 		testing = true;
 		try {
-			const r = await api<TargetTest>('POST', 'backup-targets/test', id ? { ...body, id } : body);
+			const r = await testBackupTarget(id ? { ...body, id } : body);
 			if (r.error) fail(r.error);
 			else if (r.fingerprint && !r.pinned && $form.type === 'sftp') fingerprint = r.fingerprint;
 			else result = { ok: r.ok, text: 'Connection works: a test file was written and removed.' };
@@ -131,7 +139,7 @@
 	async function testSaved(t: BackupTarget) {
 		rowResult = null;
 		try {
-			const r = await api<TargetTest>('POST', 'backup-targets/test', { id: t.id, type: t.type, config: t.config });
+			const r = await testBackupTarget({ id: t.id, type: t.type, config: t.config });
 			rowResult = r.error ? { id: t.id, ok: false, text: errorText(r.error, rules.error_labels) } : { id: t.id, ok: r.ok, text: 'Connection works' };
 		} catch (e) {
 			rowResult = { id: t.id, ok: false, text: requestError(e) };
@@ -146,7 +154,7 @@
 		busy = true;
 		delError = '';
 		try {
-			await api('DELETE', `backup-targets/${toDelete.id}`);
+			await deleteBackupTarget(toDelete.id);
 		} catch (e) {
 			delError = requestError(e);
 			return;

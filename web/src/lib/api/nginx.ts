@@ -1,4 +1,5 @@
 import type { SnippetVar } from '#lib/schemas/nginx.js';
+import { api } from './client.js';
 
 export type NginxFile = { name: string; size: number; state: '' | 'managed' | 'user-edited' | 'installer' | 'snippet' };
 export type NginxFileContent = { name: string; content: string; state: NginxFile['state'] };
@@ -43,3 +44,28 @@ export const STATE_LABEL: Record<string, string> = {
 export function initialValues(vars: SnippetVar[], stored: Record<string, string> = {}): Record<string, string> {
 	return Object.fromEntries(vars.map((v) => [v.name, stored[v.name] ?? v.default]));
 }
+
+export const listNginxFiles = (f: typeof fetch = fetch) => api<NginxFile[]>('GET', 'nginx/files', undefined, f);
+export const getNginxFileContent = (name: string, f: typeof fetch = fetch) =>
+	api<NginxFileContent>('GET', `nginx/files/content?name=${encodeURIComponent(name)}`, undefined, f);
+export const testNginxFile = (name: string, content: string, f: typeof fetch = fetch) =>
+	api<{ ok: boolean; output: string }>('POST', 'nginx/files/test', { name, content }, f);
+export const saveNginxFileContent = (name: string, content: string, f: typeof fetch = fetch) =>
+	api<NginxFileContent>('PUT', 'nginx/files/content', { name, content }, f);
+
+export const listSnippets = (f: typeof fetch = fetch) => api<SnippetInfo[]>('GET', 'nginx/snippets', undefined, f);
+export const previewSnippet = (
+	body: { domain: string; name: string; vars: Record<string, string> },
+	f: typeof fetch = fetch
+) => api<SnippetPreview>('POST', 'nginx/snippets/preview', body, f);
+
+export const getSiteSnippets = (siteId: number, f: typeof fetch = fetch) =>
+	api<SiteSnippets>('GET', `sites/${siteId}/snippets`, undefined, f);
+export const previewSiteSnippet = (siteId: number, name: string, body: unknown, f: typeof fetch = fetch) =>
+	api<SnippetPreview>('POST', `sites/${siteId}/snippets/${name}/preview`, body, f);
+export const applySiteSnippet = (siteId: number, name: string, body: unknown, f: typeof fetch = fetch) =>
+	api<SnippetApplied>('PUT', `sites/${siteId}/snippets/${name}`, body, f);
+export const removeSiteSnippet = (siteId: number, name: string, f: typeof fetch = fetch) =>
+	api<void>('DELETE', `sites/${siteId}/snippets/${name}`, undefined, f);
+export const resetSiteVhost = (siteId: number, f: typeof fetch = fetch) =>
+	api<void>('POST', `sites/${siteId}/vhost/reset`, undefined, f);

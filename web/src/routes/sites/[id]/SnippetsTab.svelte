@@ -4,9 +4,18 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Chip from '#lib/components/Chip.svelte';
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
-	import { api } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import { initialValues, type SiteSnippetInfo, type SiteSnippets, type SnippetApplied, type SnippetPreview } from '#lib/api/nginx.js';
+	import {
+		applySiteSnippet,
+		getSiteSnippets,
+		initialValues,
+		previewSiteSnippet,
+		removeSiteSnippet,
+		resetSiteVhost,
+		type SiteSnippetInfo,
+		type SiteSnippets,
+		type SnippetPreview
+	} from '#lib/api/nginx.js';
 	import { checkSnippetVars } from '#lib/schemas/nginx.js';
 	import type { Site } from '#lib/api/sites.js';
 
@@ -26,12 +35,11 @@
 	let actionError = $state('');
 	let preview = $state<SnippetPreview | null>(null);
 	let resetAsk = $state(false);
-	const base = $derived(`sites/${site.id}`);
 	const warning = $derived(data?.warning ?? '');
 
 	async function load() {
 		try {
-			data = await api<SiteSnippets>('GET', `${base}/snippets`);
+			data = await getSiteSnippets(site.id);
 			loadError = '';
 		} catch (e) {
 			loadError = requestError(e);
@@ -74,13 +82,13 @@
 	const runPreview = (s: SiteSnippetInfo) =>
 		check(s) &&
 		run(async () => {
-			preview = await api<SnippetPreview>('POST', `${base}/snippets/${s.name}/preview`, body(s));
+			preview = await previewSiteSnippet(site.id, s.name, body(s));
 		});
 
 	const enable = (s: SiteSnippetInfo) =>
 		check(s) &&
 		run(async () => {
-			const r = await api<SnippetApplied>('PUT', `${base}/snippets/${s.name}`, body(s));
+			const r = await applySiteSnippet(site.id, s.name, body(s));
 			preview = null;
 			notice = s.enabled ? `${s.title} updated.` : `${s.title} enabled.`;
 			if (!r.vhost_rendered && r.warning) notice += ' The nginx config was not re-rendered; see the warning above.';
@@ -91,7 +99,7 @@
 
 	const disable = (s: SiteSnippetInfo) =>
 		run(async () => {
-			await api('DELETE', `${base}/snippets/${s.name}`);
+			await removeSiteSnippet(site.id, s.name);
 			preview = null;
 			notice = `${s.title} disabled.`;
 			openName = '';
@@ -101,7 +109,7 @@
 	async function resetVhost() {
 		resetAsk = false;
 		await run(async () => {
-			await api('POST', `${base}/vhost/reset`);
+			await resetSiteVhost(site.id);
 			notice = "The site's nginx config was reset to the template.";
 			await load();
 		});

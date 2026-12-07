@@ -45,8 +45,13 @@ func (c *Client) Call(ctx context.Context, action string, args, out any) error {
 	if err != nil {
 		return err
 	}
-	if err := json.NewEncoder(conn).Encode(Request{Action: action, Args: raw}); err != nil {
-		return err
+	if writeErr := json.NewEncoder(conn).Encode(Request{Action: action, Args: raw}); writeErr != nil {
+		// The server may reject an unauthorized peer and close before reading.
+		var resp Response
+		if json.NewDecoder(io.LimitReader(conn, MaxRequestBytes)).Decode(&resp) == nil && resp.Error != nil {
+			return resp.Error
+		}
+		return writeErr
 	}
 	var resp Response
 	if err := json.NewDecoder(io.LimitReader(conn, MaxRequestBytes)).Decode(&resp); err != nil {

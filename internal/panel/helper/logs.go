@@ -33,15 +33,15 @@ var siteLogRe = regexp.MustCompile(`^(.+)\.(access|error)\.log$`)
 // LogsFor lists the fixed (non per-site) logs for an installation.
 func LogsFor(e *state.Env) []rpc.LogFile {
 	logs := []rpc.LogFile{
-		{"nginx-access", "nginx access", "nginx", filepath.Join(LogDir, "access.log")},
-		{"nginx-error", "nginx error", "nginx", filepath.Join(LogDir, "error.log")},
+		{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(LogDir, "access.log")},
+		{ID: "nginx-error", Label: "nginx error", Group: "nginx", Path: filepath.Join(LogDir, "error.log")},
 	}
 	for _, p := range e.PHP {
 		path := "/var/log/php" + p.Ver + "-fpm.log"
 		if e.Family == "rhel" {
 			path = "/var/opt/remi/php" + strings.ReplaceAll(p.Ver, ".", "") + "/log/php-fpm/error.log"
 		}
-		logs = append(logs, rpc.LogFile{"php-" + p.Ver, "PHP " + p.Ver + " FPM", "php-fpm", path})
+		logs = append(logs, rpc.LogFile{ID: "php-" + p.Ver, Label: "PHP " + p.Ver + " FPM", Group: "php-fpm", Path: path})
 	}
 	if e.DB.Engine != "" {
 		path := "/var/log/mysql/error.log"
@@ -51,7 +51,7 @@ func LogsFor(e *state.Env) []rpc.LogFile {
 		case e.Family == "rhel":
 			path = "/var/log/mysqld.log"
 		}
-		logs = append(logs, rpc.LogFile{"db", e.DB.Engine, "database", path})
+		logs = append(logs, rpc.LogFile{ID: "db", Label: e.DB.Engine, Group: "database", Path: path})
 	}
 	return logs
 }
@@ -75,7 +75,7 @@ func (s *Server) catalogue() []rpc.LogFile {
 		if m == nil || !rpc.ValidDomain(m[1]) || e.IsDir() {
 			continue
 		}
-		sites = append(sites, rpc.LogFile{"site:" + m[1] + ":" + m[2], m[1] + " " + m[2], "sites", filepath.Join(s.cfg.LogDir, e.Name())})
+		sites = append(sites, rpc.LogFile{ID: "site:" + m[1] + ":" + m[2], Label: m[1] + " " + m[2], Group: "sites", Path: filepath.Join(s.cfg.LogDir, e.Name())})
 	}
 	sort.Slice(sites, func(i, j int) bool { return sites[i].ID < sites[j].ID })
 	return append(out, sites...)

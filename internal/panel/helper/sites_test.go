@@ -58,7 +58,7 @@ func TestTemplatesGolden(t *testing.T) {
 		t.Run(layout, func(t *testing.T) {
 			s := layoutServer(t, envFile)
 			v, err := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
-				Redirects: []rpc.Redirect{{"/old", "/new", 301}, {"/blog", "https://blog.example.org/a?b=1&c=2", 302}},
+				Redirects: []rpc.Redirect{{From: "/old", To: "/new", Code: 301}, {From: "/blog", To: "https://blog.example.org/a?b=1&c=2", Code: 302}},
 				BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}, site.Vhost{}, "")
 			if err != nil {
 				t.Fatal(err)
@@ -72,7 +72,7 @@ func TestTemplatesGolden(t *testing.T) {
 			golden(t, layout+"/vhost-static-ssl.conf", v)
 
 			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", SSL: true,
-				Redirects: []rpc.Redirect{{"/old", "/new", 301}}, BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}},
+				Redirects: []rpc.Redirect{{From: "/old", To: "/new", Code: 301}}, BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}},
 				site.Vhost{}, "/etc/letsencrypt/live/example.com")
 			if err != nil {
 				t.Fatal(err)
@@ -205,7 +205,7 @@ func TestWriteVhostRollsBackOnTestFailure(t *testing.T) {
 	}
 
 	// A brand-new vhost is removed again.
-	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "new.example.com", BasicAuth: &rpc.BasicAuth{"a", testHash}}), rpc.CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "new.example.com", BasicAuth: &rpc.BasicAuth{User: "a", Hash: testHash}}), rpc.CodeNginxTestFailed)
 	for _, p := range []string{filepath.Join(f.nginx, "new.example.com.conf"), filepath.Join(f.htpasswd, "new.example.com")} {
 		if _, err := os.Stat(p); err == nil {
 			t.Errorf("%s left behind", p)
@@ -224,23 +224,23 @@ func TestWriteVhostRollsBackOnReloadFailure(t *testing.T) {
 
 func TestDeleteVhost(t *testing.T) {
 	f := newSiteFix(t)
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), "")
 	if len(f.fx.calls) != 0 {
 		t.Fatalf("nothing to delete but ran %v", f.fx.calls)
 	}
 	conf := filepath.Join(f.nginx, "example.com.conf")
 	os.WriteFile(conf, []byte(managedConf), 0o644)
 	f.fx.fail["nginx -t"] = errors.New("exit status 1")
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), rpc.CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeNginxTestFailed)
 	assertFile(t, conf, managedConf, 0o644)
 
 	delete(f.fx.fail, "nginx -t")
 	f.fx.calls = nil
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), "")
 	if _, err := os.Stat(conf); err == nil || !reflect.DeepEqual(f.fx.calls, nginxOK) {
 		t.Fatalf("not deleted / calls %v", f.fx.calls)
 	}
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"../nginx"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "../nginx"}), rpc.CodeInvalidArgs)
 }
 
 const (
@@ -257,7 +257,7 @@ func TestVhostOwnership(t *testing.T) {
 		os.WriteFile(conf, []byte(body), 0o644)
 		f.fx.calls = nil
 		wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), rpc.CodeConflict)
-		wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), rpc.CodeConflict)
+		wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeConflict)
 		assertFile(t, conf, body, 0o644)
 		if len(f.fx.calls) != 0 {
 			t.Fatalf("%s: exec %v", name, f.fx.calls)
@@ -280,7 +280,7 @@ func TestVhostOwnership(t *testing.T) {
 	}
 	// now it is the panel's: later writes need no adopt, and a removal works
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"}), "")
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), "")
 	if _, err := os.Stat(conf); err == nil {
 		t.Fatal("not deleted")
 	}
@@ -373,12 +373,12 @@ func TestWritePoolAndRollback(t *testing.T) {
 	if readOr(p, "") != conf {
 		t.Fatal("pool not restored after failed php-fpm -t")
 	}
-	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{"example.com", "8.3"}), rpc.CodePHPTestFailed)
+	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: "example.com", PHP: "8.3"}), rpc.CodePHPTestFailed)
 	if readOr(p, "") != conf {
 		t.Fatal("pool not restored after failed delete")
 	}
 	delete(f.fx.fail, "/usr/sbin/php-fpm8.3 -t")
-	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{"example.com", "8.3"}), "")
+	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: "example.com", PHP: "8.3"}), "")
 	if _, err := os.Stat(p); err == nil {
 		t.Fatal("pool not deleted")
 	}
@@ -415,26 +415,26 @@ func TestVhostRejectsHostileInput(t *testing.T) {
 	}
 	for _, from := range []string{"", "a", "/a;", "/a b", "/a\nreturn 200 x", "/a/../b", "/..", "/a/.", "/a$host", "/{", "/a}",
 		"/ä", "//x", "/a#b", "/a'b", `/a"b`, "/a\\b", "/a?b", "/a\tb", "/a\x00"} {
-		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{from, "/b", 301}}})
+		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{From: from, To: "/b", Code: 301}}})
 	}
 	for _, to := range []string{"", "javascript:alert(1)", "https://x.com/a;b", "https://x.com/$host", "https://X.com/",
 		"http://x.com/ a", "ftp://x.com", "https://x.com/a\n", "https://x.com/a#b", `https://x.com/"`, "https://user@x.com",
 		"https://x.com/{", "//evil.com", "https://x.com/a\r\nX: y", "https://x.com:99999999/", "https://x.com/\\"} {
-		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{"/a", to, 301}}})
+		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{From: "/a", To: to, Code: 301}}})
 	}
 	for _, code := range []int{0, 200, 307, 444} {
-		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{"/a", "/b", code}}})
+		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{From: "/a", To: "/b", Code: code}}})
 	}
 	cases = append(cases,
-		rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{"/a", "/b", 301}, {"/a", "/c", 301}}},
+		rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{From: "/a", To: "/b", Code: 301}, {From: "/a", To: "/c", Code: 301}}},
 		rpc.VhostArgs{Domain: "example.com", Redirects: make([]rpc.Redirect, rpc.MaxRedirects+1)},
 		rpc.VhostArgs{Domain: "example.com", PHP: "9.9"},
 		rpc.VhostArgs{Domain: "example.com", PHP: "8.3;"},
-		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"a:b", testHash}},
-		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"a\nb", testHash}},
-		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"", testHash}},
-		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"a", "plaintext"}},
-		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"a", testHash + "\nb:" + testHash}},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{User: "a:b", Hash: testHash}},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{User: "a\nb", Hash: testHash}},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{User: "", Hash: testHash}},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{User: "a", Hash: "plaintext"}},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{User: "a", Hash: testHash + "\nb:" + testHash}},
 	)
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, ok), "") // baseline accepted
 	f.fx.calls = nil
@@ -485,7 +485,7 @@ func TestPoolAndIniRejectHostileInput(t *testing.T) {
 	} {
 		wantCode(t, do(f.s, rpc.ActionPHPWriteIni, a), rpc.CodeInvalidArgs)
 	}
-	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{"../x", "8.3"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: "../x", PHP: "8.3"}), rpc.CodeInvalidArgs)
 	if ents, _ := os.ReadDir(f.sessions); len(ents) != 0 {
 		t.Fatalf("session dirs created for invalid args: %v", ents)
 	}
@@ -522,7 +522,7 @@ func TestManagedFileSymlinkRefused(t *testing.T) {
 	os.Symlink(victim, filepath.Join(f.nginx, "example.com.conf"))
 	os.Symlink(victim, filepath.Join(f.pool, "lemp-example.com.conf"))
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), rpc.CodePathEscape)
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), rpc.CodePathEscape)
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), rpc.CodePathEscape)
 	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 2}), rpc.CodePathEscape)
 	assertFile(t, victim, "orig", 0o644)
 }
@@ -613,7 +613,7 @@ func TestPoolSessionDir(t *testing.T) {
 	// idempotent
 	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 3}), "")
 	// kept on pool delete (version switches delete the old pool after the new one is live)
-	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{"example.com", "8.3"}), "")
+	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: "example.com", PHP: "8.3"}), "")
 	if _, err := os.Stat(filepath.Join(f.sessions, "example.com")); err != nil {
 		t.Fatal("session dir removed")
 	}

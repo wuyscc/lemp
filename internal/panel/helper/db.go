@@ -163,13 +163,13 @@ func (s *Server) dbList(ctx context.Context, raw json.RawMessage) (any, error) {
 	}
 	r := rpc.DBListResult{Databases: []rpc.DBListDatabase{}, Users: []rpc.DBListUser{}, Grants: []rpc.DBListGrant{}}
 	for _, d := range l.Databases {
-		r.Databases = append(r.Databases, rpc.DBListDatabase{d.Name, d.Charset, d.Collation, d.Managed})
+		r.Databases = append(r.Databases, rpc.DBListDatabase{Name: d.Name, Charset: d.Charset, Collation: d.Collation, Managed: d.Managed})
 	}
 	for _, u := range l.Users {
-		r.Users = append(r.Users, rpc.DBListUser{u.User, u.Host, u.Managed})
+		r.Users = append(r.Users, rpc.DBListUser{User: u.User, Host: u.Host, Managed: u.Managed})
 	}
 	for _, g := range l.Grants {
-		r.Grants = append(r.Grants, rpc.DBListGrant{g.DB, g.User, g.Host, g.Privileges})
+		r.Grants = append(r.Grants, rpc.DBListGrant{DB: g.DB, User: g.User, Host: g.Host, Privileges: g.Privileges})
 	}
 	return r, nil
 }

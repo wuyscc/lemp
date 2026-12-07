@@ -27,10 +27,10 @@ func logServer(t *testing.T) (*Server, string) {
 	must(os.WriteFile(filepath.Join(dir, "other.txt"), []byte("x\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "php.log"), []byte("fpm\n"), 0o644))
 	s, err := New(Config{Units: []string{"nginx"}, Runner: &fakeExec{}, LogDir: dir, Logs: []rpc.LogFile{
-		{"nginx-access", "nginx access", "nginx", filepath.Join(dir, "access.log")},
-		{"nginx-error", "nginx error", "nginx", filepath.Join(dir, "error.log")},
-		{"php-8.3", "PHP 8.3 FPM", "php-fpm", filepath.Join(dir, "php.log")},
-		{"db", "mariadb", "database", filepath.Join(dir, "missing.log")},
+		{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(dir, "access.log")},
+		{ID: "nginx-error", Label: "nginx error", Group: "nginx", Path: filepath.Join(dir, "error.log")},
+		{ID: "php-8.3", Label: "PHP 8.3 FPM", Group: "php-fpm", Path: filepath.Join(dir, "php.log")},
+		{ID: "db", Label: "mariadb", Group: "database", Path: filepath.Join(dir, "missing.log")},
 	}})
 	must(err)
 	return s, dir

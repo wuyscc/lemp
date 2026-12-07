@@ -284,7 +284,7 @@ func TestNginxFileUserEditedSurvivesSiteSave(t *testing.T) {
 
 	// Deleting a site removes a hand-edited vhost too.
 	wantCode(t, do(f.s, rpc.ActionNginxFileSave, rpc.NginxFileSaveArgs{Name: "example.com.conf", Content: edited}), "")
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), "")
 	if _, err := os.Stat(conf); err == nil {
 		t.Fatal("not deleted")
 	}

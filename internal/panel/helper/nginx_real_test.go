@@ -152,7 +152,7 @@ func TestRealNginxSnippetsAndVhost(t *testing.T) {
 	// A PHP vhost rendered by the helper template that includes all ten
 	// (rate-limit's http part at the top), with redirects and basic auth.
 	va := rpc.VhostArgs{Domain: d, PHP: "8.3", Root: "public", Snippets: all,
-		Redirects: []rpc.Redirect{{"/old", "/new", 301}, {"/blog", "https://blog.example.org/a?b=1&c=2", 302}},
+		Redirects: []rpc.Redirect{{From: "/old", To: "/new", Code: 301}, {From: "/blog", To: "https://blog.example.org/a?b=1&c=2", Code: 302}},
 		BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}
 	wantCode(t, do(s, rpc.ActionNginxWriteVhost, va), "")
 	conf := readOr("/etc/nginx/conf.d/"+d+".conf", "")

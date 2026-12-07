@@ -13,7 +13,7 @@ import (
 
 // nginxCfg serves the nginx editor (/nginx/*) and the per-site snippets.
 type nginxCfg struct {
-	h    Helper
+	h    *rpc.Client
 	snip *snippetState
 }
 

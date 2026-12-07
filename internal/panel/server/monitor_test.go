@@ -423,7 +423,7 @@ func (s *stubNotifier) Notify(_ context.Context, ev monitoring.Event) bool {
 func TestMonitorWithStubAlertNotifier(t *testing.T) {
 	me := newMonEnv(t)
 	stub := &stubNotifier{}
-	mon := monitoring.NewMonitor(me.db, me.h, me.env, stub, func() time.Time { return me.clock })
+	mon := monitoring.NewMonitor(me.db, rpc.NewClientWithCaller(me.h), me.env, stub, func() time.Time { return me.clock })
 	mon.SetDiskFunc(func() (uint64, uint64, error) { return 100, 5, nil }) // 95% > 85%
 
 	mon.RunOnce(context.Background())

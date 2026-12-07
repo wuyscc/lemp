@@ -21,7 +21,7 @@ const defaultLogLines = 200
 // logs serves allowlisted log files. Clients only ever send opaque ids; the
 // helper maps them to files and does every read.
 type logs struct {
-	h         Helper
+	h         *rpc.Client
 	poll      time.Duration // follow poll interval
 	heartbeat time.Duration // SSE comment interval while idle
 	maxStream time.Duration // follow ends after this long; the client reconnects
@@ -30,15 +30,15 @@ type logs struct {
 // Stream timings; tests shorten them.
 var logPoll, logHeartbeat, logMaxStream = time.Second, 15 * time.Second, time.Hour
 
-func newLogs(h Helper) *logs {
+func newLogs(h *rpc.Client) *logs {
 	return &logs{h: h, poll: logPoll, heartbeat: logHeartbeat, maxStream: logMaxStream}
 }
 
 func (l *logs) list(c fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
-	var res rpc.LogListResult
-	if err := l.h.Call(ctx, rpc.ActionLogList, struct{}{}, &res); err != nil {
+	res, err := l.h.LogList(ctx)
+	if err != nil {
 		return logErr(err)
 	}
 	return api.OK(c, res.Logs)

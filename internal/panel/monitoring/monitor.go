@@ -20,11 +20,6 @@ import (
 	"meow/internal/panel/sysinfo"
 )
 
-// Helper is the root helper client (*rpc.Client); tests use a fake.
-type Helper interface {
-	Call(ctx context.Context, action string, args, out any) error
-}
-
 const (
 	probeTimeout     = 10 * time.Second
 	probeRedirects   = 3
@@ -99,7 +94,7 @@ type AlertNotifier interface {
 // Monitor runs the checks, keeps their state and sends alerts.
 type Monitor struct {
 	db       *sql.DB
-	h        Helper
+	h        *rpc.Client
 	env      *state.Env
 	now      func() time.Time
 	notifier AlertNotifier
@@ -112,7 +107,7 @@ type Monitor struct {
 }
 
 // NewMonitor builds the monitor. notifier delivers alerts (nil disables outbound alerts).
-func NewMonitor(db *sql.DB, h Helper, e *state.Env, notifier AlertNotifier, now func() time.Time) *Monitor {
+func NewMonitor(db *sql.DB, h *rpc.Client, e *state.Env, notifier AlertNotifier, now func() time.Time) *Monitor {
 	if now == nil {
 		now = time.Now
 	}

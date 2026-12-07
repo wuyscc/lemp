@@ -16,6 +16,7 @@ import (
 	"meow/internal/core/state"
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/store"
 )
 
@@ -33,7 +34,7 @@ func newApp(t *testing.T) *fiber.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(a, e, db, &fakeHelper{})
+	return New(a, e, db, rpc.NewClientWithCaller(&fakeHelper{}))
 }
 
 func do(t *testing.T, app *fiber.App, method, url, body, cookie string, csrf bool) (*http.Response, map[string]any) {

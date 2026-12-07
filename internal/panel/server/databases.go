@@ -87,7 +87,7 @@ type grantsReq struct {
 type dbs struct {
 	db  *sql.DB
 	env *state.Env
-	h   Helper
+	h   *rpc.Client
 	mu  sync.Mutex // serialises mutations so registry and server stay in step
 }
 

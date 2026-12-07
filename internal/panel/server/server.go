@@ -15,6 +15,7 @@ import (
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
 	"meow/internal/panel/backups"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/monitoring"
 	"meow/internal/panel/sysinfo"
 	"meow/web"
@@ -47,7 +48,7 @@ func WithMonitor(m *monitoring.Monitor) Option { return func(o *options) { o.mon
 func WithNotifier(n *monitoring.Notifier) Option { return func(o *options) { o.notifier = n } }
 
 // New builds the app. db holds panel state (sites, database registry); h is the root helper client.
-func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *fiber.App {
+func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Option) *fiber.App {
 	var o options
 	for _, f := range opts {
 		f(&o)

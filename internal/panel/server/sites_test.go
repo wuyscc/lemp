@@ -125,10 +125,11 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	sealer := &secrets.Sealer{Path: filepath.Join(base, "backup.key")}
 	se.db = db
 	se.sealer = sealer
-	se.bk = backups.NewBackups(db, se.h, sealer, func() time.Time { return se.clock })
+	hc := rpc.NewClientWithCaller(se.h)
+	se.bk = backups.NewBackups(db, hc, sealer, func() time.Time { return se.clock })
 	se.ntf = monitoring.NewNotifier(db, sealer, func() time.Time { return se.clock })
-	se.mon = monitoring.NewMonitor(db, se.h, e, se.ntf, func() time.Time { return se.clock })
-	se.app = New(a, e, db, se.h, WithSealer(sealer), WithBackups(se.bk), WithMonitor(se.mon), WithNotifier(se.ntf))
+	se.mon = monitoring.NewMonitor(db, hc, e, se.ntf, func() time.Time { return se.clock })
+	se.app = New(a, e, db, hc, WithSealer(sealer), WithBackups(se.bk), WithMonitor(se.mon), WithNotifier(se.ntf))
 	se.env = e
 	se.tok = loginTok(t, se.app)
 	return se

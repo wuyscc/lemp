@@ -208,12 +208,12 @@ func TestCertUploadRefusals(t *testing.T) {
 	f := newCertFix(t)
 	chain, key := certtest.Pair("other.com")
 	// no managed vhost for other.com
-	wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "other.com", Cert: chain, Key: key}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "other.com", Cert: chain, Key: key}), rpc.CodeNoSite)
 	// invalid pair is cert_invalid with a fixed message
 	r := do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key})
 	wantCode(t, r, rpc.CodeCertInvalid)
-	if r.Error.Message != "cert: does not cover the site's domain" {
-		t.Fatalf("%q", r.Error.Message)
+	if r.Error.Field != "cert" || r.Error.Message != "does not cover the site's domain" {
+		t.Fatalf("field=%q msg=%q", r.Error.Field, r.Error.Message)
 	}
 	for _, d := range []string{"", "../etc", "example.com/../x", "EXAMPLE.com", "example.com\n", ".", "a/b.com", strings.Repeat("a", 60) + ".com"} {
 		wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: d, Cert: chain, Key: key}), rpc.CodeInvalidArgs)
@@ -348,10 +348,10 @@ func TestCertIssueFailures(t *testing.T) {
 	// No vhost / bad email / no doc root: refused before certbot runs.
 	f.acme.Err = nil
 	n := len(f.acme.Argv)
-	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "nosite.com"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "nosite.com"}), rpc.CodeNoSite)
 	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "no"}), rpc.CodeInvalidArgs)
 	os.RemoveAll(filepath.Join(f.www, "example.com"))
-	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeNoDocRoot)
 	if len(f.acme.Argv) != n {
 		t.Fatal(f.acme.Argv[n:])
 	}
@@ -375,7 +375,7 @@ func TestCertRenewOnlyACME(t *testing.T) {
 	wantCode(t, do(f.s, rpc.ActionCertRenew, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeNotFound)
 	chain, key := certtest.Pair("example.com")
 	certOf(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
-	wantCode(t, do(f.s, rpc.ActionCertRenew, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertRenew, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeNotACME)
 	if len(f.acme.Argv) != 0 {
 		t.Fatal(f.acme.Argv)
 	}
@@ -386,11 +386,11 @@ func TestCertOnePerDomain(t *testing.T) {
 	f := newCertFix(t)
 	chain, key := certtest.Pair("example.com")
 	certOf(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
-	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeCustomExists)
 	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "example.com"}), "")
 
 	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}))
-	wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}), rpc.CodeACMEExists)
 	if _, err := os.Stat(f.path("example.com", "fullchain.pem")); err == nil {
 		t.Fatal("upload written next to certbot's certificate")
 	}
@@ -398,7 +398,7 @@ func TestCertOnePerDomain(t *testing.T) {
 
 func TestVhostSSLNeedsCertAndRemoveNeedsSSLOff(t *testing.T) {
 	f := newCertFix(t)
-	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", SSL: true}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", SSL: true}), rpc.CodeNoCert)
 	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}))
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", SSL: true}), "")
 	live := filepath.Join(f.le, "live", "example.com")
@@ -408,7 +408,7 @@ func TestVhostSSLNeedsCertAndRemoveNeedsSSLOff(t *testing.T) {
 	}
 	f.fx.calls = nil
 	n := len(f.acme.Argv)
-	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeCertInUse)
 	if _, err := os.Stat(filepath.Join(live, "privkey.pem")); err != nil || len(f.acme.Argv) != n {
 		t.Fatal("removed while ssl on")
 	}

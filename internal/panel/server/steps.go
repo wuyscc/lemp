@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
+	"meow/internal/panel/helper/rpc"
 )
 
 // undoTimeout bounds the whole rollback. The inverses run on their own
@@ -85,13 +86,13 @@ func unfinished(err error, undone []string) error {
 }
 
 // helperUndo adapts one helper call into a step's inverse.
-func helperUndo(h Helper, action string, args any) func(context.Context) error {
+func helperUndo(h *rpc.Client, action string, args any) func(context.Context) error {
 	return func(ctx context.Context) error { return h.Call(ctx, action, args, nil) }
 }
 
 // helperDo adapts one helper call into a forward step function: a failure is passed through
 // mapErr, so the step returns the error the API should answer with.
-func helperDo(ctx context.Context, h Helper, mapErr func(error) error, action string, args any) func() error {
+func helperDo(ctx context.Context, h *rpc.Client, mapErr func(error) error, action string, args any) func() error {
 	return func() error {
 		if err := h.Call(ctx, action, args, nil); err != nil {
 			return mapErr(err)
@@ -122,12 +123,12 @@ func mutateResult[T any](mu sync.Locker, fn func(context.Context) (T, error)) (T
 // stepPlan builds and runs a sequence of forward/undo steps for one mutation.
 type stepPlan struct {
 	ctx    context.Context
-	h      Helper
+	h      *rpc.Client
 	mapErr func(error) error
 	steps  []step
 }
 
-func newStepPlan(ctx context.Context, h Helper, mapErr func(error) error) *stepPlan {
+func newStepPlan(ctx context.Context, h *rpc.Client, mapErr func(error) error) *stepPlan {
 	return &stepPlan{ctx: ctx, h: h, mapErr: mapErr}
 }
 

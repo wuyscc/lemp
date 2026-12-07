@@ -516,7 +516,7 @@ func TestBackupRecoversInterruptedRuns(t *testing.T) {
 	be := newBkEnv(t)
 	j := be.job(t, nil)
 	be.db.Exec(`INSERT INTO backup_runs (job_id, domain, source, status, started_at, restore_status) VALUES (?, 'example.com', 'manual', 'running', 1, 'running')`, j["id"])
-	backups.NewBackups(be.db, be.h, nil, func() time.Time { return be.clock })
+	backups.NewBackups(be.db, rpc.NewClientWithCaller(be.h), nil, func() time.Time { return be.clock })
 	_, out := be.req(t, "GET", "/api/v1/backups/runs", nil)
 	r := out["data"].([]any)[0].(map[string]any)
 	if r["status"] != "failed" || r["error"] != "interrupted" || r["restore_status"] != "failed" {

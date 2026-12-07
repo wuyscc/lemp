@@ -20,7 +20,7 @@ import (
 // and a path relative to its directory; the helper does all file access.
 type fileMgr struct {
 	sites *sites
-	h     Helper
+	h     *rpc.Client
 }
 
 type fileEntry struct {

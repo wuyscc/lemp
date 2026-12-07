@@ -73,7 +73,7 @@ func (s *Server) hasVhost(domain string) error {
 	defer r.Close()
 	fi, err := r.Lstat(domain + ".conf")
 	if err != nil || !fi.Mode().IsRegular() {
-		return errf(rpc.CodeInvalidArgs, "domain has no managed vhost")
+		return errf(rpc.CodeNoSite, "domain has no managed vhost")
 	}
 	return nil
 }
@@ -189,11 +189,11 @@ func (s *Server) certUpload(ctx context.Context, raw json.RawMessage) (any, erro
 	if _, ok, err := s.readLive(a.Domain); err != nil {
 		return nil, err
 	} else if ok {
-		return nil, errf(rpc.CodeInvalidArgs, "a Let's Encrypt certificate exists for this domain")
+		return nil, errf(rpc.CodeACMEExists, "a Let's Encrypt certificate exists for this domain")
 	}
 	chain, key, uerr := rpc.CheckUpload(a.Domain, a.Cert, a.Key, time.Now())
 	if uerr != nil {
-		return nil, errf(rpc.CodeCertInvalid, uerr.Error())
+		return nil, &rpc.Error{Code: rpc.CodeCertInvalid, Field: uerr.Field, Message: uerr.Reason}
 	}
 	return s.install(ctx, a.Domain, rpc.SourceCustom, chain, key)
 }
@@ -241,12 +241,12 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 			return nil, errf(rpc.CodeNotFound, "no certificate installed")
 		}
 		if info.Source != rpc.SourceACME {
-			return nil, errf(rpc.CodeInvalidArgs, "certificate is not managed by acme")
+			return nil, errf(rpc.CodeNotACME, "certificate is not managed by acme")
 		}
 		args = []string{"renew", "--cert-name", domain, "--non-interactive", "--config-dir", s.cfg.LEDir}
 	} else {
 		if ok && info.Source == rpc.SourceCustom {
-			return nil, errf(rpc.CodeInvalidArgs, "a custom certificate exists for this domain")
+			return nil, errf(rpc.CodeCustomExists, "a custom certificate exists for this domain")
 		}
 		webroot, err := s.docRootOf(domain)
 		if err != nil {
@@ -439,7 +439,7 @@ func (s *Server) certRemove(ctx context.Context, raw json.RawMessage) (any, erro
 		return struct{}{}, nil
 	}
 	if strings.Contains(conf, dir+"/") {
-		return nil, errf(rpc.CodeInvalidArgs, "ssl is enabled for this domain")
+		return nil, errf(rpc.CodeCertInUse, "ssl is enabled for this domain")
 	}
 	if info.Source == rpc.SourceACME {
 		_, err := s.run(ctx, rpc.CodeExecFailed, certbotBin, "delete", "--cert-name", a.Domain, "--non-interactive", "--config-dir", s.cfg.LEDir)

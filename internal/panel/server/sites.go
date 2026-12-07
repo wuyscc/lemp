@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"path"
 	"regexp"
 	"strconv"
@@ -21,11 +20,6 @@ import (
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
-
-// Helper is the root helper client (*rpc.Client); tests use a fake.
-type Helper interface {
-	Call(ctx context.Context, action string, args, out any) error
-}
 
 // helperTimeout bounds one mutation (several helper calls). It is detached
 // from the request so a client disconnect cannot stop a half-applied change.
@@ -95,7 +89,7 @@ type siteReq struct {
 type sites struct {
 	db  *sql.DB
 	env *state.Env
-	h   Helper
+	h   *rpc.Client
 	mu  sync.Mutex // serialises mutations so DB and helper state stay in step
 }
 
@@ -357,8 +351,8 @@ func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
 
 // importable lists the installer's vhosts the panel does not manage yet.
 func (s *sites) importable(ctx context.Context) ([]rpc.ScannedSite, error) {
-	var res rpc.SiteScanResult
-	if err := s.h.Call(ctx, rpc.ActionSiteScan, struct{}{}, &res); err != nil {
+	res, err := s.h.SiteScan(ctx)
+	if err != nil {
 		return nil, helperErr(err)
 	}
 	rows, err := s.db.Query(`SELECT domain FROM sites`)
@@ -570,35 +564,6 @@ func vhostArgs(st *Site, php string, adopt bool) rpc.VhostArgs {
 		a.BasicAuth = &rpc.BasicAuth{User: st.BasicAuth.User, Hash: st.authHash}
 	}
 	return a
-}
-
-// helperErr maps helper failures to fixed API errors; the helper's message
-// (command output, paths) is logged, never sent to the browser.
-func helperErr(err error) error {
-	log.Printf("helper call failed: %v", err)
-	var he *rpc.Error
-	if !errors.As(err, &he) {
-		return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
-	}
-	switch he.Code {
-	case rpc.CodeNginxTestFailed:
-		return api.Err(fiber.StatusUnprocessableEntity, "nginx_test_failed", "nginx rejected the configuration; the change was rolled back")
-	case rpc.CodePHPTestFailed:
-		return api.Err(fiber.StatusUnprocessableEntity, "php_test_failed", "PHP-FPM rejected the configuration; the change was rolled back")
-	case rpc.CodeDBFailed:
-		return api.Err(fiber.StatusBadGateway, "db_failed", "the database server rejected the operation")
-	case rpc.CodeConflict:
-		if strings.Contains(he.Message, "edited by hand") {
-			return api.Err(fiber.StatusConflict, "vhost_user_edited", "the site's nginx config was edited by hand; reset it to the template to let the panel manage it again")
-		}
-		return api.Err(fiber.StatusConflict, "vhost_conflict", "an nginx config for this domain exists that the panel does not manage; import the site first")
-	case rpc.CodeInvalidArgs, rpc.CodePathEscape:
-		if he.Message == "ssl needs an installed certificate" {
-			return api.Err(fiber.StatusUnprocessableEntity, "no_certificate", "HTTPS needs an installed certificate for this domain")
-		}
-		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")
-	}
-	return api.Err(fiber.StatusBadGateway, "helper_failed", "the privileged helper failed to apply the change")
 }
 
 const monitorPathPattern = `^/[A-Za-z0-9._~%/:@!$&'()*+,;=?-]{0,199}$`

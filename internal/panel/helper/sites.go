@@ -141,7 +141,7 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 			return nil, err
 		}
 		if !ok {
-			return nil, errf(rpc.CodeInvalidArgs, "ssl needs an installed certificate")
+			return nil, errf(rpc.CodeNoCert, "ssl needs an installed certificate")
 		}
 		certDir = dir
 	}

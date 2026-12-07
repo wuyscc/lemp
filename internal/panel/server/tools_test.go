@@ -130,7 +130,7 @@ func TestToolsRunErrors(t *testing.T) {
 	}{
 		{&rpc.Error{Code: rpc.CodeBusy, Message: "another tool is still running"}, 409, "busy"},
 		{&rpc.Error{Code: rpc.CodeConflict, Message: "a vhost for this domain already exists"}, 409, "site_exists"},
-		{&rpc.Error{Code: rpc.CodeInvalidArgs, Message: "domain has no managed vhost"}, 422, "no_site"},
+		{&rpc.Error{Code: rpc.CodeNoSite, Message: "domain has no managed vhost"}, 422, "no_site"},
 		{&rpc.Error{Code: rpc.CodeInvalidArgs, Field: "php", Message: "version not installed"}, 422, "validation_failed"},
 		{errors.New("dial unix: no such file"), 502, "helper_unavailable"},
 	}

@@ -179,11 +179,11 @@ type toolRunReq struct {
 }
 
 type tools struct {
-	h       Helper
+	h       *rpc.Client
 	catalog []toolDef
 }
 
-func newTools(e *state.Env, h Helper) *tools { return &tools{h: h, catalog: toolCatalog(e)} }
+func newTools(e *state.Env, h *rpc.Client) *tools { return &tools{h: h, catalog: toolCatalog(e)} }
 
 func (t *tools) list(c fiber.Ctx) error { return api.OK(c, t.catalog) }
 
@@ -201,10 +201,9 @@ func toolErr(err error) error {
 		return api.Err(fiber.StatusNotFound, "not_found", "no such job (jobs are forgotten when the helper restarts)")
 	case rpc.CodeConflict:
 		return api.Err(fiber.StatusConflict, "site_exists", "a site for this domain already exists; the installer only creates new sites")
+	case rpc.CodeNoSite:
+		return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no site yet")
 	case rpc.CodeInvalidArgs:
-		if he.Message == "domain has no managed vhost" {
-			return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no site yet")
-		}
 		if he.Field != "" {
 			return api.FieldErr(he.Field, he.Message)
 		}

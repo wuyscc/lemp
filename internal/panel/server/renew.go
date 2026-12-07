@@ -10,9 +10,9 @@ import (
 
 // RenewDue lists the installed certificates and renews every ACME one that
 // expires within window. It returns the domains renewed and those that failed.
-func RenewDue(ctx context.Context, h Helper, now time.Time, window time.Duration) (renewed, failed []string, err error) {
-	var res rpc.CertListResult
-	if err := h.Call(ctx, rpc.ActionCertList, struct{}{}, &res); err != nil {
+func RenewDue(ctx context.Context, h *rpc.Client, now time.Time, window time.Duration) (renewed, failed []string, err error) {
+	res, err := h.CertList(ctx)
+	if err != nil {
 		return nil, nil, err
 	}
 	for _, c := range res.Certs {
@@ -23,7 +23,7 @@ func RenewDue(ctx context.Context, h Helper, now time.Time, window time.Duration
 			return renewed, failed, ctx.Err()
 		}
 		rctx, cancel := context.WithTimeout(ctx, helperTimeout)
-		err := h.Call(rctx, rpc.ActionCertRenew, rpc.DomainArgs{Domain: c.Domain}, nil)
+		_, err := h.CertRenew(rctx, c.Domain)
 		cancel()
 		if err != nil {
 			log.Printf("renew: %s: %v", c.Domain, err)
@@ -37,7 +37,7 @@ func RenewDue(ctx context.Context, h Helper, now time.Time, window time.Duration
 }
 
 // RunRenewer calls RenewDue at start and then every interval until ctx ends.
-func RunRenewer(ctx context.Context, h Helper, interval, window time.Duration, now func() time.Time) {
+func RunRenewer(ctx context.Context, h *rpc.Client, interval, window time.Duration, now func() time.Time) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {

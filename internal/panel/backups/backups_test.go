@@ -27,19 +27,19 @@ func openTestBackups(t *testing.T) (*Backups, *secrets.Sealer) {
 	}
 	t.Cleanup(func() { db.Close() })
 	sealer := &secrets.Sealer{Path: filepath.Join(dir, "backup.key")}
-	return NewBackups(db, stubHelper{}, sealer, time.Now), sealer
+	return NewBackups(db, rpc.NewClientWithCaller(stubHelper{}), sealer, time.Now), sealer
 }
 
 func TestBackupEncryptedNeedsKey(t *testing.T) {
 	bk, _ := openTestBackups(t)
-	b := NewBackups(bk.db, stubHelper{}, nil, time.Now)
+	b := NewBackups(bk.db, rpc.NewClientWithCaller(stubHelper{}), nil, time.Now)
 	if _, err := b.seal("x"); !errors.Is(err, errNoKey) {
 		t.Fatal(err)
 	}
 	// A wrongly protected key file is refused.
 	p := t.TempDir() + "/k"
 	os.WriteFile(p, make([]byte, 32), 0o644)
-	if _, err := NewBackups(bk.db, stubHelper{}, &secrets.Sealer{Path: p}, time.Now).seal("x"); err == nil {
+	if _, err := NewBackups(bk.db, rpc.NewClientWithCaller(stubHelper{}), &secrets.Sealer{Path: p}, time.Now).seal("x"); err == nil {
 		t.Fatal("accepted a world-readable key")
 	}
 }

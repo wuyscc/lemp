@@ -9,6 +9,7 @@ import (
 
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/store"
 )
 
@@ -58,7 +59,7 @@ func TestMonitorGlobalRateLimit(t *testing.T) {
 
 	clock := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 	stub := &stubNotifier{}
-	mon := NewMonitor(db, stubHelper{}, &state.Env{}, stub, func() time.Time { return clock })
+	mon := NewMonitor(db, rpc.NewClientWithCaller(stubHelper{}), &state.Env{}, stub, func() time.Time { return clock })
 
 	for i := 0; i < globalAlertLimit+5; i++ {
 		mon.deliver(context.Background(), Event{Event: "opened", Key: "x", Status: "failing", Message: "m", TS: clock})

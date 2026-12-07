@@ -37,7 +37,7 @@ type cronReq struct {
 
 type cronJobs struct {
 	sites *sites
-	h     Helper
+	h     *rpc.Client
 	mu    sync.Mutex // serialises mutations so DB and cron file stay in step
 }
 
@@ -274,8 +274,8 @@ func cronCount(db *sql.DB, siteID int64) int {
 
 // dropCron removes the cron file of a deleted site (its rows went with it via
 // ON DELETE CASCADE). Best effort: the site is already gone.
-func dropCron(ctx context.Context, h Helper, site *Site) {
-	if err := h.Call(ctx, rpc.ActionCronWrite, rpc.CronWriteArgs{Domain: site.Domain}, nil); err != nil {
+func dropCron(ctx context.Context, h *rpc.Client, site *Site) {
+	if err := h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain}); err != nil {
 		log.Printf("cron: remove file for %s: %v", site.Domain, err)
 	}
 }

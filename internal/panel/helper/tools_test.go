@@ -254,7 +254,7 @@ func TestToolsVhostRules(t *testing.T) {
 	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "have.example.com"}, rpc.CodeConflict)
 	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolLaravelNew, Domain: "have.example.com"}, rpc.CodeConflict)
 	// pma_attach edits an existing vhost: it must exist
-	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAAttach, Domain: "none.example.com"}, rpc.CodeInvalidArgs)
+	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAAttach, Domain: "none.example.com"}, rpc.CodeNoSite)
 	f.wait(t, f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAAttach, Domain: "have.example.com"}, ""))
 }
 

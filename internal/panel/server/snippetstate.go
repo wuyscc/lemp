@@ -32,7 +32,7 @@ const (
 // list reads both and reports where they disagree (reconcile).
 type snippetState struct {
 	sites *sites
-	h     Helper
+	h     *rpc.Client
 }
 
 // drift is how the row and the files of one snippet disagree.

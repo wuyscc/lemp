@@ -21,7 +21,7 @@ const totpIssuer = "lemp-panel"
 
 type security struct {
 	a   *auth.Service
-	h   Helper
+	h   *rpc.Client
 	now func() time.Time
 }
 

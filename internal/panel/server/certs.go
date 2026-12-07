@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -42,7 +41,7 @@ type uploadReq struct {
 }
 
 type certs struct {
-	h   Helper
+	h   *rpc.Client
 	now func() time.Time
 	mu  sync.Mutex // serialises mutations
 }
@@ -220,8 +219,8 @@ func certErr(err error) error {
 	}
 	switch he.Code {
 	case rpc.CodeCertInvalid:
-		if f, r, ok := strings.Cut(he.Message, ": "); ok && (f == "cert" || f == "key") {
-			return uploadErr(f, r)
+		if he.Field == "cert" || he.Field == "key" {
+			return uploadErr(he.Field, he.Message)
 		}
 		return api.Err(fiber.StatusUnprocessableEntity, "cert_invalid", "the certificate was rejected")
 	case rpc.CodeACMEFailed:
@@ -242,22 +241,18 @@ func certErr(err error) error {
 		return api.Err(fiber.StatusGatewayTimeout, "timeout", "the certificate operation timed out")
 	case rpc.CodeNotFound:
 		return api.Err(fiber.StatusNotFound, "not_found", "certificate not found")
-	case rpc.CodeInvalidArgs:
-		log.Printf("certs: helper rejected: %s", he.Message)
-		switch he.Message {
-		case "domain has no managed vhost":
-			return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no active site")
-		case "ssl is enabled for this domain":
-			return api.Err(fiber.StatusUnprocessableEntity, "in_use", "the certificate is in use by the site")
-		case "a Let's Encrypt certificate exists for this domain":
-			return api.Err(fiber.StatusUnprocessableEntity, "acme_exists", "a Let's Encrypt certificate exists for this domain; remove it before uploading one")
-		case "a custom certificate exists for this domain":
-			return api.Err(fiber.StatusUnprocessableEntity, "custom_exists", "a custom certificate exists for this domain; remove it before requesting Let's Encrypt")
-		case "vhost has no usable document root", "document root does not exist":
-			return api.Err(fiber.StatusUnprocessableEntity, "no_docroot", "the site's document root does not exist")
-		case "certificate is not managed by acme":
-			return api.Err(fiber.StatusUnprocessableEntity, "not_acme", "only Let's Encrypt certificates can be renewed")
-		}
+	case rpc.CodeNoSite:
+		return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no active site")
+	case rpc.CodeCertInUse:
+		return api.Err(fiber.StatusUnprocessableEntity, "in_use", "the certificate is in use by the site")
+	case rpc.CodeACMEExists:
+		return api.Err(fiber.StatusUnprocessableEntity, "acme_exists", "a Let's Encrypt certificate exists for this domain; remove it before uploading one")
+	case rpc.CodeCustomExists:
+		return api.Err(fiber.StatusUnprocessableEntity, "custom_exists", "a custom certificate exists for this domain; remove it before requesting Let's Encrypt")
+	case rpc.CodeNoDocRoot:
+		return api.Err(fiber.StatusUnprocessableEntity, "no_docroot", "the site's document root does not exist")
+	case rpc.CodeNotACME:
+		return api.Err(fiber.StatusUnprocessableEntity, "not_acme", "only Let's Encrypt certificates can be renewed")
 	}
 	return helperErr(err)
 }

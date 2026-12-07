@@ -173,7 +173,7 @@ func TestCertUpload(t *testing.T) {
 		t.Fatalf("empty %d", code)
 	}
 	// Helper-side rejection is mapped to field errors too.
-	se.h.fail[rpc.ActionCertUpload] = &rpc.Error{Code: rpc.CodeCertInvalid, Message: "key: does not match the certificate"}
+	se.h.fail[rpc.ActionCertUpload] = &rpc.Error{Code: rpc.CodeCertInvalid, Field: "key", Message: "does not match the certificate"}
 	code, out = se.req(t, "POST", "/api/v1/certificates/upload", map[string]any{"domain": "example.com", "cert": chain, "key": key})
 	if _, _, f := errOf(out); code != 422 || f["key"] != "does not match the certificate" {
 		t.Fatalf("%d %v", code, out)
@@ -257,7 +257,7 @@ func TestRenewDue(t *testing.T) {
 		{Domain: "later.com", Source: "acme", NotAfter: now.Add(60 * day)},
 		{Domain: "custom.com", Source: "custom", NotAfter: now.Add(2 * day)},
 	}}
-	r, f, err := RenewDue(context.Background(), l, now, RenewWindow)
+	r, f, err := RenewDue(context.Background(), rpc.NewClientWithCaller(l), now, RenewWindow)
 	if err != nil || !reflect.DeepEqual(r, []string{"soon.com", "expired.com"}) || !reflect.DeepEqual(f, []string{"bad.com"}) {
 		t.Fatalf("%v %v %v", r, f, err)
 	}
@@ -269,7 +269,7 @@ func TestRunRenewerTicksAndStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		RunRenewer(ctx, l, 10*time.Millisecond, RenewWindow, func() time.Time { return now })
+		RunRenewer(ctx, rpc.NewClientWithCaller(l), 10*time.Millisecond, RenewWindow, func() time.Time { return now })
 		close(done)
 	}()
 	deadline := time.After(2 * time.Second)

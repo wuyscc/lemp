@@ -307,7 +307,7 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		if sp.Domain == "site" && !exists {
-			return nil, errf(rpc.CodeInvalidArgs, "domain has no managed vhost")
+			return nil, errf(rpc.CodeNoSite, "domain has no managed vhost")
 		}
 		if sp.Domain == "new" && exists {
 			return nil, errf(rpc.CodeConflict, "a vhost for this domain already exists")

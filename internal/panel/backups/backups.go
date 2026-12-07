@@ -21,11 +21,6 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-// Helper is the root helper client (*rpc.Client); tests use a fake.
-type Helper interface {
-	Call(ctx context.Context, action string, args, out any) error
-}
-
 // helperTimeout bounds short helper calls (deletes, target test).
 const helperTimeout = 3 * time.Minute
 
@@ -109,7 +104,7 @@ type BackupJob struct {
 // job's stored one when the request has none.
 type Backups struct {
 	db     *sql.DB
-	h      Helper
+	h      *rpc.Client
 	now    func() time.Time
 	sealer *secrets.Sealer
 
@@ -120,7 +115,7 @@ type Backups struct {
 
 // NewBackups marks runs and restores left "running" by a previous process as
 // failed and returns the service.
-func NewBackups(db *sql.DB, h Helper, sealer *secrets.Sealer, now func() time.Time) *Backups {
+func NewBackups(db *sql.DB, h *rpc.Client, sealer *secrets.Sealer, now func() time.Time) *Backups {
 	if sealer == nil {
 		sealer = &secrets.Sealer{}
 	}
@@ -277,30 +272,16 @@ func errToken(err error) string {
 	return rpc.ErrorToken(err, "helper_unavailable")
 }
 
-// helperErr maps helper failures to fixed API errors; the helper's message
-// (command output, paths) is logged, never sent to the browser.
-func helperErr(err error) error {
+// backupHelperErr maps backup helper failures to fixed API errors; the
+// helper's message is logged, never sent to the browser.
+func backupHelperErr(err error) error {
 	log.Printf("helper call failed: %v", err)
 	var he *rpc.Error
 	if !errors.As(err, &he) {
 		return api.Err(http.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
 	}
 	switch he.Code {
-	case rpc.CodeNginxTestFailed:
-		return api.Err(http.StatusUnprocessableEntity, "nginx_test_failed", "nginx rejected the configuration; the change was rolled back")
-	case rpc.CodePHPTestFailed:
-		return api.Err(http.StatusUnprocessableEntity, "php_test_failed", "PHP-FPM rejected the configuration; the change was rolled back")
-	case rpc.CodeDBFailed:
-		return api.Err(http.StatusBadGateway, "db_failed", "the database server rejected the operation")
-	case rpc.CodeConflict:
-		if strings.Contains(he.Message, "edited by hand") {
-			return api.Err(http.StatusConflict, "vhost_user_edited", "the site's nginx config was edited by hand; reset it to the template to let the panel manage it again")
-		}
-		return api.Err(http.StatusConflict, "vhost_conflict", "an nginx config for this domain exists that the panel does not manage; import the site first")
 	case rpc.CodeInvalidArgs, rpc.CodePathEscape:
-		if he.Message == "ssl needs an installed certificate" {
-			return api.Err(http.StatusUnprocessableEntity, "no_certificate", "HTTPS needs an installed certificate for this domain")
-		}
 		return api.Err(http.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")
 	}
 	return api.Err(http.StatusBadGateway, "helper_failed", "the privileged helper failed to apply the change")
@@ -874,7 +855,7 @@ func (b *Backups) DeleteRun(ctx context.Context, id int64) error {
 		cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 		defer cancel()
 		if err := b.removeCopies(cctx, r); err != nil {
-			return helperErr(err)
+			return backupHelperErr(err)
 		}
 	}
 	if _, err := b.db.Exec(`DELETE FROM backup_runs WHERE id = ?`, id); err != nil {

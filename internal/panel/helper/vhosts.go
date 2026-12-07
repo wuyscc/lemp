@@ -46,7 +46,7 @@ func mayReplace(v site.Vhost, exists, adopt, reset bool) error {
 		if reset {
 			return nil
 		}
-		return errf(rpc.CodeConflict, "vhost was edited by hand; reset it to the template to let the panel manage it again")
+		return errf(rpc.CodeVhostUserEdited, "vhost was edited by hand; reset it to the template to let the panel manage it again")
 	case v.Managed || (adopt && v.Meow):
 		return nil
 	}
@@ -119,10 +119,10 @@ func (s *Server) docRootOf(domain string) (string, error) {
 		return "", err
 	}
 	if !ok || !site.ValidDocRoot(v.DocRoot) {
-		return "", errf(rpc.CodeInvalidArgs, "vhost has no usable document root")
+		return "", errf(rpc.CodeNoDocRoot, "vhost has no usable document root")
 	}
 	if fi, err := os.Stat(v.DocRoot); err != nil || !fi.IsDir() {
-		return "", errf(rpc.CodeInvalidArgs, "document root does not exist")
+		return "", errf(rpc.CodeNoDocRoot, "document root does not exist")
 	}
 	return v.DocRoot, nil
 }

@@ -266,8 +266,8 @@ func TestNginxFileUserEditedSurvivesSiteSave(t *testing.T) {
 	// A site save does not re-render it.
 	before, _ := os.ReadFile(conf)
 	f.fx.calls = nil
-	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"}), rpc.CodeConflict)
-	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public", Adopt: true}), rpc.CodeConflict)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"}), rpc.CodeVhostUserEdited)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public", Adopt: true}), rpc.CodeVhostUserEdited)
 	if after, _ := os.ReadFile(conf); string(after) != string(before) || len(f.fx.calls) != 0 {
 		t.Fatalf("user-edited vhost touched: %v", f.fx.calls)
 	}

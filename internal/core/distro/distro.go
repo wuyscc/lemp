@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"meow/internal/core/osinfo"
 	"meow/internal/core/sys"
@@ -23,6 +24,7 @@ type Distro interface {
 
 	// packages
 	PkgInstall(ctx context.Context, desc string, pkgs ...string) error
+	PkgRemove(ctx context.Context, desc string, pkgs ...string) error
 	PkgRefresh(ctx context.Context) error // warn-only on failure for Debian (bash parity); error on EL
 	PkgExists(ctx context.Context, pkg string) bool
 	PkgInstalled(ctx context.Context, pattern string) bool
@@ -35,6 +37,7 @@ type Distro interface {
 	// php
 	PHPRepo(ctx context.Context) error
 	PHPInstall(ctx context.Context, ver string) error
+	PHPExtPkg(ctx context.Context, ver, ext string) (string, error)
 	PHPPost(ctx context.Context, ver string) error
 	PHPFPMService(ver string) string
 	PHPFPMBin(ver string) string
@@ -116,4 +119,10 @@ func (o Options) fetchTmp(ctx context.Context, desc, url, dest string) (string, 
 // download fetches url to dest atomically.
 func (o Options) download(ctx context.Context, desc, url, dest string) error {
 	return o.UI.Download(ctx, desc, url, o.path(dest))
+}
+
+var phpExtRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+func validPHPExt(ext string) bool {
+	return phpExtRe.MatchString(ext)
 }

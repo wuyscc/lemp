@@ -545,3 +545,42 @@ func withArch(t *testing.T, e *env, arch string) Distro {
 	}
 	return d
 }
+
+func TestPkgRemove(t *testing.T) {
+	e := newEnv(t, "debian", "bookworm")
+	if err := e.d.PkgRemove(context.Background(), "Removing x", "a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	eqLines(t, e.f.Lines(), []string{"env DEBIAN_FRONTEND=noninteractive apt-get remove -y -qq a b"})
+	if !strings.Contains(e.out.String(), "Removing x") {
+		t.Fatal(e.out.String())
+	}
+}
+
+func TestDebianPHPExtPkg(t *testing.T) {
+	e := newEnv(t, "debian", "bookworm")
+	ctx := context.Background()
+
+	// Invalid extension names rejected before running commands
+	for _, bad := range []string{"", "../redis", "Redis", "-redis", "a b", "x;y"} {
+		if _, err := e.d.PHPExtPkg(ctx, "8.3", bad); err == nil {
+			t.Errorf("PHPExtPkg(%q): expected error", bad)
+		}
+	}
+	if len(e.f.Lines()) != 0 {
+		t.Fatalf("unexpected commands for invalid ext: %v", e.f.Lines())
+	}
+
+	// Missing package returns error
+	e.f.On("apt-cache policy php8.3-nope", sys.Result{Stdout: []byte("nope:\n  Candidate: (none)\n")}, nil)
+	if _, err := e.d.PHPExtPkg(ctx, "8.3", "nope"); err == nil {
+		t.Fatal("expected error for missing package")
+	}
+
+	// Existing package returns php<ver>-<ext>
+	e.f.On("apt-cache policy php8.3-redis", sys.Result{Stdout: []byte("php8.3-redis:\n  Candidate: 6.0\n")}, nil)
+	pkg, err := e.d.PHPExtPkg(ctx, "8.3", "redis")
+	if err != nil || pkg != "php8.3-redis" {
+		t.Fatalf("got (%q, %v), want (php8.3-redis, nil)", pkg, err)
+	}
+}

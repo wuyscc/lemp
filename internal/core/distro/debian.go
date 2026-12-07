@@ -33,6 +33,11 @@ func (d *debian) PkgInstall(ctx context.Context, desc string, pkgs ...string) er
 	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "env", Args: args})
 }
 
+func (d *debian) PkgRemove(ctx context.Context, desc string, pkgs ...string) error {
+	args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "remove", "-y", "-qq"}, pkgs...)
+	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "env", Args: args})
+}
+
 // PkgRefresh warns only: a vendor repo left from an earlier failed run must
 // not block the re-run that repairs it.
 func (d *debian) PkgRefresh(ctx context.Context) error {
@@ -159,6 +164,23 @@ func (d *debian) PHPInstall(ctx context.Context, v string) error {
 		pkgs = append(pkgs, p)
 	}
 	return d.PkgInstall(ctx, "Installing PHP "+v+" and PHP-FPM", pkgs...)
+}
+
+func (d *debian) PHPExtPkg(ctx context.Context, ver, ext string) (string, error) {
+	if !validPHPExt(ext) {
+		return "", fmt.Errorf("invalid PHP extension name %q", ext)
+	}
+	pkg := "php" + ver + "-" + ext
+	if d.o.UI != nil && d.o.UI.DryRun() {
+		return pkg, nil
+	}
+	if !d.PkgExists(ctx, pkg) {
+		if err := ctx.Err(); err != nil {
+			return "", fmt.Errorf("check php extension %s: %w", ext, err)
+		}
+		return "", fmt.Errorf("PHP extension package %s not found", pkg)
+	}
+	return pkg, nil
 }
 
 func (d *debian) PHPPost(context.Context, string) error { return nil }

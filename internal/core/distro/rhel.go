@@ -71,6 +71,10 @@ func (d *rhel) PkgInstall(ctx context.Context, desc string, pkgs ...string) erro
 	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "dnf", Args: append([]string{"-q", "install", "-y"}, pkgs...)})
 }
 
+func (d *rhel) PkgRemove(ctx context.Context, desc string, pkgs ...string) error {
+	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "dnf", Args: append([]string{"-q", "remove", "-y"}, pkgs...)})
+}
+
 func (d *rhel) PkgRefresh(ctx context.Context) error {
 	return d.o.UI.Run(ctx, "Refreshing package metadata", sys.Cmd{Name: "dnf", Args: []string{"-q", "makecache"}})
 }
@@ -172,6 +176,31 @@ func (d *rhel) PHPInstall(ctx context.Context, v string) error {
 		pkgs = append(pkgs, p)
 	}
 	return d.PkgInstall(ctx, "Installing PHP "+v+" and PHP-FPM", pkgs...)
+}
+
+func (d *rhel) PHPExtPkg(ctx context.Context, ver, ext string) (string, error) {
+	if !validPHPExt(ext) {
+		return "", fmt.Errorf("invalid PHP extension name %q", ext)
+	}
+	n := remiVer(ver)
+	pkg1 := "php" + n + "-php-" + ext
+	pkg2 := "php" + n + "-php-pecl-" + ext
+	if d.o.UI != nil && d.o.UI.DryRun() {
+		return pkg1, nil
+	}
+	if d.PkgExists(ctx, pkg1) {
+		return pkg1, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("check php extension %s: %w", ext, err)
+	}
+	if d.PkgExists(ctx, pkg2) {
+		return pkg2, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("check php extension %s: %w", ext, err)
+	}
+	return "", fmt.Errorf("PHP extension package not found for %s (tried %s, %s)", ext, pkg1, pkg2)
 }
 
 // PHPPost: Remi's session/opcache dirs belong to apache; the pool runs as nginx.

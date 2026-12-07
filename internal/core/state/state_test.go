@@ -361,3 +361,58 @@ func TestSetSitesRootRejectsInvalidWithoutWriting(t *testing.T) {
 		}
 	}
 }
+
+func TestToInputAndUpdatePHP(t *testing.T) {
+	s := newStore(t)
+	s.SitesRootEnv = "/srv/sites"
+	in := EnvInput{
+		Family:    "debian",
+		OSID:      "ubuntu",
+		OSVersion: "24.04",
+		NginxDir:  "/etc/nginx",
+		WebUser:   "nginx",
+		DBEngine:  "mariadb",
+		DBService: "mariadb",
+		PHP:       []PHP{testPHP()},
+	}
+	if err := s.WriteEnv(in); err != nil {
+		t.Fatal(err)
+	}
+	s.SitesRootEnv = "" // verify UpdatePHP preserves env.SitesRoot even without SitesRootEnv
+	env, err := s.LoadEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotIn := env.ToInput()
+	if gotIn.OSID != "ubuntu" || gotIn.OSVersion != "24.04" || gotIn.Family != "debian" || gotIn.DBEngine != "mariadb" || len(gotIn.PHP) != 1 {
+		t.Fatalf("ToInput() = %+v", gotIn)
+	}
+
+	php82 := PHP{Ver: "8.2", FPMService: "php8.2-fpm", FPMBin: "/usr/sbin/php-fpm8.2",
+		PoolDir: "/etc/php/8.2/fpm/pool.d", IniDir: "/etc/php/8.2/fpm/conf.d", SockDir: "/run/php"}
+	if err := s.UpdatePHP(env, []PHP{php82, testPHP()}); err != nil {
+		t.Fatal(err)
+	}
+	if len(env.PHP) != 2 || env.PHP[0].Ver != "8.2" || env.PHP[1].Ver != "8.3" {
+		t.Fatalf("env.PHP = %+v", env.PHP)
+	}
+	reloaded, err := s.LoadEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.PHP) != 2 || reloaded.PHP[0].Ver != "8.2" || reloaded.SitesRoot != "/srv/sites" {
+		t.Fatalf("reloaded = %+v", reloaded)
+	}
+
+	// Duplicate PHP version must be rejected without modifying env.json
+	before := read(t, s.EnvFile())
+	if err := s.UpdatePHP(env, []PHP{php82, php82}); err == nil {
+		t.Fatal("expected error for duplicate PHP version")
+	}
+	if read(t, s.EnvFile()) != before {
+		t.Fatal("env.json modified on failed UpdatePHP")
+	}
+	if err := s.UpdatePHP(nil, nil); err == nil {
+		t.Fatal("expected error for nil env")
+	}
+}

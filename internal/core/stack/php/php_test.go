@@ -156,3 +156,81 @@ func (c cancelOnExists) PkgExists(ctx context.Context, p string) bool {
 	c.cancel()
 	return false
 }
+
+type fullStubDistro struct {
+	stubDistro
+	extErr map[string]error
+}
+
+func (s fullStubDistro) PkgInstall(ctx context.Context, _ string, pkgs ...string) error {
+	return s.mark(ctx, "pkg-install "+strings.Join(pkgs, " "))
+}
+
+func (s fullStubDistro) PkgRemove(ctx context.Context, _ string, pkgs ...string) error {
+	return s.mark(ctx, "pkg-remove "+strings.Join(pkgs, " "))
+}
+
+func (s fullStubDistro) PHPExtPkg(_ context.Context, ver, ext string) (string, error) {
+	if err := s.extErr[ext]; err != nil {
+		return "", err
+	}
+	return "php" + ver + "-" + ext, nil
+}
+
+func (s fullStubDistro) PHPCLI(ver string) string { return "php" + ver }
+
+func TestRemove(t *testing.T) {
+	e := newEnv(t, false)
+	e.inst.D = fullStubDistro{stubDistro: e.d}
+	must(t, e.inst.Remove(context.Background(), "8.2"))
+	eq(t, "remove lines", e.f.Lines(), []string{
+		"systemctl disable --now php8.2-fpm",
+		"stub pkg-remove php8.2-fpm",
+	})
+
+	if err := e.inst.Remove(context.Background(), "bad"); err == nil || !strings.HasPrefix(err.Error(), "Bad PHP version: ") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestListExt(t *testing.T) {
+	e := newEnv(t, false)
+	e.inst.D = fullStubDistro{stubDistro: e.d}
+	e.f.On("php8.3 -m", sys.Result{Stdout: []byte("[PHP Modules]\nxml\nCore\n\nredis\nCore\n\n[Zend Modules]\nZend OPcache\n")}, nil)
+	got, err := e.inst.ListExt(context.Background(), "8.3")
+	must(t, err)
+	eq(t, "modules", got, []string{"Core", "redis", "xml"})
+
+	e.f.On("php8.2 -m", sys.Result{}, errors.New("not found"))
+	if _, err := e.inst.ListExt(context.Background(), "8.2"); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestAddAndRemoveExt(t *testing.T) {
+	e := newEnv(t, false)
+	e.inst.D = fullStubDistro{
+		stubDistro: e.d,
+		extErr:     map[string]error{"missing": errors.New("not found")},
+	}
+
+	// Resolution error aborts before any install
+	if err := e.inst.AddExt(context.Background(), "8.3", []string{"redis", "missing"}); err == nil {
+		t.Fatal("expected error for missing ext")
+	}
+	eq(t, "no commands on resolution failure", e.f.Lines(), []string{})
+
+	// AddExt installs deduplicated packages and restarts FPM
+	must(t, e.inst.AddExt(context.Background(), "8.3", []string{"redis", "imagick", "redis"}))
+	eq(t, "add ext lines", e.f.Lines(), []string{
+		"stub pkg-install php8.3-redis php8.3-imagick",
+		"systemctl restart php8.3-fpm",
+	})
+
+	// RemoveExt removes packages and restarts FPM
+	must(t, e.inst.RemoveExt(context.Background(), "8.3", []string{"redis"}))
+	eq(t, "remove ext lines", e.f.Lines()[2:], []string{
+		"stub pkg-remove php8.3-redis",
+		"systemctl restart php8.3-fpm",
+	})
+}

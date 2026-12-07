@@ -719,3 +719,45 @@ func TestELCancelledIsNotAbsent(t *testing.T) {
 	e.write(t, "/run/nginx.pid", "1\n")
 	check("NginxFixLabels has", e.d.NginxFixLabels(cancelled()))
 }
+
+func TestELPkgRemove(t *testing.T) {
+	e := newEL(t, "rocky", 9)
+	if err := e.d.PkgRemove(bg, "Removing x", "a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	eqLines(t, e.f.Lines(), []string{"dnf -q remove -y a b"})
+}
+
+func TestELPHPExtPkg(t *testing.T) {
+	e := newEL(t, "rocky", 9)
+
+	// Invalid extension names rejected
+	for _, bad := range []string{"", "../redis", "Redis", "-redis", "a b"} {
+		if _, err := e.d.PHPExtPkg(bg, "8.3", bad); err == nil {
+			t.Errorf("PHPExtPkg(%q): expected error", bad)
+		}
+	}
+	if len(e.f.Lines()) != 0 {
+		t.Fatalf("unexpected commands: %v", e.f.Lines())
+	}
+
+	// Primary package exists
+	pkg, err := e.d.PHPExtPkg(bg, "8.3", "mbstring")
+	if err != nil || pkg != "php83-php-mbstring" {
+		t.Fatalf("got (%q, %v)", pkg, err)
+	}
+
+	// Primary missing, PECL fallback exists
+	e.f.On("dnf -q info php83-php-redis", sys.Result{}, errors.New("no match"))
+	pkg, err = e.d.PHPExtPkg(bg, "8.3", "redis")
+	if err != nil || pkg != "php83-php-pecl-redis" {
+		t.Fatalf("got (%q, %v)", pkg, err)
+	}
+
+	// Both missing
+	e.f.On("dnf -q info php83-php-nope", sys.Result{}, errors.New("no match"))
+	e.f.On("dnf -q info php83-php-pecl-nope", sys.Result{}, errors.New("no match"))
+	if _, err := e.d.PHPExtPkg(bg, "8.3", "nope"); err == nil {
+		t.Fatal("expected error when neither package exists")
+	}
+}

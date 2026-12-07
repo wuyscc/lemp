@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"meow/internal/core/fsx"
 )
 
 // Store is meow's installed state: the key=value state file and the env.json
@@ -20,8 +22,8 @@ type Store struct {
 	Now          func() time.Time // nil = time.Now
 }
 
-func (s Store) File() string    { return s.Root + "/etc/meow-lemp/state" }
-func (s Store) EnvFile() string { return s.Root + "/etc/lemp/env.json" }
+func (s Store) File() string    { return fsx.NewRoot(s.Root).Path("etc/meow-lemp/state") }
+func (s Store) EnvFile() string { return fsx.NewRoot(s.Root).Path("etc/lemp/env.json") }
 
 // Get returns the last value for key, or "" when unset or unreadable.
 func (s Store) Get(key string) string {
@@ -173,6 +175,42 @@ func (s Store) LoadEnv() (*Env, error) {
 		return nil, fmt.Errorf("No %s - run 'meow install' first.", s.EnvFile())
 	}
 	return Load(s.EnvFile())
+}
+
+// ToInput converts an Env back into an EnvInput for WriteEnv.
+func (e *Env) ToInput() EnvInput {
+	osID, osVer, _ := strings.Cut(e.OS, " ")
+	phps := make([]PHP, len(e.PHP))
+	copy(phps, e.PHP)
+	return EnvInput{
+		Family:    e.Family,
+		OSID:      osID,
+		OSVersion: osVer,
+		NginxDir:  e.NginxConfDir,
+		WebUser:   e.WebUser,
+		DBEngine:  e.DB.Engine,
+		DBService: e.DB.Service,
+		PHP:       phps,
+	}
+}
+
+// UpdatePHP atomically updates the PHP list in env.json and updates env.PHP on success.
+func (s Store) UpdatePHP(env *Env, phps []PHP) error {
+	if env == nil {
+		return errors.New("env is nil")
+	}
+	in := env.ToInput()
+	in.PHP = phps
+	if s.SitesRootEnv == "" && s.Get("sites_root") == "" && env.SitesRoot != "" {
+		s.SitesRootEnv = env.SitesRoot
+	}
+	if err := s.WriteEnv(in); err != nil {
+		return err
+	}
+	cp := make([]PHP, len(phps))
+	copy(cp, phps)
+	env.PHP = cp
+	return nil
 }
 
 // setTopLevelString sets a top-level string key in a JSON object (like jq

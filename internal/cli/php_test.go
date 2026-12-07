@@ -104,7 +104,7 @@ func TestPHPInstallAndDefault(t *testing.T) {
 
 	// Installing invalid version fails
 	code, _, errs = runWith(h, "php", "install", "bad")
-	if code == 0 || !strings.Contains(errs, "Bad PHP version") {
+	if code == 0 || !strings.Contains(errs, "bad PHP version") {
 		t.Fatalf("expected bad version error, got code=%d err=%q", code, errs)
 	}
 

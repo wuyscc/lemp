@@ -131,7 +131,7 @@ func newPHPInstallCmd(h Host) *cobra.Command {
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			ver := args[0]
 			if !php.ValidVersion(ver) {
-				return fmt.Errorf("Bad PHP version: %s (expected like 8.3)", ver)
+				return fmt.Errorf("bad PHP version: %s (expected like 8.3)", ver)
 			}
 			env, err := e.loadInstalled()
 			if err != nil {

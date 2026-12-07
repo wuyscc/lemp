@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,9 +18,11 @@ import (
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/panel/auth"
+	"meow/internal/panel/backups"
 	"meow/internal/panel/certtest"
 	"meow/internal/panel/helper"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/monitoring"
 	"meow/internal/panel/store"
 )
 
@@ -67,12 +70,14 @@ type siteEnv struct {
 	pool83, pool82 string
 	env            *state.Env
 	dbPath         string
+	db             *sql.DB
+	sealer         *secrets.Sealer
 	acme           *certtest.FakeCertbot
 	logDir         string
 	cronDir        string
-	bk             *Backups
-	mon            *Monitor
-	ntf            *Notifier
+	bk             *backups.Backups
+	mon            *monitoring.Monitor
+	ntf            *monitoring.Notifier
 	clock          time.Time // the fake clock behind bk
 }
 
@@ -118,9 +123,11 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	se.h = &fakeHelper{srv: srv, fail: map[string]error{}}
 	se.clock = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 	sealer := &secrets.Sealer{Path: filepath.Join(base, "backup.key")}
-	se.bk = NewBackups(db, se.h, sealer, func() time.Time { return se.clock })
-	se.ntf = NewNotifier(db, sealer, func() time.Time { return se.clock })
-	se.mon = NewMonitor(db, se.h, e, se.ntf, func() time.Time { return se.clock })
+	se.db = db
+	se.sealer = sealer
+	se.bk = backups.NewBackups(db, se.h, sealer, func() time.Time { return se.clock })
+	se.ntf = monitoring.NewNotifier(db, sealer, func() time.Time { return se.clock })
+	se.mon = monitoring.NewMonitor(db, se.h, e, se.ntf, func() time.Time { return se.clock })
 	se.app = New(a, e, db, se.h, WithSealer(sealer), WithBackups(se.bk), WithMonitor(se.mon), WithNotifier(se.ntf))
 	se.env = e
 	se.tok = loginTok(t, se.app)

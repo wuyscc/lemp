@@ -1,4 +1,4 @@
-package server
+package backups
 
 import (
 	"context"
@@ -6,10 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/http"
 	"strings"
 	"time"
-
-	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
@@ -32,23 +31,21 @@ type BackupTarget struct {
 	secret []byte
 }
 
-type targetReq struct {
+type TargetInput struct {
 	Name    string            `json:"name" validate:"required,max=64"`
 	Type    string            `json:"type" validate:"required,oneof=s3 sftp"`
 	Config  rpc.TargetSpec    `json:"config"`
 	Secrets rpc.TargetSecrets `json:"secrets"`
 }
 
-type targetTestReq struct {
+type TargetTestInput struct {
 	ID      *int64            `json:"id" validate:"omitempty,min=1"` // an existing target supplies the secrets left empty
 	Type    string            `json:"type" validate:"required,oneof=s3 sftp"`
 	Config  rpc.TargetSpec    `json:"config"`
 	Secrets rpc.TargetSecrets `json:"secrets"`
 }
 
-var (
-	targetSort = []string{"name", "type", "created_at"}
-)
+var TargetSort = []string{"name", "type", "created_at"}
 
 const targetCols = `id, name, type, config, secret, created_at, updated_at,
 	(SELECT COUNT(*) FROM backup_jobs j WHERE j.target_id = backup_targets.id),
@@ -71,7 +68,7 @@ func scanTarget(r scanner) (*BackupTarget, error) {
 func (b *Backups) target(id int64) (*BackupTarget, error) {
 	t, err := scanTarget(b.db.QueryRow(`SELECT `+targetCols+` FROM backup_targets WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, api.Err(fiber.StatusNotFound, "not_found", "backup target not found")
+		return nil, api.Err(http.StatusNotFound, "not_found", "backup target not found")
 	}
 	return t, err
 }
@@ -154,7 +151,7 @@ func (b *Backups) ListTargets(q api.ListQuery) ([]*BackupTarget, int, error) {
 }
 
 // store validates in (merged with prev) and returns what to persist.
-func (b *Backups) store(in targetReq, prev *BackupTarget, prevSecrets rpc.TargetSecrets) (cfg string, secret []byte, err error) {
+func (b *Backups) store(in TargetInput, prev *BackupTarget, prevSecrets rpc.TargetSecrets) (cfg string, secret []byte, err error) {
 	prevType := ""
 	if prev != nil {
 		prevType = prev.Type
@@ -181,7 +178,7 @@ func (b *Backups) store(in targetReq, prev *BackupTarget, prevSecrets rpc.Target
 	raw, _ := json.Marshal(sec)
 	if secret, err = b.seal(string(raw)); err != nil {
 		if errors.Is(err, errNoKey) {
-			return "", nil, api.Err(fiber.StatusServiceUnavailable, "no_key", "storing credentials is not available: no key file is configured")
+			return "", nil, api.Err(http.StatusServiceUnavailable, "no_key", "storing credentials is not available: no key file is configured")
 		}
 		log.Printf("backups: seal: %v", err)
 		return "", nil, err
@@ -191,7 +188,7 @@ func (b *Backups) store(in targetReq, prev *BackupTarget, prevSecrets rpc.Target
 }
 
 // CreateTarget validates and stores a new remote backup target.
-func (b *Backups) CreateTarget(in targetReq) (*BackupTarget, error) {
+func (b *Backups) CreateTarget(in TargetInput) (*BackupTarget, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cfg, secret, err := b.store(in, nil, rpc.TargetSecrets{})
@@ -209,7 +206,7 @@ func (b *Backups) CreateTarget(in targetReq) (*BackupTarget, error) {
 }
 
 // UpdateTarget validates and updates an existing remote backup target.
-func (b *Backups) UpdateTarget(id int64, in targetReq) (*BackupTarget, error) {
+func (b *Backups) UpdateTarget(id int64, in TargetInput) (*BackupTarget, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	prev, prevSecrets, err := b.loadForMerge(&id)
@@ -239,7 +236,7 @@ func (b *Backups) DeleteTarget(id int64) error {
 		return err
 	}
 	if t.Jobs > 0 || t.Copies > 0 {
-		return api.Err(fiber.StatusConflict, "in_use", "this target is used by backup jobs or holds remote copies; remove those first")
+		return api.Err(http.StatusConflict, "in_use", "this target is used by backup jobs or holds remote copies; remove those first")
 	}
 	if _, err := b.db.Exec(`DELETE FROM backup_targets WHERE id = ?`, id); err != nil {
 		return err
@@ -258,7 +255,7 @@ type TargetTest struct {
 // TestTarget connects with the given settings (unsaved or saved) and, for an
 // sftp target without a pinned host key, only reports the server's
 // fingerprint for the admin to confirm; it does not send credentials then.
-func (b *Backups) TestTarget(ctx context.Context, in targetTestReq) (TargetTest, error) {
+func (b *Backups) TestTarget(ctx context.Context, in TargetTestInput) (TargetTest, error) {
 	prev, prevSecrets, err := b.loadForMerge(in.ID)
 	if err != nil {
 		return TargetTest{}, err
@@ -282,69 +279,4 @@ func (b *Backups) TestTarget(ctx context.Context, in targetTestReq) (TargetTest,
 		return TargetTest{Error: errToken(err)}, nil
 	}
 	return TargetTest{OK: res.Writable, Fingerprint: res.Fingerprint, Pinned: res.Pinned}, nil
-}
-
-// ---- HTTP handlers ----
-
-func (h *backupHandler) listTargets(c fiber.Ctx) error {
-	q, err := api.ParseList(c, targetSort, nil, "name")
-	if err != nil {
-		return err
-	}
-	out, total, err := h.bk.ListTargets(q)
-	if err != nil {
-		return err
-	}
-	return api.List(c, out, q, total)
-}
-
-func (h *backupHandler) createTarget(c fiber.Ctx) error {
-	in, err := api.Bind[targetReq](c)
-	if err != nil {
-		return err
-	}
-	out, err := h.bk.CreateTarget(in)
-	if err != nil {
-		return err
-	}
-	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
-}
-
-func (h *backupHandler) updateTarget(c fiber.Ctx) error {
-	id, err := idParam(c, "backup target")
-	if err != nil {
-		return err
-	}
-	in, err := api.Bind[targetReq](c)
-	if err != nil {
-		return err
-	}
-	out, err := h.bk.UpdateTarget(id, in)
-	if err != nil {
-		return err
-	}
-	return api.OK(c, out)
-}
-
-func (h *backupHandler) deleteTarget(c fiber.Ctx) error {
-	id, err := idParam(c, "backup target")
-	if err != nil {
-		return err
-	}
-	if err := h.bk.DeleteTarget(id); err != nil {
-		return err
-	}
-	return api.OK(c, fiber.Map{})
-}
-
-func (h *backupHandler) testTarget(c fiber.Ctx) error {
-	in, err := api.Bind[targetTestReq](c)
-	if err != nil {
-		return err
-	}
-	res, err := h.bk.TestTarget(context.Background(), in)
-	if err != nil {
-		return err
-	}
-	return api.OK(c, res)
 }

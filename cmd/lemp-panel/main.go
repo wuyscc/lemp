@@ -17,8 +17,10 @@ import (
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
+	"meow/internal/panel/backups"
 	"meow/internal/panel/helper"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/monitoring"
 	"meow/internal/panel/server"
 	"meow/internal/panel/store"
 )
@@ -74,10 +76,10 @@ func serve() {
 	defer stop()
 	go server.RunRenewer(ctx, h, 24*time.Hour, server.RenewWindow, time.Now)
 	sealer := &secrets.Sealer{Path: filepath.Join(*data, "backup.key")}
-	bk := server.NewBackups(db, h, sealer, time.Now)
+	bk := backups.NewBackups(db, h, sealer, time.Now)
 	go bk.RunScheduler(ctx, time.Minute)
-	ntf := server.NewNotifier(db, sealer, time.Now)
-	mon := server.NewMonitor(db, h, e, ntf, time.Now)
+	ntf := monitoring.NewNotifier(db, sealer, time.Now)
+	mon := monitoring.NewMonitor(db, h, e, ntf, time.Now)
 	go mon.RunScheduler(ctx, 10*time.Second)
 	go server.RunAuditPruner(ctx, db, 24*time.Hour, time.Now)
 	log.Fatal(server.New(a, e, db, h, server.WithSealer(sealer), server.WithBackups(bk), server.WithMonitor(mon), server.WithNotifier(ntf)).Listen(*listen))

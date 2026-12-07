@@ -110,7 +110,7 @@ func TestAuditRouteParamsAndQueryNotRecorded(t *testing.T) {
 func TestAuditListFilters(t *testing.T) {
 	se := newSiteEnv(t)
 	ins := func(ts int64, user, method, path string, status int) {
-		se.bk.db.Exec(`INSERT INTO audit_log (ts, username, method, path, status) VALUES (?, ?, ?, ?, ?)`, ts, user, method, path, status)
+		se.db.Exec(`INSERT INTO audit_log (ts, username, method, path, status) VALUES (?, ?, ?, ?, ?)`, ts, user, method, path, status)
 	}
 	d := func(s string) int64 { x, _ := time.Parse("2006-01-02", s); return x.Unix() }
 	ins(d("2020-01-01")+10, "alice", "POST", "/api/v1/sites", 201)
@@ -154,9 +154,9 @@ func TestAuditPrune(t *testing.T) {
 	se := newSiteEnv(t)
 	now := time.Now()
 	for _, age := range []time.Duration{200 * 24 * time.Hour, 179 * 24 * time.Hour} {
-		se.bk.db.Exec(`INSERT INTO audit_log (ts, method, path, status) VALUES (?, 'POST', '/x', 200)`, now.Add(-age).Unix())
+		se.db.Exec(`INSERT INTO audit_log (ts, method, path, status) VALUES (?, 'POST', '/x', 200)`, now.Add(-age).Unix())
 	}
-	n, err := PruneAudit(se.bk.db, now, AuditRetention)
+	n, err := PruneAudit(se.db, now, AuditRetention)
 	if err != nil || n != 1 {
 		t.Fatalf("pruned %d %v", n, err)
 	}
@@ -223,7 +223,7 @@ func itoa(f float64) string { return strconv.Itoa(int(f)) }
 func TestBearerTokenExpires(t *testing.T) {
 	se := newSiteEnv(t)
 	tok, id := se.newToken(t, "read", 1)
-	se.bk.db.Exec(`UPDATE api_tokens SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Minute).Unix(), id)
+	se.db.Exec(`UPDATE api_tokens SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Minute).Unix(), id)
 	if code, _ := se.bearerReq(t, tok, "GET", "/api/v1/sites", "", false); code != 401 {
 		t.Errorf("expired: %d", code)
 	}

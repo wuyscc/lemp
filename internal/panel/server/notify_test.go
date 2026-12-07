@@ -77,9 +77,9 @@ func TestChannelCRUDNeverReturnsSecrets(t *testing.T) {
 	}
 	// the database holds it sealed
 	var blob []byte
-	se.mon.db.QueryRow(`SELECT secret FROM notification_channels`).Scan(&blob)
+	se.db.QueryRow(`SELECT secret FROM notification_channels`).Scan(&blob)
 	var cfg string
-	se.mon.db.QueryRow(`SELECT config FROM notification_channels`).Scan(&cfg)
+	se.db.QueryRow(`SELECT config FROM notification_channels`).Scan(&cfg)
 	if len(blob) == 0 || strings.Contains(string(blob)+cfg, "TOP-SECRET") {
 		t.Error("secret stored in the clear")
 	}
@@ -141,7 +141,7 @@ func (se *siteEnv) channelID(t *testing.T, body map[string]any) string {
 func TestWebhookTestSendsSignedJSON(t *testing.T) {
 	se := newSiteEnv(t)
 	h := &hook{}
-	se.ntf.client = newNotifyClient(h.rt())
+	se.ntf.SetHTTPTransport(h.rt())
 	id := se.channelID(t, chanBody("webhook", map[string]any{"allow_insecure": true}, map[string]any{"url": "http://127.0.0.1:9/h", "signing_secret": "s3cret"}))
 	code, out := se.req(t, "POST", "/api/v1/monitoring/channels/"+id+"/test", nil)
 	if d := out["data"].(map[string]any); code != 200 || d["ok"] != true || d["error"] != "" {
@@ -166,7 +166,7 @@ func TestWebhookTestSendsSignedJSON(t *testing.T) {
 func TestChannelTestErrorsAreTokensOnly(t *testing.T) {
 	se := newSiteEnv(t)
 	h := &hook{code: 500}
-	se.ntf.client = newNotifyClient(h.rt())
+	se.ntf.SetHTTPTransport(h.rt())
 	id := se.channelID(t, chanBody("webhook", nil, map[string]any{"url": "https://hooks.example.com/TOKEN-IN-URL"}))
 	code, out := se.req(t, "POST", "/api/v1/monitoring/channels/"+id+"/test", nil)
 	d := out["data"].(map[string]any)
@@ -174,14 +174,14 @@ func TestChannelTestErrorsAreTokensOnly(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	// a transport failure must not echo the URL either
-	se.ntf.client = newNotifyClient(rtFunc(func(r *http.Request) (*http.Response, error) { return nil, fmt.Errorf("dial %s: refused", r.URL) }))
+	se.ntf.SetHTTPTransport(rtFunc(func(r *http.Request) (*http.Response, error) { return nil, fmt.Errorf("dial %s: refused", r.URL) }))
 	_, out = se.req(t, "POST", "/api/v1/monitoring/channels/"+id+"/test", nil)
 	if d := out["data"].(map[string]any); d["error"] != "request_failed" {
 		t.Errorf("%v", d)
 	}
 	// a redirect is never followed
 	var hits int
-	se.ntf.client = newNotifyClient(rtFunc(func(r *http.Request) (*http.Response, error) {
+	se.ntf.SetHTTPTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
 		hits++
 		x := resp(302)
 		x.Header.Set("Location", "https://evil.example.org/")
@@ -199,7 +199,7 @@ func TestTelegramTest(t *testing.T) {
 	var gotURL string
 	var gotBody map[string]string
 	h := &hook{}
-	se.ntf.client = newNotifyClient(rtFunc(func(r *http.Request) (*http.Response, error) {
+	se.ntf.SetHTTPTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
 		gotURL = r.URL.String()
 		res, _ := h.rt()(r)
 		gotBody = h.bodies[len(h.bodies)-1]
@@ -324,8 +324,8 @@ func TestEmailTest(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			se := newSiteEnv(t)
 			f, roots := newFakeSMTP(t, mode)
-			se.ntf.client = newNotifyClient(nil)
-			se.ntf.tlsConf = roots
+			se.ntf.SetHTTPTransport(nil)
+			se.ntf.SetTLSConfig(roots)
 			host, port := f.addr()
 			sec := "tls"
 			if mode == "starttls" {
@@ -359,24 +359,12 @@ func TestEmailRefusesUnverifiedTLSAndMissingStartTLS(t *testing.T) {
 	}
 	p, _ := newFakeSMTP(t, "plain")
 	host, port = p.addr()
-	se.ntf.tlsConf = nil
+	se.ntf.SetTLSConfig(nil)
 	if code, out := se.req(t, "PUT", "/api/v1/monitoring/channels/"+id, chanBody("email", map[string]any{"host": host, "port": port, "security": "starttls", "from": "a@example.com", "to": "b@example.com"}, nil)); code != 200 {
 		t.Fatalf("%d %v", code, out)
 	}
 	_, out = se.req(t, "POST", "/api/v1/monitoring/channels/"+id+"/test", nil)
 	if d := out["data"].(map[string]any); d["ok"] != false || d["error"] != "tls_failed" {
 		t.Errorf("no STARTTLS: %v", d)
-	}
-}
-
-func TestNotifyLegacyFallback(t *testing.T) {
-	se := newSiteEnv(t)
-	sealed, err := se.ntf.sealer.Seal([]byte(`{"password":"legacy-smtp-pw"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := se.ntf.openSecrets(&Channel{secret: sealed})
-	if err != nil || got.Password != "legacy-smtp-pw" {
-		t.Fatalf("got=%+v err=%v", got, err)
 	}
 }

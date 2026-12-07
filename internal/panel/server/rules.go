@@ -6,6 +6,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
+	"meow/internal/panel/backups"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -30,13 +31,7 @@ type systemRulesResponse struct {
 }
 
 // Panel-only validation bounds shared between request validators and GET /system/rules.
-var (
-	authPasswordBounds = rpc.Bounds{Min: 8, Max: 72}
-	keepLastBounds     = rpc.Bounds{Min: 0, Max: 365}
-	keepDaysBounds     = rpc.Bounds{Min: 0, Max: 3650}
-)
-
-const maxBackupDatabases = 20
+var authPasswordBounds = rpc.Bounds{Min: 8, Max: 72}
 
 var panelBackupErrorLabels = map[string]string{
 	"interrupted":        "Interrupted by a panel restart",
@@ -56,9 +51,9 @@ func systemRules(c fiber.Ctx) error {
 		PHP: r.PHP,
 		Backup: serverBackupRules{
 			BackupRules:  r.Backup,
-			KeepLast:     keepLastBounds,
-			KeepDays:     keepDaysBounds,
-			MaxDatabases: maxBackupDatabases,
+			KeepLast:     backups.KeepLastBounds,
+			KeepDays:     backups.KeepDaysBounds,
+			MaxDatabases: backups.MaxDatabases,
 		},
 		Cron: r.Cron,
 	})

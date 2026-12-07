@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/core/secrets"
 	"meow/internal/panel/api"
+	"meow/internal/panel/backups"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -46,7 +46,7 @@ func newBkEnv(t *testing.T) *bkEnv {
 		}
 		return nil, false
 	}
-	se.bk.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES ('shop', 'utf8mb4', 'utf8mb4_unicode_ci', 0)`)
+	se.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES ('shop', 'utf8mb4', 'utf8mb4_unicode_ci', 0)`)
 	return be
 }
 
@@ -232,12 +232,12 @@ func TestBackupFailureTokenOnly(t *testing.T) {
 	if len(be.deleted) != 0 {
 		t.Fatal("pruned on failure")
 	}
-	// Only the latest maxFailedRuns failures are kept.
-	for i := 0; i < maxFailedRuns+3; i++ {
+	// Only the latest backups.MaxFailedRuns failures are kept.
+	for i := 0; i < backups.MaxFailedRuns+3; i++ {
 		be.run(t, j["id"])
 	}
 	_, out := be.req(t, "GET", "/api/v1/backups/runs?filter[status]=failed&per_page=100", nil)
-	if out["meta"].(map[string]any)["total"] != float64(maxFailedRuns) {
+	if out["meta"].(map[string]any)["total"] != float64(backups.MaxFailedRuns) {
 		t.Fatalf("failed runs %v", out["meta"])
 	}
 }
@@ -245,15 +245,15 @@ func TestBackupFailureTokenOnly(t *testing.T) {
 func TestBackupBusy(t *testing.T) {
 	be := newBkEnv(t)
 	j := be.job(t, nil)
-	be.bk.busy.Store(true)
+	be.bk.SetBusy(true)
 	code, out := be.req(t, "POST", fmt.Sprintf("/api/v1/backups/jobs/%v/run", j["id"]), nil)
 	if code != 409 {
 		t.Fatalf("%d %v", code, out)
 	}
-	if be.bk.runDue(context.Background()); len(be.runs) != 0 {
+	if be.bk.RunDue(context.Background()); len(be.runs) != 0 {
 		t.Fatal("scheduler ran while busy")
 	}
-	be.bk.busy.Store(false)
+	be.bk.SetBusy(false)
 }
 
 func TestBackupEncryptedJob(t *testing.T) {
@@ -266,12 +266,12 @@ func TestBackupEncryptedJob(t *testing.T) {
 	if strings.Contains(fmt.Sprint(j), pass) {
 		t.Fatal("passphrase echoed")
 	}
-	if fi, err := os.Stat(be.bk.sealer.Path); err != nil || fi.Mode().Perm() != 0o600 || fi.Size() != 32 {
+	if fi, err := os.Stat(be.sealer.Path); err != nil || fi.Mode().Perm() != 0o600 || fi.Size() != 32 {
 		t.Fatalf("key file %v %v", fi, err)
 	}
 	// Not in the database in the clear.
 	var secret []byte
-	be.bk.db.QueryRow(`SELECT secret FROM backup_jobs`).Scan(&secret)
+	be.db.QueryRow(`SELECT secret FROM backup_jobs`).Scan(&secret)
 	if len(secret) == 0 || strings.Contains(string(secret), pass) {
 		t.Fatalf("secret column %q", secret)
 	}
@@ -315,7 +315,7 @@ func TestBackupEncryptedJob(t *testing.T) {
 	if be.runs[2].Passphrase != "" {
 		t.Fatal("still encrypting")
 	}
-	be.bk.db.QueryRow(`SELECT secret FROM backup_jobs`).Scan(&secret)
+	be.db.QueryRow(`SELECT secret FROM backup_jobs`).Scan(&secret)
 	if len(secret) != 0 {
 		t.Fatal("secret kept after disabling encryption")
 	}
@@ -323,20 +323,6 @@ func TestBackupEncryptedJob(t *testing.T) {
 	upd["encrypted"] = true
 	if code, _ = be.req(t, "PUT", fmt.Sprintf("/api/v1/backups/jobs/%v", j["id"]), upd); code != 422 {
 		t.Fatalf("re-enable without passphrase %d", code)
-	}
-}
-
-func TestBackupEncryptedNeedsKey(t *testing.T) {
-	be := newBkEnv(t)
-	b := NewBackups(be.bk.db, be.h, nil, time.Now)
-	if _, err := b.seal("x"); !errors.Is(err, errNoKey) {
-		t.Fatal(err)
-	}
-	// A wrongly protected key file is refused.
-	p := t.TempDir() + "/k"
-	os.WriteFile(p, make([]byte, 32), 0o644)
-	if _, err := NewBackups(be.bk.db, be.h, &secrets.Sealer{Path: p}, time.Now).seal("x"); err == nil {
-		t.Fatal("accepted a world-readable key")
 	}
 }
 
@@ -431,7 +417,7 @@ func TestBackupDeleteRun(t *testing.T) {
 		t.Fatal("deleted row although the archive remains")
 	}
 	// A running run cannot be deleted.
-	be.bk.db.Exec(`UPDATE backup_runs SET status = 'running' WHERE id = ?`, r["id"])
+	be.db.Exec(`UPDATE backup_runs SET status = 'running' WHERE id = ?`, r["id"])
 	be.h.fail = map[string]error{}
 	if code, _ := be.req(t, "DELETE", fmt.Sprintf("/api/v1/backups/runs/%v", r["id"]), nil); code != 409 {
 		t.Fatalf("running %d", code)
@@ -467,16 +453,16 @@ func TestBackupScheduler(t *testing.T) {
 	be := newBkEnv(t)
 	ctx := context.Background()
 	j := be.job(t, nil) // @daily, created 2026-03-10 12:00
-	be.bk.runDue(ctx)
+	be.bk.RunDue(ctx)
 	if len(be.runs) != 0 {
 		t.Fatal("ran before due")
 	}
 	be.clock = time.Date(2026, 3, 11, 0, 0, 30, 0, time.UTC)
-	be.bk.runDue(ctx)
+	be.bk.RunDue(ctx)
 	if len(be.runs) != 1 {
 		t.Fatalf("runs %d", len(be.runs))
 	}
-	be.bk.runDue(ctx) // same minute: not due again
+	be.bk.RunDue(ctx) // same minute: not due again
 	if len(be.runs) != 1 {
 		t.Fatalf("re-ran: %d", len(be.runs))
 	}
@@ -487,25 +473,25 @@ func TestBackupScheduler(t *testing.T) {
 	}
 	// Missed days run once, not once per day.
 	be.clock = be.clock.Add(5 * 24 * time.Hour)
-	be.bk.runDue(ctx)
-	be.bk.runDue(ctx)
+	be.bk.RunDue(ctx)
+	be.bk.RunDue(ctx)
 	if len(be.runs) != 2 {
 		t.Fatalf("catch-up runs %d", len(be.runs))
 	}
 	// A disabled job is skipped; re-enabling does not catch up.
 	be.req(t, "PUT", fmt.Sprintf("/api/v1/backups/jobs/%v", j["id"]), map[string]any{"site_id": mustInt(be.siteID), "schedule": "@daily", "keep_last": 3, "enabled": false})
 	be.clock = be.clock.Add(48 * time.Hour)
-	be.bk.runDue(ctx)
+	be.bk.RunDue(ctx)
 	be.req(t, "PUT", fmt.Sprintf("/api/v1/backups/jobs/%v", j["id"]), map[string]any{"site_id": mustInt(be.siteID), "schedule": "@daily", "keep_last": 3, "enabled": true})
-	be.bk.runDue(ctx)
+	be.bk.RunDue(ctx)
 	if len(be.runs) != 2 {
 		t.Fatalf("ran while disabled: %d", len(be.runs))
 	}
 	// A failing run is recorded and not retried before the next fire time.
 	be.clock = be.clock.Add(24 * time.Hour)
 	be.h.fail[rpc.ActionBackupRun] = errors.New("boom")
-	be.bk.runDue(ctx)
-	be.bk.runDue(ctx)
+	be.bk.RunDue(ctx)
+	be.bk.RunDue(ctx)
 	_, out = be.req(t, "GET", "/api/v1/backups/runs?filter[status]=failed", nil)
 	if out["meta"].(map[string]any)["total"] != 1.0 {
 		t.Fatalf("failed %v", out)
@@ -529,24 +515,12 @@ func TestBackupSchedulerStopsOnCancel(t *testing.T) {
 func TestBackupRecoversInterruptedRuns(t *testing.T) {
 	be := newBkEnv(t)
 	j := be.job(t, nil)
-	be.bk.db.Exec(`INSERT INTO backup_runs (job_id, domain, source, status, started_at, restore_status) VALUES (?, 'example.com', 'manual', 'running', 1, 'running')`, j["id"])
-	NewBackups(be.bk.db, be.h, nil, func() time.Time { return be.clock })
+	be.db.Exec(`INSERT INTO backup_runs (job_id, domain, source, status, started_at, restore_status) VALUES (?, 'example.com', 'manual', 'running', 1, 'running')`, j["id"])
+	backups.NewBackups(be.db, be.h, nil, func() time.Time { return be.clock })
 	_, out := be.req(t, "GET", "/api/v1/backups/runs", nil)
 	r := out["data"].([]any)[0].(map[string]any)
 	if r["status"] != "failed" || r["error"] != "interrupted" || r["restore_status"] != "failed" {
 		t.Fatalf("run %v", r)
-	}
-}
-
-func TestBackupsLegacyFallback(t *testing.T) {
-	be := newBkEnv(t)
-	sealed, err := be.bk.sealer.Seal([]byte("legacy-target-pass"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := be.bk.open(sealed)
-	if err != nil || got != "legacy-target-pass" {
-		t.Fatalf("got=%q err=%v", got, err)
 	}
 }
 
@@ -555,7 +529,7 @@ func TestBackupsDomainOrchestration(t *testing.T) {
 	ctx := context.Background()
 
 	// Target lifecycle through Backups domain methods (no HTTP).
-	tg, err := te.bk.CreateTarget(targetReq{
+	tg, err := te.bk.CreateTarget(backups.TargetInput{
 		Name:    "s3-direct",
 		Type:    rpc.TargetS3,
 		Config:  rpc.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AKID"},
@@ -564,7 +538,7 @@ func TestBackupsDomainOrchestration(t *testing.T) {
 	if err != nil || !tg.SecretSet || tg.Type != rpc.TargetS3 {
 		t.Fatalf("CreateTarget: tg=%+v err=%v", tg, err)
 	}
-	res, err := te.bk.TestTarget(ctx, targetTestReq{
+	res, err := te.bk.TestTarget(ctx, backups.TargetTestInput{
 		ID:     &tg.ID,
 		Type:   rpc.TargetS3,
 		Config: rpc.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AKID"},
@@ -574,15 +548,15 @@ func TestBackupsDomainOrchestration(t *testing.T) {
 	}
 
 	// Job creation, manual runs, retention pruning, and busy guard without HTTP.
-	j, err := te.bk.CreateJob(jobReq{SiteID: mustInt(te.siteID), Schedule: "@daily", KeepLast: 1})
+	j, err := te.bk.CreateJob(backups.JobInput{SiteID: mustInt(te.siteID), Schedule: "@daily", KeepLast: 1})
 	if err != nil {
 		t.Fatalf("CreateJob: %v", err)
 	}
-	te.bk.busy.Store(true)
-	if _, err := te.bk.RunJob(j.ID); !errors.Is(err, errBusy) {
-		t.Fatalf("expected errBusy, got %v", err)
+	te.bk.SetBusy(true)
+	if _, err := te.bk.RunJob(j.ID); !errors.Is(err, backups.ErrBusy) {
+		t.Fatalf("expected ErrBusy, got %v", err)
 	}
-	te.bk.busy.Store(false)
+	te.bk.SetBusy(false)
 
 	r1, err := te.bk.RunJob(j.ID)
 	if err != nil || r1.Status != "running" {

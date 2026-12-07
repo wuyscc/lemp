@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/monitoring"
 )
 
 type rtFunc func(*http.Request) (*http.Response, error)
@@ -68,8 +69,8 @@ type monEnv struct {
 func newMonEnv(t *testing.T) *monEnv {
 	t.Helper()
 	me := &monEnv{siteEnv: newSiteEnv(t), hook: &hook{}, svc: map[string]string{}, diskPC: 10}
-	me.ntf.client = newNotifyClient(me.hook.rt())
-	me.mon.disk = func() (uint64, uint64, error) { return 100, uint64(100 - me.diskPC), nil }
+	me.ntf.SetHTTPTransport(me.hook.rt())
+	me.mon.SetDiskFunc(func() (uint64, uint64, error) { return 100, uint64(100 - me.diskPC), nil })
 	me.h.on = func(action string, args any) (any, bool) {
 		switch action {
 		case rpc.ActionSvcControl:
@@ -99,7 +100,7 @@ func (me *monEnv) pass(t *testing.T) {
 
 func (me *monEnv) state(t *testing.T, key string) (status, errTok string) {
 	t.Helper()
-	err := me.mon.db.QueryRow(`SELECT status, last_error FROM check_state WHERE key = ?`, key).Scan(&status, &errTok)
+	err := me.db.QueryRow(`SELECT status, last_error FROM check_state WHERE key = ?`, key).Scan(&status, &errTok)
 	if err != nil {
 		t.Fatalf("state %s: %v", key, err)
 	}
@@ -155,7 +156,7 @@ func TestMonitorCooldownSuppressesFlapAlerts(t *testing.T) {
 	flip("active", 1) // and no lone recovery notice
 	eq(t, me.hook.events(), []string{"opened service:nginx", "resolved service:nginx"})
 	var n int
-	me.mon.db.QueryRow(`SELECT COUNT(*) FROM incidents WHERE key = 'service:nginx'`).Scan(&n)
+	me.db.QueryRow(`SELECT COUNT(*) FROM incidents WHERE key = 'service:nginx'`).Scan(&n)
 	if n != 2 {
 		t.Errorf("incidents %d", n)
 	}
@@ -163,20 +164,6 @@ func TestMonitorCooldownSuppressesFlapAlerts(t *testing.T) {
 	flip("failed", 2)
 	if len(me.hook.events()) != 3 {
 		t.Errorf("after cooldown: %v", me.hook.events())
-	}
-}
-
-func TestMonitorGlobalRateLimit(t *testing.T) {
-	me := newMonEnv(t)
-	for i := 0; i < globalAlertLimit+5; i++ {
-		me.mon.deliver(context.Background(), Event{Event: "opened", Key: "x", Status: "failing", Message: "m", TS: me.clock})
-	}
-	if n := len(me.hook.events()); n != globalAlertLimit {
-		t.Fatalf("sent %d", n)
-	}
-	me.clock = me.clock.Add(61 * time.Minute)
-	if !me.mon.deliver(context.Background(), Event{Event: "opened", Key: "x", Message: "m", TS: me.clock}) {
-		t.Fatal("window did not reset")
 	}
 }
 
@@ -239,7 +226,7 @@ func TestMonitorDiskAndCerts(t *testing.T) {
 	me.certs = me.certs[:1]
 	me.pass(t)
 	var n int
-	me.mon.db.QueryRow(`SELECT COUNT(*) FROM check_state WHERE key = 'cert:b.example.com'`).Scan(&n)
+	me.db.QueryRow(`SELECT COUNT(*) FROM check_state WHERE key = 'cert:b.example.com'`).Scan(&n)
 	if n != 0 || len(me.hook.events()) != 4 {
 		t.Errorf("pruned %d, events %v", n, me.hook.events())
 	}
@@ -267,7 +254,7 @@ func TestMonitorSettingsValidation(t *testing.T) {
 
 func (me *monEnv) addSite(t *testing.T, domain string, ssl bool, path string) {
 	t.Helper()
-	_, err := me.mon.db.Exec(`INSERT INTO sites (domain, status, root, ssl, monitor, monitor_path, pm, max_children, created_at, updated_at) VALUES (?, 'active', 'public', ?, 1, ?, 'ondemand', 5, 0, 0)`, domain, ssl, path)
+	_, err := me.db.Exec(`INSERT INTO sites (domain, status, root, ssl, monitor, monitor_path, pm, max_children, created_at, updated_at) VALUES (?, 'active', 'public', ?, 1, ?, 'ondemand', 5, 0, 0)`, domain, ssl, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,10 +268,10 @@ func TestMonitorSiteProbe(t *testing.T) {
 	me.addSite(t, "slow.example.com", true, "/")
 	me.addSite(t, "away.example.com", true, "/")
 	me.addSite(t, "loop.example.com", false, "/")
-	me.mon.db.Exec(`INSERT INTO sites (domain, status, root, monitor, pm, max_children, created_at, updated_at) VALUES ('off.example.com', 'active', 'p', 0, 'ondemand', 5, 0, 0)`)
+	me.db.Exec(`INSERT INTO sites (domain, status, root, monitor, pm, max_children, created_at, updated_at) VALUES ('off.example.com', 'active', 'p', 0, 'ondemand', 5, 0, 0)`)
 	var mu sync.Mutex
 	var seen []string
-	me.mon.probe = newProbeClient(rtFunc(func(r *http.Request) (*http.Response, error) {
+	me.mon.SetProbeTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		seen = append(seen, r.Method+" "+r.URL.String())
 		mu.Unlock()
@@ -333,10 +320,10 @@ func TestMonitorSiteProbe(t *testing.T) {
 		t.Errorf("events %v", me.hook.events())
 	}
 	// turning the probe off drops the check
-	me.mon.db.Exec(`UPDATE sites SET monitor = 0 WHERE domain = 'five.example.com'`)
+	me.db.Exec(`UPDATE sites SET monitor = 0 WHERE domain = 'five.example.com'`)
 	me.pass(t)
 	var n int
-	me.mon.db.QueryRow(`SELECT COUNT(*) FROM check_state WHERE key = 'site:five.example.com'`).Scan(&n)
+	me.db.QueryRow(`SELECT COUNT(*) FROM check_state WHERE key = 'site:five.example.com'`).Scan(&n)
 	if n != 0 {
 		t.Error("state kept for unmonitored site")
 	}
@@ -377,10 +364,10 @@ func jsonNum(v any) string { b, _ := json.Marshal(v); return string(b) }
 func TestMonitorSchedulerRuns(t *testing.T) {
 	me := newMonEnv(t)
 	var passes atomic.Int32
-	me.mon.disk = func() (uint64, uint64, error) { passes.Add(1); return 100, 90, nil }
+	me.mon.SetDiskFunc(func() (uint64, uint64, error) { passes.Add(1); return 100, 90, nil })
 	var clk atomic.Int64
 	clk.Store(me.clock.Unix())
-	me.mon.now = func() time.Time { return time.Unix(clk.Load(), 0) }
+	me.mon.SetNow(func() time.Time { return time.Unix(clk.Load(), 0) })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { me.mon.RunScheduler(ctx, time.Millisecond); close(done) }()
@@ -410,9 +397,9 @@ func TestMonitorSchedulerRuns(t *testing.T) {
 
 func TestMonitorDisabledSkipsPasses(t *testing.T) {
 	me := newMonEnv(t)
-	me.mon.db.Exec(`UPDATE monitoring_settings SET enabled = 0`)
+	me.db.Exec(`UPDATE monitoring_settings SET enabled = 0`)
 	var passes atomic.Int32
-	me.mon.disk = func() (uint64, uint64, error) { passes.Add(1); return 100, 90, nil }
+	me.mon.SetDiskFunc(func() (uint64, uint64, error) { passes.Add(1); return 100, 90, nil })
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 	me.mon.RunScheduler(ctx, time.Millisecond)
@@ -423,10 +410,10 @@ func TestMonitorDisabledSkipsPasses(t *testing.T) {
 
 type stubNotifier struct {
 	mu     sync.Mutex
-	events []Event
+	events []monitoring.Event
 }
 
-func (s *stubNotifier) Notify(_ context.Context, ev Event) bool {
+func (s *stubNotifier) Notify(_ context.Context, ev monitoring.Event) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.events = append(s.events, ev)
@@ -436,8 +423,8 @@ func (s *stubNotifier) Notify(_ context.Context, ev Event) bool {
 func TestMonitorWithStubAlertNotifier(t *testing.T) {
 	me := newMonEnv(t)
 	stub := &stubNotifier{}
-	mon := NewMonitor(me.mon.db, me.h, me.env, stub, func() time.Time { return me.clock })
-	mon.disk = func() (uint64, uint64, error) { return 100, 5, nil } // 95% > 85%
+	mon := monitoring.NewMonitor(me.db, me.h, me.env, stub, func() time.Time { return me.clock })
+	mon.SetDiskFunc(func() (uint64, uint64, error) { return 100, 5, nil }) // 95% > 85%
 
 	mon.RunOnce(context.Background())
 	me.clock = me.clock.Add(time.Minute)

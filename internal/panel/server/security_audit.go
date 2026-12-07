@@ -200,6 +200,10 @@ func statusRange(v string) (lo, hi int, ok bool) {
 	return n, n, true
 }
 
+func likeEscape(q string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+}
+
 func listAudit(db *sql.DB) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		q, err := api.ParseList(c, auditSort, auditFilter, "-ts")

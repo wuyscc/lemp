@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"meow/internal/panel/backups"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -46,7 +47,7 @@ func TestSystemRulesEndpoint(t *testing.T) {
 	if data.Site.AuthPassword != authPasswordBounds {
 		t.Errorf("auth_password = %+v, want %+v", data.Site.AuthPassword, authPasswordBounds)
 	}
-	if data.Backup.KeepLast != keepLastBounds || data.Backup.KeepDays != keepDaysBounds || data.Backup.MaxDatabases != maxBackupDatabases {
+	if data.Backup.KeepLast != backups.KeepLastBounds || data.Backup.KeepDays != backups.KeepDaysBounds || data.Backup.MaxDatabases != backups.MaxDatabases {
 		t.Errorf("backup panel rules mismatch: got keep_last=%+v keep_days=%+v max_databases=%d",
 			data.Backup.KeepLast, data.Backup.KeepDays, data.Backup.MaxDatabases)
 	}

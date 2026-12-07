@@ -14,6 +14,8 @@ import (
 	"meow/internal/core/state"
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
+	"meow/internal/panel/backups"
+	"meow/internal/panel/monitoring"
 	"meow/internal/panel/sysinfo"
 	"meow/web"
 )
@@ -23,9 +25,9 @@ type Option func(*options)
 
 type options struct {
 	sealer   *secrets.Sealer
-	backups  *Backups
-	monitor  *Monitor
-	notifier *Notifier
+	backups  *backups.Backups
+	monitor  *monitoring.Monitor
+	notifier *monitoring.Notifier
 }
 
 // WithSealer sets the secrets sealer shared across auth, backups and monitoring.
@@ -34,15 +36,15 @@ func WithSealer(s *secrets.Sealer) Option { return func(o *options) { o.sealer =
 
 // WithBackups uses b (also run by the caller's scheduler) for /api/v1/backups.
 // Without it New builds one using the shared sealer and the system clock.
-func WithBackups(b *Backups) Option { return func(o *options) { o.backups = b } }
+func WithBackups(b *backups.Backups) Option { return func(o *options) { o.backups = b } }
 
 // WithMonitor uses m (also run by the caller's scheduler) for /api/v1/monitoring.
 // Without it New builds one using the notifier and the system clock.
-func WithMonitor(m *Monitor) Option { return func(o *options) { o.monitor = m } }
+func WithMonitor(m *monitoring.Monitor) Option { return func(o *options) { o.monitor = m } }
 
 // WithNotifier uses n for /api/v1/monitoring/channels and alert delivery.
 // Without it New builds one using the shared sealer and the system clock.
-func WithNotifier(n *Notifier) Option { return func(o *options) { o.notifier = n } }
+func WithNotifier(n *monitoring.Notifier) Option { return func(o *options) { o.notifier = n } }
 
 // New builds the app. db holds panel state (sites, database registry); h is the root helper client.
 func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *fiber.App {
@@ -54,13 +56,13 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h Helper, opts ...Option) *f
 		o.sealer = &secrets.Sealer{}
 	}
 	if o.backups == nil {
-		o.backups = NewBackups(db, h, o.sealer, time.Now)
+		o.backups = backups.NewBackups(db, h, o.sealer, time.Now)
 	}
 	if o.notifier == nil {
-		o.notifier = NewNotifier(db, o.sealer, time.Now)
+		o.notifier = monitoring.NewNotifier(db, o.sealer, time.Now)
 	}
 	if o.monitor == nil {
-		o.monitor = NewMonitor(db, h, e, o.notifier, time.Now)
+		o.monitor = monitoring.NewMonitor(db, h, e, o.notifier, time.Now)
 	}
 	a.UseSealer(o.sealer)
 	sec := &security{a: a, h: h, now: time.Now}

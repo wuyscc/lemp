@@ -128,7 +128,6 @@ func setupWP(t *testing.T, env map[string]string) (*Manager, *fakeHTTP, *fakeRun
 	sMgr := &site.Manager{
 		Runner:   runner,
 		UI:       u,
-		Prompter: p,
 		Distro:   fakeDistro{},
 		Layout:   layout,
 		State:    st,

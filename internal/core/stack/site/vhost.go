@@ -83,23 +83,7 @@ func (d Vhosts) Write(domain, typ, phpVer, root, body string) error {
 	if err := os.MkdirAll(d.Dir, 0o755); err != nil {
 		return err
 	}
-	if phpVer == "" {
-		phpVer = "-"
-	}
-	var b strings.Builder
-	b.WriteString(headerPrefix)
-	b.WriteString(" type=")
-	b.WriteString(typ)
-	b.WriteString(" php=")
-	b.WriteString(phpVer)
-	b.WriteByte('\n')
-	if root != "" {
-		b.WriteString(rootPrefix)
-		b.WriteString(root)
-		b.WriteByte('\n')
-	}
-	b.WriteString(body)
-	return sys.WriteFile(d.Path(domain), []byte(b.String()), 0o644)
+	return sys.WriteFile(d.Path(domain), []byte(installHeader(typ, phpVer, root)+body), 0o644)
 }
 
 // IncludeHas reports whether domain is ours and contains an "include <inc>;" directive.

@@ -19,9 +19,9 @@ func (s *Server) checkVhost(a rpc.VhostArgs) error {
 	switch {
 	case !rpc.ValidDomain(a.Domain):
 		return errf(rpc.CodeInvalidArgs, "invalid domain")
-	case a.PHP != "" && s.php[a.PHP] == nil:
+	case a.PHP != "" && !s.hasPHP(a.PHP):
 		return errf(rpc.CodeInvalidArgs, "php version not installed")
-	case !rpc.ValidRoot(a.Root):
+	case !rpc.ValidRelDocRoot(a.Root):
 		return errf(rpc.CodeInvalidArgs, "invalid root")
 	case len(a.Redirects) > rpc.MaxRedirects:
 		return errf(rpc.CodeInvalidArgs, "too many redirects")
@@ -49,7 +49,7 @@ func (s *Server) checkPool(a rpc.PoolArgs) error {
 	switch {
 	case !rpc.ValidDomain(a.Domain):
 		return errf(rpc.CodeInvalidArgs, "invalid domain")
-	case s.php[a.PHP] == nil:
+	case !s.hasPHP(a.PHP):
 		return errf(rpc.CodeInvalidArgs, "php version not installed")
 	case !validPM(a.PM):
 		return errf(rpc.CodeInvalidArgs, "pm must be static|dynamic|ondemand")

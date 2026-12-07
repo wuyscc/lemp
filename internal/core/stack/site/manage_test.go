@@ -93,7 +93,6 @@ type testEnv struct {
 	pma    *fakePMA
 	out    bytes.Buffer
 	errOut bytes.Buffer
-	envMap map[string]string
 	mgr    *Manager
 }
 
@@ -109,7 +108,6 @@ func newTestEnv(t *testing.T, dryRun bool) *testEnv {
 		runner: runner,
 		distro: d,
 		svc:    sv,
-		envMap: map[string]string{"MEOW_REMOVE": "y", "MEOW_FIX": "y"},
 	}
 	u := ui.New(ui.Options{
 		Out:    &te.out,
@@ -117,12 +115,6 @@ func newTestEnv(t *testing.T, dryRun bool) *testEnv {
 		Runner: runner,
 		DryRun: dryRun,
 	})
-	pr := &ui.Prompter{
-		UI: u,
-		Getenv: func(k string) string {
-			return te.envMap[k]
-		},
-	}
 	lay := nginx.At(tmp)
 	if err := os.MkdirAll(lay.VhostDir(), 0o755); err != nil {
 		t.Fatal(err)
@@ -143,14 +135,13 @@ func newTestEnv(t *testing.T, dryRun bool) *testEnv {
 	}
 	te.pma = &fakePMA{defaultPHP: "8.3", snippets: lay.Snippets()}
 	te.mgr = &Manager{
-		Runner:   runner,
-		UI:       u,
-		Prompter: pr,
-		Distro:   d,
-		Layout:   lay,
-		State:    st,
-		Txn:      tx,
-		Env:      env,
+		Runner: runner,
+		UI:     u,
+		Distro: d,
+		Layout: lay,
+		State:  st,
+		Txn:    tx,
+		Env:    env,
 		PHPCfg: php.Cfg{
 			Ini:    php.Ini{D: d, Root: tmp},
 			Layout: lay,
@@ -347,20 +338,24 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	if err := os.WriteFile(foreign, []byte("# foreign\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := te.mgr.Remove(ctx, "foreign.example.com"); err == nil {
+	if err := te.mgr.Remove(ctx, "foreign.example.com", RemoveOptions{Yes: true}); err == nil {
 		t.Errorf("expected foreign vhost removal to be refused")
 	}
 
-	te.envMap["MEOW_REMOVE"] = "n"
-	if err := te.mgr.Remove(ctx, "a.example.com"); err != nil {
+	if err := te.mgr.Remove(ctx, "a.example.com", RemoveOptions{}); !errors.Is(err, ui.ErrNoInput) {
+		t.Errorf("Remove without Yes or Confirm = %v, want ui.ErrNoInput", err)
+	}
+
+	if err := te.mgr.Remove(ctx, "a.example.com", RemoveOptions{
+		Confirm: func(string) (bool, error) { return false, nil },
+	}); err != nil {
 		t.Fatalf("declined Remove: %v", err)
 	}
 	if _, err := os.Stat(conf); err != nil {
 		t.Errorf("vhost should remain after declined Remove")
 	}
 
-	te.envMap["MEOW_REMOVE"] = "y"
-	if err := te.mgr.Remove(ctx, "a.example.com"); err != nil {
+	if err := te.mgr.Remove(ctx, "a.example.com", RemoveOptions{Yes: true}); err != nil {
 		t.Fatalf("accepted Remove: %v", err)
 	}
 	if _, err := os.Stat(conf); !os.IsNotExist(err) {
@@ -440,17 +435,18 @@ func TestFix(t *testing.T) {
 	if err := os.WriteFile(panelVhost, []byte("# meow-lemp: type=panel php=-\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := te.mgr.Fix(ctx, "nope.example.com"); err == nil {
+	if err := te.mgr.Fix(ctx, "nope.example.com", FixOptions{Yes: true}); err == nil {
 		t.Errorf("Fix unknown site should fail")
 	}
-	if err := te.mgr.Fix(ctx, "pn.example.com"); err == nil {
+	if err := te.mgr.Fix(ctx, "pn.example.com", FixOptions{Yes: true}); err == nil {
 		t.Errorf("Fix panel vhost should fail")
 	}
 
 	// Declined Fix runs no chown/find
 	before := len(te.runner.Calls())
-	te.envMap["MEOW_FIX"] = "n"
-	if err := te.mgr.Fix(ctx, "f.example.com"); err != nil {
+	if err := te.mgr.Fix(ctx, "f.example.com", FixOptions{
+		Confirm: func([]Entry) (bool, error) { return false, nil },
+	}); err != nil {
 		t.Fatalf("declined Fix: %v", err)
 	}
 	if len(te.runner.Calls()) != before {
@@ -458,9 +454,8 @@ func TestFix(t *testing.T) {
 	}
 
 	// Accepted Fix runs chown and find on laravel (with storage and bootstrap/cache)
-	te.envMap["MEOW_FIX"] = "y"
 	before = len(te.runner.Calls())
-	if err := te.mgr.Fix(ctx, "l.example.com"); err != nil {
+	if err := te.mgr.Fix(ctx, "l.example.com", FixOptions{Yes: true}); err != nil {
 		t.Fatalf("Fix laravel: %v", err)
 	}
 	lines := strings.Join(te.runner.Lines()[before:], "\n")
@@ -472,7 +467,7 @@ func TestFix(t *testing.T) {
 
 	// Fix all
 	before = len(te.runner.Calls())
-	if err := te.mgr.Fix(ctx, ""); err != nil {
+	if err := te.mgr.Fix(ctx, "", FixOptions{Yes: true}); err != nil {
 		t.Fatalf("Fix all: %v", err)
 	}
 	lines = strings.Join(te.runner.Lines()[before:], "\n")
@@ -558,15 +553,14 @@ func TestDryRun(t *testing.T) {
 		DryRun: true,
 	})
 	dryMgr := &Manager{
-		Runner:   dryRunner,
-		UI:       dryUI,
-		Prompter: &ui.Prompter{UI: dryUI, Getenv: func(k string) string { return "y" }},
-		Distro:   dryDistro,
-		Layout:   seed.mgr.Layout,
-		State:    seed.mgr.State,
-		Txn:      txn.New(dryRunner, dryUI, dryDistro, drySvc),
-		Env:      seed.mgr.Env,
-		PHPCfg:   seed.mgr.PHPCfg,
+		Runner: dryRunner,
+		UI:     dryUI,
+		Distro: dryDistro,
+		Layout: seed.mgr.Layout,
+		State:  seed.mgr.State,
+		Txn:    txn.New(dryRunner, dryUI, dryDistro, drySvc),
+		Env:    seed.mgr.Env,
+		PHPCfg: seed.mgr.PHPCfg,
 	}
 
 	// 1. Add (dry-run): preview printed, no vhost or docroot created.
@@ -581,7 +575,7 @@ func TestDryRun(t *testing.T) {
 	}
 
 	// 2. Remove (dry-run): preview printed, existing vhost remains.
-	if err := dryMgr.Remove(ctx, "live.example.com"); err != nil {
+	if err := dryMgr.Remove(ctx, "live.example.com", RemoveOptions{Yes: true}); err != nil {
 		t.Fatalf("dry Remove: %v", err)
 	}
 	if _, err := os.Stat(liveConf); err != nil {
@@ -602,7 +596,7 @@ func TestDryRun(t *testing.T) {
 	}
 
 	// 4. Fix (dry-run): preview printed, no commands executed.
-	if err := dryMgr.Fix(ctx, "live.example.com"); err != nil {
+	if err := dryMgr.Fix(ctx, "live.example.com", FixOptions{Yes: true}); err != nil {
 		t.Fatalf("dry Fix: %v", err)
 	}
 	if len(dryRunner.Calls()) != 0 {
@@ -755,7 +749,7 @@ func TestPoolIsolationAndOwnership(t *testing.T) {
 	te.runner.On("id "+user, sys.Result{Stdout: []byte("uid=999\n")}, nil)
 	before := len(te.runner.Calls())
 	te.svc.reloads = nil
-	if err := te.mgr.Remove(ctx, domain); err != nil {
+	if err := te.mgr.Remove(ctx, domain, RemoveOptions{Yes: true}); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
 	if _, err := os.Stat(poolPath); !os.IsNotExist(err) {

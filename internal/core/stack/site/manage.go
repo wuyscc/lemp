@@ -43,9 +43,9 @@ func ValidDomain(d string) bool {
 	return domainRe.MatchString(d)
 }
 
-// ValidRoot reports whether p is an absolute path of plain characters without
-// "..", not "/", and not under /etc, /root, /usr, or /opt/meow-lemp.
-func ValidRoot(p string) bool {
+// ValidAbsBaseDir reports whether p is an absolute path of plain characters
+// without "..", not "/", and not under /etc, /root, /usr, or /opt/meow-lemp.
+func ValidAbsBaseDir(p string) bool {
 	if !validRootRe.MatchString(p) {
 		return false
 	}
@@ -62,6 +62,9 @@ func ValidRoot(p string) bool {
 	}
 	return true
 }
+
+// Deprecated: Use ValidAbsBaseDir.
+func ValidRoot(p string) bool { return ValidAbsBaseDir(p) }
 
 func trimRoot(p string) string {
 	if p == "" {
@@ -134,26 +137,17 @@ func (m *Manager) sitePoolFile(ver, domain string) string {
 }
 
 func (m *Manager) ensureSiteUser(ctx context.Context, siteUser string) error {
-	if m.Runner != nil {
-		if m.drySkip("Creating system user " + siteUser) {
-			return nil
-		}
-		return sys.EnsureSystemUser(ctx, m.Runner, siteUser, "")
+	if m.drySkip("Creating system user " + siteUser) {
+		return nil
 	}
-	return m.run(ctx, "Creating system user "+siteUser, sys.Cmd{
-		Name: "useradd",
-		Args: []string{"--system", "--user-group", "--no-create-home", "--shell", "/usr/sbin/nologin", siteUser},
-	})
+	return sys.EnsureSystemUser(ctx, m.runner(), siteUser, "")
 }
 
 func (m *Manager) removeSiteUser(ctx context.Context, siteUser string) error {
-	if m.Runner == nil {
-		return nil
-	}
 	if m.drySkip("Removing system user " + siteUser) {
 		return nil
 	}
-	return sys.RemoveSystemUser(ctx, m.Runner, siteUser)
+	return sys.RemoveSystemUser(ctx, m.runner(), siteUser)
 }
 
 // Distro is what site management needs from the distro adapter.
@@ -210,21 +204,32 @@ type Entry struct {
 	Root   string
 }
 
+// RemoveOptions configures Manager.Remove.
+type RemoveOptions struct {
+	Yes     bool
+	Confirm func(domain string) (bool, error)
+}
+
+// FixOptions configures Manager.Fix.
+type FixOptions struct {
+	Yes     bool
+	Confirm func(entries []Entry) (bool, error)
+}
+
 // Manager manages the lifecycle of meow-lemp sites.
 type Manager struct {
-	Runner   sys.Runner
-	UI       *ui.UI
-	Prompter *ui.Prompter
-	Distro   Distro
-	Layout   nginx.Layout
-	State    state.Store
-	Txn      *txn.Txn
-	Env      state.Env
-	PHPCfg   php.Cfg
-	DB       DBProvisioner
-	DBOwned  db.Ownership
-	Creds    *secrets.Store
-	PMA      PMA
+	Runner  sys.Runner
+	UI      *ui.UI
+	Distro  Distro
+	Layout  nginx.Layout
+	State   state.Store
+	Txn     *txn.Txn
+	Env     state.Env
+	PHPCfg  php.Cfg
+	DB      DBProvisioner
+	DBOwned db.Ownership
+	Creds   *secrets.Store
+	PMA     PMA
 }
 
 func (m *Manager) webUser() string {
@@ -285,19 +290,20 @@ func (m *Manager) warn(format string, args ...any) {
 	}
 }
 
-func (m *Manager) run(ctx context.Context, desc string, c sys.Cmd) error {
+func (m *Manager) runner() sys.Runner {
 	if m.Runner != nil {
-		if m.drySkip(fmt.Sprintf("%s: %s", desc, c)) {
-			return nil
-		}
-		m.info("%s", desc)
-		_, err := m.Runner.Run(ctx, c)
-		return err
+		return m.Runner
 	}
-	if m.UI != nil {
-		return m.UI.Run(ctx, desc, c)
+	return sys.Exec{}
+}
+
+func (m *Manager) run(ctx context.Context, desc string, c sys.Cmd) error {
+	if m.drySkip(fmt.Sprintf("%s: %s", desc, c)) {
+		return nil
 	}
-	return errors.New("runner is not configured")
+	m.info("%s", desc)
+	_, err := m.runner().Run(ctx, c)
+	return err
 }
 
 func (m *Manager) cmdRunner(desc string) sys.Runner {
@@ -313,43 +319,6 @@ func (m *Manager) mkdirAll(dir string, mode os.FileMode) error {
 	return os.MkdirAll(dir, mode)
 }
 
-func (m *Manager) askYN(name, question string, defYes bool) (bool, error) {
-	if m.Prompter == nil {
-		return false, ui.ErrNoInput
-	}
-	return m.Prompter.AskYN(name, question, defYes)
-}
-
-func (m *Manager) dbOwnership() db.Ownership {
-	if m.DBOwned != nil {
-		return m.DBOwned
-	}
-	switch s := m.DB.(type) {
-	case db.Server:
-		return s.Ledger
-	case *db.Server:
-		if s != nil {
-			return s.Ledger
-		}
-	}
-	return nil
-}
-
-func (m *Manager) credsStore() *secrets.Store {
-	if m.Creds != nil {
-		return m.Creds
-	}
-	switch s := m.DB.(type) {
-	case db.Server:
-		return s.Creds
-	case *db.Server:
-		if s != nil {
-			return s.Creds
-		}
-	}
-	return nil
-}
-
 // resolveDBKey returns the identifier to pass to DB.Provision for domain.
 // If the 32-char truncated sanitized name is already owned by a different
 // domain, it appends a deterministic 4-hex-char SHA-256 suffix (<27>_<4hex>).
@@ -359,19 +328,18 @@ func (m *Manager) resolveDBKey(domain string) (string, error) {
 	if len(short) > db.MaxIdent {
 		short = short[:db.MaxIdent]
 	}
-	ledger := m.dbOwnership()
-	if ledger == nil {
+	if m.DBOwned == nil {
 		return domain, nil
 	}
-	owned, err := ledger.Snapshot()
+	owned, err := m.DBOwned.Snapshot()
 	if err != nil {
 		return "", err
 	}
 	if !slices.Contains(owned.DBs, short) {
 		return domain, nil
 	}
-	if cs := m.credsStore(); cs != nil {
-		if existing, ok, err := cs.Get(n + "_db_name"); err == nil && ok && existing == short {
+	if m.Creds != nil {
+		if existing, ok, err := m.Creds.Get(n + "_db_name"); err == nil && ok && existing == short {
 			return domain, nil
 		}
 	}
@@ -451,7 +419,7 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 		return AddResult{}, fmt.Errorf("Unknown site type: %s (use: php static wordpress laravel)", siteType)
 	}
 	root := trimRoot(opts.Root)
-	if root != "" && !ValidRoot(root) {
+	if root != "" && !ValidAbsBaseDir(root) {
 		return AddResult{}, errors.New("--root must be an absolute path without '..', not / and not under /etc, /root, /usr or /opt/meow-lemp.")
 	}
 	phpv := opts.PHP
@@ -625,10 +593,8 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 			pmaURL = "http://" + domain + "/pma/"
 		}
 		credsPath := ""
-		if s.DBName != "" {
-			if cs := m.credsStore(); cs != nil {
-				credsPath = cs.Path
-			}
+		if s.DBName != "" && m.Creds != nil {
+			credsPath = m.Creds.Path
 		}
 		typeDesc := siteType
 		if phpv != "" {
@@ -679,7 +645,7 @@ func (m *Manager) List() ([]Entry, error) {
 }
 
 // Remove deletes domain's nginx vhost inside a transaction (files and DBs stay).
-func (m *Manager) Remove(ctx context.Context, domain string) error {
+func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions) error {
 	d := strings.ToLower(strings.TrimSpace(domain))
 	if !ValidDomain(d) {
 		return fmt.Errorf("invalid domain: %q", domain)
@@ -688,13 +654,18 @@ func (m *Manager) Remove(ctx context.Context, domain string) error {
 	if !vh.IsOurs(d) {
 		return fmt.Errorf("%s is not a meow-lemp site.", d)
 	}
-	ok, err := m.askYN("REMOVE", fmt.Sprintf("Remove the nginx site %s? (files and databases are kept)", d), false)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		m.info("Cancelled.")
-		return nil
+	if !opts.Yes {
+		if opts.Confirm == nil {
+			return ui.ErrNoInput
+		}
+		ok, err := opts.Confirm(d)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			m.info("Cancelled.")
+			return nil
+		}
 	}
 	conf := m.Layout.Vhost(d)
 	if m.drySkip("remove " + conf) {
@@ -759,7 +730,7 @@ func (m *Manager) GetRoot() string {
 // SetRoot validates newPath, creates it, persists sites_root, and updates SELinux labels.
 func (m *Manager) SetRoot(ctx context.Context, newPath string) error {
 	p := trimRoot(newPath)
-	if !ValidRoot(p) {
+	if !ValidAbsBaseDir(p) {
 		return errors.New("The root must be an absolute path without '..', not / and not under /etc, /root, /usr or /opt/meow-lemp.")
 	}
 	if m.drySkip("default site root -> " + p) {
@@ -782,7 +753,7 @@ func (m *Manager) SetRoot(ctx context.Context, newPath string) error {
 
 // Fix re-applies ownership, permissions, and SELinux labels on domain (or all
 // meow-lemp sites when domain is empty).
-func (m *Manager) Fix(ctx context.Context, domain string) error {
+func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error {
 	only := strings.ToLower(strings.TrimSpace(domain))
 	vh := m.vhosts()
 	if only != "" && (!ValidDomain(only) || !vh.IsOurs(only)) {
@@ -811,7 +782,7 @@ func (m *Manager) Fix(ctx context.Context, domain string) error {
 			continue
 		}
 		base, err := vh.Get(d, "root")
-		if err != nil || !ValidRoot(base) {
+		if err != nil || !ValidAbsBaseDir(base) {
 			m.warn("%s: root '%s' is not a valid site path; skipped", d, base)
 			continue
 		}
@@ -832,13 +803,18 @@ func (m *Manager) Fix(ctx context.Context, domain string) error {
 	if m.drySkip(fmt.Sprintf("reset owner root:%s, files 640, directories 750 on %d site(s)", m.webUser(), len(todo))) {
 		return nil
 	}
-	ok, err := m.askYN("FIX", fmt.Sprintf("Reset ownership and permissions on %d site(s)? Files become 640, directories 750.", len(todo)), true)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		m.info("Cancelled.")
-		return nil
+	if !opts.Yes {
+		if opts.Confirm == nil {
+			return ui.ErrNoInput
+		}
+		ok, err := opts.Confirm(todo)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			m.info("Cancelled.")
+			return nil
+		}
 	}
 	for _, e := range todo {
 		if err := m.FixPermissions(ctx, e.Root, e.Type); err != nil {

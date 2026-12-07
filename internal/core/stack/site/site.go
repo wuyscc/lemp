@@ -23,8 +23,7 @@ import (
 // installer's parser ignores (it stops at the first non-comment line and only
 // reads line 1 and "# root: ").
 const (
-	headerPrefix = "# meow-lemp:"
-	rootPrefix   = "# root: "
+	rootPrefix = "# root: "
 	// ManagedMark marks a vhost the panel rendered and may overwrite.
 	ManagedMark = "# managed-by: meow-lemp-panel"
 	managedLine = ManagedMark + "; saving the site in the panel overwrites this file"
@@ -34,19 +33,31 @@ const (
 
 	// MaxVhostBytes bounds a vhost Scan reads.
 	MaxVhostBytes = 1 << 20
+
+	// RelDocRootSegPattern matches one plain path segment (not starting with '.').
+	RelDocRootSegPattern = `[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}`
+	// RelDocRootPattern matches a non-empty relative document root of up to 8
+	// plain segments, none starting with '.'.
+	RelDocRootPattern = `^` + RelDocRootSegPattern + `(?:/` + RelDocRootSegPattern + `){0,7}$`
 )
 
 // Types are the installer's site types (SITE_TYPES in modules/site.sh).
 var Types = map[string]bool{"php": true, "static": true, "wordpress": true, "laravel": true}
 
 var (
-	listenSSLRe = regexp.MustCompile(`(?m)^\s*listen\s[^;]*\b443\b[^;]*\bssl\b`)
-	docRootRe   = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+$`)
-	digitsRe    = regexp.MustCompile(`^[0-9]+$`)
+	listenSSLRe  = regexp.MustCompile(`(?m)^\s*listen\s[^;]*\b443\b[^;]*\bssl\b`)
+	docRootRe    = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+$`)
+	relDocRootRe = regexp.MustCompile(RelDocRootPattern)
+	digitsRe     = regexp.MustCompile(`^[0-9]+$`)
 )
 
 // ValidDocRoot reports whether p is an absolute path of plain segments.
 func ValidDocRoot(p string) bool { return docRootRe.MatchString(p) }
+
+// ValidRelDocRoot reports whether r is a valid document root relative to a
+// site directory: "" or up to 8 plain segments, none starting with '.' (so no
+// "." / ".." / hidden dirs).
+func ValidRelDocRoot(r string) bool { return r == "" || relDocRootRe.MatchString(r) }
 
 // Vhost is what a vhost file says about its site.
 type Vhost struct {
@@ -65,21 +76,13 @@ type Vhost struct {
 
 // Parse reads the header and the first server_name / root of conf.
 func Parse(conf string) Vhost {
-	var v Vhost
-	lines := strings.Split(conf, "\n")
-	if len(lines) > 0 && strings.HasPrefix(lines[0], headerPrefix) {
-		v.Meow = true
-		for _, w := range strings.Fields(lines[0][len(headerPrefix):]) {
-			switch k, val, _ := strings.Cut(w, "="); k {
-			case "type":
-				v.Type = val
-			case "php":
-				if val != "-" {
-					v.PHP = val
-				}
-			}
-		}
+	h := nginx.ParseVhostHeader(conf)
+	v := Vhost{
+		Meow: h.Meow,
+		Type: h.Type,
+		PHP:  h.PHP,
 	}
+	lines := strings.Split(conf, "\n")
 	for i, l := range lines {
 		if i > 0 && v.Meow && strings.HasPrefix(l, "#") {
 			if b, ok := strings.CutPrefix(l, rootPrefix); ok && v.Base == "" {
@@ -126,13 +129,29 @@ func TypeFor(phpVer string, prev Vhost) string {
 	return "php"
 }
 
-// Header renders the three header lines (each newline-terminated) of a
-// panel-managed vhost.
-func Header(typ, phpVer, base string) string {
+func installHeader(typ, phpVer, root string) string {
 	if phpVer == "" {
 		phpVer = "-"
 	}
-	return headerPrefix + " type=" + typ + " php=" + phpVer + "\n" + rootPrefix + base + "\n" + managedLine + "\n"
+	var b strings.Builder
+	b.WriteString(nginx.VhostHeaderPrefix)
+	b.WriteString(" type=")
+	b.WriteString(typ)
+	b.WriteString(" php=")
+	b.WriteString(phpVer)
+	b.WriteByte('\n')
+	if root != "" {
+		b.WriteString(rootPrefix)
+		b.WriteString(root)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// Header renders the three header lines (each newline-terminated) of a
+// panel-managed vhost.
+func Header(typ, phpVer, base string) string {
+	return installHeader(typ, phpVer, base) + managedLine + "\n"
 }
 
 // MarkUserEdited returns conf with the managed line replaced by UserEditedMark
@@ -291,4 +310,86 @@ func (d Vhosts) Scan(validDomain func(string) bool) ([]Found, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Domain < out[j].Domain })
 	return out, nil
+}
+
+var (
+	// ErrUserEdited is returned by MayReplace when a vhost was edited by hand
+	// and reset was not requested.
+	ErrUserEdited = errors.New("vhost was edited by hand; reset it to the template to let the panel manage it again")
+	// ErrConflict is returned by MayReplace / MayDelete when an existing vhost
+	// is not managed by the panel (and not an adopted installer vhost).
+	ErrConflict = errors.New("vhost exists and is not managed by the panel")
+)
+
+// MayReplace reports whether an existing vhost may be re-rendered:
+// foreign files never, installer vhosts only when adopt is true, and
+// hand-edited files (UserEdited) only when reset is true.
+func MayReplace(v Vhost, exists, adopt, reset bool) error {
+	switch {
+	case !exists:
+		return nil
+	case v.UserEdited:
+		if reset {
+			return nil
+		}
+		return ErrUserEdited
+	case v.Managed || (adopt && v.Meow):
+		return nil
+	}
+	return ErrConflict
+}
+
+// MayDelete is MayReplace for removing a site: a hand-edited vhost of a site
+// the user deletes goes too.
+func MayDelete(v Vhost, exists, adopt bool) error {
+	if v.UserEdited {
+		return nil
+	}
+	return MayReplace(v, exists, adopt, false)
+}
+
+// ImportCandidate is the result of classifying an installer-made vhost for
+// panel import.
+type ImportCandidate struct {
+	Domain     string
+	Type       string
+	PHP        string
+	Root       string
+	SSL        bool
+	Importable bool
+	Reason     string
+}
+
+// ScanImportable classifies an installer vhost as importable by the panel or
+// explains why it cannot be imported. The panel supports sites whose base dir
+// is <sitesRoot>/<domain> and whose doc root is inside it.
+func ScanImportable(domain string, v Vhost, sitesRoot string, hasPHP func(string) bool) ImportCandidate {
+	sc := ImportCandidate{Domain: domain, Type: v.Type, PHP: v.PHP, SSL: v.SSL}
+	base := path.Join(sitesRoot, domain)
+	if v.Base != "" {
+		base = v.Base
+	}
+	doc := v.DocRoot
+	if doc == "" {
+		doc = path.Join(base, "public")
+	}
+	rel, inside := strings.CutPrefix(doc, base)
+	inside = inside && (rel == "" || rel[0] == '/')
+	rel = strings.TrimPrefix(rel, "/")
+	switch {
+	case base != path.Join(sitesRoot, domain):
+		sc.Reason = "site directory is outside sites_root"
+	case !inside || !ValidDocRoot(doc):
+		sc.Reason = "document root is outside the site directory"
+	case !ValidRelDocRoot(rel):
+		sc.Reason = "unsupported document root"
+	case v.PHP != "" && (hasPHP == nil || !hasPHP(v.PHP)):
+		sc.Reason = "PHP " + v.PHP + " is not installed"
+	case v.PHP == "" && v.Type != "static":
+		sc.Reason = "PHP site without a PHP version"
+	default:
+		sc.Root = rel
+		sc.Importable = true
+	}
+	return sc
 }

@@ -81,7 +81,6 @@ func setupLaravel(t *testing.T, env map[string]string) (*Manager, string) {
 	sMgr := &site.Manager{
 		Runner:   runner,
 		UI:       u,
-		Prompter: p,
 		Distro:   fakeDistro{},
 		Layout:   layout,
 		State:    st,

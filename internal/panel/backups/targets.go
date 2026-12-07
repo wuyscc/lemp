@@ -43,7 +43,14 @@ type TargetTestInput struct {
 	Secrets rpc.TargetSecrets `json:"secrets"`
 }
 
-var TargetSort = []string{"name", "type", "created_at"}
+var (
+	TargetSort     = []string{"name", "type", "created_at"}
+	targetSortCols = map[string]string{
+		"name":       "name",
+		"type":       "type",
+		"created_at": "created_at",
+	}
+)
 
 const targetCols = `id, name, type, config, secret, created_at, updated_at,
 	(SELECT COUNT(*) FROM backup_jobs j WHERE j.target_id = backup_targets.id),
@@ -127,12 +134,9 @@ func (b *Backups) ListTargets(q ListQuery) ([]*BackupTarget, int, error) {
 	if err := b.db.QueryRow(`SELECT COUNT(*) FROM backup_targets WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := q.SortField // allowlisted by ParseList
-	if order == "" {
-		order = "name"
-	}
-	if q.SortDesc {
-		order += " DESC"
+	order, err := resolveSort(q.SortField, "name", targetSortCols, q.SortDesc)
+	if err != nil {
+		return nil, 0, err
 	}
 	perPage := q.PerPage
 	if perPage <= 0 {
@@ -278,8 +282,8 @@ func (b *Backups) TestTarget(ctx context.Context, in TargetTestInput) (TargetTes
 	}
 	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	var res rpc.TargetTestResult
-	if err := b.h.Call(cctx, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}, &res); err != nil {
+	res, err := b.h.BackupTargetTest(cctx, rpc.TargetTestArgs{Target: spec})
+	if err != nil {
 		log.Printf("backups: target test: %v", err)
 		return TargetTest{Error: errToken(err)}, nil
 	}

@@ -366,7 +366,7 @@ func (b *Backups) finish(ctx context.Context, j *BackupJob, r *BackupRun) {
 	}
 	if err == nil {
 		cctx, cancel := context.WithTimeout(ctx, backupHelperTimeout)
-		err = b.h.Call(cctx, rpc.ActionBackupRun, args, &info)
+		info, err = b.h.BackupRun(cctx, args)
 		cancel()
 	}
 	t := b.now().Unix()
@@ -393,7 +393,7 @@ func (b *Backups) push(ctx context.Context, j *BackupJob, r *BackupRun, info rpc
 	var res rpc.BackupPushResult
 	if err == nil {
 		cctx, cancel := context.WithTimeout(ctx, backupHelperTimeout)
-		err = b.h.Call(cctx, rpc.ActionBackupPush, rpc.BackupPushArgs{ID: info.ID, Target: spec}, &res)
+		res, err = b.h.BackupPush(cctx, rpc.BackupPushArgs{ID: info.ID, Target: spec})
 		cancel()
 	}
 	if err == nil && (res.SHA256 != info.SHA256 || res.Size != info.Size) {
@@ -470,7 +470,7 @@ func (b *Backups) removeCopies(ctx context.Context, r *BackupRun) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	err = b.h.Call(cctx, rpc.ActionBackupRemoteDelete, rpc.BackupRemoteDeleteArgs{ID: r.ArchiveID, Target: spec}, nil)
+	err = b.h.BackupRemoteDelete(cctx, rpc.BackupRemoteDeleteArgs{ID: r.ArchiveID, Target: spec})
 	var he *rpc.Error
 	if errors.As(err, &he) && he.Code == rpc.CodeNotFound {
 		return nil
@@ -482,7 +482,7 @@ func (b *Backups) removeCopies(ctx context.Context, r *BackupRun) error {
 func (b *Backups) deleteArchive(ctx context.Context, id string) error {
 	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	err := b.h.Call(cctx, rpc.ActionBackupDelete, rpc.BackupIDArgs{ID: id}, nil)
+	err := b.h.BackupDelete(cctx, id)
 	var he *rpc.Error
 	if errors.As(err, &he) && he.Code == rpc.CodeNotFound {
 		return nil
@@ -573,7 +573,34 @@ var (
 	RunSort   = []string{"started_at", "domain", "status", "size"}
 	RunFilter = []string{"site", "job", "status", "source"}
 	runStatus = []string{"running", "ok", "failed"}
+
+	jobSortCols = map[string]string{
+		"domain":     "s.domain",
+		"schedule":   "j.schedule",
+		"enabled":    "j.enabled",
+		"created_at": "j.created_at",
+	}
+	runSortCols = map[string]string{
+		"started_at": "started_at",
+		"domain":     "domain",
+		"status":     "status",
+		"size":       "size",
+	}
 )
+
+func resolveSort(field, def string, allow map[string]string, desc bool) (string, error) {
+	if field == "" {
+		field = def
+	}
+	col, ok := allow[field]
+	if !ok {
+		return "", fieldErr("sort", "invalid sort field")
+	}
+	if desc {
+		col += " DESC"
+	}
+	return col, nil
+}
 
 func likeEscape(q string) string {
 	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
@@ -596,13 +623,9 @@ func (b *Backups) ListJobs(q ListQuery) ([]*BackupJob, int, error) {
 	if err := b.db.QueryRow(`SELECT COUNT(*) FROM backup_jobs j JOIN sites s ON s.id = j.site_id WHERE `+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	sortField := q.SortField
-	if sortField == "" {
-		sortField = "domain"
-	}
-	col := map[string]string{"domain": "s.domain", "schedule": "j.schedule", "enabled": "j.enabled", "created_at": "j.created_at"}[sortField]
-	if q.SortDesc {
-		col += " DESC"
+	col, err := resolveSort(q.SortField, "domain", jobSortCols, q.SortDesc)
+	if err != nil {
+		return nil, 0, err
 	}
 	perPage := q.PerPage
 	if perPage <= 0 {
@@ -795,12 +818,9 @@ func (b *Backups) ListRuns(q ListQuery) ([]*BackupRun, int, error) {
 	if err := b.db.QueryRow(`SELECT COUNT(*) FROM backup_runs WHERE `+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := q.SortField // allowlisted by ParseList
-	if order == "" {
-		order = "started_at"
-	}
-	if q.SortDesc {
-		order += " DESC"
+	order, err := resolveSort(q.SortField, "started_at", runSortCols, q.SortDesc)
+	if err != nil {
+		return nil, 0, err
 	}
 	perPage := q.PerPage
 	if perPage <= 0 {
@@ -880,7 +900,8 @@ func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args rpc.Bac
 		if err != nil {
 			return err
 		}
-		return b.h.Call(ctx, rpc.ActionBackupPull, rpc.BackupPullArgs{ID: r.ArchiveID, SHA256: r.SHA256, Target: spec}, nil)
+		_, err = b.h.BackupPull(ctx, rpc.BackupPullArgs{ID: r.ArchiveID, SHA256: r.SHA256, Target: spec})
+		return err
 	}
 	pulled := false
 	if !r.LocalPresent {
@@ -894,12 +915,11 @@ func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args rpc.Bac
 			}
 		}()
 	}
-	var res rpc.BackupRestoreResult
-	err := b.h.Call(ctx, rpc.ActionBackupRestore, args, &res)
+	_, err := b.h.BackupRestore(ctx, args)
 	var he *rpc.Error
 	if errors.As(err, &he) && he.Code == rpc.CodeNotFound && !pulled && r.RemoteStatus == "ok" && r.TargetID != nil {
 		if err = pull(); err == nil { // the local file vanished: the pulled copy stays
-			err = b.h.Call(ctx, rpc.ActionBackupRestore, args, &res)
+			_, err = b.h.BackupRestore(ctx, args)
 		}
 	}
 	return err

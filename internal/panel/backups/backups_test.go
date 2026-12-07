@@ -1073,3 +1073,41 @@ func TestBackupDeleteRunDeletesRemoteCopy(t *testing.T) {
 		t.Fatal("run removed although the remote copy is still there")
 	}
 }
+
+func TestListSortValidation(t *testing.T) {
+	e := newBkTestEnv(t)
+
+	for _, f := range []string{"", "domain", "schedule", "enabled", "created_at"} {
+		if _, _, err := e.bk.ListJobs(ListQuery{SortField: f, SortDesc: true}); err != nil {
+			t.Fatalf("ListJobs(%q): %v", f, err)
+		}
+	}
+	for _, f := range []string{"", "started_at", "domain", "status", "size"} {
+		if _, _, err := e.bk.ListRuns(ListQuery{SortField: f, SortDesc: true}); err != nil {
+			t.Fatalf("ListRuns(%q): %v", f, err)
+		}
+	}
+	for _, f := range []string{"", "name", "type", "created_at"} {
+		if _, _, err := e.bk.ListTargets(ListQuery{SortField: f, SortDesc: true}); err != nil {
+			t.Fatalf("ListTargets(%q): %v", f, err)
+		}
+	}
+
+	assertInvalid := func(name string, err error) {
+		t.Helper()
+		requireErrKind(t, err, KindValidation, "validation_failed")
+		var be *Error
+		if !errors.As(err, &be) || len(be.Fields) != 1 || be.Fields[0].Field != "sort" {
+			t.Fatalf("%s: expected sort field error, got %v", name, err)
+		}
+	}
+
+	for _, bad := range []string{"bogus", "name; DROP TABLE backup_jobs--"} {
+		_, _, err := e.bk.ListJobs(ListQuery{SortField: bad})
+		assertInvalid("ListJobs/"+bad, err)
+		_, _, err = e.bk.ListRuns(ListQuery{SortField: bad})
+		assertInvalid("ListRuns/"+bad, err)
+		_, _, err = e.bk.ListTargets(ListQuery{SortField: bad})
+		assertInvalid("ListTargets/"+bad, err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/sealedcfg"
 )
 
 // BackupTarget is a remote destination for archives. Config carries only
@@ -80,14 +81,7 @@ func (b *Backups) target(id int64) (*BackupTarget, error) {
 
 func (b *Backups) openSecrets(t *BackupTarget) (rpc.TargetSecrets, error) {
 	var s rpc.TargetSecrets
-	if len(t.secret) == 0 {
-		return s, nil
-	}
-	raw, err := b.open(t.secret)
-	if err != nil {
-		return s, err
-	}
-	err = json.Unmarshal([]byte(raw), &s)
+	err := sealedcfg.OpenSecrets(b.sealer, "backup-target", t.secret, &s)
 	return s, err
 }
 
@@ -184,12 +178,10 @@ func (b *Backups) store(in TargetInput, prev *BackupTarget, prevSecrets rpc.Targ
 	if b.db.QueryRow(`SELECT 1 FROM backup_targets WHERE name = ? AND id != ?`, in.Name, id).Scan(&one) == nil {
 		return "", nil, fieldErr("name", "is already used by another target")
 	}
-	raw, _ := json.Marshal(sec)
-	if secret, err = b.seal(string(raw)); err != nil {
-		if errors.Is(err, errNoKey) {
-			return "", nil, newError(KindUnavailable, "no_key", "storing credentials is not available: no key file is configured")
+	if secret, err = sealedcfg.SealSecrets(b.sealer, "backup-target", sec, ""); err != nil {
+		if !sealedcfg.IsKind(err, KindUnavailable) {
+			log.Printf("backups: seal: %v", err)
 		}
-		log.Printf("backups: seal: %v", err)
 		return "", nil, err
 	}
 	cb, _ := json.Marshal(spec.WithoutSecrets())

@@ -25,45 +25,28 @@ import (
 
 	"meow/internal/core/secrets"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/sealedcfg"
 )
 
 // ErrorKind classifies domain errors from Notifier without HTTP status codes.
-type ErrorKind int
+type ErrorKind = sealedcfg.ErrorKind
 
 const (
-	KindNotFound ErrorKind = iota + 1
-	KindValidation
-	KindUnavailable
+	KindNotFound    = sealedcfg.KindNotFound
+	KindValidation  = sealedcfg.KindValidation
+	KindUnavailable = sealedcfg.KindUnavailable
 )
 
 // FieldError describes a validation error on a specific input field.
-type FieldError struct {
-	Field   string
-	Message string
-}
+type FieldError = sealedcfg.FieldError
 
 // Error is a domain error returned by Notifier methods.
-type Error struct {
-	Kind    ErrorKind
-	Code    string
-	Message string
-	Fields  []FieldError
-}
+type Error = sealedcfg.Error
 
-func (e *Error) Error() string { return e.Code + ": " + e.Message }
-
-func newError(kind ErrorKind, code, msg string) *Error {
-	return &Error{Kind: kind, Code: code, Message: msg}
-}
-
-func fieldErr(field, message string) *Error {
-	return &Error{
-		Kind:    KindValidation,
-		Code:    "validation_failed",
-		Message: "validation failed",
-		Fields:  []FieldError{{Field: field, Message: message}},
-	}
-}
+var (
+	newError = sealedcfg.NewError
+	fieldErr = sealedcfg.FieldErr
+)
 
 const (
 	channelEmail    = "email"
@@ -203,14 +186,8 @@ func (n *Notifier) withSecretFlags(c *Channel) *Channel {
 
 func (n *Notifier) openSecrets(c *Channel) (ChannelSecrets, error) {
 	var s ChannelSecrets
-	if len(c.secret) == 0 {
-		return s, nil
-	}
-	raw, err := n.sealer.OpenCtxOrLegacy("notify", c.secret)
-	if err != nil {
-		return s, err
-	}
-	return s, json.Unmarshal(raw, &s)
+	err := sealedcfg.OpenSecrets(n.sealer, "notify", c.secret, &s)
+	return s, err
 }
 
 func (n *Notifier) channels(onlyEnabled bool) ([]*Channel, error) {
@@ -282,17 +259,17 @@ func validWebhookURL(raw string, allowInsecure bool) bool {
 func (n *Notifier) build(in ChannelInput, prev *Channel) (ChannelConfig, ChannelSecrets, error) {
 	cfg, sec := in.Config, in.Secrets
 	if prev != nil && prev.Type == in.Type {
-		old, err := n.openSecrets(prev)
-		if err != nil {
-			return cfg, sec, err
-		}
-		for _, p := range []struct {
-			dst *string
-			src string
-		}{{&sec.Password, old.Password}, {&sec.BotToken, old.BotToken}, {&sec.URL, old.URL}, {&sec.SigningSecret, old.SigningSecret}} {
-			if *p.dst == "" {
-				*p.dst = p.src
+		if err := sealedcfg.MergeSecrets(n.sealer, "notify", prev.secret, &sec, func(dst *ChannelSecrets, old ChannelSecrets) {
+			for _, p := range []struct {
+				dst *string
+				src string
+			}{{&dst.Password, old.Password}, {&dst.BotToken, old.BotToken}, {&dst.URL, old.URL}, {&dst.SigningSecret, old.SigningSecret}} {
+				if *p.dst == "" {
+					*p.dst = p.src
+				}
 			}
+		}); err != nil {
+			return cfg, sec, err
 		}
 	}
 	var keepCfg ChannelConfig
@@ -358,12 +335,10 @@ func (n *Notifier) store(in ChannelInput, prev *Channel) (cfg string, secret []b
 	if n.db.QueryRow(`SELECT 1 FROM notification_channels WHERE name = ? AND id != ?`, in.Name, id).Scan(&one) == nil {
 		return "", nil, fieldErr("name", "is already used by another channel")
 	}
-	raw, _ := json.Marshal(s)
-	if secret, err = n.sealer.SealCtx("notify", raw); err != nil {
-		if errors.Is(err, secrets.ErrNoKey) {
-			return "", nil, newError(KindUnavailable, "no_key", "storing secrets is not available: no key file is configured")
+	if secret, err = sealedcfg.SealSecrets(n.sealer, "notify", s, ""); err != nil {
+		if !sealedcfg.IsKind(err, KindUnavailable) {
+			log.Printf("monitor: seal: %v", err)
 		}
-		log.Printf("monitor: seal: %v", err)
 		return "", nil, err
 	}
 	cb, _ := json.Marshal(c)

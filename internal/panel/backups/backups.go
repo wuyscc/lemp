@@ -17,47 +17,30 @@ import (
 
 	"meow/internal/core/secrets"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/sealedcfg"
 )
 
 // ErrorKind classifies domain errors from Backups without HTTP status codes.
-type ErrorKind int
+type ErrorKind = sealedcfg.ErrorKind
 
 const (
-	KindNotFound ErrorKind = iota + 1
-	KindConflict
-	KindValidation
-	KindUnavailable
-	KindBadGateway
+	KindNotFound    = sealedcfg.KindNotFound
+	KindConflict    = sealedcfg.KindConflict
+	KindValidation  = sealedcfg.KindValidation
+	KindUnavailable = sealedcfg.KindUnavailable
+	KindBadGateway  = sealedcfg.KindBadGateway
 )
 
 // FieldError describes a validation error on a specific input field.
-type FieldError struct {
-	Field   string
-	Message string
-}
+type FieldError = sealedcfg.FieldError
 
 // Error is a domain error returned by Backups methods.
-type Error struct {
-	Kind    ErrorKind
-	Code    string
-	Message string
-	Fields  []FieldError
-}
+type Error = sealedcfg.Error
 
-func (e *Error) Error() string { return e.Code + ": " + e.Message }
-
-func newError(kind ErrorKind, code, msg string) *Error {
-	return &Error{Kind: kind, Code: code, Message: msg}
-}
-
-func fieldErr(field, message string) *Error {
-	return &Error{
-		Kind:    KindValidation,
-		Code:    "validation_failed",
-		Message: "validation failed",
-		Fields:  []FieldError{{Field: field, Message: message}},
-	}
-}
+var (
+	newError = sealedcfg.NewError
+	fieldErr = sealedcfg.FieldErr
+)
 
 // ListQuery describes pagination, sorting, and filtering for list methods.
 type ListQuery struct {
@@ -703,11 +686,10 @@ func (b *Backups) build(in JobInput, prev *BackupJob) (secret []byte, dbs string
 	case !in.Encrypted && in.Passphrase != "":
 		bad = append(bad, FieldError{Field: "passphrase", Message: "is only used when encryption is on"})
 	case in.Encrypted && in.Passphrase != "":
-		if secret, err = b.seal(in.Passphrase); err != nil {
-			if errors.Is(err, errNoKey) {
-				return nil, "", newError(KindUnavailable, "no_key", "backup encryption is not available: no key file is configured")
+		if secret, err = sealedcfg.SealValue(b.sealer, "backup-target", []byte(in.Passphrase), "backup encryption is not available: no key file is configured"); err != nil {
+			if !sealedcfg.IsKind(err, KindUnavailable) {
+				log.Printf("backups: seal: %v", err)
 			}
-			log.Printf("backups: seal: %v", err)
 			return nil, "", err
 		}
 	case in.Encrypted && (prev == nil || len(prev.secret) == 0):

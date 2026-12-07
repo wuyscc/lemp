@@ -10,6 +10,7 @@ import (
 
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/sealedcfg"
 )
 
 // toolHelperTimeout bounds one helper call; starting a job and reading its
@@ -89,4 +90,37 @@ func helperErr(err error) error {
 		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")
 	}
 	return api.Err(fiber.StatusBadGateway, "helper_failed", "the privileged helper failed to apply the change")
+}
+
+// mapDomainErr translates sealedcfg.Error values from domain services into HTTP
+// api.Error responses, passing non-domain errors through unchanged.
+func mapDomainErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var de *sealedcfg.Error
+	if !errors.As(err, &de) {
+		return err
+	}
+	status := fiber.StatusInternalServerError
+	switch de.Kind {
+	case sealedcfg.KindNotFound:
+		status = fiber.StatusNotFound
+	case sealedcfg.KindConflict:
+		status = fiber.StatusConflict
+	case sealedcfg.KindValidation:
+		status = fiber.StatusUnprocessableEntity
+	case sealedcfg.KindUnavailable:
+		status = fiber.StatusServiceUnavailable
+	case sealedcfg.KindBadGateway:
+		status = fiber.StatusBadGateway
+	}
+	var fields []api.FieldError
+	if len(de.Fields) > 0 {
+		fields = make([]api.FieldError, len(de.Fields))
+		for i, f := range de.Fields {
+			fields[i] = api.FieldError{Field: f.Field, Message: f.Message}
+		}
+	}
+	return &api.Error{Status: status, Code: de.Code, Message: de.Message, Fields: fields}
 }

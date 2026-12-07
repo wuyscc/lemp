@@ -8,14 +8,12 @@ import (
 	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/asn1"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
 	"strings"
 )
 
@@ -220,23 +218,12 @@ func verifyPasskeyAssertion(a parsedAssertion, challenge []byte, rpID, origin st
 func verifyWebAuthnSignature(alg int, pubKey, signedData, sig []byte) bool {
 	switch alg {
 	case coseAlgES256:
-		if len(pubKey) != 65 || pubKey[0] != 0x04 {
+		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), pubKey)
+		if err != nil {
 			return false
-		}
-		var ecdsaSig struct {
-			R, S *big.Int
-		}
-		rest, err := asn1.Unmarshal(sig, &ecdsaSig)
-		if err != nil || len(rest) != 0 || ecdsaSig.R == nil || ecdsaSig.S == nil {
-			return false
-		}
-		pub := &ecdsa.PublicKey{
-			Curve: elliptic.P256(),
-			X:     new(big.Int).SetBytes(pubKey[1:33]),
-			Y:     new(big.Int).SetBytes(pubKey[33:65]),
 		}
 		digest := sha256.Sum256(signedData)
-		return ecdsa.Verify(pub, digest[:], ecdsaSig.R, ecdsaSig.S)
+		return ecdsa.VerifyASN1(pub, digest[:], sig)
 	case coseAlgEdDSA:
 		if len(pubKey) != ed25519.PublicKeySize {
 			return false

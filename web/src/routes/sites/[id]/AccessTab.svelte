@@ -6,8 +6,8 @@
 	import RedirectsEditor from '#lib/components/RedirectsEditor.svelte';
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import type { SiteRules } from '#lib/api/rules.js';
-	import { accessSchema } from '#lib/schemas/sites.js';
-	import { authBody, siteBody, siteFormError, updateSite, type Site } from '#lib/api/sites.js';
+	import { accessSchema, authBody, siteBody, siteFormError } from '#lib/schemas/sites.js';
+	import { updateSite, type Site } from '#lib/api/sites.js';
 
 	let { site, rules, saved }: { site: Site; rules: SiteRules; saved: () => Promise<void> } = $props();
 	let formError = $state('');

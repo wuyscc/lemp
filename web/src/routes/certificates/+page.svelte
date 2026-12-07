@@ -18,6 +18,7 @@
 	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
 	import { formError, requestError } from '#lib/errors.js';
+	import { toast } from '#lib/toast.svelte.js';
 
 	let { data } = $props();
 	// svelte-ignore state_referenced_locally
@@ -64,6 +65,7 @@
 			}
 			issueOpen = false;
 			await invalidateAll();
+			toast.success(`Issued certificate for ${form.data.domain}`);
 		}
 	});
 	const upload = superForm(defaults({ domain: '', cert: '', key: '' }, zod4(uploadSch)), {
@@ -82,6 +84,7 @@
 			}
 			uploadOpen = false;
 			await invalidateAll();
+			toast.success(`Uploaded certificate for ${form.data.domain}`);
 		}
 	});
 	const { form: iForm, errors: iErrors, enhance: iEnhance, submitting: iSubmitting, reset: iReset } = issue;
@@ -102,22 +105,24 @@
 	let confirm = $state('');
 	let busy = $state(false);
 	let actionError = $state('');
-	async function act(run: () => Promise<void>, done: () => void) {
+	async function act(run: () => Promise<void>, done: () => void, successMsg: string) {
 		busy = true;
 		actionError = '';
 		try {
 			await run();
 		} catch (e) {
 			actionError = requestError(e);
+			toast.error(actionError);
 			return;
 		} finally {
 			busy = false;
 		}
 		done();
 		await invalidateAll();
+		toast.success(successMsg);
 	}
-	const renew = () => toRenew && act(() => renewCert(toRenew!.domain), () => (toRenew = null));
-	const remove = () => toDelete && act(() => deleteCert(toDelete!.domain), () => (toDelete = null));
+	const renew = () => toRenew && act(() => renewCert(toRenew!.domain), () => (toRenew = null), `Renewed certificate for ${toRenew.domain}`);
+	const remove = () => toDelete && act(() => deleteCert(toDelete!.domain), () => (toDelete = null), `Deleted certificate for ${toDelete.domain}`);
 	const fmt = (iso: string) => iso.slice(0, 10);
 </script>
 

@@ -3,7 +3,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ArrowDown, ArrowUp, Plus, Search, Trash2 } from '@lucide/svelte';
+	import { ArrowDown, ArrowUp, Plus, Power, Search, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -14,9 +14,11 @@
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
 	import { ApiError } from '#lib/api/client.js';
-	import { createSiteSchema, domainSchema } from '#lib/schemas/sites.js';
-	import { authBody, createSite, siteFormError, type Site } from '#lib/api/sites.js';
+	import { authBody, createSiteSchema, domainSchema, siteBody, siteFormError } from '#lib/schemas/sites.js';
+	import { createSite, getSite, updateSite, type Site } from '#lib/api/sites.js';
 	import { runTool } from '#lib/api/tools.js';
+	import { requestError } from '#lib/errors.js';
+	import { toast } from '#lib/toast.svelte.js';
 	import ImportSites from '#lib/components/ImportSites.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 
@@ -31,6 +33,23 @@
 	let createOpen = $state(false);
 	let toDelete = $state<Site | null>(null);
 	let formError = $state('');
+	let toggling = $state<Record<number, boolean>>({});
+
+	async function toggleStatus(s: Site) {
+		if (toggling[s.id]) return;
+		const next = s.status === 'active' ? 'disabled' : 'active';
+		toggling[s.id] = true;
+		try {
+			const full = await getSite(s.id);
+			await updateSite(s.id, siteBody(full, { status: next }));
+			await invalidateAll();
+			toast.success(`${s.domain} ${next === 'active' ? 'enabled' : 'disabled'}`);
+		} catch (e) {
+			toast.error(`${s.domain}: ${requestError(e)}`);
+		} finally {
+			delete toggling[s.id];
+		}
+	}
 
 	function go(changes: Record<string, string | null>) {
 		const u = new URL(page.url.href);
@@ -218,9 +237,20 @@
 							<span class="md:hidden">Created </span><time datetime={s.created_at}>{s.created_at.slice(0, 10)}</time>
 						</td>
 						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							<Button variant="outline" size="icon-sm" aria-label="Delete {s.domain}" onclick={() => (toDelete = s)}>
-								<Trash2 />
-							</Button>
+							<span class="inline-flex items-center gap-1">
+								<Button
+									variant="outline"
+									size="sm"
+									disabled={!!toggling[s.id]}
+									onclick={() => toggleStatus(s)}
+									class="h-8 text-[10px] tracking-[0.12em] uppercase"
+								>
+									<Power class="size-3" />{toggling[s.id] ? 'Saving…' : s.status === 'active' ? 'Disable' : 'Enable'}
+								</Button>
+								<Button variant="outline" size="icon-sm" aria-label="Delete {s.domain}" onclick={() => (toDelete = s)}>
+									<Trash2 />
+								</Button>
+							</span>
 						</td>
 					</tr>
 				{/each}

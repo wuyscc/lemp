@@ -8,8 +8,9 @@
 	import IniFields from '#lib/components/IniFields.svelte';
 	import type { PHPRules } from '#lib/api/rules.js';
 	import { iniFromApi, iniToApi } from '#lib/schemas/php.js';
-	import { poolSchema } from '#lib/schemas/sites.js';
-	import { siteBody, siteFormError, updateSite, type PhpInfo, type Site } from '#lib/api/sites.js';
+	import { poolSchema, siteBody, siteFormError } from '#lib/schemas/sites.js';
+	import type { PhpInfo } from '#lib/api/php.js';
+	import { updateSite, type Site } from '#lib/api/sites.js';
 
 	let { site, php, rules, saved }: { site: Site; php: PhpInfo; rules: PHPRules; saved: () => Promise<void> } = $props();
 	let formError = $state('');

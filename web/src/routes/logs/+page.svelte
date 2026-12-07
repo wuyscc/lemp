@@ -3,10 +3,12 @@
 	import { ArrowDown, Radio, Search } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import { requestError } from '#lib/errors.js';
-	import { GROUP_LABEL, LINE_CHOICES, MAX_BUFFER, MAX_QUERY, tailLog, type LogFile } from '#lib/api/system.js';
+	import { tailLog, type LogFile } from '#lib/api/system.js';
+	import { GROUP_LABEL, LINE_CHOICES, MAX_BUFFER, MAX_QUERY } from '#lib/format.js';
 
 	let { data } = $props();
 	const groups = $derived(
@@ -148,7 +150,7 @@
 			tabindex="0"
 			aria-label="Log output"
 			aria-busy={loading}
-			class="h-[60vh] overflow-auto p-3 text-[11px] leading-relaxed whitespace-pre-wrap break-all md:text-xs">{#if rows.length === 0}<span class="text-muted-foreground">{loading ? 'Loading…' : q ? 'No matching lines.' : 'The log is empty.'}</span>{:else}{rows.join('\n')}{/if}</pre>
+			class="h-[60vh] overflow-auto p-3 text-[11px] leading-relaxed whitespace-pre-wrap break-all md:text-xs">{#if rows.length === 0 && loading}<span class="grid gap-2">{#each ['w-3/4', 'w-5/6', 'w-2/3', 'w-4/5', 'w-1/2', 'w-11/12', 'w-3/5', 'w-4/6'] as w, i (i)}<Skeleton class="h-3.5 {w}" />{/each}</span>{:else if rows.length === 0}<span class="text-muted-foreground">{q ? 'No matching lines.' : 'The log is empty.'}</span>{:else}{rows.join('\n')}{/if}</pre>
 		<Button variant="outline" size="icon-sm" aria-label="Scroll to bottom" onclick={toBottom} class="absolute right-3 bottom-3 bg-card"><ArrowDown /></Button>
 	</div>
 	<p class="pt-2 text-xs text-muted-foreground">{rows.length} {rows.length === 1 ? 'line' : 'lines'}{q ? ` matching “${q}”` : ''}</p>

@@ -12,6 +12,7 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import type { Meta } from '#lib/api/client.js';
 	import { formError, requestError } from '#lib/errors.js';
+	import { toast } from '#lib/toast.svelte.js';
 	import { restoreSchema } from '#lib/schemas/backups.js';
 	import {
 		deleteBackupRun,
@@ -57,18 +58,21 @@
 	let actionError = $state('');
 	async function deleteRun() {
 		if (!runToDelete) return;
+		const domain = runToDelete.domain;
 		busy = true;
 		actionError = '';
 		try {
 			await deleteBackupRun(runToDelete.id);
 		} catch (e) {
 			actionError = requestError(e);
+			toast.error(actionError);
 			return;
 		} finally {
 			busy = false;
 		}
 		runToDelete = null;
 		await invalidateAll();
+		toast.success(`Deleted backup run for ${domain}`);
 	}
 
 	let restoring = $state<BackupRun | null>(null);
@@ -82,6 +86,7 @@
 		async onUpdate({ form }) {
 			restoreError = '';
 			if (!form.valid || !restoring || confirm !== restoring.domain) return;
+			const domain = restoring.domain;
 			try {
 				await restoreBackupRun(restoring.id, form.data);
 			} catch (e) {
@@ -90,6 +95,7 @@
 			}
 			restoring = null;
 			await invalidateAll();
+			toast.success(`Restore started for ${domain}`);
 		}
 	});
 	const { form: rForm, errors: rErrors, enhance: rEnhance, submitting: rSubmitting, reset: rReset } = rf;

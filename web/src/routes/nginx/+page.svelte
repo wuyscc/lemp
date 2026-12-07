@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { FlaskConical, Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -170,7 +171,14 @@
 		<div class="grid min-w-0 gap-4">
 			<Panel title={current ? current.name : 'Editor'}>
 				{#if !current}
-					<p class="text-sm text-muted-foreground">{loadingFile ? 'Loading…' : 'Pick a file from the list, or create one.'}</p>
+					{#if loadingFile}
+						<div class="grid gap-3" aria-busy="true" aria-label="Loading file">
+							<Skeleton class="h-5 w-24" />
+							<Skeleton class="h-[50vh] w-full" />
+						</div>
+					{:else}
+						<p class="text-sm text-muted-foreground">Pick a file from the list, or create one.</p>
+					{/if}
 				{:else}
 					<div class="grid gap-3">
 						{#if current.state}<div><Chip>{STATE_LABEL[current.state] ?? current.state}</Chip></div>{/if}

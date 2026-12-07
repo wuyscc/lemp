@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { Eye, Power, PowerOff, RotateCcw, Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import Chip from '#lib/components/Chip.svelte';
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
 	import { requestError } from '#lib/errors.js';
@@ -179,7 +180,17 @@
 		{/each}
 	</ul>
 {:else if !loadError}
-	<p class="text-sm text-muted-foreground">Loading…</p>
+	<ul class="grid gap-px border bg-border" aria-busy="true" aria-label="Loading snippets">
+		{#each [0, 1, 2, 3] as i (i)}
+			<li class="flex items-center justify-between gap-3 bg-card px-4 py-3">
+				<div class="grid gap-1.5">
+					<Skeleton class="h-4 w-36" />
+					<Skeleton class="h-3 w-64" />
+				</div>
+				<Skeleton class="h-8 w-20 shrink-0" />
+			</li>
+		{/each}
+	</ul>
 {/if}
 
 <p role="status" class="pt-3 text-xs text-ok">{notice}</p>

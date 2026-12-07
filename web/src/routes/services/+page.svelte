@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
-	import { Play, RefreshCw, RotateCw, Square } from '@lucide/svelte';
+	import { FileCheck2, Play, RefreshCw, RotateCw, Square, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import Modal from '#lib/components/Modal.svelte';
@@ -8,13 +8,15 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import ServiceBadge from '#lib/components/ServiceBadge.svelte';
 	import { requestError } from '#lib/errors.js';
-	import { serviceAction, type Service, type ServiceAction } from '#lib/api/system.js';
+	import { serviceAction, testServiceConfig, type Service, type ServiceAction } from '#lib/api/system.js';
+	import { toast } from '#lib/toast.svelte.js';
 
 	let { data } = $props();
 	let busy = $state<string | null>(null); // "unit action"
 	let error = $state('');
 	let toStop = $state<Service | null>(null);
 	let refreshing = $state(false);
+	let testResult = $state<{ service: Service; ok: boolean; output: string } | null>(null);
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
@@ -27,12 +29,29 @@
 		try {
 			await serviceAction(s.unit, action);
 			toStop = null;
+			toast.success(`${s.name} ${action}ed`);
 		} catch (e) {
 			error = `${s.name}: ${requestError(e)}`;
+			toast.error(error);
 		} finally {
 			busy = null;
 		}
 		await invalidateAll();
+	}
+	async function testConfig(s: Service) {
+		busy = `${s.unit} test`;
+		error = '';
+		try {
+			const res = await testServiceConfig(s.unit);
+			testResult = { service: s, ok: res.ok, output: res.output };
+			if (res.ok) toast.success(`${s.name} config test passed`);
+			else toast.error(`${s.name} config test failed`);
+		} catch (e) {
+			error = `${s.name}: ${requestError(e)}`;
+			toast.error(error);
+		} finally {
+			busy = null;
+		}
 	}
 	async function refresh() {
 		refreshing = true;
@@ -52,6 +71,26 @@
 </PageHeader>
 
 {#if error}<p role="alert" class="mb-4 border border-destructive px-3 py-2 text-xs text-destructive">{error}</p>{/if}
+
+{#if testResult}
+	<div class="mb-4 border bg-card p-3 text-xs {testResult.ok ? 'border-ok/50' : 'border-destructive'}">
+		<div class="mb-1.5 flex items-center justify-between gap-2">
+			<div class="flex items-center gap-2 text-[10px] tracking-[0.14em] uppercase">
+				<span class="font-medium">{testResult.service.name} ({testResult.service.unit}) config test</span>
+				<span class={testResult.ok ? 'text-ok' : 'text-destructive'}>{testResult.ok ? 'OK' : 'Failed'}</span>
+			</div>
+			<button
+				type="button"
+				onclick={() => (testResult = null)}
+				aria-label="Dismiss config test output"
+				class="flex size-5 items-center justify-center text-muted-foreground hover:text-foreground"
+			>
+				<X class="size-3.5" />
+			</button>
+		</div>
+		<pre class="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">{testResult.output || (testResult.ok ? 'Syntax OK' : 'Test failed with no output')}</pre>
+	</div>
+{/if}
 
 {#if data.error}
 	<HelperUnavailable />
@@ -74,6 +113,11 @@
 					<td class={td}><ServiceBadge status={s.status} /></td>
 					<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 						<span class="inline-flex flex-wrap gap-1 max-md:mt-1">
+							{#if s.kind === 'nginx' || s.kind === 'php-fpm'}
+								<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => testConfig(s)} class={btn}>
+									<FileCheck2 />{busy === `${s.unit} test` ? 'Testing…' : 'Test config'}
+								</Button>
+							{/if}
 							<Button variant="outline" size="sm" disabled={isBusy(s) || s.status === 'active'} onclick={() => run(s, 'start')} class={btn}><Play />Start</Button>
 							<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => run(s, 'restart')} class={btn}><RotateCw />Restart</Button>
 							<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => run(s, 'reload')} class={btn}><RefreshCw />Reload</Button>

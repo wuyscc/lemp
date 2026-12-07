@@ -4,6 +4,7 @@
 	import { ChevronRight, File as FileIcon, Folder, FolderPlus, Link, Pencil, RefreshCw, Save, TextCursorInput, Trash2, Upload } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
@@ -330,7 +331,22 @@
 	</div>
 	{#if listing.truncated}<p class="pt-2 text-xs text-muted-foreground">Only the first entries are shown.</p>{/if}
 {:else if loading}
-	<p class="text-sm text-muted-foreground">Loading…</p>
+	<div class="grid gap-px border bg-border" aria-busy="true" aria-label="Loading files">
+		{#each [0, 1, 2, 3, 4] as i (i)}
+			<div class="flex items-center justify-between gap-4 bg-card px-3 py-2.5">
+				<div class="flex items-center gap-2">
+					<Skeleton class="size-4 shrink-0" />
+					<Skeleton class="h-4 w-40" />
+				</div>
+				<div class="hidden items-center gap-6 md:flex">
+					<Skeleton class="h-3.5 w-14" />
+					<Skeleton class="h-3.5 w-24" />
+					<Skeleton class="h-3.5 w-12" />
+				</div>
+				<Skeleton class="h-7 w-20" />
+			</div>
+		{/each}
+	</div>
 {/if}
 
 <Modal bind:open={folderOpen} title="New folder">

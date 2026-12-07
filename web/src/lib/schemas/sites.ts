@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import type { PHPRules, SiteRules } from '#lib/api/rules.js';
+import type { Redirect, Site } from '#lib/api/sites.js';
+import { applyApiError, type SuperForm } from '#lib/errors.js';
 import { iniSchema } from './php.js';
 
-export type Redirect = { from: string; to: string; code: 301 | 302 };
+export type { Redirect };
 
 const validPath = (pathRe: RegExp, p: string) =>
 	pathRe.test(p) && !p.includes('//') && !`${p}/`.includes('/./') && !`${p}/`.includes('/../');
@@ -117,4 +119,38 @@ export function poolSchema(r: PHPRules) {
 
 export function accessSchema(r: SiteRules, hadAuth: boolean) {
 	return z.object({ redirects: redirectsSchema(r), ...authFields }).superRefine((v, ctx) => checkAuth(v, ctx, hadAuth, r));
+}
+
+/** PUT /sites/:id replaces the whole site, so every tab sends the stored values plus its own changes. */
+export function siteBody(s: Site, patch: Record<string, unknown>) {
+	return {
+		domain: s.domain,
+		status: s.status,
+		php_version: s.php_version,
+		root: s.root,
+		redirects: s.redirects,
+		ssl: s.ssl,
+		monitor: s.monitor,
+		monitor_path: s.monitor_path,
+		basic_auth: s.basic_auth ? { user: s.basic_auth.user, password: '' } : null,
+		pool: s.pool,
+		ini: s.ini,
+		...patch
+	};
+}
+
+/** API basic_auth value from the flat form fields. */
+export const authBody = (v: { auth_enabled: boolean; auth_user: string; auth_password: string }) =>
+	v.auth_enabled ? { user: v.auth_user, password: v.auth_password } : null;
+
+export const SITE_FIELD_RENAMES: Record<string, string> = {
+	'basic_auth.user': 'auth_user',
+	'basic_auth.password': 'auth_password',
+	'pool.pm': 'pm',
+	'pool.max_children': 'max_children'
+};
+
+/** Maps site API field errors onto a site form using `SITE_FIELD_RENAMES`. */
+export function siteFormError(form: SuperForm, e: unknown): string {
+	return applyApiError(form, e, SITE_FIELD_RENAMES);
 }

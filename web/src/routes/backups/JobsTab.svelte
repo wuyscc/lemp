@@ -10,6 +10,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import { formError, requestError } from '#lib/errors.js';
+	import { toast } from '#lib/toast.svelte.js';
 	import { CUSTOM, PRESETS, describeSchedule } from '#lib/api/cron.js';
 	import { validSchedule } from '#lib/schemas/cron.js';
 	import { jobSchema } from '#lib/schemas/backups.js';
@@ -66,6 +67,7 @@
 		async onUpdate({ form }) {
 			jobError = '';
 			if (!form.valid) return;
+			const wasEditing = editing !== null;
 			try {
 				if (editing) await updateBackupJob(editing.id, form.data);
 				else await createBackupJob(form.data);
@@ -75,6 +77,7 @@
 			}
 			jobOpen = false;
 			await invalidateAll();
+			toast.success(wasEditing ? 'Backup job updated' : 'Backup job created');
 		}
 	});
 	const { form, errors, enhance, submitting, reset } = jf;
@@ -128,8 +131,10 @@
 				keep_local: j.keep_local,
 				enabled: !j.enabled
 			});
+			toast.success(`${j.enabled ? 'Disabled' : 'Enabled'} backup job for ${j.domain}`);
 		} catch (e) {
 			toggleError = requestError(e);
+			toast.error(toggleError);
 		}
 		await invalidateAll();
 	}
@@ -137,8 +142,10 @@
 		toggleError = '';
 		try {
 			await runBackupJob(j.id);
+			toast.success(`Backup started for ${j.domain}`);
 		} catch (e) {
 			toggleError = requestError(e);
+			toast.error(toggleError);
 		}
 		await invalidateAll();
 	}
@@ -148,18 +155,21 @@
 	let actionError = $state('');
 	async function deleteJob() {
 		if (!jobToDelete) return;
+		const domain = jobToDelete.domain;
 		busy = true;
 		actionError = '';
 		try {
 			await deleteBackupJob(jobToDelete.id);
 		} catch (e) {
 			actionError = requestError(e);
+			toast.error(actionError);
 			return;
 		} finally {
 			busy = false;
 		}
 		jobToDelete = null;
 		await invalidateAll();
+		toast.success(`Deleted backup job for ${domain}`);
 	}
 </script>
 

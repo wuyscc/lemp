@@ -2,6 +2,7 @@
 	import type { Component } from 'svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	let {
 		label,
 		icon: Icon,
@@ -26,7 +27,15 @@
 			<Icon class="size-3.5" />
 		</span>
 	</div>
-	<p class="mt-3 text-3xl font-medium">{value ?? '—'}{#if unit}<span class="ml-1.5 text-xs text-muted-foreground">{unit}</span>{/if}</p>
-	{#if caption}<p class="mt-1 text-xs text-muted-foreground">{caption}</p>{/if}
+	{#if value === undefined}
+		<Skeleton class="mt-3 h-8 w-20" />
+	{:else}
+		<p class="mt-3 text-3xl font-medium">{value ?? '—'}{#if unit}<span class="ml-1.5 text-xs text-muted-foreground">{unit}</span>{/if}</p>
+	{/if}
+	{#if caption}
+		<p class="mt-1 text-xs text-muted-foreground">{caption}</p>
+	{:else if value === undefined}
+		<Skeleton class="mt-2 h-3 w-28" />
+	{/if}
 	{#if meter !== undefined}<Progress value={meter} aria-label={label} class="mt-3 h-1 rounded-none" />{/if}
 </Card.Root>

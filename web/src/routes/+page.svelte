@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { Code, Database, Server, Cpu, MemoryStick, HardDrive, Activity, Clock } from '@lucide/svelte';
+	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import StatCard from '#lib/components/StatCard.svelte';
 	import Panel from '#lib/components/Panel.svelte';
@@ -11,19 +12,24 @@
 	import { listAudit, type AuditEntry } from '#lib/api/security.js';
 	import { failedJobs, listBackupJobs, type BackupJob } from '#lib/api/backups.js';
 	import { getMonitoringStatus, type Incident } from '#lib/api/monitoring.js';
-	import { bytes, getEnv, getMetrics, listServices, pct, uptime, type Env, type Metrics, type Service } from '#lib/api/system.js';
-	import { CERT_STATUS_DOT } from '#lib/status.js';
+	import { listSites, type Site } from '#lib/api/sites.js';
+	import { getEnv, getMetrics, listServices, type Env, type Metrics, type Service } from '#lib/api/system.js';
+	import { bytes, pct, uptime } from '#lib/format.js';
+	import { CERT_STATUS_DOT, RUN_STATUS_DOT } from '#lib/status.js';
 
 	let { data } = $props();
 	let env = $state<Env | null>(null);
 	let failed = $state(false);
+	let sites = $state<Site[] | null>(null);
+	let sitesFailed = $state(false);
 	let certs = $state<Cert[] | null>(null);
 	let certsFailed = $state(false);
 	let audit = $state<AuditEntry[] | null>(null);
 	let auditFailed = $state(false);
-	let backupJobs = $state<BackupJob[]>([]);
+	let backupJobs = $state<BackupJob[] | null>(null);
+	let backupJobsFailed = $state(false);
 	let incidents = $state<Incident[]>([]);
-	const failedBackups = $derived(failedJobs(backupJobs));
+	const failedBackups = $derived(failedJobs(backupJobs ?? []));
 	const lapsing = $derived((certs ?? []).filter((c) => c.status !== 'valid'));
 	const noTotp = $derived(data.user !== null && !data.user.totp_enabled);
 	const expired = $derived(lapsing.filter((c) => c.status === 'expired').length);
@@ -55,10 +61,11 @@
 		refresh();
 		const timer = setInterval(refresh, POLL_MS);
 		getEnv().then((e) => (env = e), () => (failed = true));
+		listSites('sort=domain&per_page=8').then((r) => (sites = r.data), () => (sitesFailed = true));
 		// Sorted by expiry, soonest first; the API caps a page at 100 certificates.
 		listCerts('sort=not_after&per_page=100').then((r) => (certs = r.data), () => (certsFailed = true));
 		listAudit('sort=-ts&per_page=8').then((r) => (audit = r.data), () => (auditFailed = true));
-		listBackupJobs('per_page=100').then((r) => (backupJobs = r.data), () => {});
+		listBackupJobs('per_page=100').then((r) => (backupJobs = r.data), () => (backupJobsFailed = true));
 		return () => {
 			stopped = true;
 			clearInterval(timer);
@@ -89,7 +96,14 @@
 		{#if servicesFailed && services === null}
 			<p role="alert" class="text-xs text-destructive">Could not load services.</p>
 		{:else if services === null}
-			<p class="text-xs text-muted-foreground">Loading…</p>
+			<div class="grid gap-2.5" aria-busy="true" aria-label="Loading services">
+				{#each [0, 1, 2, 3] as i (i)}
+					<div class="flex items-center justify-between gap-3">
+						<Skeleton class="h-4 w-28" />
+						<Skeleton class="h-4 w-14" />
+					</div>
+				{/each}
+			</div>
 		{:else}
 			<ul class="grid gap-2 text-sm">
 				{#each services as s (s.unit)}
@@ -101,11 +115,48 @@
 			</ul>
 		{/if}
 	</Panel>
+
+	<Panel title="Sites" href="/sites" linkLabel="All sites">
+		{#if sitesFailed}
+			<p role="alert" class="text-xs text-destructive">Could not load sites.</p>
+		{:else if sites === null}
+			<div class="grid gap-2.5" aria-busy="true" aria-label="Loading sites">
+				{#each [0, 1, 2, 3] as i (i)}
+					<div class="flex items-center justify-between gap-3">
+						<Skeleton class="h-4 w-36" />
+						<Skeleton class="h-4 w-12" />
+					</div>
+				{/each}
+			</div>
+		{:else if sites.length === 0}
+			<p class="text-xs text-muted-foreground">No sites yet.</p>
+		{:else}
+			<ul class="grid gap-2 text-sm">
+				{#each sites as s (s.id)}
+					<li class="flex items-center justify-between gap-3">
+						<a href="/sites/{s.id}" class="flex min-w-0 items-center gap-2 hover:text-primary hover:underline underline-offset-4">
+							<span class="size-1.5 shrink-0 {s.status === 'active' ? 'bg-ok' : 'bg-muted-foreground'}" aria-hidden="true"></span>
+							<span class="truncate">{s.domain}</span>
+						</a>
+						<Chip>{s.php_version ? `PHP ${s.php_version}` : 'Static'}</Chip>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</Panel>
+
 	<Panel title="Certificates" href="/certificates" linkLabel="All certificates">
 		{#if certsFailed}
 			<p role="alert" class="text-xs text-destructive">Could not load certificates.</p>
 		{:else if certs === null}
-			<p class="text-xs text-muted-foreground">Loading…</p>
+			<div class="grid gap-2.5" aria-busy="true" aria-label="Loading certificates">
+				{#each [0, 1, 2, 3] as i (i)}
+					<div class="flex items-center justify-between gap-3">
+						<Skeleton class="h-4 w-32" />
+						<Skeleton class="h-4 w-16" />
+					</div>
+				{/each}
+			</div>
 		{:else if certs.length === 0}
 			<p class="text-xs text-muted-foreground">No certificates yet.</p>
 		{:else}
@@ -125,6 +176,7 @@
 			</ul>
 		{/if}
 	</Panel>
+
 	<Panel title="Needs attention" count={incidents.length + lapsing.length + failedBackups.length + (noTotp ? 1 : 0) || undefined}>
 		{#if incidents.length > 0 || lapsing.length > 0 || failedBackups.length > 0 || noTotp}
 			<ul class="grid gap-2 text-sm">
@@ -153,29 +205,118 @@
 					</li>
 				{/if}
 			</ul>
+		{:else if certs === null}
+			<div class="grid gap-2" aria-busy="true" aria-label="Checking alerts">
+				<Skeleton class="h-4 w-44" />
+				<Skeleton class="h-4 w-32" />
+			</div>
 		{:else}
-			<p class="text-xs text-muted-foreground">{certs === null ? 'Loading…' : 'Nothing needs attention.'}</p>
+			<p class="text-xs text-muted-foreground">Nothing needs attention.</p>
 		{/if}
 	</Panel>
-	<Panel title="Recent activity" href="/security?tab=audit" linkLabel="All activity">
-		{#if auditFailed}
-			<p role="alert" class="text-xs text-destructive">Could not load activity.</p>
-		{:else if audit === null}
-			<p class="text-xs text-muted-foreground">Loading…</p>
-		{:else if audit.length === 0}
-			<p class="text-xs text-muted-foreground">No activity yet.</p>
+
+	<Panel title="Recent backups" href="/backups" linkLabel="All backups">
+		{#if backupJobsFailed}
+			<p role="alert" class="text-xs text-destructive">Could not load backups.</p>
+		{:else if backupJobs === null}
+			<div class="grid gap-2.5" aria-busy="true" aria-label="Loading backups">
+				{#each [0, 1, 2, 3] as i (i)}
+					<div class="flex items-center justify-between gap-3">
+						<Skeleton class="h-4 w-32" />
+						<Skeleton class="h-4 w-20" />
+					</div>
+				{/each}
+			</div>
+		{:else if backupJobs.length === 0}
+			<p class="text-xs text-muted-foreground">No backup jobs yet.</p>
 		{:else}
 			<ul class="grid gap-2 text-sm">
-				{#each audit as a (a.id)}
+				{#each backupJobs.slice(0, 6) as j (j.id)}
 					<li class="flex items-center justify-between gap-3">
-						<span class="min-w-0">
-							<span class="block truncate"><span class="text-muted-foreground">{a.method}</span> {a.path}</span>
-							<span class="block truncate text-xs text-muted-foreground">{new Date(a.ts).toLocaleString()} · {a.username || 'unknown'}</span>
+						<span class="flex min-w-0 items-center gap-2">
+							<span class="size-1.5 shrink-0 {j.last_run ? RUN_STATUS_DOT[j.last_run.status] : 'bg-muted-foreground'}" aria-hidden="true"></span>
+							<span class="truncate">{j.domain}</span>
 						</span>
-						<span class="shrink-0 border px-1.5 py-0.5 text-[10px] tabular-nums {a.status >= 400 ? 'border-destructive text-destructive' : 'border-ok text-ok'}">{a.status}</span>
+						<span class="shrink-0 text-xs text-muted-foreground tabular-nums">
+							{j.last_run ? new Date(j.last_run.started_at).toLocaleDateString() : j.schedule}
+						</span>
 					</li>
 				{/each}
 			</ul>
 		{/if}
 	</Panel>
+
+	<Panel title="System & resources">
+		{#if env === null && metrics === null}
+			<div class="grid gap-2.5" aria-busy="true" aria-label="Loading system info">
+				{#each [0, 1, 2, 3, 4, 5] as i (i)}
+					<div class="flex items-center justify-between gap-3">
+						<Skeleton class="h-3.5 w-20" />
+						<Skeleton class="h-3.5 w-28" />
+					</div>
+				{/each}
+			</div>
+		{:else}
+			<dl class="grid gap-2 text-xs">
+				<div class="flex items-center justify-between gap-3">
+					<dt class="text-muted-foreground">Swap</dt>
+					<dd class="tabular-nums">{metrics?.swap && metrics.swap.total > 0 ? `${bytes(metrics.swap.used)} / ${bytes(metrics.swap.total)}` : 'None'}</dd>
+				</div>
+				<div class="flex items-center justify-between gap-3">
+					<dt class="text-muted-foreground">Load (1m / 5m / 15m)</dt>
+					<dd class="tabular-nums">{metrics?.load ? metrics.load.map((l) => l.toFixed(2)).join(' · ') : '—'}</dd>
+				</div>
+				<div class="flex items-center justify-between gap-3">
+					<dt class="text-muted-foreground">CPU cores</dt>
+					<dd class="tabular-nums">{metrics?.cores ?? '—'}</dd>
+				</div>
+				<div class="flex items-center justify-between gap-3">
+					<dt class="text-muted-foreground">OS</dt>
+					<dd class="truncate">{env?.os ?? '—'}</dd>
+				</div>
+				<div class="flex items-center justify-between gap-3">
+					<dt class="text-muted-foreground">PHP versions</dt>
+					<dd class="truncate">{env?.php.length ? env.php.join(', ') : '—'}</dd>
+				</div>
+				<div class="flex items-center justify-between gap-3">
+					<dt class="text-muted-foreground">Database</dt>
+					<dd class="truncate">{env?.db ? `${env.db.engine} (${env.db.service})` : '—'}</dd>
+				</div>
+			</dl>
+		{/if}
+	</Panel>
+
+	<div class="md:col-span-2">
+		<Panel title="Recent activity" href="/security?tab=audit" linkLabel="All activity">
+			{#if auditFailed}
+				<p role="alert" class="text-xs text-destructive">Could not load activity.</p>
+			{:else if audit === null}
+				<div class="grid gap-3" aria-busy="true" aria-label="Loading activity">
+					{#each [0, 1, 2, 3] as i (i)}
+						<div class="flex items-center justify-between gap-3">
+							<div class="grid gap-1">
+								<Skeleton class="h-4 w-48" />
+								<Skeleton class="h-3 w-36" />
+							</div>
+							<Skeleton class="h-5 w-9 shrink-0" />
+						</div>
+					{/each}
+				</div>
+			{:else if audit.length === 0}
+				<p class="text-xs text-muted-foreground">No activity yet.</p>
+			{:else}
+				<ul class="grid gap-2 text-sm">
+					{#each audit as a (a.id)}
+						<li class="flex items-center justify-between gap-3">
+							<span class="min-w-0">
+								<span class="block truncate"><span class="text-muted-foreground">{a.method}</span> {a.path}</span>
+								<span class="block truncate text-xs text-muted-foreground">{new Date(a.ts).toLocaleString()} · {a.username || 'unknown'}</span>
+							</span>
+							<span class="shrink-0 border px-1.5 py-0.5 text-[10px] tabular-nums {a.status >= 400 ? 'border-destructive text-destructive' : 'border-ok text-ok'}">{a.status}</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</Panel>
+	</div>
 </div>

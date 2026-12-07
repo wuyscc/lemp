@@ -2,7 +2,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from './Field.svelte';
 	import type { IniForm } from '#lib/schemas/php.js';
-	import type { PhpInfo } from '#lib/api/sites.js';
+	import type { PhpInfo } from '#lib/api/php.js';
 
 	let {
 		ini = $bindable(),

@@ -6,8 +6,8 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
 	import type { SiteRules } from '#lib/api/rules.js';
-	import { generalSchema } from '#lib/schemas/sites.js';
-	import { siteBody, siteFormError, updateSite, type Site } from '#lib/api/sites.js';
+	import { generalSchema, siteBody, siteFormError } from '#lib/schemas/sites.js';
+	import { updateSite, type Site } from '#lib/api/sites.js';
 
 	let { site, rules, saved, ondelete }: { site: Site; rules: SiteRules; saved: () => Promise<void>; ondelete: () => void } = $props();
 	let formError = $state('');

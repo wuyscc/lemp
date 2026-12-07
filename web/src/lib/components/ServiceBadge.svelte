@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { STATUS_LABEL, type ServiceStatus } from '#lib/api/system.js';
+	import type { ServiceStatus } from '#lib/api/system.js';
+	import { STATUS_LABEL } from '#lib/format.js';
 	import { SERVICE_STATUS_DOT } from '#lib/status.js';
 	let { status }: { status: ServiceStatus } = $props();
 </script>

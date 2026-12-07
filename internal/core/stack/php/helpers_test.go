@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"meow/internal/core/osinfo"
@@ -39,6 +40,16 @@ func (s stubDistro) PHPFPMBin(v string) string                      { return "/u
 func (s stubDistro) PHPPoolFile(v string) string                    { return "/etc/php/" + v + "/fpm/pool.d/www.conf" }
 func (s stubDistro) PHPIniDir(v string) string                      { return "/etc/php/" + v + "/fpm/conf.d" }
 func (s stubDistro) NginxFixLabels(ctx context.Context) error       { return nil }
+func (s stubDistro) PkgInstall(ctx context.Context, _ string, pkgs ...string) error {
+	return s.mark(ctx, "pkg-install "+strings.Join(pkgs, " "))
+}
+func (s stubDistro) PkgRemove(ctx context.Context, _ string, pkgs ...string) error {
+	return s.mark(ctx, "pkg-remove "+strings.Join(pkgs, " "))
+}
+func (s stubDistro) PHPExtPkg(_ context.Context, ver, ext string) (string, error) {
+	return "php" + ver + "-" + ext, nil
+}
+func (s stubDistro) PHPCLI(ver string) string { return "php" + ver }
 
 type env struct {
 	f    *sys.Fake

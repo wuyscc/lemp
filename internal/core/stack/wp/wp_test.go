@@ -36,6 +36,7 @@ func (fakeDistro) NginxFixLabels(context.Context) error        { return nil }
 func (fakeDistro) PHPFPMBin(ver string) string                 { return "php-fpm" + ver }
 func (fakeDistro) PHPFPMService(ver string) string             { return "php" + ver + "-fpm" }
 func (fakeDistro) PHPIniDir(ver string) string                 { return "/etc/php/" + ver + "/fpm/conf.d" }
+func (fakeDistro) PHPPoolFile(ver string) string               { return "/etc/php/" + ver + "/fpm/pool.d/www.conf" }
 
 type fakeSvc struct{}
 

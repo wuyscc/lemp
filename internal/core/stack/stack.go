@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/extras"
 	"meow/internal/core/fsx"
 	"meow/internal/core/osinfo"
 	"meow/internal/core/prompt"
@@ -514,4 +515,38 @@ func (s *Stack) PHPShow(ver string) ([]php.KV, error) {
 		return nil, fmt.Errorf("no PHP version installed")
 	}
 	return s.PHPCfg().Show(ver), nil
+}
+
+var _ extras.Target = (*Stack)(nil)
+
+// InstallPMA installs phpMyAdmin.
+func (s *Stack) InstallPMA(ctx context.Context) error {
+	return s.PMA().Install(ctx)
+}
+
+// InstallComposer installs Composer using phpVer.
+func (s *Stack) InstallComposer(ctx context.Context, phpVer string) error {
+	return s.Composer().Install(ctx, phpVer)
+}
+
+// InstallCertbot installs Certbot via the host distro.
+func (s *Stack) InstallCertbot(ctx context.Context) error {
+	return s.Distro.CertbotInstall(ctx)
+}
+
+// InstallWP installs WordPress for domain using phpVer.
+func (s *Stack) InstallWP(ctx context.Context, domain, phpVer string) error {
+	_, err := s.WP().Install(ctx, site.AddOptions{Domain: domain, PHP: phpVer})
+	return err
+}
+
+// InstallLaravel creates a new Laravel site for domain using phpVer.
+func (s *Stack) InstallLaravel(ctx context.Context, domain, phpVer string) error {
+	_, err := s.Laravel().New(ctx, site.AddOptions{Domain: domain, PHP: phpVer})
+	return err
+}
+
+// InstallPanel installs lemp-panel for domain.
+func (s *Stack) InstallPanel(ctx context.Context, domain string) error {
+	return s.Panel().Install(ctx, panel.InstallOptions{Domain: domain})
 }

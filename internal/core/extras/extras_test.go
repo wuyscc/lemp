@@ -111,6 +111,53 @@ func TestSelectInteractive(t *testing.T) {
 	}
 }
 
+func TestSelectFullEditionSkipsPanelPrompt(t *testing.T) {
+	// Only 5 answers needed because panel is auto-selected under MEOW_EDITION=full.
+	p, _, _ := newPrompter("n\ny\nn\nn\nn\n", map[string]string{"MEOW_EDITION": "full"})
+	got, err := Select(p, envFunc(map[string]string{"MEOW_EDITION": "full"}))
+	if err != nil {
+		t.Fatalf("Select full edition failed: %v", err)
+	}
+	if !slices.Equal(got, []string{"composer", "panel"}) {
+		t.Fatalf("got %v, want [composer panel]", got)
+	}
+}
+
+type fakeTarget struct {
+	called []string
+	err    error
+}
+
+func (f *fakeTarget) InstallPMA(context.Context) error {
+	f.called = append(f.called, "pma")
+	return f.err
+}
+
+func (f *fakeTarget) InstallComposer(_ context.Context, phpVer string) error {
+	f.called = append(f.called, "composer:"+phpVer)
+	return f.err
+}
+
+func (f *fakeTarget) InstallCertbot(context.Context) error {
+	f.called = append(f.called, "certbot")
+	return f.err
+}
+
+func (f *fakeTarget) InstallWP(_ context.Context, domain, phpVer string) error {
+	f.called = append(f.called, "wp:"+domain+":"+phpVer)
+	return f.err
+}
+
+func (f *fakeTarget) InstallLaravel(_ context.Context, domain, phpVer string) error {
+	f.called = append(f.called, "laravel:"+domain+":"+phpVer)
+	return f.err
+}
+
+func (f *fakeTarget) InstallPanel(_ context.Context, domain string) error {
+	f.called = append(f.called, "panel:"+domain)
+	return f.err
+}
+
 func TestRunAllExtras(t *testing.T) {
 	env := map[string]string{
 		"MEOW_WP_DOMAIN":      "blog.example.com",
@@ -118,49 +165,21 @@ func TestRunAllExtras(t *testing.T) {
 		"MEOW_PANEL_DOMAIN":   "panel.example.com",
 	}
 	p, u, out := newPrompter("", env)
-	var called []string
-	hooks := Hooks{
-		UI:       u,
-		Prompter: p,
-		PMA: func(context.Context) error {
-			called = append(called, "pma")
-			return nil
-		},
-		Composer: func(context.Context) error {
-			called = append(called, "composer")
-			return nil
-		},
-		Certbot: func(context.Context) error {
-			called = append(called, "certbot")
-			return nil
-		},
-		WP: func(_ context.Context, d string) error {
-			called = append(called, "wp:"+d)
-			return nil
-		},
-		Laravel: func(_ context.Context, d string) error {
-			called = append(called, "laravel:"+d)
-			return nil
-		},
-		Panel: func(_ context.Context, d string) error {
-			called = append(called, "panel:"+d)
-			return nil
-		},
-	}
+	target := &fakeTarget{}
 
-	if err := Run(context.Background(), All, hooks); err != nil {
+	if err := Run(context.Background(), All, "8.3", u, p, target); err != nil {
 		t.Fatalf("Run failed: %v", err)
 	}
 	want := []string{
 		"pma",
-		"composer",
-		"wp:blog.example.com",
-		"laravel:app.example.com",
+		"composer:8.3",
+		"wp:blog.example.com:8.3",
+		"laravel:app.example.com:8.3",
 		"certbot",
 		"panel:panel.example.com",
 	}
-	if !slices.Equal(called, want) {
-		t.Fatalf("called %v, want %v", called, want)
+	if !slices.Equal(target.called, want) {
+		t.Fatalf("called %v, want %v", target.called, want)
 	}
 	for _, x := range All {
 		if !strings.Contains(out.String(), "Extra: "+x) {
@@ -171,11 +190,7 @@ func TestRunAllExtras(t *testing.T) {
 
 func TestRunDomainRequired(t *testing.T) {
 	p, u, _ := newPrompter("\n", nil)
-	err := Run(context.Background(), []string{"wp"}, Hooks{
-		UI:       u,
-		Prompter: p,
-		WP:       func(context.Context, string) error { return nil },
-	})
+	err := Run(context.Background(), []string{"wp"}, "8.3", u, p, &fakeTarget{})
 	want := "A domain is required for wp (set MEOW_WP_DOMAIN)."
 	if err == nil || err.Error() != want {
 		t.Fatalf("got err %v, want %q", err, want)
@@ -185,32 +200,24 @@ func TestRunDomainRequired(t *testing.T) {
 func TestRunDryRunCertbotAndErrors(t *testing.T) {
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out, DryRun: true})
-	certbotCalled := false
-	err := Run(context.Background(), []string{"certbot"}, Hooks{
-		UI: u,
-		Certbot: func(context.Context) error {
-			certbotCalled = true
-			return nil
-		},
-	})
+	target := &fakeTarget{}
+	err := Run(context.Background(), []string{"certbot"}, "8.3", u, nil, target)
 	if err != nil {
 		t.Fatalf("Run dry-run certbot failed: %v", err)
 	}
-	if certbotCalled {
-		t.Fatal("expected Certbot hook to be skipped in dry-run")
+	if len(target.called) != 0 {
+		t.Fatalf("expected Certbot target to be skipped in dry-run, got %v", target.called)
 	}
 	if !strings.Contains(out.String(), "[dry-run] install certbot") {
 		t.Fatalf("expected dry-run message, got %q", out.String())
 	}
 
 	hookErr := errors.New("boom")
-	if err := Run(context.Background(), []string{"pma"}, Hooks{
-		PMA: func(context.Context) error { return hookErr },
-	}); !errors.Is(err, hookErr) {
-		t.Fatalf("expected hook error, got %v", err)
+	if err := Run(context.Background(), []string{"pma"}, "8.3", nil, nil, &fakeTarget{err: hookErr}); !errors.Is(err, hookErr) {
+		t.Fatalf("expected target error, got %v", err)
 	}
 
-	if err := Run(context.Background(), []string{"bogus"}, Hooks{}); err == nil || !strings.Contains(err.Error(), "Unknown extra 'bogus'") {
+	if err := Run(context.Background(), []string{"bogus"}, "8.3", nil, nil, nil); err == nil || !strings.Contains(err.Error(), "Unknown extra 'bogus'") {
 		t.Fatalf("expected unknown extra error, got %v", err)
 	}
 }

@@ -17,16 +17,14 @@ import (
 // All lists every supported optional extra in prompt order.
 var All = []string{"pma", "composer", "wp", "laravel", "certbot", "panel"}
 
-// Hooks provides the callbacks executed by Run for each selected extra.
-type Hooks struct {
-	UI       *ui.UI
-	Prompter *prompt.Prompter
-	PMA      func(context.Context) error
-	Composer func(context.Context) error
-	Certbot  func(context.Context) error
-	WP       func(ctx context.Context, domain string) error
-	Laravel  func(ctx context.Context, domain string) error
-	Panel    func(ctx context.Context, domain string) error
+// Target executes individual optional extras during Run.
+type Target interface {
+	InstallPMA(ctx context.Context) error
+	InstallComposer(ctx context.Context, phpVer string) error
+	InstallCertbot(ctx context.Context) error
+	InstallWP(ctx context.Context, domain, phpVer string) error
+	InstallLaravel(ctx context.Context, domain, phpVer string) error
+	InstallPanel(ctx context.Context, domain string) error
 }
 
 // Parse splits raw on commas (case-insensitive) and validates every entry
@@ -65,8 +63,13 @@ func Select(p *prompt.Prompter, getenv func(string) string) ([]string, error) {
 	if p == nil {
 		return nil, prompt.ErrNoInput
 	}
+	fullEdition := getenv("MEOW_EDITION") == "full"
 	var out []string
 	for _, x := range All {
+		if x == "panel" && fullEdition && getenv("MEOW_EXTRA_PANEL") == "" {
+			out = append(out, x)
+			continue
+		}
 		ok, err := p.AskYN("EXTRA_"+strings.ToUpper(x), "Install extra: "+x+"?", false)
 		if err != nil {
 			return nil, err
@@ -78,39 +81,42 @@ func Select(p *prompt.Prompter, getenv func(string) string) ([]string, error) {
 	return out, nil
 }
 
-// Run executes each extra in list using the callbacks in hooks.
-func Run(ctx context.Context, list []string, hooks Hooks) error {
+// Run executes each extra in list against target.
+func Run(ctx context.Context, list []string, phpVer string, u *ui.UI, p *prompt.Prompter, target Target) error {
 	for _, x := range list {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if hooks.UI != nil {
-			hooks.UI.Title("Extra: " + x)
+		if u != nil {
+			u.Title("Extra: " + x)
 		}
 		switch x {
-		case "pma", "composer":
-			fn := hooks.PMA
-			if x == "composer" {
-				fn = hooks.Composer
+		case "pma":
+			if target == nil {
+				return fmt.Errorf("extra %s target is not configured", x)
 			}
-			if fn == nil {
-				return fmt.Errorf("extra %s hook is not configured", x)
+			if err := target.InstallPMA(ctx); err != nil {
+				return err
 			}
-			if err := fn(ctx); err != nil {
+		case "composer":
+			if target == nil {
+				return fmt.Errorf("extra %s target is not configured", x)
+			}
+			if err := target.InstallComposer(ctx, phpVer); err != nil {
 				return err
 			}
 		case "certbot":
-			if hooks.UI != nil && hooks.UI.DrySkip("install certbot") {
+			if u != nil && u.DrySkip("install certbot") {
 				continue
 			}
-			if hooks.Certbot == nil {
-				return fmt.Errorf("extra %s hook is not configured", x)
+			if target == nil {
+				return fmt.Errorf("extra %s target is not configured", x)
 			}
-			if err := hooks.Certbot(ctx); err != nil {
+			if err := target.InstallCertbot(ctx); err != nil {
 				return err
 			}
 		case "wp", "laravel", "panel":
-			if err := runDomainExtra(ctx, x, hooks); err != nil {
+			if err := runDomainExtra(ctx, x, phpVer, p, target); err != nil {
 				return err
 			}
 		default:
@@ -120,29 +126,29 @@ func Run(ctx context.Context, list []string, hooks Hooks) error {
 	return nil
 }
 
-func runDomainExtra(ctx context.Context, x string, hooks Hooks) error {
-	var fn func(context.Context, string) error
-	switch x {
-	case "wp":
-		fn = hooks.WP
-	case "laravel":
-		fn = hooks.Laravel
-	case "panel":
-		fn = hooks.Panel
+func runDomainExtra(ctx context.Context, x, phpVer string, p *prompt.Prompter, target Target) error {
+	if target == nil {
+		return fmt.Errorf("extra %s target is not configured", x)
 	}
-	if fn == nil {
-		return fmt.Errorf("extra %s hook is not configured", x)
-	}
-	if hooks.Prompter == nil {
+	if p == nil {
 		return prompt.ErrNoInput
 	}
 	upper := strings.ToUpper(x)
-	domain, err := hooks.Prompter.Ask(upper+"_DOMAIN", "Domain for "+x, "")
+	domain, err := p.Ask(upper+"_DOMAIN", "Domain for "+x, "")
 	if err != nil {
 		return err
 	}
 	if domain == "" {
 		return fmt.Errorf("A domain is required for %s (set MEOW_%s_DOMAIN).", x, upper)
 	}
-	return fn(ctx, domain)
+	switch x {
+	case "wp":
+		return target.InstallWP(ctx, domain, phpVer)
+	case "laravel":
+		return target.InstallLaravel(ctx, domain, phpVer)
+	case "panel":
+		return target.InstallPanel(ctx, domain)
+	default:
+		return fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(All, " "))
+	}
 }

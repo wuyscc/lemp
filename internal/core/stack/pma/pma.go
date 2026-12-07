@@ -121,6 +121,12 @@ func (m *Manager) run(ctx context.Context, desc string, c sys.Cmd) error {
 	return err
 }
 
+func (m *Manager) cmdRunner(desc string) sys.Runner {
+	return sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+		return sys.Result{}, m.run(ctx, desc, c)
+	})
+}
+
 // Installed reports whether phpMyAdmin's index.php exists.
 func (m *Manager) Installed() bool {
 	st, err := os.Stat(filepath.Join(m.dir(), "index.php"))
@@ -276,20 +282,14 @@ $cfg['TempDir'] = '/var/lib/phpmyadmin/tmp';
 	}
 
 	webUser := m.webUser()
-	cmds := []struct {
-		desc string
-		cmd  sys.Cmd
-	}{
-		{"Setting ownership on " + pmaDir, sys.Cmd{Name: "chown", Args: []string{"-R", "root:" + webUser, pmaDir}}},
-		{"Setting directory permissions on " + pmaDir, sys.Cmd{Name: "find", Args: []string{pmaDir, "-type", "d", "-exec", "chmod", "750", "{}", "+"}}},
-		{"Setting file permissions on " + pmaDir, sys.Cmd{Name: "find", Args: []string{pmaDir, "-type", "f", "-exec", "chmod", "640", "{}", "+"}}},
-		{"Setting ownership on " + tmpDir, sys.Cmd{Name: "chown", Args: []string{"-R", webUser + ":" + webUser, tmpDir}}},
-		{"Setting permissions on " + tmpDir, sys.Cmd{Name: "chmod", Args: []string{"770", tmpDir}}},
+	if err := sys.SetWebTreePerms(ctx, m.cmdRunner("Setting permissions on "+pmaDir), pmaDir, "root", webUser, "750", "640"); err != nil {
+		return err
 	}
-	for _, c := range cmds {
-		if err := m.run(ctx, c.desc, c.cmd); err != nil {
-			return err
-		}
+	if err := sys.ChownR(ctx, m.cmdRunner("Setting ownership on "+tmpDir), tmpDir, webUser, webUser); err != nil {
+		return err
+	}
+	if err := m.run(ctx, "Setting permissions on "+tmpDir, sys.Cmd{Name: "chmod", Args: []string{"770", tmpDir}}); err != nil {
+		return err
 	}
 	if m.Distro != nil {
 		if err := m.Distro.SELinuxPath(ctx, varDir, ""); err != nil {

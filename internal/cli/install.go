@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/php"
-	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 )
@@ -193,7 +191,7 @@ func (e *cliEnv) runInstall() error {
 	if len(selected) == 0 {
 		e.ui.Info("No extras selected")
 	}
-	if err := extras.Run(e.ctx, selected, e.extrasHooks(phpVer)); err != nil {
+	if err := extras.Run(e.ctx, selected, phpVer, e.ui, e.prompter, e.stack); err != nil {
 		return err
 	}
 
@@ -235,27 +233,6 @@ func (e *cliEnv) preflightDB(d distro.Distro, engine string) error {
 		return fmt.Errorf("a different database server is already running (%s); remove it first or choose 'none'", realName)
 	}
 	return nil
-}
-
-func (e *cliEnv) extrasHooks(phpVer string) extras.Hooks {
-	return extras.Hooks{
-		UI:       e.ui,
-		Prompter: e.prompter,
-		PMA:      func(ctx context.Context) error { return e.stack.PMA().Install(ctx) },
-		Composer: func(ctx context.Context) error { return e.stack.Composer().Install(ctx, phpVer) },
-		Certbot:  func(ctx context.Context) error { return e.stack.Distro.CertbotInstall(ctx) },
-		WP: func(ctx context.Context, domain string) error {
-			_, err := e.stack.WP().Install(ctx, site.AddOptions{Domain: domain, PHP: phpVer})
-			return err
-		},
-		Laravel: func(ctx context.Context, domain string) error {
-			_, err := e.stack.Laravel().New(ctx, site.AddOptions{Domain: domain, PHP: phpVer})
-			return err
-		},
-		Panel: func(ctx context.Context, domain string) error {
-			return e.stack.Panel().Install(ctx, panelInstallOpts(domain, ""))
-		},
-	}
 }
 
 func (e *cliEnv) nginxVersion() string {

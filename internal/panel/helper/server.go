@@ -107,6 +107,7 @@ type Server struct {
 	cfg       Config
 	units     map[string]bool
 	php       map[string]*state.PHP
+	phpMu     sync.RWMutex
 	ledger    *db.Ledger
 	actions   map[string]func(context.Context, json.RawMessage) (any, error)
 	mu        sync.Mutex // actions run one at a time
@@ -199,6 +200,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.actions = map[string]func(context.Context, json.RawMessage) (any, error){
 		rpc.ActionSvcControl:      s.svcControl,
+		rpc.ActionSvcTest:         s.svcTest,
 		rpc.ActionNginxTestReload: s.nginxTestReload,
 		rpc.ActionFSWriteAtomic:   s.writeAtomic,
 
@@ -217,6 +219,13 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionPHPWritePool:        s.writePool,
 		rpc.ActionPHPDeletePool:       s.deletePool,
 		rpc.ActionPHPWriteIni:         s.writeIni,
+		rpc.ActionPHPExtList:          s.phpExtList,
+		rpc.ActionPHPExtAdd:           s.phpExtAdd,
+		rpc.ActionPHPExtRemove:        s.phpExtRemove,
+		rpc.ActionPHPList:             s.phpList,
+		rpc.ActionPHPInstall:          s.phpInstall,
+		rpc.ActionPHPRemove:           s.phpRemove,
+		rpc.ActionPHPDefault:          s.phpDefault,
 
 		rpc.ActionDBCreate:          s.dbCreate,
 		rpc.ActionDBDrop:            s.dbDrop,
@@ -299,6 +308,9 @@ func EnsureDir(dir string, uid, gid int) error {
 // Listen creates the unix socket at path with mode 0660 and, if gid >= 0,
 // group gid. A stale socket at path is removed; any other file is refused.
 func Listen(path string, gid int) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
 	if fi, err := os.Lstat(path); err == nil {
 		if fi.Mode()&fs.ModeSocket == 0 {
 			return nil, fmt.Errorf("helper: %s exists and is not a socket", path)
@@ -388,6 +400,37 @@ func (s *Server) timeout(action string) time.Duration {
 		return s.cfg.ACMETimeout + s.cfg.Timeout
 	}
 	return s.cfg.Timeout
+}
+
+func (s *Server) hasPHP(ver string) bool {
+	s.phpMu.RLock()
+	defer s.phpMu.RUnlock()
+	return s.php[ver] != nil
+}
+
+func (s *Server) phpInfo(ver string) *state.PHP {
+	s.phpMu.RLock()
+	defer s.phpMu.RUnlock()
+	p := s.php[ver]
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	return &cp
+}
+
+func (s *Server) phpVersions() []state.PHP {
+	s.phpMu.RLock()
+	defer s.phpMu.RUnlock()
+	out := make([]state.PHP, len(s.cfg.PHP))
+	copy(out, s.cfg.PHP)
+	return out
+}
+
+func (s *Server) hasUnit(unit string) bool {
+	s.phpMu.RLock()
+	defer s.phpMu.RUnlock()
+	return s.units[unit]
 }
 
 // Handle runs one request. Exposed for tests; the socket path is Serve.

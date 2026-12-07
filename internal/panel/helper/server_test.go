@@ -61,6 +61,28 @@ func TestListenRefusesToRemoveNonSocket(t *testing.T) {
 	}
 }
 
+func TestListenCreatesParentDir(t *testing.T) {
+	dir, err := os.MkdirTemp("", "lh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	parent := filepath.Join(dir, "nested")
+	sock := filepath.Join(parent, "h.sock")
+	l, err := Listen(sock, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	fi, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.IsDir() {
+		t.Fatalf("expected %s to be a directory", parent)
+	}
+}
+
 func TestClientRoundTrip(t *testing.T) {
 	s, fx := newTestServer(t)
 	fx.out["systemctl show --property=ActiveState --value -- nginx"] = []byte("inactive\n")

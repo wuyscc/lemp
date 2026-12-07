@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"os/user"
@@ -155,9 +156,10 @@ func runHelper() {
 			log.Fatal(err)
 		}
 	}
-	// The backup dir itself (root-only, 0700) is created by the helper on first use.
+	// The backup dir itself (root-only, 0700) is created by the helper on first use;
+	// best-effort here since ProtectSystem=strict may make /var read-only.
 	if err := os.MkdirAll(filepath.Dir(cfg.BackupDir), 0o755); err != nil {
-		log.Fatal(err)
+		log.Printf("helper: create backup parent dir: %v", err)
 	}
 	for _, d := range []string{cfg.NginxDir, cfg.HtpasswdDir, cfg.SessionDir, cfg.CertDir} {
 		if err := helper.EnsureDir(d, 0, 0); err != nil {
@@ -185,6 +187,7 @@ func runHelper() {
 		log.Fatal(err)
 	}
 	log.Printf("helper listening on %s", *sock)
+	sdNotifyReady()
 	// On SIGTERM/SIGINT stop a running tools job before exiting.
 	go func() {
 		c := make(chan os.Signal, 1)
@@ -194,4 +197,21 @@ func runHelper() {
 		os.Exit(0)
 	}()
 	log.Fatal(s.Serve(l))
+}
+
+// sdNotifyReady signals systemd Type=notify readiness if NOTIFY_SOCKET is set.
+func sdNotifyReady() {
+	addr := os.Getenv("NOTIFY_SOCKET")
+	if addr == "" {
+		return
+	}
+	c, err := net.Dial("unixgram", addr)
+	if err != nil {
+		log.Printf("helper: sd_notify dial %s: %v", addr, err)
+		return
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("READY=1")); err != nil {
+		log.Printf("helper: sd_notify write: %v", err)
+	}
 }

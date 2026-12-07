@@ -3,16 +3,20 @@ Description=meow-lemp panel root helper
 After=network.target
 
 [Service]
+Type=notify
+NotifyAccess=main
 ExecStart=@BIN@ helper
 RuntimeDirectory=lemp
 RuntimeDirectoryMode=0755
+StateDirectory=lemp
+CacheDirectory=meow-lemp
 Restart=on-failure
 PrivateTmp=yes
 ProtectSystem=strict
-ReadWritePaths=/etc/nginx /etc/lemp /etc/meow-lemp /var/lib/lemp -/var/backups/lemp -/var/www -/etc/php -/etc/opt/remi /etc/cron.d -/etc/letsencrypt -/usr/share/phpmyadmin -/var/lib/phpmyadmin /usr/local/bin -/var/cache/meow-lemp
+ReadWritePaths=/etc/nginx /etc/lemp /etc/meow-lemp -/var/backups/lemp -/var/www -/etc/php -/etc/opt/remi /etc/cron.d -/etc/letsencrypt -/usr/share/phpmyadmin -/var/lib/phpmyadmin /usr/local/bin -/usr/lib/php -/usr/lib64/php -/var/lib/dpkg -/var/lib/apt -/var/cache/apt -/var/lib/rpm -/var/lib/dnf -/var/cache/dnf -/var/cache/libdnf5
 # /root/.meow-lemp/credentials.enc is read/written by Tools jobs; /etc/meow-lemp/credentials.key seals it.
 ProtectHome=tmpfs
-BindPaths=/root/.meow-lemp -/root/.my.cnf
+BindPaths=-/root/.meow-lemp -/root/.my.cnf
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 

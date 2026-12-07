@@ -286,6 +286,21 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 		return err
 	}
 
+	if !u.DryRun() {
+		for _, dir := range []struct {
+			path string
+			perm os.FileMode
+		}{
+			{"/var/lib/lemp", 0o755},
+			{"/var/backups/lemp", 0o700},
+			{"/root/.meow-lemp", 0o700},
+		} {
+			if err := os.MkdirAll(filepath.Join(m.State.Root, dir.path), dir.perm); err != nil {
+				return err
+			}
+		}
+	}
+
 	helperActive := m.Svc.Active(ctx, "lemp-panel-helper")
 	panelActive := m.Svc.Active(ctx, "lemp-panel")
 	if err := m.Svc.Enable(ctx, "lemp-panel-helper"); err != nil {
@@ -362,7 +377,7 @@ func (m *Manager) resolveAuthOpts(opts InstallOptions) (htEnabled bool, htUser, 
 			htUser = "panel"
 		}
 		if htPass == "" && m.Prompter != nil {
-			htPass, err = m.Prompter.Ask("PANEL_HTPASSWD_PASS", "Basic-auth password (empty to generate)", "")
+			htPass, err = m.Prompter.AskSecret("PANEL_HTPASSWD_PASS", "Basic-auth password (empty to generate)")
 			if err != nil {
 				return false, "", "", "", "", err
 			}
@@ -380,7 +395,7 @@ func (m *Manager) resolveAuthOpts(opts InstallOptions) (htEnabled bool, htUser, 
 		adminUser = "admin"
 	}
 	if adminPass == "" && m.Prompter != nil {
-		adminPass, err = m.Prompter.Ask("PANEL_ADMIN_PASS", "Panel admin password (empty to generate)", "")
+		adminPass, err = m.Prompter.AskSecret("PANEL_ADMIN_PASS", "Panel admin password (empty to generate)")
 		if err != nil {
 			return false, "", "", "", "", err
 		}

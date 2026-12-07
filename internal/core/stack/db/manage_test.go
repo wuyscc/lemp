@@ -391,13 +391,23 @@ func TestProvisionRecordsAndValidates(t *testing.T) {
 		t.Errorf("generated password fails the shared rule")
 	}
 	n := len(x.f.Lines())
-	for _, bad := range []string{"mysql", "test.example", "1site.com", ".", ""} {
+	for _, bad := range []string{".", ""} {
 		if _, err := s.Provision(ctx, bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
 	if len(x.f.Lines()) != n {
 		t.Error("exec ran for a rejected name")
+	}
+	for input, want := range map[string]string{
+		"test.example": "db_test_example",
+		"1site.com":    "db_1site_com",
+		"mysql":        "db_mysql",
+	} {
+		p, err := s.Provision(ctx, input)
+		if err != nil || p.Name != want || p.User != want {
+			t.Errorf("Provision(%q) = %+v, %v; want %q", input, p, err, want)
+		}
 	}
 }
 

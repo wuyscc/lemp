@@ -144,6 +144,29 @@ func TestProvisionLongName(t *testing.T) {
 	}
 }
 
+func TestProvisionReservedOrDigitPrefix(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"test.wuys.cc", "db_test_wuys_cc"},
+		{"test", "db_test"},
+		{"123.example.com", "db_123_example_com"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.input, func(t *testing.T) {
+			x := newFix(t, false)
+			p, err := x.server("mariadb").Provision(context.Background(), tc.input)
+			if err != nil {
+				t.Fatalf("Provision(%q) error: %v", tc.input, err)
+			}
+			if p.Name != tc.want || p.User != tc.want {
+				t.Fatalf("Provision(%q) = %+v, want Name/User %q", tc.input, p, tc.want)
+			}
+		})
+	}
+}
+
 func TestProvisionFailureSavesNothing(t *testing.T) {
 	x := newFix(t, false)
 	x.f.On("mariadb", sys.Result{}, errors.New("down"))

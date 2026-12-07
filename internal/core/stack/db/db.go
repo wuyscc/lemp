@@ -96,6 +96,12 @@ func (s Server) Provision(ctx context.Context, name string) (Provisioned, error)
 	if len(short) > MaxIdent {
 		short = short[:MaxIdent]
 	}
+	if (!ValidName(short) || !ValidUser(short)) && strings.Trim(n, "_") != "" {
+		short = "db_" + n
+		if len(short) > MaxIdent {
+			short = short[:MaxIdent]
+		}
+	}
 	if !ValidName(short) || !ValidUser(short) {
 		return Provisioned{}, fmt.Errorf("cannot derive a valid database name from %q (got %q)", name, short)
 	}

@@ -73,8 +73,10 @@ func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
 	}
 	if envMap == nil {
 		envMap = map[string]string{
-			"MEOW_SSL_EMAIL": "a@example.com",
-			"MEOW_REMOVE":    "y",
+			"MEOW_SSL_EMAIL":      "a@example.com",
+			"MEOW_REMOVE":         "y",
+			"MEOW_YES":            "1",
+			"MEOW_PANEL_HTPASSWD": "y",
 		}
 	}
 	p := &prompt.Prompter{
@@ -155,7 +157,7 @@ func writeFakeBin(t *testing.T, dir string) string {
 }
 
 func stubSuccessCommands(r *sys.Fake) {
-	r.On("id lemp-panel", sys.Result{}, errors.New("no such user"))
+	r.On("id lemp", sys.Result{}, errors.New("no such user"))
 	r.On("nginx -t", sys.Result{}, nil)
 }
 
@@ -475,5 +477,64 @@ func TestPanelInstallReplacesLegacyMeowBinAndRestartsActive(t *testing.T) {
 		if !strings.Contains(lines, want) {
 			t.Errorf("expected %q in runner calls:\n%s", want, lines)
 		}
+	}
+}
+
+func TestInstallContinuesOnCertbotFailure(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	ctx := context.Background()
+	fakeBin := filepath.Join(e.root, "src-lemp-panel")
+	if err := os.WriteFile(fakeBin, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubSuccessCommands(e.runner)
+	e.runner.On("certbot --nginx -d panel.example.com --redirect --non-interactive --agree-tos -m a@example.com",
+		sys.Result{ExitCode: 1}, errors.New("403 unauthorized"))
+
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com", Binary: fakeBin}); err != nil {
+		t.Fatalf("Install should succeed with warning when certbot fails, got: %v", err)
+	}
+	if !strings.Contains(e.errOut.String(), "HTTPS certificate could not be issued") ||
+		!strings.Contains(e.errOut.String(), "meow ssl panel.example.com") {
+		t.Fatalf("expected certbot warning with 'meow ssl' hint, got err:\n%s", e.errOut.String())
+	}
+	if !strings.Contains(e.out.String(), "http://panel.example.com/") {
+		t.Fatalf("expected HTTP URL in Panel summary, got out:\n%s", e.out.String())
+	}
+}
+
+func TestPanelInstallCustomAuthAndNoHTPasswd(t *testing.T) {
+	e := newTestEnv(t, false, map[string]string{
+		"MEOW_SSL_EMAIL":         "a@example.com",
+		"MEOW_YES":               "1",
+		"MEOW_PANEL_HTPASSWD":    "0",
+		"MEOW_PANEL_ADMIN_USER":  "meowadmin",
+		"MEOW_PANEL_ADMIN_PASS":  "supersecret123",
+	})
+	writeEnvJSON(t, e.mgr.State)
+	ctx := context.Background()
+	fakeBin := writeFakeBin(t, e.root)
+	stubSuccessCommands(e.runner)
+
+	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com", Binary: fakeBin}); err != nil {
+		t.Fatalf("Install failed: %v", err)
+	}
+	if _, err := os.Stat(e.mgr.Layout.Htpasswd("panel")); !os.IsNotExist(err) {
+		t.Fatalf("expected no htpasswd file when MEOW_PANEL_HTPASSWD=0")
+	}
+	vhost, err := os.ReadFile(e.mgr.Layout.Vhost("panel.example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(vhost), "auth_basic") {
+		t.Fatalf("expected no auth_basic in vhost when htpasswd disabled, got:\n%s", string(vhost))
+	}
+	lines := strings.Join(e.runner.Lines(), "\n")
+	if !strings.Contains(lines, "useradd --system --user-group --home-dir "+e.mgr.DataDir+" --no-create-home --shell /usr/sbin/nologin lemp") {
+		t.Fatalf("expected lemp user creation, got:\n%s", lines)
+	}
+	if !strings.Contains(lines, "init-admin -data "+e.mgr.DataDir+" -user meowadmin -pass supersecret123") {
+		t.Fatalf("expected init-admin call with custom credentials, got:\n%s", lines)
 	}
 }

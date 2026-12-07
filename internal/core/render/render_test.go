@@ -86,8 +86,8 @@ func TestGoldenPanelFS(t *testing.T) {
 			"panel-vhost.conf",
 			"panel/panel-vhost.conf",
 			map[string]string{
-				"DOMAIN":   "panel.example.com",
-				"HTPASSWD": "/etc/nginx/.htpasswd-panel",
+				"DOMAIN":     "panel.example.com",
+				"AUTH_BLOCK": "    auth_basic \"meow-lemp panel\";\n    auth_basic_user_file /etc/nginx/.htpasswd-panel;",
 			},
 		},
 	}

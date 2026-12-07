@@ -58,6 +58,49 @@ func TestEnsureAdminOnce(t *testing.T) {
 	}
 }
 
+func TestEnsureAdminWith(t *testing.T) {
+	t.Run("custom username and password without must_change", func(t *testing.T) {
+		s, _ := newSvc(t)
+		if err := s.EnsureAdminWith(nil, "alice", "s3cr3t-pass", false); err != nil {
+			t.Fatal(err)
+		}
+		_, u, err := s.Login("alice", "1.1.1.1", "s3cr3t-pass")
+		if err != nil {
+			t.Fatalf("login failed: %v", err)
+		}
+		if u.Username != "alice" || u.MustChange {
+			t.Fatalf("unexpected user: %+v", u)
+		}
+		// Subsequent call is a no-op.
+		var out bytes.Buffer
+		if err := s.EnsureAdminWith(&out, "bob", "other", false); err != nil {
+			t.Fatal(err)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("expected no output on second run, got %q", out.String())
+		}
+		if _, _, err := s.Login("bob", "1.1.1.1", "other"); err != ErrInvalidCredentials {
+			t.Fatalf("second user should not be created, got %v", err)
+		}
+	})
+
+	t.Run("empty password generates random and forces must_change", func(t *testing.T) {
+		s, _ := newSvc(t)
+		var out bytes.Buffer
+		if err := s.EnsureAdminWith(&out, "rootadmin", "", false); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "rootadmin") {
+			t.Fatalf("expected username in output, got %q", out.String())
+		}
+		pw := strings.TrimSpace(out.String()[strings.LastIndex(out.String(), " ")+1:])
+		_, u, err := s.Login("rootadmin", "1.1.1.1", pw)
+		if err != nil || !u.MustChange {
+			t.Fatalf("login with generated password: %v %+v", err, u)
+		}
+	})
+}
+
 func seed(t *testing.T, s *Service) {
 	h, _ := HashPassword("secret-pass")
 	if _, err := s.db.Exec(`INSERT INTO users (username, hash, created_at) VALUES ('bob', ?, 0)`, h); err != nil {

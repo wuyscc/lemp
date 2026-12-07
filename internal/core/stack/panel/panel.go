@@ -41,6 +41,7 @@ const (
 	defaultDataDir  = "/var/lib/lemp-panel"
 	defaultUnitDir  = "/etc/systemd/system"
 	defaultPanelURL = "https://gitlab.com/meow-lemp/meow/-/releases/permalink/latest/downloads"
+	panelSysUser    = "lemp"
 )
 
 // HTTPDoer performs HTTP requests (for example *http.Client).
@@ -55,8 +56,13 @@ type Distro interface {
 
 // InstallOptions configures Manager.Install.
 type InstallOptions struct {
-	Domain string
-	Binary string
+	Domain       string
+	Binary       string
+	HTPasswd     *bool // nil = prompt (or default false when MEOW_YES=1)
+	HTPasswdUser string
+	HTPasswdPass string
+	AdminUser    string
+	AdminPass    string
 }
 
 // Manager installs, removes, and rotates credentials for lemp-panel.
@@ -114,6 +120,12 @@ func (m *Manager) ui() *ui.UI {
 		return m.UI
 	}
 	return ui.New(ui.Options{Runner: m.Runner})
+}
+
+func (m *Manager) uiRunner(u *ui.UI, desc string) sys.Runner {
+	return sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+		return sys.Result{}, u.Run(ctx, desc, c)
+	})
 }
 
 func (m *Manager) httpClient() HTTPDoer {
@@ -187,29 +199,34 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 
 	u.Title("Panel")
 
-	if _, err := m.Runner.Run(ctx, sys.Cmd{Name: "id", Args: []string{"lemp-panel"}}); err != nil {
-		if err := u.Run(ctx, "Creating the lemp-panel user", sys.Cmd{
-			Name: "useradd",
-			Args: []string{"--system", "--user-group", "--home-dir", dataDir, "--no-create-home", "--shell", "/usr/sbin/nologin", "lemp-panel"},
-		}); err != nil {
-			return err
-		}
+	if err := sys.EnsureSystemUser(ctx, m.Runner, panelSysUser, dataDir); err != nil {
+		return err
+	}
+
+	if err := m.ensureBinary(ctx, opts.Binary, binPath); err != nil {
+		return err
+	}
+
+	htEnabled, htUser, htPass, adminUser, adminPass, err := m.resolveAuthOpts(opts)
+	if err != nil {
+		return err
 	}
 
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return err
 	}
-	if err := u.Run(ctx, "Setting ownership on "+dataDir, sys.Cmd{
-		Name: "chown",
-		Args: []string{"lemp-panel:lemp-panel", dataDir},
-	}); err != nil {
+	if adminUser != "admin" || adminPass != "" {
+		if err := u.Run(ctx, "Configuring panel admin account", sys.Cmd{
+			Name: binPath,
+			Args: []string{"init-admin", "-data", dataDir, "-user", adminUser, "-pass", adminPass},
+		}); err != nil {
+			return err
+		}
+	}
+	if err := sys.ChownR(ctx, m.uiRunner(u, "Setting ownership on "+dataDir), dataDir, panelSysUser, panelSysUser); err != nil {
 		return err
 	}
 	if err := os.Chmod(dataDir, 0o750); err != nil {
-		return err
-	}
-
-	if err := m.ensureBinary(ctx, opts.Binary, binPath); err != nil {
 		return err
 	}
 
@@ -237,22 +254,25 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 	}
 
 	var pass string
-	if st, err := os.Stat(ht); err == nil && st.Size() > 0 {
-		u.OK("Keeping the existing %s", ht)
-	} else {
-		if m.Login == nil {
-			return errors.New("login manager is not configured")
+	authBlock := ""
+	if htEnabled {
+		if st, err := os.Stat(ht); err == nil && st.Size() > 0 && opts.HTPasswdPass == "" && opts.HTPasswdUser == "" {
+			u.OK("Keeping the existing %s", ht)
+		} else {
+			if m.Login == nil {
+				return errors.New("login manager is not configured")
+			}
+			pass, err = m.Login.CreateWith("panel", htUser, htPass)
+			if err != nil {
+				return err
+			}
 		}
-		var err error
-		pass, err = m.Login.Create("panel")
-		if err != nil {
-			return err
-		}
+		authBlock = fmt.Sprintf("    auth_basic \"meow-lemp panel\";\n    auth_basic_user_file %s;", ht)
 	}
 
 	vhostBody, err := render.FS(templates.FS, "panel/panel-vhost.conf", map[string]string{
-		"DOMAIN":   domain,
-		"HTPASSWD": ht,
+		"DOMAIN":     domain,
+		"AUTH_BLOCK": authBlock,
 	})
 	if err != nil {
 		return err
@@ -286,25 +306,88 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 			return err
 		}
 	}
+	scheme := "https"
 	if m.Certbot != nil {
 		if err := m.Certbot.SSL(ctx, certbot.Options{Domain: domain}); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			scheme = "http"
+			u.Warn("HTTPS certificate could not be issued (%v); panel is available over HTTP. Run 'meow ssl %s' once DNS and port 80 point to this server.", err, domain)
 		}
 	}
 
 	credsPath := m.credsPath()
-	passDisplay := pass
-	if passDisplay == "" {
-		passDisplay = fmt.Sprintf("(existing, see %s)", credsPath)
+	summaryKV := []string{"URL", fmt.Sprintf("%s://%s/", scheme, domain)}
+	if htEnabled {
+		passDisplay := pass
+		if passDisplay == "" {
+			passDisplay = fmt.Sprintf("(existing, see %s)", credsPath)
+		}
+		summaryKV = append(summaryKV,
+			"Basic-auth user", htUser,
+			"Basic-auth password", passDisplay,
+			"Credentials", credsPath,
+		)
 	}
-	u.Summary("Panel",
-		"URL", fmt.Sprintf("https://%s/", domain),
-		"Basic-auth user", "panel",
-		"Basic-auth password", passDisplay,
-		"Credentials", credsPath,
-		"Panel admin password", "journalctl -u lemp-panel --no-pager | head -n 30",
+	adminPassDisplay := "journalctl -u lemp-panel --no-pager | head -n 30"
+	if adminPass != "" {
+		adminPassDisplay = "(as configured)"
+	}
+	summaryKV = append(summaryKV,
+		"Panel admin user", adminUser,
+		"Panel admin password", adminPassDisplay,
 	)
+	u.Summary("Panel", summaryKV...)
 	return nil
+}
+
+func (m *Manager) resolveAuthOpts(opts InstallOptions) (htEnabled bool, htUser, htPass, adminUser, adminPass string, err error) {
+	if opts.HTPasswd != nil {
+		htEnabled = *opts.HTPasswd
+	} else if m.Prompter != nil {
+		htEnabled, err = m.Prompter.AskYN("PANEL_HTPASSWD", "Protect panel with HTTP basic auth (htpasswd)?", false)
+		if err != nil {
+			return false, "", "", "", "", err
+		}
+	}
+	htUser = opts.HTPasswdUser
+	htPass = opts.HTPasswdPass
+	if htEnabled {
+		if htUser == "" && m.Prompter != nil {
+			htUser, err = m.Prompter.Ask("PANEL_HTPASSWD_USER", "Basic-auth username", "panel")
+			if err != nil {
+				return false, "", "", "", "", err
+			}
+		}
+		if htUser == "" {
+			htUser = "panel"
+		}
+		if htPass == "" && m.Prompter != nil {
+			htPass, err = m.Prompter.Ask("PANEL_HTPASSWD_PASS", "Basic-auth password (empty to generate)", "")
+			if err != nil {
+				return false, "", "", "", "", err
+			}
+		}
+	}
+	adminUser = opts.AdminUser
+	adminPass = opts.AdminPass
+	if adminUser == "" && m.Prompter != nil {
+		adminUser, err = m.Prompter.Ask("PANEL_ADMIN_USER", "Panel admin username", "admin")
+		if err != nil {
+			return false, "", "", "", "", err
+		}
+	}
+	if adminUser == "" {
+		adminUser = "admin"
+	}
+	if adminPass == "" && m.Prompter != nil {
+		adminPass, err = m.Prompter.Ask("PANEL_ADMIN_PASS", "Panel admin password (empty to generate)", "")
+		if err != nil {
+			return false, "", "", "", "", err
+		}
+	}
+	return htEnabled, htUser, htPass, adminUser, adminPass, nil
 }
 
 func (m *Manager) ensureBinary(ctx context.Context, src, dst string) error {
@@ -329,10 +412,7 @@ func (m *Manager) ensureBinary(ctx context.Context, src, dst string) error {
 		}
 	}
 
-	if err := m.ui().Run(ctx, "Setting ownership on "+dst, sys.Cmd{
-		Name: "chown",
-		Args: []string{"root:root", tmp},
-	}); err != nil {
+	if err := sys.Chown(ctx, m.uiRunner(m.ui(), "Setting ownership on "+dst), tmp, "root", "root"); err != nil {
 		return err
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil {

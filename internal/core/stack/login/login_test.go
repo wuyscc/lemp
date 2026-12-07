@@ -82,3 +82,53 @@ func TestCreate(t *testing.T) {
 		t.Fatalf("pma htpasswd missing: %v", err)
 	}
 }
+
+func TestCreateWith(t *testing.T) {
+	dir := t.TempDir()
+	layout := nginx.Layout{Dir: filepath.Join(dir, "nginx")}
+	store := &secrets.Store{
+		Path:   filepath.Join(dir, "credentials.enc"),
+		Sealer: &secrets.Sealer{Path: filepath.Join(dir, "key")},
+	}
+	m := &Manager{Layout: layout, Store: store}
+
+	// Custom username and custom password.
+	p, err := m.CreateWith("panel", "customuser", "my-secret-pw")
+	if err != nil {
+		t.Fatalf("CreateWith custom: %v", err)
+	}
+	if p != "my-secret-pw" {
+		t.Fatalf("password = %q, want my-secret-pw", p)
+	}
+	raw, err := os.ReadFile(layout.Htpasswd("panel"))
+	if err != nil {
+		t.Fatalf("read htpasswd: %v", err)
+	}
+	line := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(line, "customuser:") {
+		t.Fatalf("expected customuser entry, got %q", line)
+	}
+	_, hash, _ := strings.Cut(line, ":")
+	parts := strings.Split(hash, "$")
+	if want := htpasswd.Apr1("my-secret-pw", parts[2]); want != hash {
+		t.Fatalf("hash mismatch: Apr1 = %q, got %q", want, hash)
+	}
+	if u, ok, err := store.Get("panel_htpasswd_user"); err != nil || !ok || u != "customuser" {
+		t.Fatalf("panel_htpasswd_user = (%q, %v, %v)", u, ok, err)
+	}
+	if pw, ok, err := store.Get("panel_htpasswd_password"); err != nil || !ok || pw != "my-secret-pw" {
+		t.Fatalf("panel_htpasswd_password = (%q, %v, %v)", pw, ok, err)
+	}
+
+	// Empty username defaults to fileKey, empty password generates 24-char password.
+	p2, err := m.CreateWith("panel", "", "")
+	if err != nil {
+		t.Fatalf("CreateWith defaults: %v", err)
+	}
+	if len(p2) != 24 {
+		t.Fatalf("generated password length = %d, want 24", len(p2))
+	}
+	if u, ok, err := store.Get("panel_htpasswd_user"); err != nil || !ok || u != "panel" {
+		t.Fatalf("panel_htpasswd_user = (%q, %v, %v), want panel", u, ok, err)
+	}
+}

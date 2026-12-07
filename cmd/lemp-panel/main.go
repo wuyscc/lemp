@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -30,6 +31,8 @@ func main() {
 		serve()
 	case "helper":
 		runHelper()
+	case "init-admin":
+		initAdmin()
 	default:
 		usage()
 	}
@@ -37,7 +40,8 @@ func main() {
 
 func usage() {
 	log.Fatal("usage: lemp-panel serve [-listen addr] [-data dir] [-env file] [-helper-socket path]\n" +
-		"       lemp-panel helper [-socket path] [-env file] [-group name] [-panel-user name]")
+		"       lemp-panel helper [-socket path] [-env file] [-group name] [-panel-user name]\n" +
+		"       lemp-panel init-admin [-data dir] [-user name] [-pass pw]")
 }
 
 func serve() {
@@ -78,14 +82,42 @@ func serve() {
 	log.Fatal(server.New(a, e, db, h, server.WithSealer(sealer), server.WithBackups(bk), server.WithMonitor(mon), server.WithNotifier(ntf)).Listen(*listen))
 }
 
+// initAdmin creates the initial panel admin user in panel.db when no users
+// exist yet. If -pass is empty, a random password is generated and printed to
+// stdout with must_change=true.
+func initAdmin() {
+	fs := flag.NewFlagSet("init-admin", flag.ExitOnError)
+	data := fs.String("data", "/var/lib/lemp-panel", "data directory")
+	username := fs.String("user", "admin", "admin username")
+	password := fs.String("pass", "", "admin password (generated if empty)")
+	fs.Parse(os.Args[2:])
+
+	if err := os.MkdirAll(*data, 0o750); err != nil {
+		log.Fatal(err)
+	}
+	db, err := store.Open(filepath.Join(*data, "panel.db"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	a := auth.New(db)
+	var w io.Writer
+	if *password == "" {
+		w = os.Stdout
+	}
+	if err := a.EnsureAdminWith(w, *username, *password, *password == ""); err != nil {
+		log.Fatal(err)
+	}
+}
+
 // runHelper runs the root helper daemon. Only root and the panel user may
 // connect; the socket is group-owned by -group with mode 0660.
 func runHelper() {
 	fs := flag.NewFlagSet("helper", flag.ExitOnError)
 	sock := fs.String("socket", "/run/lemp/helper.sock", "unix socket path")
 	envPath := fs.String("env", "/etc/lemp/env.json", "path to env.json")
-	group := fs.String("group", "lemp-panel", "socket group")
-	panelUser := fs.String("panel-user", "lemp-panel", "user the panel runs as")
+	group := fs.String("group", "lemp", "socket group")
+	panelUser := fs.String("panel-user", "lemp", "user the panel runs as")
 	fs.Parse(os.Args[2:])
 
 	e, err := state.Load(*envPath)

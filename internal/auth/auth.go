@@ -102,23 +102,46 @@ func tokenHash(tok string) string {
 // EnsureAdmin creates the first admin (must_change set) when no users exist and prints the
 // generated password once to w. It does nothing if any user exists.
 func (s *Service) EnsureAdmin(w io.Writer) error {
+	return s.EnsureAdminWith(w, "admin", "", true)
+}
+
+// EnsureAdminWith creates the first admin user when no users exist. If username
+// is empty it defaults to "admin". If password is empty a random password is
+// generated and must_change is forced to true. When w is non-nil it writes the
+// created credentials once to w. It does nothing if any user exists.
+func (s *Service) EnsureAdminWith(w io.Writer, username, password string, mustChange bool) error {
 	var n int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil || n > 0 {
 		return err
 	}
-	pw, err := randToken(12)
-	if err != nil {
-		return err
+	if username == "" {
+		username = "admin"
+	}
+	pw := password
+	if pw == "" {
+		var err error
+		pw, err = randToken(12)
+		if err != nil {
+			return err
+		}
+		mustChange = true
 	}
 	h, err := HashPassword(pw)
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec(`INSERT INTO users (username, hash, must_change, created_at) VALUES ('admin', ?, 1, ?)`, h, s.now().Unix()); err != nil {
+	mc := 0
+	if mustChange {
+		mc = 1
+	}
+	if _, err := s.db.Exec(`INSERT INTO users (username, hash, must_change, created_at) VALUES (?, ?, ?, ?)`, username, h, mc, s.now().Unix()); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "first-run admin created: username admin password %s\n", pw)
-	return err
+	if w != nil {
+		_, err = fmt.Fprintf(w, "first-run admin created: username %s password %s\n", username, pw)
+		return err
+	}
+	return nil
 }
 
 // locked reports whether key is locked out.

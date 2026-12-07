@@ -105,6 +105,7 @@ cleanup; trap - EXIT
 if [ "${MEOW_NO_EXEC:-}" = "1" ]; then
   exit 0
 fi
+export MEOW_EDITION="${ed:-cli}"
 if [ ! -t 0 ] && ( : <"$TTY" ) 2>/dev/null; then
   exec "$BIN/meow" "$@" <"$TTY"
 fi

@@ -56,14 +56,6 @@ func (e *cliEnv) runTune(showOnly bool) error {
 	return e.stack.TuneAll(e.ctx, opts)
 }
 
-func (e *cliEnv) tunePHPOnly() error {
-	role := e.getenv("MEOW_ROLE")
-	if role == "" {
-		role = "shared"
-	}
-	return e.stack.TunePHP(e.ctx, e.tuneOptions(role))
-}
-
 func (e *cliEnv) tuneOptions(role string) stack.TuneOptions {
 	root := sys.NewRoot(e.root)
 	return stack.TuneOptions{

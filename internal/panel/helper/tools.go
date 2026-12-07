@@ -15,7 +15,6 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode"
 
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/site"
@@ -34,15 +33,6 @@ import (
 // toolErr: Field is the validated field name and Message is a fixed reason; it never echoes a value.
 func toolErr(field, reason string) error {
 	return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: field, Message: reason}
-}
-
-func printable(s string) bool {
-	for _, r := range s {
-		if !unicode.IsPrint(r) {
-			return false
-		}
-	}
-	return true
 }
 
 // checkTool validates a request against its spec and host state.
@@ -137,7 +127,7 @@ func (s *Server) harvest(credKeys []credWant, prevCreds map[string]string) []rpc
 	var out []rpc.ToolSecret
 	for _, w := range credKeys {
 		v, ok, err := s.cfg.CredsStore.Get(w.key)
-		if err != nil || !ok || v == "" || len(v) > 256 || !printable(v) {
+		if err != nil || !ok || v == "" || len(v) > 256 || !rpc.Printable(v) {
 			continue
 		}
 		if prev, had := prevCreds[w.key]; had && prev == v {

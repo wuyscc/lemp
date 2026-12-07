@@ -65,7 +65,8 @@ func toolFieldErr(field, reason string) *Error {
 	return &Error{Code: CodeInvalidArgs, Field: field, Message: reason}
 }
 
-func printable(s string) bool {
+// Printable reports whether every rune in s is printable.
+func Printable(s string) bool {
 	for _, r := range s {
 		if !unicode.IsPrint(r) {
 			return false
@@ -110,9 +111,9 @@ func CheckToolRunArgs(a ToolRunArgs) *Error {
 			return toolFieldErr("admin.user", "1-60 characters: letters, digits and . _ @ -")
 		case ad.Email != "" && !ValidEmail(ad.Email):
 			return toolFieldErr("admin.email", "must be a valid email address")
-		case ad.Password != "" && (len(ad.Password) < 8 || len(ad.Password) > 128 || !printable(ad.Password)):
+		case ad.Password != "" && (len(ad.Password) < 8 || len(ad.Password) > 128 || !Printable(ad.Password)):
 			return toolFieldErr("admin.password", "8-128 printable characters")
-		case len(ad.Title) > 100 || !printable(ad.Title):
+		case len(ad.Title) > 100 || !Printable(ad.Title):
 			return toolFieldErr("admin.title", "at most 100 printable characters")
 		}
 	}

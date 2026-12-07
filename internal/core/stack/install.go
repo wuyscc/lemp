@@ -141,9 +141,11 @@ func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, e
 		if err := s.opts.State.WriteEnv(envIn); err != nil {
 			return InstallResult{}, err
 		}
-		if loaded, err := s.opts.State.LoadEnv(); err == nil {
-			s.Env = loaded
+		loaded, err := s.opts.State.LoadEnv()
+		if err != nil {
+			return InstallResult{}, err
 		}
+		s.Env = loaded
 	} else {
 		s.Env = &state.Env{
 			Family:       s.Info.Family,

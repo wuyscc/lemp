@@ -62,6 +62,9 @@ func (s *Stack) ListPHP(ctx context.Context) ([]PHPStatus, error) {
 
 // InstallPHP installs an additional PHP version, updates env.json, and re-tunes PHP-FPM.
 func (s *Stack) InstallPHP(ctx context.Context, ver, tuneRole string, dry bool) error {
+	if _, err := s.EnsureDistro(); err != nil {
+		return err
+	}
 	if !php.ValidVersion(ver) {
 		return fmt.Errorf("bad PHP version: %s (expected like 8.3)", ver)
 	}
@@ -81,9 +84,11 @@ func (s *Stack) InstallPHP(ctx context.Context, ver, tuneRole string, dry bool) 
 	if err := s.opts.State.UpdatePHP(s.Env, phps); err != nil {
 		return err
 	}
-	if loaded, err := s.opts.State.LoadEnv(); err == nil {
-		s.Env = loaded
+	loaded, err := s.opts.State.LoadEnv()
+	if err != nil {
+		return err
 	}
+	s.Env = loaded
 	if tuneRole == "" {
 		tuneRole = "shared"
 	}
@@ -92,6 +97,9 @@ func (s *Stack) InstallPHP(ctx context.Context, ver, tuneRole string, dry bool) 
 
 // RemovePHP removes an installed PHP version unless it is the only version or in use by sites without force.
 func (s *Stack) RemovePHP(ctx context.Context, ver string, force, dry bool) error {
+	if _, err := s.EnsureDistro(); err != nil {
+		return err
+	}
 	if !s.HasPHP(ver) {
 		return fmt.Errorf("PHP %s is not installed", ver)
 	}
@@ -128,9 +136,11 @@ func (s *Stack) RemovePHP(ctx context.Context, ver string, force, dry bool) erro
 	if err := s.opts.State.UpdatePHP(s.Env, remaining); err != nil {
 		return err
 	}
-	if loaded, err := s.opts.State.LoadEnv(); err == nil {
-		s.Env = loaded
+	loaded, err := s.opts.State.LoadEnv()
+	if err != nil {
+		return err
 	}
+	s.Env = loaded
 	return nil
 }
 
@@ -149,14 +159,19 @@ func (s *Stack) SetDefaultPHP(ver string) error {
 	if err := s.opts.State.UpdatePHP(s.Env, reordered); err != nil {
 		return err
 	}
-	if loaded, err := s.opts.State.LoadEnv(); err == nil {
-		s.Env = loaded
+	loaded, err := s.opts.State.LoadEnv()
+	if err != nil {
+		return err
 	}
+	s.Env = loaded
 	return nil
 }
 
 // SetPHPConfig updates PHP settings for ver (or the default PHP version if ver is empty).
 func (s *Stack) SetPHPConfig(ctx context.Context, ver string, kv map[string]string) error {
+	if _, err := s.EnsureDistro(); err != nil {
+		return err
+	}
 	ver, err := s.ResolveInstalledPHP(ver)
 	if err != nil {
 		return err
@@ -166,6 +181,9 @@ func (s *Stack) SetPHPConfig(ctx context.Context, ver string, kv map[string]stri
 
 // ListPHPExt returns loaded PHP modules for ver (or the default PHP version if ver is empty).
 func (s *Stack) ListPHPExt(ctx context.Context, ver string) ([]string, error) {
+	if _, err := s.EnsureDistro(); err != nil {
+		return nil, err
+	}
 	ver, err := s.ResolveInstalledPHP(ver)
 	if err != nil {
 		return nil, err
@@ -175,6 +193,9 @@ func (s *Stack) ListPHPExt(ctx context.Context, ver string) ([]string, error) {
 
 // AddPHPExt installs PHP extensions for ver (or the default PHP version if ver is empty).
 func (s *Stack) AddPHPExt(ctx context.Context, ver string, exts []string) error {
+	if _, err := s.EnsureDistro(); err != nil {
+		return err
+	}
 	ver, err := s.ResolveInstalledPHP(ver)
 	if err != nil {
 		return err
@@ -184,6 +205,9 @@ func (s *Stack) AddPHPExt(ctx context.Context, ver string, exts []string) error 
 
 // RemovePHPExt removes PHP extensions for ver (or the default PHP version if ver is empty).
 func (s *Stack) RemovePHPExt(ctx context.Context, ver string, exts []string) error {
+	if _, err := s.EnsureDistro(); err != nil {
+		return err
+	}
 	ver, err := s.ResolveInstalledPHP(ver)
 	if err != nil {
 		return err

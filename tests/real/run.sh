@@ -7,18 +7,20 @@
 #
 #   tests/real/run.sh            # nginx, mariadb, mysql
 #   tests/real/run.sh nginx      # only some of them
+#   tests/real/run.sh cli        # CLI smoke check
 #
-# Images can be overridden: NGINX_IMAGE, MARIADB_IMAGE, MYSQL_IMAGE.
+# Images can be overridden: NGINX_IMAGE, MARIADB_IMAGE, MYSQL_IMAGE, DEBIAN_IMAGE.
 # See docs/VM-TEST.md "Real-server checks" for what this covers.
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 NGINX_IMAGE=${NGINX_IMAGE:-nginx:stable}
 MARIADB_IMAGE=${MARIADB_IMAGE:-mariadb:11.8}
 MYSQL_IMAGE=${MYSQL_IMAGE:-mysql:8.4}
+DEBIAN_IMAGE=${DEBIAN_IMAGE:-debian:bookworm-slim}
 P=meow-verify-$$
 OUT=$(mktemp -d)
 cleanup() {
-  for c in nginx mariadb mysql; do docker rm -f -v "$P-$c" >/dev/null 2>&1 || true; done
+  for c in nginx mariadb mysql cli; do docker rm -f -v "$P-$c" >/dev/null 2>&1 || true; done
   rm -rf "$OUT"
 }
 trap cleanup EXIT INT TERM
@@ -96,8 +98,33 @@ for w in $WHAT; do
     docker exec "$P-$w" "$w" --version
     t "$w" db internal/core/stack/db MEOW_REAL_DB="$w" MEOW_REAL_LEDGER=1
     ;;
+  cli)
+    (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -o "$OUT/meow" ./cmd/meow)
+    docker run -d --name "$P-cli" --network none -v "$ROOT:/src:ro" "$DEBIAN_IMAGE" sleep 300 >/dev/null
+    docker cp "$OUT/meow" "$P-cli:/usr/local/bin/meow" >/dev/null
+    echo "--- cli: smoke ($DEBIAN_IMAGE)"
+    if ! docker exec "$P-cli" meow version ||
+      ! docker exec "$P-cli" meow help >/dev/null ||
+      ! docker exec "$P-cli" meow completion bash >/dev/null; then
+      fails=$((fails + 1))
+    fi
+    doc_out=$(docker exec "$P-cli" meow doctor 2>&1 || true)
+    printf '%s\n' "$doc_out"
+    case $doc_out in
+    *"Cannot read /etc/os-release"*)
+      echo "FAIL: doctor failed to read /etc/os-release" >&2
+      fails=$((fails + 1))
+      ;;
+    *"systemd is required."* | *"OS: debian"*)
+      ;;
+    *)
+      echo "FAIL: unexpected doctor output" >&2
+      fails=$((fails + 1))
+      ;;
+    esac
+    ;;
   *)
-    echo "unknown target $w (nginx, mariadb, mysql)" >&2
+    echo "unknown target $w (nginx, mariadb, mysql, cli)" >&2
     exit 2
     ;;
   esac

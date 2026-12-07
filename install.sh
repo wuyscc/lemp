@@ -87,7 +87,12 @@ esac
 
 tmp=$(mktemp -d)
 cleanup() { rm -rf "$tmp"; for b in ${files:-}; do rm -f "$BIN/.$b.new.$$"; done; }
-trap 'status=$?; cleanup; record "exit=$status"' EXIT
+finish() {
+  exit_status=$1
+  cleanup
+  record "exit=$exit_status"
+}
+trap 'finish "$?"' EXIT
 trap "exit 130" INT
 trap "exit 143" TERM
 record "download started"

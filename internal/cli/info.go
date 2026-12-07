@@ -6,11 +6,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"meow/internal/core/status"
 	"meow/internal/core/update"
 )
 
-func newVersionsCmd() *cobra.Command {
+func newVersionsCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "versions",
 		Short:   "list installable versions with LTS/EOL status",
@@ -18,7 +17,7 @@ func newVersionsCmd() *cobra.Command {
 		Args:    cobra.NoArgs,
 	}
 	refresh := cmd.Flags().Bool("refresh", false, "re-probe upstream and vendor repos")
-	cmd.RunE = cliRun(func(e *cliEnv, _ []string) error {
+	cmd.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
 		if _, err := e.stack.EnsureDistro(); err != nil {
 			return err
 		}
@@ -27,7 +26,7 @@ func newVersionsCmd() *cobra.Command {
 	return cmd
 }
 
-func newUpdateCmd() *cobra.Command {
+func newUpdateCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "update",
 		Short:   "fetch the latest meow-lemp",
@@ -36,7 +35,7 @@ func newUpdateCmd() *cobra.Command {
 	}
 	check := cmd.Flags().Bool("check", false, "only report whether an update is available")
 	cmd.Flags().Bool("dry-run", false, "preview update without replacing the binary")
-	cmd.RunE = cliRun(func(e *cliEnv, _ []string) error {
+	cmd.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
 		u := &update.Updater{
 			HTTP:           e.http,
 			UI:             e.ui,
@@ -55,13 +54,13 @@ func newUpdateCmd() *cobra.Command {
 	return cmd
 }
 
-func newVerifyCmd() *cobra.Command {
+func newVerifyCmd(h Host) *cobra.Command {
 	return &cobra.Command{
 		Use:     "verify",
 		Short:   "check installed meow-lemp binaries against release checksums",
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
-		RunE: cliRun(func(e *cliEnv, _ []string) error {
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			return update.VerifyBinary(e.ctx, update.VerifyOptions{
 				HTTP:    e.http,
 				UI:      e.ui,
@@ -74,37 +73,19 @@ func newVerifyCmd() *cobra.Command {
 	}
 }
 
-func newStatusCmd() *cobra.Command {
+func newStatusCmd(h Host) *cobra.Command {
 	return &cobra.Command{
 		Use:     "status",
 		Short:   "OS, services, sites and extras",
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
-		RunE:    cliRun(func(e *cliEnv, _ []string) error { return e.runStatus() }),
+		RunE:    cliRun(h, func(e *cliEnv, _ []string) error { return e.runStatus() }),
 	}
 }
 
 func (e *cliEnv) runStatus() error {
-	env, err := e.loadInstalled()
-	if err != nil {
+	if _, err := e.loadInstalled(); err != nil {
 		return err
 	}
-	return status.Show(e.ctx, status.Deps{
-		UI:     e.ui,
-		Runner: e.runner,
-		Info:   e.stack.Info,
-		Env:    *env,
-		Distro: e.stack.Distro,
-		Sites:  e.stack.Site(),
-		PMAInstalled: func() bool {
-			return e.stack.PMA().Installed()
-		},
-		PanelDomain: func() (string, error) {
-			return e.stack.Panel().Domain()
-		},
-		CertbotInstalled: func() bool {
-			_, err := e.lookPath("certbot")
-			return err == nil
-		},
-	})
+	return e.stack.Status(e.ctx)
 }

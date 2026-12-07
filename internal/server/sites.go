@@ -9,6 +9,7 @@ import (
 	"log"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +39,10 @@ func init() {
 	api.Register("redirect_to", helper.ValidRedirectTo, "must be an absolute path or an http(s) URL")
 	api.Register("monitor_path", validMonitorPath, "must start with / and use URL path characters only (at most 200)")
 	api.Register("auth_user", helper.ValidAuthUser, "must be 1-32 letters, digits, '.', '_' or '-'")
+	api.Register("auth_password", func(s string) bool { return authPasswordBounds.Contains(len(s)) },
+		fmt.Sprintf("must be %d-%d characters", authPasswordBounds.Min, authPasswordBounds.Max))
+	api.Register("pm", func(s string) bool { return slices.Contains(helper.PMs, s) },
+		"must be one of: "+strings.Join(helper.PMs, ", "))
 }
 
 type Site struct {
@@ -67,8 +72,8 @@ type siteAuth struct {
 }
 
 type pool struct {
-	PM          string `json:"pm" validate:"oneof=static dynamic ondemand"`
-	MaxChildren int    `json:"max_children" validate:"min=1,max=200"`
+	PM          string `json:"pm" validate:"pm"`
+	MaxChildren int    `json:"max_children"`
 }
 
 var defaultPool = pool{PM: "ondemand", MaxChildren: 5}
@@ -81,7 +86,7 @@ type redirectReq struct {
 
 type basicAuthReq struct {
 	User     string `json:"user" validate:"required,auth_user"`
-	Password string `json:"password" validate:"omitempty,min=8,max=72"` // "" keeps the stored one
+	Password string `json:"password" validate:"omitempty,auth_password"` // "" keeps the stored one
 }
 
 // siteReq is the body of POST /sites and PUT /sites/:id (domain cannot change).
@@ -90,7 +95,7 @@ type siteReq struct {
 	Status      string         `json:"status" validate:"omitempty,oneof=active disabled"`
 	PHPVersion  string         `json:"php_version" validate:"max=8"`
 	Root        string         `json:"root" validate:"site_root"`
-	Redirects   []redirectReq  `json:"redirects" validate:"max=50,dive"`
+	Redirects   []redirectReq  `json:"redirects" validate:"dive"`
 	SSL         bool           `json:"ssl"`
 	Monitor     bool           `json:"monitor"`
 	MonitorPath string         `json:"monitor_path" validate:"omitempty,monitor_path"` // "" = /
@@ -227,6 +232,9 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	if st.PHPVersion != "" && !s.hasPHP(st.PHPVersion) {
 		bad = append(bad, api.FieldError{Field: "php_version", Message: "is not installed"})
 	}
+	if len(in.Redirects) > helper.MaxRedirects {
+		bad = append(bad, api.FieldError{Field: "redirects", Message: fmt.Sprintf("must have at most %d entries", helper.MaxRedirects)})
+	}
 	seen := map[string]bool{}
 	for i, r := range in.Redirects {
 		if seen[r.From] {
@@ -236,6 +244,12 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 		st.Redirects = append(st.Redirects, helper.Redirect{From: r.From, To: r.To, Code: r.Code})
 	}
 	if in.Pool != nil {
+		if in.Pool.MaxChildren < helper.MinChildren || in.Pool.MaxChildren > helper.MaxChildren {
+			bad = append(bad, api.FieldError{
+				Field:   "pool.max_children",
+				Message: fmt.Sprintf("must be between %d and %d", helper.MinChildren, helper.MaxChildren),
+			})
+		}
 		st.Pool = *in.Pool
 	}
 	if k, m := helper.CheckIni(in.Ini); k != "" {

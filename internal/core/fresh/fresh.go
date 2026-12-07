@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"meow/internal/core/fsx"
 	"meow/internal/core/state"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
@@ -71,8 +72,9 @@ func (c Checker) Reasons(ctx context.Context) []string {
 			why = append(why, "port "+strconv.Itoa(port)+" is listening")
 		}
 	}
+	root := fsx.NewRoot(c.Root)
 	for _, d := range []string{"/var/www", "/usr/share/nginx/html"} {
-		if hasContent(c.Root + d) {
+		if hasContent(root.Path(d)) {
 			why = append(why, d+" holds site content")
 		}
 	}

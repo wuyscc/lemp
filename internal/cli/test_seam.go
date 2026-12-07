@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"io"
+	"sync"
+
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/sys"
@@ -16,12 +19,8 @@ type TestEnvOptions struct {
 	Runner sys.Runner
 }
 
-// WithTestEnv replaces openEnv and geteuid for the duration of the returned
-// cleanup function. Intended for tests outside package cli.
-func WithTestEnv(opts TestEnvOptions) func() {
-	origOpen := openEnv
-	origEuid := geteuid
-	geteuid = func() int { return 0 }
+// Host converts TestEnvOptions into a Host suitable for NewRootWith or RunWith.
+func (opts TestEnvOptions) Host() Host {
 	getenv := func(k string) string {
 		if opts.Env != nil {
 			if v, ok := opts.Env[k]; ok {
@@ -30,22 +29,54 @@ func WithTestEnv(opts TestEnvOptions) func() {
 		}
 		return ""
 	}
-	openEnv = func(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
-		e, err := newCLIEnvWithRunner(cmd, opts.Root, getenv, opts.Runner)
-		if err != nil {
-			return nil, err
-		}
-		e.isTTY = func() bool { return opts.TTY }
-		if opts.NumCPU > 0 {
-			n := opts.NumCPU
-			e.numCPU = func() int { return n }
-		} else {
-			e.numCPU = func() int { return 2 }
-		}
-		return e, nil
+	tty := opts.TTY
+	numCPU := opts.NumCPU
+	if numCPU <= 0 {
+		numCPU = 2
 	}
+	return Host{
+		Root:     opts.Root,
+		Getenv:   getenv,
+		Runner:   opts.Runner,
+		Geteuid:  func() int { return 0 },
+		ForceTTY: &tty,
+		NumCPU:   func() int { return numCPU },
+	}
+}
+
+// NewTestRoot builds a cobra root command configured with opts without mutating
+// package-level state.
+func NewTestRoot(stdout, stderr io.Writer, opts TestEnvOptions) *cobra.Command {
+	return NewRootWith(stdout, stderr, opts.Host())
+}
+
+var (
+	defaultTestHostMu sync.RWMutex
+	defaultTestHost   *Host
+)
+
+func currentDefaultHost() Host {
+	defaultTestHostMu.RLock()
+	defer defaultTestHostMu.RUnlock()
+	if defaultTestHost != nil {
+		return *defaultTestHost
+	}
+	return Host{}
+}
+
+// WithTestEnv configures the default Host used by NewRoot and Run for the
+// duration of the returned cleanup function. Intended for external tests (such
+// as tests/parity) that invoke Run directly; internal/cli tests should pass
+// Host to NewRootWith or RunWith instead.
+func WithTestEnv(opts TestEnvOptions) func() {
+	h := opts.Host()
+	defaultTestHostMu.Lock()
+	prev := defaultTestHost
+	defaultTestHost = &h
+	defaultTestHostMu.Unlock()
 	return func() {
-		openEnv = origOpen
-		geteuid = origEuid
+		defaultTestHostMu.Lock()
+		defaultTestHost = prev
+		defaultTestHostMu.Unlock()
 	}
 }

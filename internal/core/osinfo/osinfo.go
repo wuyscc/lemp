@@ -7,11 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
+	"meow/internal/core/fsx"
 	"meow/internal/core/sys"
 )
 
@@ -24,10 +23,7 @@ type Info struct {
 // Detect reads root+/etc/os-release, asks r for the architecture and checks
 // that systemd is present.
 func Detect(root string, r sys.Runner) (Info, error) {
-	if root == "" {
-		root = "/"
-	}
-	b, err := os.ReadFile(filepath.Join(root, "etc/os-release"))
+	b, err := fsx.NewRoot(root).ReadFile("etc/os-release")
 	if err != nil {
 		return Info{}, errors.New("Cannot read /etc/os-release.")
 	}

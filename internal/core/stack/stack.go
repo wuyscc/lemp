@@ -3,12 +3,16 @@
 package stack
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/fsx"
 	"meow/internal/core/osinfo"
 	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
@@ -24,6 +28,7 @@ import (
 	"meow/internal/core/stack/site"
 	"meow/internal/core/stack/wp"
 	"meow/internal/core/state"
+	"meow/internal/core/status"
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/tune"
@@ -182,6 +187,41 @@ func (s *Stack) DefaultPHP() string {
 		return s.Env.PHP[0].Ver
 	}
 	return ""
+}
+
+// PHPInfo returns the state.PHP entry for ver, or a zero state.PHP if not installed.
+func (s *Stack) PHPInfo(ver string) state.PHP {
+	if s.Env == nil {
+		return state.PHP{}
+	}
+	for _, p := range s.Env.PHP {
+		if p.Ver == ver {
+			return p
+		}
+	}
+	return state.PHP{}
+}
+
+// HasPHP reports whether ver is in the installed PHP list.
+func (s *Stack) HasPHP(ver string) bool {
+	return ver != "" && s.PHPInfo(ver).Ver == ver
+}
+
+// PHPVersions returns the list of installed PHP version strings in env.json order.
+func (s *Stack) PHPVersions() []string {
+	if s.Env == nil || len(s.Env.PHP) == 0 {
+		return nil
+	}
+	vers := make([]string, len(s.Env.PHP))
+	for i, p := range s.Env.PHP {
+		vers[i] = p.Ver
+	}
+	return vers
+}
+
+// PHPInstaller returns a PHP-FPM installer.
+func (s *Stack) PHPInstaller() php.Installer {
+	return php.Installer{D: s.Distro, S: s.Svc, UI: s.opts.UI, Ini: s.PHPIni(), Root: s.opts.Root}
 }
 
 // Txn returns a transaction manager for nginx config edits.
@@ -374,4 +414,104 @@ func (s *Stack) TuneApplier() tune.Applier {
 		Runner:      s.opts.Runner,
 		Root:        s.opts.Root,
 	}
+}
+
+// Status prints the system, service, site, and extras status report.
+func (s *Stack) Status(ctx context.Context) error {
+	var env state.Env
+	if s.Env != nil {
+		env = *s.Env
+	}
+	return status.Show(ctx, status.Deps{
+		UI:     s.opts.UI,
+		Runner: s.opts.Runner,
+		Info:   s.Info,
+		Env:    env,
+		Distro: s.Distro,
+		Sites:  s.Site(),
+		PMAInstalled: func() bool {
+			return s.PMA().Installed()
+		},
+		PanelDomain: func() (string, error) {
+			return s.Panel().Domain()
+		},
+		CertbotInstalled: func() bool {
+			_, err := s.opts.LookPath("certbot")
+			return err == nil
+		},
+	})
+}
+
+// TuneOptions configures RAM/CPU detection and overrides for TunePlan.
+type TuneOptions struct {
+	Role     string
+	RAMMB    int
+	CPUs     int
+	AvgMB    int
+	ReadFile func(string) ([]byte, error) // defaults to reading under s.opts.Root
+	NumCPU   func() int                   // defaults to runtime.NumCPU
+}
+
+// TunePlan detects host RAM/CPU and computes the sizing plan for the current stack.
+func (s *Stack) TunePlan(opts TuneOptions) (tune.Inputs, tune.Plan) {
+	avgMB := opts.AvgMB
+	if avgMB <= 0 {
+		avgMB = 64
+	}
+	readFile := opts.ReadFile
+	if readFile == nil {
+		readFile = fsx.NewRoot(s.opts.Root).ReadFile
+	}
+	numCPU := opts.NumCPU
+	if numCPU == nil {
+		numCPU = runtime.NumCPU
+	}
+	ramMB, cpus := tune.Detect(readFile, numCPU, opts.RAMMB, opts.CPUs)
+	haveDB := s.Env != nil && s.Env.DB.Engine != ""
+	role := opts.Role
+	if role == "" {
+		if haveDB {
+			role = "shared"
+		} else {
+			role = "web"
+		}
+	}
+	engine := ""
+	if s.Env != nil {
+		engine = s.Env.DB.Engine
+	}
+	in := tune.Inputs{
+		RAMMB:   ramMB,
+		CPUs:    cpus,
+		Role:    role,
+		AvgMB:   avgMB,
+		HavePHP: s.Env != nil && len(s.Env.PHP) > 0,
+		HaveDB:  haveDB,
+		Engine:  engine,
+	}
+	return in, tune.Calc(in)
+}
+
+// TuneAll computes the tuning plan for opts and applies it to DB, PHP-FPM, and nginx.
+func (s *Stack) TuneAll(ctx context.Context, opts TuneOptions) error {
+	in, plan := s.TunePlan(opts)
+	return s.TuneApplier().All(ctx, in, plan)
+}
+
+// TunePHP computes the tuning plan for opts and applies it to PHP-FPM only.
+func (s *Stack) TunePHP(ctx context.Context, opts TuneOptions) error {
+	in, plan := s.TunePlan(opts)
+	return s.TuneApplier().PHP(ctx, in, plan)
+}
+
+// PHPShow returns the effective PHP settings for ver, defaulting to the primary
+// installed PHP version when ver is empty.
+func (s *Stack) PHPShow(ver string) ([]php.KV, error) {
+	if ver == "" {
+		ver = s.DefaultPHP()
+	}
+	if ver == "" {
+		return nil, fmt.Errorf("no PHP version installed")
+	}
+	return s.PHPCfg().Show(ver), nil
 }

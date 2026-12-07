@@ -3,6 +3,7 @@ package helper
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -104,14 +105,7 @@ func CheckIni(m map[string]int) (key, msg string) {
 	return "", ""
 }
 
-func validPM(pm string) bool {
-	for _, p := range PMs {
-		if p == pm {
-			return true
-		}
-	}
-	return false
-}
+func validPM(pm string) bool { return slices.Contains(PMs, pm) }
 
 func (s *Server) checkVhost(a VhostArgs) error {
 	switch {

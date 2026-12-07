@@ -22,9 +22,16 @@ const (
 	groupInfo  = "info"
 )
 
-// NewRoot builds the command tree. Output goes to stdout/stderr; cobra's own error
-// and usage printing is silenced so Run decides what reaches which stream.
+// NewRoot builds the command tree using the default host environment. Output
+// goes to stdout/stderr; cobra's own error and usage printing is silenced so
+// Run decides what reaches which stream.
 func NewRoot(stdout, stderr io.Writer) *cobra.Command {
+	return NewRootWith(stdout, stderr, currentDefaultHost())
+}
+
+// NewRootWith builds the command tree using the provided Host collaborators.
+func NewRootWith(stdout, stderr io.Writer, host Host) *cobra.Command {
+	h := host.withDefaults()
 	root := &cobra.Command{
 		Use:           "meow",
 		Short:         "meow - LEMP stack manager (Ubuntu, Debian, Rocky/Alma)",
@@ -37,7 +44,7 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 			}
 			return nil
 		},
-		RunE: cliRun(func(e *cliEnv, _ []string) error {
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := os.Stat(e.state.File()); err == nil {
 				return e.runStatus()
 			}
@@ -57,22 +64,24 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 	)
 
 	root.AddCommand(
-		newInstallCmd(),
-		newTuneCmd(),
-		newPHPCmd(),
-		newSiteCmd(),
-		newPMACmd(),
-		newComposerCmd(),
-		newWPCmd(),
-		newLaravelCmd(),
-		newSSLCmd(),
-		newPanelCmd(),
-		newDBCmd(),
-		newSecretCmd(),
-		newVersionsCmd(),
-		newUpdateCmd(),
-		newVerifyCmd(),
-		newStatusCmd(),
+		newInstallCmd(h),
+		newTuneCmd(h),
+		newPHPCmd(h),
+		newSiteCmd(h),
+		newPMACmd(h),
+		newComposerCmd(h),
+		newWPCmd(h),
+		newLaravelCmd(h),
+		newSSLCmd(h),
+		newPanelCmd(h),
+		newDBCmd(h),
+		newSecretCmd(h),
+		newVersionsCmd(h),
+		newUpdateCmd(h),
+		newVerifyCmd(h),
+		newStatusCmd(h),
+		newDoctorCmd(h),
+		newCompletionCmd(),
 	)
 
 	root.AddCommand(&cobra.Command{
@@ -81,9 +90,9 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if geteuid() == 0 {
-				migUI := ui.New(ui.Options{Out: cmd.ErrOrStderr(), Err: cmd.ErrOrStderr()})
-				if _, err := update.MigrateServer(cmdCtx(cmd), update.MigrateOptions{UI: migUI}); err != nil {
+			if h.Geteuid() == 0 {
+				migUI := ui.New(ui.Options{Out: cmd.ErrOrStderr(), Err: cmd.ErrOrStderr(), Runner: h.Runner})
+				if _, err := update.MigrateServer(cmdCtx(cmd), update.MigrateOptions{Root: h.Root, Runner: h.Runner, UI: migUI}); err != nil {
 					return err
 				}
 			}
@@ -94,10 +103,40 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 	return root
 }
 
+func newCompletionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:       "completion [bash|zsh|fish|powershell]",
+		Short:     "generate shell completion script",
+		GroupID:   groupInfo,
+		ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
+		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			root := cmd.Root()
+			out := cmd.OutOrStdout()
+			switch args[0] {
+			case "bash":
+				return root.GenBashCompletionV2(out, true)
+			case "zsh":
+				return root.GenZshCompletion(out)
+			case "fish":
+				return root.GenFishCompletion(out, true)
+			case "powershell":
+				return root.GenPowerShellCompletionWithDesc(out)
+			}
+			return nil
+		},
+	}
+}
+
 // Run executes the CLI with args (excluding the program name) and returns the exit code.
 // Errors print "meow: <error>" to stderr; an unknown command also prints the usage there.
 func Run(args []string, stdout, stderr io.Writer) int {
-	root := NewRoot(stdout, stderr)
+	return RunWith(args, stdout, stderr, currentDefaultHost())
+}
+
+// RunWith executes the CLI with the provided Host collaborators.
+func RunWith(args []string, stdout, stderr io.Writer, host Host) int {
+	root := NewRootWith(stdout, stderr, host)
 	root.SetArgs(args)
 	if args == nil {
 		root.SetArgs([]string{})
@@ -107,7 +146,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	fmt.Fprintf(stderr, "meow: %v\n", err)
-	if cmd == root { // unknown command or bad root flag: show how to use it
+	if cmd == root && len(args) > 0 { // unknown command or bad root flag: show how to use it
 		fmt.Fprint(stderr, root.UsageString())
 	}
 	return 1

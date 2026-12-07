@@ -12,7 +12,7 @@ func panelInstallOpts(domain, binary string) panel.InstallOptions {
 	return panel.InstallOptions{Domain: domain, Binary: binary}
 }
 
-func newPanelCmd() *cobra.Command {
+func newPanelCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "panel",
 		Short:   "install | remove | passwd   web panel behind basic auth + HTTPS",
@@ -27,7 +27,7 @@ func newPanelCmd() *cobra.Command {
 	}
 	domain := install.Flags().String("domain", "", "domain for the panel (required, or MEOW_PANEL_DOMAIN)")
 	binary := install.Flags().String("binary", "", "path to a local lemp-panel binary instead of downloading")
-	install.RunE = cliRun(func(e *cliEnv, _ []string) error {
+	install.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
@@ -43,7 +43,7 @@ func newPanelCmd() *cobra.Command {
 		Use:   "remove",
 		Short: "remove lemp-panel",
 		Args:  cobra.NoArgs,
-		RunE: cliRun(func(e *cliEnv, _ []string) error {
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
@@ -55,7 +55,7 @@ func newPanelCmd() *cobra.Command {
 		Use:   "passwd",
 		Short: "rotate the panel basic-auth password",
 		Args:  cobra.NoArgs,
-		RunE: cliRun(func(e *cliEnv, _ []string) error {
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}

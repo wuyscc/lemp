@@ -13,6 +13,9 @@ type Bounds struct {
 	Max int `json:"max"`
 }
 
+// Contains reports whether n is within [Min, Max] inclusive.
+func (b Bounds) Contains(n int) bool { return n >= b.Min && n <= b.Max }
+
 // SiteRules exports the site validation rules shared with the panel and UI.
 type SiteRules struct {
 	MaxDomainLen    int    `json:"max_domain_len"`

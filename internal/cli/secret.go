@@ -10,7 +10,7 @@ import (
 	"meow/internal/core/secrets"
 )
 
-func newSecretCmd() *cobra.Command {
+func newSecretCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "secret",
 		Short:   "list | show | rotate | export   manage stored credentials",
@@ -21,7 +21,7 @@ func newSecretCmd() *cobra.Command {
 		Use:   "list",
 		Short: "list stored credential names",
 		Args:  cobra.NoArgs,
-		RunE: cliRun(func(e *cliEnv, _ []string) error {
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			names, err := e.creds.List()
 			if err != nil {
 				return err
@@ -37,7 +37,7 @@ func newSecretCmd() *cobra.Command {
 		Use:   "show NAME",
 		Short: "print the value of one credential",
 		Args:  cobra.ExactArgs(1),
-		RunE: cliRun(func(e *cliEnv, args []string) error {
+		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			val, ok, err := e.creds.Get(args[0])
 			if err != nil {
 				return err
@@ -54,7 +54,7 @@ func newSecretCmd() *cobra.Command {
 		Use:   "rotate NAME",
 		Short: "rotate a database user or basic-auth credential",
 		Args:  cobra.ExactArgs(1),
-		RunE: cliRun(func(e *cliEnv, args []string) error {
+		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			return e.rotateSecret(args[0])
 		}),
 	}
@@ -63,7 +63,7 @@ func newSecretCmd() *cobra.Command {
 		Use:   "export",
 		Short: "export all credentials as NAME=VALUE (requires a TTY)",
 		Args:  cobra.NoArgs,
-		RunE: cliRun(func(e *cliEnv, _ []string) error {
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if !e.isTTY() {
 				return errors.New("secret export: refusing to write secrets to non-TTY stdout")
 			}

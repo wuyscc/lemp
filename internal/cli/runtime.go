@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 
 	"meow/internal/core/distro"
 	"meow/internal/core/fresh"
+	"meow/internal/core/fsx"
 	"meow/internal/core/prompt"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack"
@@ -27,21 +27,60 @@ import (
 	"meow/internal/core/update"
 )
 
-// geteuid and isStdoutTTY are seams overridden in tests.
-var (
-	geteuid     = os.Geteuid
-	isStdoutTTY = func(w io.Writer) bool {
-		f, ok := w.(*os.File)
-		if !ok {
-			return false
-		}
-		fi, err := f.Stat()
-		if err != nil {
-			return false
-		}
-		return fi.Mode()&os.ModeCharDevice != 0
+// Host configures the runtime host collaborators for a CLI invocation.
+// Zero-valued fields fall back to real OS/process implementations.
+type Host struct {
+	Root     string
+	Getenv   func(string) string
+	Runner   sys.Runner
+	Geteuid  func() int
+	IsTTY    func(io.Writer) bool
+	ForceTTY *bool
+	NumCPU   func() int
+	LookPath func(string) (string, error)
+
+	onOpen func(*cliEnv) // test-only hook within package cli
+}
+
+func defaultIsTTY(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
 	}
-)
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+func (h Host) withDefaults() Host {
+	if h.Root == "" {
+		h.Root = "/"
+	}
+	if h.Getenv == nil {
+		h.Getenv = os.Getenv
+	}
+	if h.Runner == nil {
+		h.Runner = sys.Exec{}
+	}
+	if h.Geteuid == nil {
+		h.Geteuid = os.Geteuid
+	}
+	if h.ForceTTY != nil {
+		v := *h.ForceTTY
+		h.IsTTY = func(io.Writer) bool { return v }
+	} else if h.IsTTY == nil {
+		h.IsTTY = defaultIsTTY
+	}
+	if h.NumCPU == nil {
+		h.NumCPU = runtime.NumCPU
+	}
+	if h.LookPath == nil {
+		h.LookPath = exec.LookPath
+	}
+	return h
+}
 
 // cliEnv holds the runtime collaborators for a single CLI invocation.
 type cliEnv struct {
@@ -66,27 +105,20 @@ type cliEnv struct {
 	stack    *stack.Stack
 }
 
-// openEnv is the seam between commands and the host machine. Tests replace it
-// to inject fake runners, temp roots, and custom env/TTY predicates.
-var openEnv = func(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
-	if needRoot && geteuid() != 0 {
+func (h Host) openEnv(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
+	h = h.withDefaults()
+	if needRoot && h.Geteuid() != 0 {
 		return nil, errors.New("run as root")
 	}
-	return newCLIEnv(cmd, "/", os.Getenv)
+	return newCLIEnvWithHost(cmd, h)
 }
 
-func newCLIEnv(cmd *cobra.Command, root string, getenv func(string) string) (*cliEnv, error) {
-	return newCLIEnvWithRunner(cmd, root, getenv, nil)
-}
-
-func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) string, runner sys.Runner) (*cliEnv, error) {
-	hostRoot := root == "" || root == "/"
-	if hostRoot {
-		root = "/"
-	}
-	if getenv == nil {
-		getenv = os.Getenv
-	}
+func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
+	h = h.withDefaults()
+	r := fsx.NewRoot(h.Root)
+	root := r.String()
+	hostRoot := r.IsHost()
+	getenv := h.Getenv
 	dry := getenv("MEOW_DRY_RUN") == "1"
 	if cmd != nil && cmd.Flags().Lookup("dry-run") != nil {
 		if f, err := cmd.Flags().GetBool("dry-run"); err == nil && f {
@@ -96,27 +128,28 @@ func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) st
 	in := cmd.InOrStdin()
 	out := cmd.OutOrStdout()
 	errOut := cmd.ErrOrStderr()
-	if runner == nil {
-		runner = sys.Exec{}
-	}
-	tty := func() bool { return isStdoutTTY(out) }
+	runner := h.Runner
+	tty := func() bool { return h.IsTTY(out) }
 
-	logPath := filepath.Join(root, "var/log/meow-lemp.log")
+	logPath := r.Path("var/log/meow-lemp.log")
 	if !hostRoot {
 		logPath = ""
 	}
+	isTTY := tty()
 	u := ui.New(ui.Options{
 		Out:      out,
 		Err:      errOut,
 		LogPath:  logPath,
-		DebugDir: filepath.Join(root, "var/log"),
-		TTY:      tty(),
+		DebugDir: r.Path("var/log"),
+		TTY:      isTTY,
+		Colour:   isTTY && getenv("NO_COLOR") == "",
+		Unicode:  isTTY && isUTF8Locale(getenv),
 		DryRun:   dry,
 		Version:  Version,
 		Runner:   runner,
 	})
 	creds := openCredsStore(root)
-	if err := migrateIfNeeded(cmdCtx(cmd), root, creds, errOut, runner, dry); err != nil {
+	if err := migrateIfNeeded(cmdCtx(cmd), h, root, creds, errOut, dry); err != nil {
 		return nil, err
 	}
 	st := state.Store{
@@ -134,7 +167,7 @@ func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) st
 		HTTP:         httpClient,
 		State:        st,
 		Creds:        creds,
-		LookPath:     exec.LookPath,
+		LookPath:     h.LookPath,
 		Getenv:       getenv,
 		DryRun:       dry,
 		PMAVersion:   getenv("MEOW_PMA_VERSION"),
@@ -144,7 +177,7 @@ func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) st
 		PanelURL:     getenv("MEOW_PANEL_URL"),
 		RefreshCache: getenv("MEOW_REFRESH") == "1",
 	})
-	return &cliEnv{
+	e := &cliEnv{
 		ctx:      cmdCtx(cmd),
 		root:     root,
 		in:       in,
@@ -153,9 +186,9 @@ func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) st
 		dry:      dry,
 		getenv:   getenv,
 		isTTY:    tty,
-		lookPath: exec.LookPath,
+		lookPath: h.LookPath,
 		readFile: os.ReadFile,
-		numCPU:   runtime.NumCPU,
+		numCPU:   h.NumCPU,
 		ui:       u,
 		prompter: prompter,
 		runner:   runner,
@@ -163,7 +196,26 @@ func newCLIEnvWithRunner(cmd *cobra.Command, root string, getenv func(string) st
 		state:    st,
 		creds:    creds,
 		stack:    stk,
-	}, nil
+	}
+	if h.onOpen != nil {
+		h.onOpen(e)
+	}
+	return e, nil
+}
+
+// isUTF8Locale reports whether the highest-precedence non-empty locale
+// environment variable (LC_ALL, LC_CTYPE, LANG) specifies a UTF-8 encoding.
+func isUTF8Locale(getenv func(string) string) bool {
+	if getenv == nil {
+		return false
+	}
+	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		if v := getenv(k); v != "" {
+			lv := strings.ToLower(v)
+			return strings.Contains(lv, "utf-8") || strings.Contains(lv, "utf8")
+		}
+	}
+	return false
 }
 
 func cmdCtx(cmd *cobra.Command) context.Context {
@@ -175,21 +227,21 @@ func cmdCtx(cmd *cobra.Command) context.Context {
 
 // migrateIfNeeded runs legacy bash-to-Go server migration when running as root
 // (or against a test root).
-func migrateIfNeeded(ctx context.Context, root string, creds *secrets.Store, errOut io.Writer, runner sys.Runner, dry bool) error {
-	if (root == "" || root == "/") && geteuid() != 0 {
+func migrateIfNeeded(ctx context.Context, h Host, root string, creds *secrets.Store, errOut io.Writer, dry bool) error {
+	if fsx.NewRoot(root).IsHost() && h.Geteuid() != 0 {
 		return nil
 	}
 	migUI := ui.New(ui.Options{
 		Out:    errOut,
 		Err:    errOut,
-		TTY:    isStdoutTTY(errOut),
+		TTY:    h.IsTTY(errOut),
 		DryRun: dry,
-		Runner: runner,
+		Runner: h.Runner,
 	})
 	_, err := update.MigrateServer(ctx, update.MigrateOptions{
 		Root:   root,
 		Creds:  creds,
-		Runner: runner,
+		Runner: h.Runner,
 		UI:     migUI,
 		DryRun: dry,
 	})
@@ -198,9 +250,10 @@ func migrateIfNeeded(ctx context.Context, root string, creds *secrets.Store, err
 
 // openCredsStore opens the encrypted credentials store.
 func openCredsStore(root string) *secrets.Store {
-	encPath := filepath.Join(root, "root/.meow-lemp/credentials.enc")
-	keyPath := filepath.Join(root, "etc/meow-lemp/credentials.key")
-	plainPath := filepath.Join(root, "root/.meow-lemp/credentials")
+	r := fsx.NewRoot(root)
+	encPath := r.Path("root/.meow-lemp/credentials.enc")
+	keyPath := r.Path("etc/meow-lemp/credentials.key")
+	plainPath := r.Path("root/.meow-lemp/credentials")
 	return &secrets.Store{
 		Path:          encPath,
 		Sealer:        &secrets.Sealer{Path: keyPath},
@@ -208,10 +261,19 @@ func openCredsStore(root string) *secrets.Store {
 	}
 }
 
-// cliRun wraps a command handler with openEnv(cmd, true).
-func cliRun(f func(e *cliEnv, args []string) error) func(*cobra.Command, []string) error {
+// cliRun wraps a command handler with h.openEnv(cmd, true).
+func cliRun(h Host, f func(e *cliEnv, args []string) error) func(*cobra.Command, []string) error {
+	return cliRunWithRoot(h, true, f)
+}
+
+// cliRunOptionalRoot wraps a command handler with h.openEnv(cmd, false).
+func cliRunOptionalRoot(h Host, f func(e *cliEnv, args []string) error) func(*cobra.Command, []string) error {
+	return cliRunWithRoot(h, false, f)
+}
+
+func cliRunWithRoot(h Host, needRoot bool, f func(e *cliEnv, args []string) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
-		e, err := openEnv(cmd, true)
+		e, err := h.openEnv(cmd, needRoot)
 		if err != nil {
 			return err
 		}

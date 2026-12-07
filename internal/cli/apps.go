@@ -7,7 +7,7 @@ import (
 	"meow/internal/core/stack/site"
 )
 
-func newPMACmd() *cobra.Command {
+func newPMACmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "pma",
 		Short:   "install | remove | attach DOMAIN   phpMyAdmin at /pma, behind a generated htpasswd login",
@@ -20,7 +20,7 @@ func newPMACmd() *cobra.Command {
 			Use:   "install",
 			Short: "install phpMyAdmin",
 			Args:  cobra.NoArgs,
-			RunE: cliRun(func(e *cliEnv, _ []string) error {
+			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 				if _, err := e.loadInstalled(); err != nil {
 					return err
 				}
@@ -31,7 +31,7 @@ func newPMACmd() *cobra.Command {
 			Use:   "remove",
 			Short: "remove phpMyAdmin",
 			Args:  cobra.NoArgs,
-			RunE: cliRun(func(e *cliEnv, _ []string) error {
+			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 				if _, err := e.loadInstalled(); err != nil {
 					return err
 				}
@@ -42,7 +42,7 @@ func newPMACmd() *cobra.Command {
 			Use:   "attach DOMAIN",
 			Short: "attach /pma to an existing site",
 			Args:  cobra.ExactArgs(1),
-			RunE: cliRun(func(e *cliEnv, args []string) error {
+			RunE: cliRun(h, func(e *cliEnv, args []string) error {
 				if _, err := e.loadInstalled(); err != nil {
 					return err
 				}
@@ -53,7 +53,7 @@ func newPMACmd() *cobra.Command {
 	return root
 }
 
-func newComposerCmd() *cobra.Command {
+func newComposerCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "composer",
 		Short:   "install   Composer (installer signature verified)",
@@ -65,7 +65,7 @@ func newComposerCmd() *cobra.Command {
 		Use:   "install",
 		Short: "install Composer",
 		Args:  cobra.NoArgs,
-		RunE: cliRun(func(e *cliEnv, _ []string) error {
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
@@ -75,7 +75,7 @@ func newComposerCmd() *cobra.Command {
 	return root
 }
 
-func newWPCmd() *cobra.Command {
+func newWPCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "wp",
 		Short:   "install DOMAIN   new WordPress site with database and wp-cli",
@@ -90,7 +90,7 @@ func newWPCmd() *cobra.Command {
 	}
 	phpVer := install.Flags().String("php", "", "PHP version (default: installed PHP)")
 	withPMA := install.Flags().Bool("pma", false, "attach phpMyAdmin at /pma")
-	install.RunE = cliRun(func(e *cliEnv, args []string) error {
+	install.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
@@ -107,7 +107,7 @@ func newWPCmd() *cobra.Command {
 	return root
 }
 
-func newLaravelCmd() *cobra.Command {
+func newLaravelCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "laravel",
 		Short:   "new DOMAIN   new Laravel project (docroot public/)",
@@ -123,7 +123,7 @@ func newLaravelCmd() *cobra.Command {
 	phpVer := newCmd.Flags().String("php", "", "PHP version (default: installed PHP)")
 	withDB := newCmd.Flags().Bool("db", false, "create a database and user for the site")
 	withPMA := newCmd.Flags().Bool("pma", false, "attach phpMyAdmin at /pma")
-	newCmd.RunE = cliRun(func(e *cliEnv, args []string) error {
+	newCmd.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func newLaravelCmd() *cobra.Command {
 	return root
 }
 
-func newSSLCmd() *cobra.Command {
+func newSSLCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "ssl DOMAIN",
 		Short:   "DOMAIN [--www]   free HTTPS certificate (Let's Encrypt)",
@@ -150,7 +150,7 @@ func newSSLCmd() *cobra.Command {
 	}
 	www := cmd.Flags().Bool("www", false, "also include www.DOMAIN")
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")
-	cmd.RunE = cliRun(func(e *cliEnv, args []string) error {
+	cmd.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}

@@ -9,7 +9,7 @@ import (
 	"meow/internal/core/stack/site"
 )
 
-func newSiteCmd() *cobra.Command {
+func newSiteCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "site",
 		Short:   "add | list | remove | fix | root",
@@ -27,7 +27,7 @@ func newSiteCmd() *cobra.Command {
 	withDB := add.Flags().Bool("db", false, "create a database and user for the site")
 	withPMA := add.Flags().Bool("pma", false, "attach phpMyAdmin at /pma")
 	rootPath := add.Flags().String("root", "", "site base directory (default: sites root / DOMAIN)")
-	add.RunE = cliRun(func(e *cliEnv, args []string) error {
+	add.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
@@ -46,7 +46,7 @@ func newSiteCmd() *cobra.Command {
 		Use:   "list",
 		Short: "list configured sites",
 		Args:  cobra.NoArgs,
-		RunE: cliRun(func(e *cliEnv, _ []string) error {
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
@@ -71,7 +71,7 @@ func newSiteCmd() *cobra.Command {
 		Use:   "remove DOMAIN",
 		Short: "remove a site",
 		Args:  cobra.ExactArgs(1),
-		RunE: cliRun(func(e *cliEnv, args []string) error {
+		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
@@ -83,7 +83,7 @@ func newSiteCmd() *cobra.Command {
 		Use:   "fix [DOMAIN]",
 		Short: "reset owner and permissions of one site or all sites",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: cliRun(func(e *cliEnv, args []string) error {
+		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
@@ -99,7 +99,7 @@ func newSiteCmd() *cobra.Command {
 		Use:   "root [PATH]",
 		Short: "show or set the default sites root directory",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: cliRun(func(e *cliEnv, args []string) error {
+		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}

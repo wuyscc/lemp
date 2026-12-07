@@ -8,15 +8,8 @@ import (
 	"strings"
 
 	"meow/internal/core/fsx"
+	"meow/internal/core/stack/nginx"
 )
-
-func isOursText(s string) bool {
-	if s == "" {
-		return false
-	}
-	line1, _, _ := strings.Cut(s, "\n")
-	return strings.HasPrefix(line1, headerPrefix)
-}
 
 func (d Vhosts) readOurs(domain string) (string, error) {
 	s, err := d.Read(domain)
@@ -26,7 +19,7 @@ func (d Vhosts) readOurs(domain string) (string, error) {
 	if s == "" {
 		return "", fmt.Errorf("vhost %q does not exist", domain)
 	}
-	if !isOursText(s) {
+	if !nginx.ParseVhostHeader(s).Meow {
 		return "", fmt.Errorf("vhost %q is not managed by meow-lemp", domain)
 	}
 	return s, nil
@@ -36,7 +29,7 @@ func (d Vhosts) readOurs(domain string) (string, error) {
 // with "# meow-lemp:".
 func (d Vhosts) IsOurs(domain string) bool {
 	s, err := d.Read(domain)
-	return err == nil && isOursText(s)
+	return err == nil && nginx.ParseVhostHeader(s).Meow
 }
 
 // List returns the sorted list of domains in conf.d/*.conf where IsOurs is true.
@@ -109,21 +102,10 @@ func (d Vhosts) Write(domain, typ, phpVer, root, body string) error {
 	return fsx.WriteFile(d.Path(domain), []byte(b.String()), 0o644)
 }
 
-func includeHasText(s, inc string) bool {
-	target := inc + ";"
-	for _, line := range strings.Split(s, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "include" && fields[1] == target {
-			return true
-		}
-	}
-	return false
-}
-
 // IncludeHas reports whether domain is ours and contains an "include <inc>;" directive.
 func (d Vhosts) IncludeHas(domain, inc string) bool {
 	s, err := d.Read(domain)
-	return err == nil && isOursText(s) && includeHasText(s, inc)
+	return err == nil && nginx.ParseVhostHeader(s).Meow && nginx.HasInclude(s, inc)
 }
 
 // IncludeAdd inserts "    include <inc>;" immediately after the first line whose
@@ -135,31 +117,9 @@ func (d Vhosts) IncludeAdd(domain, inc string, dropDirectives ...string) error {
 	if err != nil {
 		return err
 	}
-	if includeHasText(s, inc) {
+	res := nginx.InsertInclude(s, inc, dropDirectives...)
+	if res == s {
 		return nil
-	}
-	drop := make(map[string]bool, len(dropDirectives))
-	for _, dir := range dropDirectives {
-		drop[dir] = true
-	}
-	hasNL := strings.HasSuffix(s, "\n")
-	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
-	out := make([]string, 0, len(lines)+1)
-	done := false
-	for _, line := range lines {
-		fields := strings.Fields(line)
-		if len(fields) > 0 && drop[fields[0]] {
-			continue
-		}
-		out = append(out, line)
-		if !done && len(fields) > 0 && fields[0] == "server_name" {
-			out = append(out, "    include "+inc+";")
-			done = true
-		}
-	}
-	res := strings.Join(out, "\n")
-	if hasNL {
-		res += "\n"
 	}
 	return fsx.WriteFile(d.Path(domain), []byte(res), 0o644)
 }
@@ -171,23 +131,6 @@ func (d Vhosts) IncludeRemove(domain string, incs ...string) error {
 	if err != nil {
 		return err
 	}
-	targets := make(map[string]bool, len(incs))
-	for _, inc := range incs {
-		targets[inc+";"] = true
-	}
-	hasNL := strings.HasSuffix(s, "\n")
-	lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
-	out := make([]string, 0, len(lines))
-	for _, line := range lines {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "include" && targets[fields[1]] {
-			continue
-		}
-		out = append(out, line)
-	}
-	res := strings.Join(out, "\n")
-	if hasNL {
-		res += "\n"
-	}
+	res := nginx.RemoveInclude(s, incs...)
 	return fsx.WriteFile(d.Path(domain), []byte(res), 0o644)
 }

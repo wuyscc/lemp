@@ -134,3 +134,21 @@ func TestGetRulesContract(t *testing.T) {
 		}
 	}
 }
+
+func TestBoundsContains(t *testing.T) {
+	b := Bounds{Min: 1, Max: 10}
+	for _, tc := range []struct {
+		n    int
+		want bool
+	}{
+		{0, false},
+		{1, true},
+		{5, true},
+		{10, true},
+		{11, false},
+	} {
+		if got := b.Contains(tc.n); got != tc.want {
+			t.Errorf("Bounds%v.Contains(%d) = %v, want %v", b, tc.n, got, tc.want)
+		}
+	}
+}

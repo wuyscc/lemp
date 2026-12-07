@@ -1,15 +1,14 @@
 package cli
 
 import (
-	"path/filepath"
-
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/fsx"
 	"meow/internal/core/prompt"
-	"meow/internal/core/tune"
+	"meow/internal/core/stack"
 )
 
-func newTuneCmd() *cobra.Command {
+func newTuneCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "tune",
 		Short:   "size DB, PHP-FPM and nginx for this server's RAM/CPU",
@@ -18,7 +17,7 @@ func newTuneCmd() *cobra.Command {
 	}
 	show := cmd.Flags().Bool("show", false, "preview sizing without writing configs")
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")
-	cmd.RunE = cliRun(func(e *cliEnv, _ []string) error {
+	cmd.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
@@ -43,40 +42,34 @@ func (e *cliEnv) runTune(showOnly bool) error {
 		}
 	}
 
-	avgMB := getenvInt(e.getenv, "MEOW_AVG_MB")
-	if avgMB <= 0 {
-		avgMB = 64
-	}
-	ramMB, cpus := tune.Detect(
-		func(p string) ([]byte, error) {
-			if e.root != "" {
-				return e.readFile(filepath.Join(e.root, p))
-			}
-			return e.readFile(p)
-		},
-		e.numCPU,
-		getenvInt(e.getenv, "MEOW_RAM_MB"),
-		getenvInt(e.getenv, "MEOW_CPUS"),
-	)
-
-	engine := ""
-	if e.stack.Env != nil {
-		engine = e.stack.Env.DB.Engine
-	}
-	in := tune.Inputs{
-		RAMMB:   ramMB,
-		CPUs:    cpus,
-		Role:    role,
-		AvgMB:   avgMB,
-		HavePHP: e.stack.Env != nil && len(e.stack.Env.PHP) > 0,
-		HaveDB:  haveDB,
-		Engine:  engine,
-	}
-	plan := tune.Calc(in)
+	opts := e.tuneOptions(role)
 	if showOnly {
+		in, plan := e.stack.TunePlan(opts)
 		plan.Report(in, e.out)
 		return nil
 	}
 	e.ui.Title("Tuning")
-	return e.stack.TuneApplier().All(e.ctx, in, plan)
+	return e.stack.TuneAll(e.ctx, opts)
+}
+
+func (e *cliEnv) tunePHPOnly() error {
+	role := e.getenv("MEOW_ROLE")
+	if role == "" {
+		role = "shared"
+	}
+	return e.stack.TunePHP(e.ctx, e.tuneOptions(role))
+}
+
+func (e *cliEnv) tuneOptions(role string) stack.TuneOptions {
+	root := fsx.NewRoot(e.root)
+	return stack.TuneOptions{
+		Role:   role,
+		RAMMB:  getenvInt(e.getenv, "MEOW_RAM_MB"),
+		CPUs:   getenvInt(e.getenv, "MEOW_CPUS"),
+		AvgMB:  getenvInt(e.getenv, "MEOW_AVG_MB"),
+		NumCPU: e.numCPU,
+		ReadFile: func(p string) ([]byte, error) {
+			return e.readFile(root.Path(p))
+		},
+	}
 }

@@ -43,6 +43,13 @@ func TestSystemRulesEndpoint(t *testing.T) {
 	if data.Site.MonitorPathPattern != monitorPathPattern {
 		t.Errorf("monitor_path_pattern = %q, want %q", data.Site.MonitorPathPattern, monitorPathPattern)
 	}
+	if data.Site.AuthPassword != authPasswordBounds {
+		t.Errorf("auth_password = %+v, want %+v", data.Site.AuthPassword, authPasswordBounds)
+	}
+	if data.Backup.KeepLast != keepLastBounds || data.Backup.KeepDays != keepDaysBounds || data.Backup.MaxDatabases != maxBackupDatabases {
+		t.Errorf("backup panel rules mismatch: got keep_last=%+v keep_days=%+v max_databases=%d",
+			data.Backup.KeepLast, data.Backup.KeepDays, data.Backup.MaxDatabases)
+	}
 	if data.Cron.MaxEntries != hr.Cron.MaxEntries {
 		t.Errorf("cron.max_entries = %d, want %d", data.Cron.MaxEntries, hr.Cron.MaxEntries)
 	}

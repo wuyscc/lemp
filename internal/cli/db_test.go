@@ -17,12 +17,13 @@ import (
 
 type dbFix struct {
 	f      *sys.Fake
+	h      Host
 	creds  *secrets.Store
 	ledger string
 }
 
 // withDB points the db commands at a fake runner, a temp root with env.json,
-// a ledger holding shop/app, and a credentials store via WithTestEnv.
+// a ledger holding shop/app, and a credentials store via Host.
 func withDB(t *testing.T) *dbFix {
 	t.Helper()
 	dir := t.TempDir()
@@ -56,13 +57,13 @@ func withDB(t *testing.T) *dbFix {
 	if err := db.SaveOwned(x.ledger, db.Owned{DBs: []string{"shop"}, Users: []string{"app@localhost"}}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(WithTestEnv(TestEnvOptions{Root: dir, Runner: x.f}))
+	x.h = TestEnvOptions{Root: dir, Runner: x.f}.Host()
 	return x
 }
 
-func runDB(stdin string, args ...string) (int, string, string) {
+func (x *dbFix) run(stdin string, args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
-	root := NewRoot(&out, &errb)
+	root := NewRootWith(&out, &errb, x.h)
 	root.SetIn(strings.NewReader(stdin))
 	root.SetArgs(append([]string{"db"}, args...))
 	if _, err := root.ExecuteC(); err != nil {
@@ -101,7 +102,7 @@ func TestDBCommandsRunTheRightSQL(t *testing.T) {
 	}
 	for _, c := range cases {
 		x := withDB(t)
-		code, out, errs := runDB(c.stdin, c.args...)
+		code, out, errs := x.run(c.stdin, c.args...)
 		if code != 0 {
 			t.Errorf("%v: code %d %s %s", c.args, code, out, errs)
 			continue
@@ -122,7 +123,7 @@ func TestDBCommandsRunTheRightSQL(t *testing.T) {
 
 func TestDBCreateRecordsAndDropRefusesUnmanaged(t *testing.T) {
 	x := withDB(t)
-	if code, _, e := runDB("", "create", "blog"); code != 0 {
+	if code, _, e := x.run("", "create", "blog"); code != 0 {
 		t.Fatal(e)
 	}
 	o, _ := db.LoadOwned(x.ledger)
@@ -130,21 +131,21 @@ func TestDBCreateRecordsAndDropRefusesUnmanaged(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 	n := len(x.f.Lines())
-	code, _, e := runDB("", "drop", "wordpress")
+	code, _, e := x.run("", "drop", "wordpress")
 	if code != 1 || !strings.Contains(e, "not created by meow") {
 		t.Fatalf("%d %q", code, e)
 	}
 	if len(x.f.Lines()) != n {
 		t.Fatal("exec ran")
 	}
-	if code, _, e := runDB("", "create", "Bad;Name"); code != 1 || !strings.Contains(e, "invalid or reserved database name") {
+	if code, _, e := x.run("", "create", "Bad;Name"); code != 1 || !strings.Contains(e, "invalid or reserved database name") {
 		t.Fatalf("%d %q", code, e)
 	}
 }
 
 func TestDBUserAddGeneratesStoresAndPrintsOnce(t *testing.T) {
 	x := withDB(t)
-	code, out, e := runDB("", "user", "add", "bloguser", "--db", "shop", "--priv", "read_only")
+	code, out, e := x.run("", "user", "add", "bloguser", "--db", "shop", "--priv", "read_only")
 	if code != 0 {
 		t.Fatal(e)
 	}
@@ -179,7 +180,7 @@ func TestDBUserAddGeneratesStoresAndPrintsOnce(t *testing.T) {
 
 func TestDBPasswdGeneratedIsStored(t *testing.T) {
 	x := withDB(t)
-	code, out, e := runDB("", "user", "passwd", "app")
+	code, out, e := x.run("", "user", "passwd", "app")
 	if code != 0 {
 		t.Fatal(e)
 	}
@@ -196,7 +197,7 @@ func TestDBDryRun(t *testing.T) {
 	} {
 		x := withDB(t)
 		before, _ := db.LoadOwned(x.ledger)
-		code, out, e := runDB("", append([]string{"--dry-run"}, args...)...)
+		code, out, e := x.run("", append([]string{"--dry-run"}, args...)...)
 		if code != 0 {
 			t.Errorf("%v: %s", args, e)
 			continue
@@ -224,11 +225,11 @@ func TestDBRejectsBadInput(t *testing.T) {
 		{"grant", "app", "*.*", "--priv", "all"}, {"user", "passwd", "app", "--password-stdin"}, // empty stdin
 		{"create", "mysql"}, {"create", "blog", "--charset", "utf8"}, {"user", "drop", "nobody"},
 	} {
-		if code, _, _ := runDB("", args...); code != 1 {
+		if code, _, _ := x.run("", args...); code != 1 {
 			t.Errorf("%v accepted", args)
 		}
 	}
-	if code, _, _ := runDB("short\n", "user", "passwd", "app", "--password-stdin"); code != 1 {
+	if code, _, _ := x.run("short\n", "user", "passwd", "app", "--password-stdin"); code != 1 {
 		t.Error("short password accepted")
 	}
 	if len(x.f.Lines()) != 0 {
@@ -240,7 +241,7 @@ func TestDBServerErrorDoesNotLeakPassword(t *testing.T) {
 	x := withDB(t)
 	x.f.On("mariadb --batch --skip-column-names --default-character-set=utf8mb4",
 		sys.Result{Stderr: []byte("ERROR 1064 (42000): near 'Sup3rSecret!'")}, errors.New("exit status 1"))
-	code, out, e := runDB("Sup3rSecret!\n", "user", "passwd", "app", "--password-stdin")
+	code, out, e := x.run("Sup3rSecret!\n", "user", "passwd", "app", "--password-stdin")
 	if code != 1 || strings.Contains(out+e, "Sup3rSecret") || !strings.Contains(e, "ERROR 1064 (42000)") {
 		t.Fatalf("%d %q %q", code, out, e)
 	}
@@ -252,7 +253,7 @@ func TestDBList(t *testing.T) {
 		"D\tshop\tutf8mb4\tutf8mb4_bin\nD\twordpress\tutf8mb4\tutf8mb4_unicode_ci\n" +
 			"U\t'app'@'localhost'\t\t\nU\t'wp'@'localhost'\t\t\n" +
 			"G\t'app'@'localhost'\tshop\tSELECT\nG\t'wp'@'localhost'\twordpress\tALL PRIVILEGES\n")}, nil)
-	code, out, e := runDB("", "list")
+	code, out, e := x.run("", "list")
 	if code != 0 {
 		t.Fatal(e)
 	}
@@ -274,7 +275,7 @@ func TestDBHelpAndRootOnly(t *testing.T) {
 		t.Errorf("help:\n%s", out)
 	}
 	// the real openEnv refuses non-root before touching anything
-	if code, _, e := run("db", "list"); code == 0 || e == "" {
+	if code, _, e := runWith(Host{Geteuid: func() int { return 1000 }}, "db", "list"); code == 0 || e == "" {
 		t.Errorf("db list as non-root: %d %q", code, e)
 	}
 }

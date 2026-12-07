@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -23,13 +22,12 @@ import (
 	"time"
 	"unicode"
 
+	"meow/internal/core/fsx"
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/stack/wp"
 	"meow/internal/core/state"
-	"meow/internal/core/status"
 	"meow/internal/core/sys"
-	"meow/internal/core/tune"
 	"meow/internal/core/ui"
 	coreupdate "meow/internal/core/update"
 )
@@ -429,6 +427,7 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 		Colour: false,
 	})
 	root := s.cfg.Root
+	r := fsx.NewRoot(root)
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	st := state.Store{Root: root}
 
@@ -437,7 +436,7 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 			HTTP:   httpClient,
 			UI:     u,
 			Arch:   runtime.GOARCH,
-			BinDir: filepath.Join(root, "usr/local/bin"),
+			BinDir: r.Path("usr/local/bin"),
 		})
 	}
 
@@ -459,55 +458,26 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 	}
 
 	if a.Tool == ToolTuneShow {
-		env, err := st.LoadEnv()
-		if err != nil {
+		if _, err := stk.LoadEnv(); err != nil {
 			return err
 		}
-		ramMB, cpus := tune.Detect(
-			func(p string) ([]byte, error) {
-				if root != "" {
-					return os.ReadFile(filepath.Join(root, p))
-				}
-				return os.ReadFile(p)
-			},
-			runtime.NumCPU,
-			0, 0,
-		)
-		haveDB := env.DB.Engine != ""
-		role := "web"
-		if haveDB {
-			role = "shared"
-		}
-		in := tune.Inputs{
-			RAMMB:   ramMB,
-			CPUs:    cpus,
-			Role:    role,
-			AvgMB:   64,
-			HavePHP: len(env.PHP) > 0,
-			HaveDB:  haveDB,
-			Engine:  env.DB.Engine,
-		}
-		plan := tune.Calc(in)
+		in, plan := stk.TunePlan(stack.TuneOptions{})
 		plan.Report(in, out)
 		return nil
 	}
 
-	env, err := stk.LoadAll()
-	if err != nil {
+	if _, err := stk.LoadAll(); err != nil {
 		return err
 	}
 
 	switch a.Tool {
 	case ToolPHPShow:
-		ver := a.PHP
-		if ver == "" {
-			ver = stk.DefaultPHP()
-		}
-		if ver == "" {
-			return fmt.Errorf("no PHP version installed")
+		rows, err := stk.PHPShow(a.PHP)
+		if err != nil {
+			return err
 		}
 		tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-		for _, r := range stk.PHPCfg().Show(ver) {
+		for _, r := range rows {
 			fmt.Fprintf(tw, "%s\t%s\n", r.Key, r.Value)
 		}
 		return tw.Flush()
@@ -521,26 +491,7 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 		}
 		return stk.PHPCfg().Set(ctx, ver, a.Settings)
 	case ToolStatus:
-		pmaMgr := stk.PMA()
-		panelMgr := stk.Panel()
-		return status.Show(ctx, status.Deps{
-			UI:     u,
-			Runner: runner,
-			Info:   stk.Info,
-			Env:    *env,
-			Distro: stk.Distro,
-			Sites:  stk.Site(),
-			PMAInstalled: func() bool {
-				return pmaMgr.Installed()
-			},
-			PanelDomain: func() (string, error) {
-				return panelMgr.Domain()
-			},
-			CertbotInstalled: func() bool {
-				_, err := exec.LookPath("certbot")
-				return err == nil
-			},
-		})
+		return stk.Status(ctx)
 	case ToolComposerInstall:
 		return stk.Composer().Install(ctx, stk.DefaultPHP())
 	case ToolPMAInstall:

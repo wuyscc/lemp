@@ -109,31 +109,6 @@ func (c Cfg) EnsureSnippet(defaultPHPVer string) error {
 	return c.WriteSnippet(defaultPHPVer)
 }
 
-func vhostMeowType(s string) (typ string, ok bool) {
-	line1, _, _ := strings.Cut(s, "\n")
-	rest, hasPrefix := strings.CutPrefix(line1, "# meow-lemp:")
-	if !hasPrefix {
-		return "", false
-	}
-	for _, w := range strings.Fields(rest) {
-		if k, val, _ := strings.Cut(w, "="); k == "type" {
-			return val, true
-		}
-	}
-	return "", true
-}
-
-func vhostHasInclude(s, inc string) bool {
-	target := inc + ";"
-	for _, line := range strings.Split(s, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "include" && fields[1] == target {
-			return true
-		}
-	}
-	return false
-}
-
 // OldVhosts lists meow-managed PHP vhosts (type php|wordpress|laravel) that do
 // not yet include the PHP snippet.
 func (c Cfg) OldVhosts() ([]string, error) {
@@ -162,16 +137,16 @@ func (c Cfg) OldVhosts() ([]string, error) {
 			continue
 		}
 		s := string(b)
-		typ, ours := vhostMeowType(s)
-		if !ours {
+		hdr := nginx.ParseVhostHeader(s)
+		if !hdr.Meow {
 			continue
 		}
-		switch typ {
+		switch hdr.Type {
 		case "php", "wordpress", "laravel":
 		default:
 			continue
 		}
-		if !vhostHasInclude(s, snip) {
+		if !nginx.HasInclude(s, snip) {
 			out = append(out, domain)
 		}
 	}
@@ -256,26 +231,7 @@ func (c Cfg) Upgrade() error {
 		if err != nil {
 			return err
 		}
-		s := string(b)
-		hasNL := strings.HasSuffix(s, "\n")
-		lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
-		out := make([]string, 0, len(lines)+1)
-		done := false
-		for _, line := range lines {
-			fields := strings.Fields(line)
-			if len(fields) > 0 && (fields[0] == "client_max_body_size" || fields[0] == "fastcgi_read_timeout") {
-				continue
-			}
-			out = append(out, line)
-			if !done && len(fields) > 0 && fields[0] == "server_name" {
-				out = append(out, "    include "+snip+";")
-				done = true
-			}
-		}
-		res := strings.Join(out, "\n")
-		if hasNL {
-			res += "\n"
-		}
+		res := nginx.InsertInclude(string(b), snip, "client_max_body_size", "fastcgi_read_timeout")
 		if err := fsx.WriteFile(p, []byte(res), 0o644); err != nil {
 			return err
 		}

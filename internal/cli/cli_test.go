@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,8 +24,12 @@ import (
 )
 
 func run(args ...string) (int, string, string) {
+	return runWith(Host{}, args...)
+}
+
+func runWith(h Host, args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
-	code := Run(args, &out, &errb)
+	code := RunWith(args, &out, &errb, h)
 	return code, out.String(), errb.String()
 }
 
@@ -41,15 +46,14 @@ func (f *fakeRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 	return sys.Result{}, nil
 }
 
-func withTestEnv(t *testing.T, root string, envMap map[string]string, tty bool, r sys.Runner) {
-	t.Helper()
-	t.Cleanup(WithTestEnv(TestEnvOptions{
+func testHost(root string, envMap map[string]string, tty bool, r sys.Runner) Host {
+	return TestEnvOptions{
 		Root:   root,
 		Env:    envMap,
 		TTY:    tty,
 		NumCPU: 2,
 		Runner: r,
-	}))
+	}.Host()
 }
 
 func setupInstalledRoot(t *testing.T, root string) {
@@ -148,16 +152,14 @@ func TestNoStubsRemain(t *testing.T) {
 		}
 	}
 	// Ensure previously stubbed commands no longer return "not yet implemented".
-	origEuid := geteuid
-	t.Cleanup(func() { geteuid = origEuid })
-	geteuid = func() int { return 1000 }
+	h := Host{Geteuid: func() int { return 1000 }}
 	for _, args := range [][]string{
 		{"install"}, {"tune"}, {"php", "show"}, {"site", "list"},
 		{"pma", "install"}, {"composer", "install"}, {"wp", "install", "x.com"},
 		{"laravel", "new", "x.com"}, {"ssl", "x.com"}, {"panel", "remove"},
 		{"versions"}, {"update"}, {"verify"}, {"status"}, {"secret", "list"},
 	} {
-		_, _, errs := run(args...)
+		_, _, errs := runWith(h, args...)
 		if strings.Contains(errs, "not yet implemented") {
 			t.Errorf("%v still reports not yet implemented: %q", args, errs)
 		}
@@ -165,13 +167,11 @@ func TestNoStubsRemain(t *testing.T) {
 }
 
 func TestRootCheck(t *testing.T) {
-	origEuid := geteuid
-	t.Cleanup(func() { geteuid = origEuid })
-	geteuid = func() int { return 1000 }
+	h := Host{Geteuid: func() int { return 1000 }}
 
 	// Allowed non-root
 	for _, args := range [][]string{{"version"}, {"--version"}, {"help"}, {"-h"}, {"--help"}} {
-		code, _, errs := run(args...)
+		code, _, errs := runWith(h, args...)
 		if code != 0 {
 			t.Errorf("non-root %v failed: code=%d err=%q", args, code, errs)
 		}
@@ -179,7 +179,7 @@ func TestRootCheck(t *testing.T) {
 
 	// Denied non-root
 	for _, args := range [][]string{{}, {"status"}, {"install"}, {"tune"}, {"site", "list"}, {"secret", "list"}} {
-		code, _, errs := run(args...)
+		code, _, errs := runWith(h, args...)
 		if code != 1 || !strings.Contains(errs, "root") {
 			t.Errorf("non-root %v: code=%d err=%q, want root error", args, code, errs)
 		}
@@ -248,7 +248,7 @@ func TestTuneShowAndShowOnlyEnv(t *testing.T) {
 			return sys.Result{}, nil
 		},
 	}
-	withTestEnv(t, root, map[string]string{"MEOW_ROLE": "shared"}, false, fr)
+	h := testHost(root, map[string]string{"MEOW_ROLE": "shared"}, false, fr)
 
 	assertReadOnly := func(calls []sys.Cmd) {
 		t.Helper()
@@ -260,7 +260,7 @@ func TestTuneShowAndShowOnlyEnv(t *testing.T) {
 		}
 	}
 
-	code, out, errs := run("tune", "--show")
+	code, out, errs := runWith(h, "tune", "--show")
 	if code != 0 {
 		t.Fatalf("tune --show failed: code=%d err=%q", code, errs)
 	}
@@ -271,8 +271,8 @@ func TestTuneShowAndShowOnlyEnv(t *testing.T) {
 
 	// MEOW_SHOW_ONLY=1 without --show flag
 	fr.calls = nil
-	withTestEnv(t, root, map[string]string{"MEOW_ROLE": "web", "MEOW_SHOW_ONLY": "1"}, false, fr)
-	code, out, errs = run("tune")
+	h = testHost(root, map[string]string{"MEOW_ROLE": "web", "MEOW_SHOW_ONLY": "1"}, false, fr)
+	code, out, errs = runWith(h, "tune")
 	if code != 0 {
 		t.Fatalf("tune with MEOW_SHOW_ONLY=1 failed: code=%d err=%q", code, errs)
 	}
@@ -293,25 +293,25 @@ func TestSecretListShowExportAndLegacyImport(t *testing.T) {
 	}
 
 	// Non-TTY: list and show work, export refuses.
-	withTestEnv(t, root, map[string]string{}, false, nil)
-	code, out, errs := run("secret", "list")
+	h := testHost(root, map[string]string{}, false, nil)
+	code, out, errs := runWith(h, "secret", "list")
 	if code != 0 || out != "db_pass\npma_htpasswd_password\n" {
 		t.Fatalf("secret list: code=%d out=%q err=%q", code, out, errs)
 	}
 
-	code, out, errs = run("secret", "show", "db_pass")
+	code, out, errs = runWith(h, "secret", "show", "db_pass")
 	if code != 0 || out != "s3cr3t\n" {
 		t.Fatalf("secret show: code=%d out=%q err=%q", code, out, errs)
 	}
 
-	code, out, errs = run("secret", "export")
+	code, out, errs = runWith(h, "secret", "export")
 	if code != 1 || out != "" || !strings.Contains(errs, "non-TTY") {
 		t.Fatalf("secret export non-TTY: code=%d out=%q err=%q", code, out, errs)
 	}
 
 	// TTY: export succeeds.
-	withTestEnv(t, root, map[string]string{}, true, nil)
-	code, out, errs = run("secret", "export")
+	h = testHost(root, map[string]string{}, true, nil)
+	code, out, errs = runWith(h, "secret", "export")
 	if code != 0 || !strings.Contains(out, "db_pass=s3cr3t\n") || !strings.Contains(out, "pma_htpasswd_password=pma123\n") {
 		t.Fatalf("secret export TTY: code=%d out=%q err=%q", code, out, errs)
 	}
@@ -320,15 +320,15 @@ func TestSecretListShowExportAndLegacyImport(t *testing.T) {
 func TestBareMeowWelcomeVsStatus(t *testing.T) {
 	// 1. Not installed -> welcome prompt (non-TTY prints Next: meow install)
 	root := t.TempDir()
-	withTestEnv(t, root, map[string]string{}, false, nil)
-	code, out, errs := run()
+	h := testHost(root, map[string]string{}, false, nil)
+	code, out, errs := runWith(h)
 	if code != 0 || !strings.Contains(out, "Next: meow install") {
 		t.Fatalf("bare meow welcome (non-TTY): code=%d out=%q err=%q", code, out, errs)
 	}
 
 	// Welcome prompt with MEOW_START_INSTALL=n
-	withTestEnv(t, root, map[string]string{"MEOW_START_INSTALL": "n"}, true, nil)
-	code, out, errs = run()
+	h = testHost(root, map[string]string{"MEOW_START_INSTALL": "n"}, true, nil)
+	code, out, errs = runWith(h)
 	if code != 0 || !strings.Contains(out, "Run 'meow install' when you are ready") {
 		t.Fatalf("bare meow welcome (decline): code=%d out=%q err=%q", code, out, errs)
 	}
@@ -343,8 +343,8 @@ func TestBareMeowWelcomeVsStatus(t *testing.T) {
 			return sys.Result{}, nil
 		},
 	}
-	withTestEnv(t, root, map[string]string{}, false, fr)
-	code, out, errs = run()
+	h = testHost(root, map[string]string{}, false, fr)
+	code, out, errs = runWith(h)
 	if code != 0 {
 		t.Fatalf("bare meow status: code=%d out=%q err=%q", code, out, errs)
 	}
@@ -385,7 +385,7 @@ func TestInstallEnvJSONPoolDirAndSockDirAreDirs(t *testing.T) {
 			return sys.Result{}, nil
 		},
 	}
-	withTestEnv(t, root, map[string]string{
+	h := testHost(root, map[string]string{
 		"MEOW_DB_ENGINE":   "none",
 		"MEOW_PHP_VERSION": "8.3",
 		"MEOW_ALLOW_EOL":   "1",
@@ -393,18 +393,10 @@ func TestInstallEnvJSONPoolDirAndSockDirAreDirs(t *testing.T) {
 	}, false, fr)
 
 	var captured *cliEnv
-	origOpen := openEnv
-	openEnv = func(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
-		e, err := origOpen(cmd, needRoot)
-		if err != nil {
-			return nil, err
-		}
-		e.lookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
-		captured = e
-		return e, nil
-	}
+	h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
+	h.onOpen = func(e *cliEnv) { captured = e }
 
-	code, _, errs := run("install", "--dry-run")
+	code, _, errs := runWith(h, "install", "--dry-run")
 	if code != 0 {
 		t.Fatalf("meow install --dry-run failed: code=%d err=%q", code, errs)
 	}
@@ -473,16 +465,16 @@ func TestUpdateAndVerifyHonorMeowBaseURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	withTestEnv(t, root, map[string]string{
+	h := testHost(root, map[string]string{
 		"MEOW_BASE_URL":  srv.URL,
 		"MEOW_PANEL_URL": "http://127.0.0.1:1/wrong",
 	}, false, &fakeRunner{})
 
-	code, _, errs := run("update", "--check")
+	code, _, errs := runWith(h, "update", "--check")
 	if code != 0 {
 		t.Fatalf("update --check failed: code=%d err=%q", code, errs)
 	}
-	code, _, errs = run("verify")
+	code, _, errs = runWith(h, "verify")
 	if code != 0 {
 		t.Fatalf("verify failed: code=%d err=%q", code, errs)
 	}
@@ -492,19 +484,161 @@ func TestUpdateAndVerifyHonorMeowBaseURL(t *testing.T) {
 }
 
 func TestNewCLIEnvNormalizesHostRoot(t *testing.T) {
-	origEUID := geteuid
-	geteuid = func() int { return 1000 }
-	t.Cleanup(func() { geteuid = origEUID })
+	h := Host{
+		Geteuid: func() int { return 1000 },
+		Getenv:  func(string) string { return "" },
+	}
 
 	var out bytes.Buffer
-	e, err := newCLIEnv(NewRoot(&out, &out), "", func(string) string { return "" })
+	e, err := newCLIEnvWithHost(NewRootWith(&out, &out, h), h)
 	if err != nil {
-		t.Fatalf("newCLIEnv: %v", err)
+		t.Fatalf("newCLIEnvWithHost: %v", err)
 	}
 	if e.root != "/" {
 		t.Fatalf("e.root = %q, want %q", e.root, "/")
 	}
 	if e.creds.Path != "/root/.meow-lemp/credentials.enc" {
 		t.Fatalf("e.creds.Path = %q, want %q", e.creds.Path, "/root/.meow-lemp/credentials.enc")
+	}
+}
+
+func TestIsUTF8Locale(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{"nil", nil, false},
+		{"empty", map[string]string{}, false},
+		{"lang utf8", map[string]string{"LANG": "en_US.UTF-8"}, true},
+		{"lang utf8 no dash", map[string]string{"LANG": "C.utf8"}, true},
+		{"lc_ctype overrides lang", map[string]string{"LC_CTYPE": "C", "LANG": "en_US.UTF-8"}, false},
+		{"lc_all overrides all", map[string]string{"LC_ALL": "POSIX", "LC_CTYPE": "en_US.UTF-8", "LANG": "en_US.UTF-8"}, false},
+		{"lc_all utf8", map[string]string{"LC_ALL": "en_GB.UTF-8", "LANG": "C"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var getenv func(string) string
+			if tc.env != nil {
+				getenv = func(k string) string { return tc.env[k] }
+			}
+			if got := isUTF8Locale(getenv); got != tc.want {
+				t.Errorf("isUTF8Locale() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNewCLIEnvColourAndUnicode(t *testing.T) {
+	cases := []struct {
+		name        string
+		tty         bool
+		env         map[string]string
+		wantColour  bool
+		wantUnicode bool
+	}{
+		{"non-tty ignores utf8", false, map[string]string{"LANG": "en_US.UTF-8"}, false, false},
+		{"tty utf8 colour", true, map[string]string{"LANG": "en_US.UTF-8"}, true, true},
+		{"tty NO_COLOR disables colour", true, map[string]string{"LANG": "en_US.UTF-8", "NO_COLOR": "1"}, false, true},
+		{"tty C locale disables unicode", true, map[string]string{"LANG": "C"}, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			root := t.TempDir()
+			h := Host{
+				Root:   root,
+				Getenv: func(k string) string { return tc.env[k] },
+				IsTTY:  func(io.Writer) bool { return tc.tty },
+			}
+			e, err := newCLIEnvWithHost(NewRootWith(&out, &out, h), h)
+			if err != nil {
+				t.Fatalf("newCLIEnvWithHost: %v", err)
+			}
+			e.ui.Info("hi")
+			got := out.String()
+			hasEsc := strings.Contains(got, "\033[")
+			hasUni := strings.Contains(got, "›")
+			if hasEsc != tc.wantColour {
+				t.Errorf("colour=%v, want %v (out=%q)", hasEsc, tc.wantColour, got)
+			}
+			if hasUni != tc.wantUnicode {
+				t.Errorf("unicode=%v, want %v (out=%q)", hasUni, tc.wantUnicode, got)
+			}
+		})
+	}
+}
+
+func TestBareMeowRuntimeErrorNoUsage(t *testing.T) {
+	h := Host{Geteuid: func() int { return 1000 }}
+
+	code, _, errs := runWith(h)
+	if code != 1 {
+		t.Fatalf("bare meow non-root: code=%d, want 1", code)
+	}
+	if strings.Contains(errs, "Usage:") {
+		t.Errorf("bare meow runtime error should not print usage, got:\n%s", errs)
+	}
+
+	code, _, errs = runWith(h, "--no-such-flag")
+	if code != 1 || !strings.Contains(errs, "Usage:") {
+		t.Errorf("bad root flag: code=%d err=%q, want usage", code, errs)
+	}
+}
+
+func TestInstallPlanSummaryDurationAndNoExtras(t *testing.T) {
+	root := t.TempDir()
+	etcOS := filepath.Join(root, "etc/os-release")
+	if err := os.MkdirAll(filepath.Dir(etcOS), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(etcOS, []byte("ID=ubuntu\nVERSION_ID=\"24.04\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meminfo := filepath.Join(root, "proc/meminfo")
+	if err := os.MkdirAll(filepath.Dir(meminfo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(meminfo, []byte("MemTotal:        2097152 kB\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	phpCache := filepath.Join(root, "var/cache/meow-lemp/php.ubuntu24.rows")
+	if err := os.MkdirAll(filepath.Dir(phpCache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(phpCache, []byte("8.3|false|2027-12-31|2023-11-23|y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fr := &fakeRunner{
+		fn: func(c sys.Cmd) (sys.Result, error) {
+			if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
+				return sys.Result{}, errors.New("inactive")
+			}
+			return sys.Result{}, nil
+		},
+	}
+	h := testHost(root, map[string]string{
+		"MEOW_DB_ENGINE":   "none",
+		"MEOW_PHP_VERSION": "8.3",
+		"MEOW_ALLOW_EOL":   "1",
+		"MEOW_YES":         "1",
+	}, false, fr)
+	h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
+
+	code, out, errs := runWith(h, "install", "--dry-run")
+	if code != 0 {
+		t.Fatalf("install --dry-run failed: code=%d err=%q", code, errs)
+	}
+	planIdx := strings.Index(out, "Plan: nginx + PHP 8.3")
+	step1Idx := strings.Index(out, "[1/6] Preparing the system")
+	if planIdx < 0 || step1Idx < 0 || planIdx > step1Idx {
+		t.Errorf("expected Plan line before [1/6] Preparing the system; planIdx=%d step1Idx=%d\nout:\n%s", planIdx, step1Idx, out)
+	}
+	if !strings.Contains(out, "No extras selected") {
+		t.Errorf("expected 'No extras selected' in output:\n%s", out)
+	}
+	if !strings.Contains(out, "Duration") {
+		t.Errorf("expected 'Duration' in summary:\n%s", out)
 	}
 }

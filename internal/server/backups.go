@@ -476,9 +476,9 @@ func (b *Backups) spawn(f func()) {
 type jobReq struct {
 	SiteID     int64    `json:"site_id" validate:"required,min=1"`
 	Schedule   string   `json:"schedule" validate:"required,cron_schedule"`
-	KeepLast   int      `json:"keep_last" validate:"min=0,max=365"`
-	KeepDays   int      `json:"keep_days" validate:"min=0,max=3650"`
-	Databases  []string `json:"databases" validate:"max=20,dive,db_name"`
+	KeepLast   int      `json:"keep_last"`
+	KeepDays   int      `json:"keep_days"`
+	Databases  []string `json:"databases" validate:"dive,db_name"`
 	Encrypted  bool     `json:"encrypted"`
 	Passphrase string   `json:"passphrase" validate:"backup_passphrase"` // empty on update keeps the stored one
 	TargetID   *int64   `json:"target_id" validate:"omitempty,min=1"`
@@ -562,8 +562,17 @@ func (b *Backups) build(in jobReq, prev *BackupJob) (secret []byte, dbs string, 
 	if prev != nil && prev.SiteID != in.SiteID {
 		bad = append(bad, api.FieldError{Field: "site_id", Message: "cannot be changed"})
 	}
+	if !keepLastBounds.Contains(in.KeepLast) {
+		bad = append(bad, api.FieldError{Field: "keep_last", Message: fmt.Sprintf("must be between %d and %d", keepLastBounds.Min, keepLastBounds.Max)})
+	}
+	if !keepDaysBounds.Contains(in.KeepDays) {
+		bad = append(bad, api.FieldError{Field: "keep_days", Message: fmt.Sprintf("must be between %d and %d", keepDaysBounds.Min, keepDaysBounds.Max)})
+	}
 	if in.KeepLast == 0 && in.KeepDays == 0 {
 		bad = append(bad, api.FieldError{Field: "keep_last", Message: "set keep_last or keep_days so old archives are pruned"})
+	}
+	if len(in.Databases) > maxBackupDatabases {
+		bad = append(bad, api.FieldError{Field: "databases", Message: fmt.Sprintf("must have at most %d databases", maxBackupDatabases)})
 	}
 	for i, d := range in.Databases {
 		var one int

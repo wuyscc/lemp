@@ -300,37 +300,16 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		return nil
 	}
 
-	tmpDir, err := os.MkdirTemp("", "meow-update-*")
+	rel, err := fetchAndExtractRelease(ctx, u.HTTP, res.ReleaseURL, res.Asset, res.Edition, "meow-update-*")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmpDir)
+	defer rel.cleanup()
 
-	client := defaultHTTPClient(u.HTTP)
-	tgzPath := filepath.Join(tmpDir, res.Asset)
-	if err := downloadToFile(ctx, client, res.ReleaseURL+"/"+res.Asset, tgzPath); err != nil {
-		return fmt.Errorf("Cannot download %s from %s: %w", res.Asset, res.ReleaseURL, err)
-	}
-	wantSum, _, err := fetchChecksum(ctx, client, res.ReleaseURL+"/"+res.Asset+".sha256")
-	if err != nil {
-		return fmt.Errorf("Cannot download %s.sha256 from %s: %w", res.Asset, res.ReleaseURL, err)
-	}
-	if err := VerifySum(tgzPath, "sha256", wantSum); err != nil {
+	if err := installBinaries(rel.extractDir, u.binDir(), rel.bins); err != nil {
 		return err
 	}
-
-	extractDir := filepath.Join(tmpDir, "extract")
-	if err := os.MkdirAll(extractDir, 0o755); err != nil {
-		return err
-	}
-	bins := editionBinaries(res.Edition)
-	if err := extractBinaries(tgzPath, extractDir, bins); err != nil {
-		return err
-	}
-	if err := installBinaries(extractDir, u.binDir(), bins); err != nil {
-		return err
-	}
-	migRes, err := MigrateServer(ctx, MigrateOptions{
+	if _, err := MigrateServer(ctx, MigrateOptions{
 		Root:    u.Root,
 		BinDir:  u.binDir(),
 		UnitDir: u.UnitDir,
@@ -338,31 +317,14 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		Runner:  u.Runner,
 		UI:      uOut,
 		DryRun:  u.DryRun,
-	})
-	if err != nil {
+	}); err != nil {
 		return err
-	}
-	if res.Edition == EditionFull && !migRes.UnitsRendered {
-		unitDir := u.UnitDir
-		if unitDir == "" {
-			unitDir = rootPath(u.Root, defaultUnitDir)
-		}
-		if panelUnitsExist(unitDir) {
-			runner := u.Runner
-			if runner == nil {
-				runner = sys.Exec{}
-			}
-			panelBin := filepath.Join(u.binDir(), "lemp-panel")
-			if err := renderAndRestartPanelUnits(ctx, runner, panelBin, unitDir); err != nil {
-				return err
-			}
-		}
 	}
 	if u.ChecksumPath != "" {
 		if err := os.MkdirAll(filepath.Dir(u.ChecksumPath), 0o755); err != nil {
 			return err
 		}
-		if err := sys.WriteFile(u.ChecksumPath, []byte(strings.ToLower(wantSum)+"  "+res.Asset+"\n"), 0o644); err != nil {
+		if err := sys.WriteFile(u.ChecksumPath, []byte(strings.ToLower(rel.sha256)+"  "+res.Asset+"\n"), 0o644); err != nil {
 			return err
 		}
 	}
@@ -419,6 +381,54 @@ func parseRemoteVersion(ref, finalURL string) string {
 
 func sameVersion(a, b string) bool {
 	return strings.TrimPrefix(strings.TrimSpace(a), "v") == strings.TrimPrefix(strings.TrimSpace(b), "v")
+}
+
+type extractedRelease struct {
+	extractDir string
+	sha256     string
+	bins       []string
+	cleanup    func()
+}
+
+func fetchAndExtractRelease(ctx context.Context, client HTTPDoer, releaseURL, asset, edition, tmpPrefix string) (extractedRelease, error) {
+	client = defaultHTTPClient(client)
+	tmpDir, err := os.MkdirTemp("", tmpPrefix)
+	if err != nil {
+		return extractedRelease{}, err
+	}
+	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+
+	wantSum, _, err := fetchChecksum(ctx, client, releaseURL+"/"+asset+".sha256")
+	if err != nil {
+		cleanup()
+		return extractedRelease{}, fmt.Errorf("Cannot reach %s: %w", releaseURL, err)
+	}
+	tgzPath := filepath.Join(tmpDir, asset)
+	if err := downloadToFile(ctx, client, releaseURL+"/"+asset, tgzPath); err != nil {
+		cleanup()
+		return extractedRelease{}, fmt.Errorf("Cannot download %s from %s: %w", asset, releaseURL, err)
+	}
+	if err := VerifySum(tgzPath, "sha256", wantSum); err != nil {
+		cleanup()
+		return extractedRelease{}, err
+	}
+
+	extractDir := filepath.Join(tmpDir, "extract")
+	if err := os.MkdirAll(extractDir, 0o755); err != nil {
+		cleanup()
+		return extractedRelease{}, err
+	}
+	bins := editionBinaries(edition)
+	if err := extractBinaries(tgzPath, extractDir, bins); err != nil {
+		cleanup()
+		return extractedRelease{}, err
+	}
+	return extractedRelease{
+		extractDir: extractDir,
+		sha256:     wantSum,
+		bins:       bins,
+		cleanup:    cleanup,
+	}, nil
 }
 
 func fetchChecksum(ctx context.Context, client HTTPDoer, url string) (sum, finalURL string, err error) {
@@ -618,15 +628,6 @@ func installBinaries(srcDir, binDir string, names []string) error {
 		}
 	}
 	return nil
-}
-
-func panelUnitsExist(unitDir string) bool {
-	for _, unit := range []string{"lemp-panel.service", "lemp-panel-helper.service"} {
-		if _, err := os.Stat(filepath.Join(unitDir, unit)); err == nil {
-			return true
-		}
-	}
-	return false
 }
 
 func stageBinary(src, dst string) (string, error) {

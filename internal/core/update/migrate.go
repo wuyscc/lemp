@@ -106,41 +106,42 @@ func MigrateServer(ctx context.Context, opts MigrateOptions) (MigrateResult, err
 
 	_, legacyErr := os.Lstat(legacyDir)
 	_, credsErr := os.Lstat(credsPlain)
-	if errors.Is(legacyErr, fs.ErrNotExist) && errors.Is(credsErr, fs.ErrNotExist) {
-		return res, nil
-	}
-	// If a caller didn't set Runner, ensure we have one.
-	if runner == nil {
-		runner = sys.Exec{}
-	}
 
 	meowBin := filepath.Join(binDir, "meow")
 	panelBin := filepath.Join(binDir, "lemp-panel")
 	legacyPanel := filepath.Join(legacyDir, "panel", "lemp-panel")
 
-	if legacyErr == nil {
-		if err := relocatePanelAndRenderUnits(ctx, opts, runner, u, legacyPanel, panelBin, unitDir, &res); err != nil {
-			return res, err
-		}
-	}
-
-	ps := detectPanelState(ctx, runner, panelBin)
-
-	if legacyErr == nil {
-		if err := cleanupLegacyDir(u, legacyDir, meowBin, ps, opts.DryRun, &res); err != nil {
-			return res, err
-		}
-	}
-
-	if credsErr == nil {
-		store := opts.Creds
-		if store == nil {
-			store = &secrets.Store{
-				Path:   rootPath(opts.Root, secrets.DefaultStorePath),
-				Sealer: &secrets.Sealer{Path: rootPath(opts.Root, secrets.DefaultKeyPath)},
+	if !errors.Is(legacyErr, fs.ErrNotExist) || !errors.Is(credsErr, fs.ErrNotExist) {
+		if legacyErr == nil {
+			if err := relocatePanelAndRenderUnits(ctx, opts, runner, u, legacyPanel, panelBin, unitDir, &res); err != nil {
+				return res, err
 			}
 		}
-		if err := migrateCredentials(u, store, credsPlain, ps, opts.DryRun, &res); err != nil {
+
+		ps := detectPanelState(ctx, runner, panelBin)
+
+		if legacyErr == nil {
+			if err := cleanupLegacyDir(u, legacyDir, meowBin, ps, opts.DryRun, &res); err != nil {
+				return res, err
+			}
+		}
+
+		if credsErr == nil {
+			store := opts.Creds
+			if store == nil {
+				store = &secrets.Store{
+					Path:   rootPath(opts.Root, secrets.DefaultStorePath),
+					Sealer: &secrets.Sealer{Path: rootPath(opts.Root, secrets.DefaultKeyPath)},
+				}
+			}
+			if err := migrateCredentials(u, store, credsPlain, ps, opts.DryRun, &res); err != nil {
+				return res, err
+			}
+		}
+	}
+
+	if opts.Edition == EditionFull && !res.UnitsRendered && panelUnitsExist(unitDir) {
+		if err := syncPanelUnits(ctx, runner, u, panelBin, unitDir, opts.DryRun, &res); err != nil {
 			return res, err
 		}
 	}
@@ -196,17 +197,29 @@ func relocatePanelAndRenderUnits(ctx context.Context, opts MigrateOptions, runne
 		}
 	}
 
-	if opts.DryRun {
+	return syncPanelUnits(ctx, runner, u, panelBin, unitDir, opts.DryRun, res)
+}
+
+func syncPanelUnits(ctx context.Context, runner sys.Runner, u *ui.UI, panelBin, unitDir string, dryRun bool, res *MigrateResult) error {
+	if dryRun {
 		u.Info("[dry-run] re-render lemp-panel systemd units for %s and restart services", panelBin)
 		return nil
 	}
-
 	if err := renderAndRestartPanelUnits(ctx, runner, panelBin, unitDir); err != nil {
 		return err
 	}
 	res.UnitsRendered = true
 	res.record(u, fmt.Sprintf("Updated lemp-panel systemd units (ExecStart=%s)", panelBin))
 	return nil
+}
+
+func panelUnitsExist(unitDir string) bool {
+	for _, unit := range []string{"lemp-panel.service", "lemp-panel-helper.service"} {
+		if _, err := os.Stat(filepath.Join(unitDir, unit)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func renderAndRestartPanelUnits(ctx context.Context, runner sys.Runner, panelBin, unitDir string) error {

@@ -98,43 +98,21 @@ func VerifyBinary(ctx context.Context, opts VerifyOptions) error {
 		return err
 	}
 
-	tmpDir, err := os.MkdirTemp("", "meow-verify-*")
+	rel, err := fetchAndExtractRelease(ctx, opts.HTTP, target.releaseURL, target.asset, target.edition, "meow-verify-*")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(tmpDir)
+	defer rel.cleanup()
 
-	client := defaultHTTPClient(opts.HTTP)
-	wantTarSum, _, err := fetchChecksum(ctx, client, target.releaseURL+"/"+target.asset+".sha256")
-	if err != nil {
-		return fmt.Errorf("Cannot reach %s: %w", target.releaseURL, err)
-	}
-	tgzPath := filepath.Join(tmpDir, target.asset)
-	if err := downloadToFile(ctx, client, target.releaseURL+"/"+target.asset, tgzPath); err != nil {
-		return fmt.Errorf("Cannot download %s from %s: %w", target.asset, target.releaseURL, err)
-	}
-	if err := VerifySum(tgzPath, "sha256", wantTarSum); err != nil {
-		return err
-	}
-
-	extractDir := filepath.Join(tmpDir, "extract")
-	if err := os.MkdirAll(extractDir, 0o755); err != nil {
-		return err
-	}
-	bins := editionBinaries(target.edition)
-	if err := extractBinaries(tgzPath, extractDir, bins); err != nil {
-		return err
-	}
-
-	expected := make(map[string]string, len(bins))
-	for _, name := range bins {
-		sum, err := fileSum(filepath.Join(extractDir, name), "sha256")
+	expected := make(map[string]string, len(rel.bins))
+	for _, name := range rel.bins {
+		sum, err := fileSum(filepath.Join(rel.extractDir, name), "sha256")
 		if err != nil {
 			return err
 		}
 		expected[name] = sum
 	}
-	return verifyExpectedFiles(u, target.binDir, bins, expected)
+	return verifyExpectedFiles(u, target.binDir, rel.bins, expected)
 }
 
 func loadLocalExpected(checksumFile string, localSums map[string]string) (map[string]string, []string, error) {

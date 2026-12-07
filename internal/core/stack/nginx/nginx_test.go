@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"meow/internal/core/state"
@@ -47,7 +48,12 @@ type stubDistro struct {
 func (s stubDistro) mark(ctx context.Context, name string) error {
 	return s.u.Run(ctx, name, sys.Cmd{Name: "stub", Args: []string{name}})
 }
-func (s stubDistro) NginxRepo(ctx context.Context) error      { return s.mark(ctx, "repo") }
+func (s stubDistro) NginxRepo(ctx context.Context, track string) error {
+	if track != "" {
+		return s.mark(ctx, "repo:"+track)
+	}
+	return s.mark(ctx, "repo")
+}
 func (s stubDistro) NginxFixLabels(ctx context.Context) error { return s.mark(ctx, "fixlabels") }
 func (s stubDistro) FirewallOpen(ctx context.Context) error   { return s.mark(ctx, "firewall") }
 func (s stubDistro) PkgInstall(ctx context.Context, desc string, pkgs ...string) error {
@@ -92,6 +98,13 @@ func TestTestFailureSkipsFixLabels(t *testing.T) {
 
 func TestInstall(t *testing.T) {
 	i, f, root, out := setup(t, false)
+	stock := At(root).Vhost("default")
+	if err := os.MkdirAll(filepath.Dir(stock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stock, []byte("server { listen 80; }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := i.Install(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +118,18 @@ func TestInstall(t *testing.T) {
 	}
 	if got := f.Lines(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v\nwant %v", got, want)
+	}
+	if _, err := os.Stat(stock); !os.IsNotExist(err) {
+		t.Fatalf("stock default.conf should be removed (err=%v)", err)
+	}
+	b, err := os.ReadFile(At(root).DefaultVhost())
+	if err != nil {
+		t.Fatalf("default fallback vhost not written: %v", err)
+	}
+	for _, wantSub := range []string{"listen 80 default_server;", "listen 443 ssl default_server;", "return 444;", "ssl_reject_handshake on;"} {
+		if !strings.Contains(string(b), wantSub) {
+			t.Errorf("00-default.conf missing %q:\n%s", wantSub, b)
+		}
 	}
 	if fi, err := os.Stat(filepath.Join(root, "/srv/sites")); err != nil || !fi.IsDir() {
 		t.Fatalf("sites root not created: %v", err)
@@ -130,11 +155,24 @@ func TestInstallTestFailureDoesNotEnable(t *testing.T) {
 
 func TestInstallDryRun(t *testing.T) {
 	i, f, root, _ := setup(t, true)
+	stock := At(root).Vhost("default")
+	if err := os.MkdirAll(filepath.Dir(stock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stock, []byte("stock\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := i.Install(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.Lines(); len(got) != 0 {
 		t.Fatalf("dry-run ran %v", got)
+	}
+	if _, err := os.Stat(stock); err != nil {
+		t.Fatalf("dry-run removed stock default.conf: %v", err)
+	}
+	if _, err := os.Stat(At(root).DefaultVhost()); !os.IsNotExist(err) {
+		t.Fatalf("dry-run created 00-default.conf (err=%v)", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "/srv/sites")); !os.IsNotExist(err) {
 		t.Fatalf("dry-run created dir (err=%v)", err)
@@ -160,5 +198,16 @@ func TestAtPrefixesRoot(t *testing.T) {
 	}
 	if At("").Dir != "/etc/nginx" {
 		t.Error("At(\"\") must be /etc/nginx")
+	}
+}
+
+func TestInstallMainlineTrack(t *testing.T) {
+	i, f, _, _ := setup(t, false)
+	i.Track = "mainline"
+	if err := i.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Lines()[0]; got != "stub repo:mainline" {
+		t.Fatalf("first call = %q, want stub repo:mainline", got)
 	}
 }

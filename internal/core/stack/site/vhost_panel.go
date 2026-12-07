@@ -33,6 +33,7 @@ type PanelVhostData struct {
 	Snippet      string
 	Snippets     []string
 	HTTPSnippets []string
+	DisableIPv6  bool
 }
 
 // RenderPanelVhost renders a lemp-panel nginx vhost configuration.

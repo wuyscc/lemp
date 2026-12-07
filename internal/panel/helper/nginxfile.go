@@ -22,15 +22,16 @@ import (
 
 const (
 	snippetsDir = "snippets"
-	// tuneName is meow's global tuning file; the panel renders it elsewhere.
-	tuneName = "00-lemp.conf"
+	// tuneName and defaultVhostName are meow-managed files; excluded from nginx.file.*.
+	tuneName         = "00-lemp.conf"
+	defaultVhostName = "00-default.conf"
 	// headBytes is how much of a file nginx.file.list reads to classify it.
 	headBytes = 4096
 )
 
 func (s *Server) nginxName(name string) error {
 	if !rpc.ValidNginxName(name) {
-		return errf(rpc.CodeInvalidArgs, "name must be NAME.conf or snippets/NAME.conf (not "+tuneName+")")
+		return errf(rpc.CodeInvalidArgs, "name must be NAME.conf or snippets/NAME.conf (not "+tuneName+" or "+defaultVhostName+")")
 	}
 	return nil
 }

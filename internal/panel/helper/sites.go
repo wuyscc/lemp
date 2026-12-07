@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/template"
 
+	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/txn"
@@ -57,7 +58,7 @@ func sockPath(p *state.PHP, domain string) string {
 	return site.PanelPoolSpec.SockPath(p.SockDir, p.Ver, domain)
 }
 
-func (s *Server) sock(ver, domain string) string { return sockPath(s.php[ver], domain) }
+func (s *Server) sock(ver, domain string) string { return sockPath(s.phpInfo(ver), domain) }
 
 // sessionDir is the per-site PHP session dir: helper-fixed, outside the doc root.
 func (s *Server) sessionDir(domain string) string { return s.cfg.SessionDir + "/" + domain }
@@ -91,6 +92,7 @@ func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string) (
 		Snippet:      s.vhosts().Snippet(),
 		Snippets:     snippets,
 		HTTPSnippets: httpSnippets,
+		DisableIPv6:  !nginx.HasIPv6(),
 	}
 	if a.PHP != "" {
 		data.Sock = s.sock(a.PHP, a.Domain)
@@ -199,7 +201,7 @@ func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error
 	if err := s.ensureSessionDir(a.Domain); err != nil {
 		return nil, err
 	}
-	p := s.php[a.PHP]
+	p := s.phpInfo(a.PHP)
 	return struct{}{}, s.transact(ctx, []txn.Step{s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1)}, "php-fpm:"+p.Ver)
 }
 
@@ -208,10 +210,10 @@ func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if !rpc.ValidDomain(a.Domain) || s.php[a.PHP] == nil {
+	p := s.phpInfo(a.PHP)
+	if !rpc.ValidDomain(a.Domain) || p == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid domain or php version")
 	}
-	p := s.php[a.PHP]
 	return struct{}{}, s.transact(ctx, []txn.Step{s.remove(p.PoolDir, poolFile(a.Domain))}, "php-fpm:"+p.Ver)
 }
 
@@ -220,7 +222,7 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	p := s.php[a.PHP]
+	p := s.phpInfo(a.PHP)
 	if p == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "php version not installed")
 	}

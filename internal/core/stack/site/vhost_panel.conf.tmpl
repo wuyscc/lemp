@@ -2,7 +2,9 @@
 {{end}}
 {{end}}server {
     listen 80;
+{{- if not .DisableIPv6}}
     listen [::]:80;
+{{- end}}
     server_name {{.Names}};
 
     # HTTP-01 challenges (certbot --webroot uses the doc root): served on
@@ -21,7 +23,10 @@
 
 server {
     listen 443 ssl;
+{{- if not .DisableIPv6}}
     listen [::]:443 ssl;
+{{- end}}
+    http2 on;
     server_name {{.Names}};
     ssl_certificate {{.CertDir}}/fullchain.pem;
     ssl_certificate_key {{.CertDir}}/privkey.pem;

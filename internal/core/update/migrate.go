@@ -13,6 +13,7 @@ import (
 
 	"meow/internal/core/render"
 	"meow/internal/core/secrets"
+	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 	"meow/templates"
@@ -89,17 +90,26 @@ func MigrateServer(ctx context.Context, opts MigrateOptions) (MigrateResult, err
 	}
 	credsPlain := rootPath(opts.Root, secrets.DefaultPlaintextPath)
 
+	u := opts.UI
+	if u == nil {
+		u = ui.New(ui.Options{DryRun: opts.DryRun})
+	}
+
+	runner := opts.Runner
+	if runner == nil {
+		runner = sys.Exec{}
+	}
+
+	if err := ensureDefaultNginxVhost(ctx, opts.Root, u, runner, opts.DryRun, &res); err != nil {
+		return res, err
+	}
+
 	_, legacyErr := os.Lstat(legacyDir)
 	_, credsErr := os.Lstat(credsPlain)
 	if errors.Is(legacyErr, fs.ErrNotExist) && errors.Is(credsErr, fs.ErrNotExist) {
 		return res, nil
 	}
-
-	u := opts.UI
-	if u == nil {
-		u = ui.New(ui.Options{DryRun: opts.DryRun})
-	}
-	runner := opts.Runner
+	// If a caller didn't set Runner, ensure we have one.
 	if runner == nil {
 		runner = sys.Exec{}
 	}
@@ -136,6 +146,36 @@ func MigrateServer(ctx context.Context, opts MigrateOptions) (MigrateResult, err
 	}
 
 	return res, nil
+}
+
+// ensureDefaultNginxVhost removes the stock nginx.org default.conf and writes
+// 00-default.conf on servers installed before the catch-all fallback existed.
+func ensureDefaultNginxVhost(ctx context.Context, root string, u *ui.UI, runner sys.Runner, dry bool, res *MigrateResult) error {
+	if _, err := os.Stat(rootPath(root, "/etc/meow-lemp/state")); err != nil {
+		return nil
+	}
+	l := nginx.At(root)
+	if _, err := os.Stat(l.VhostDir()); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(l.DefaultVhost()); err == nil {
+		return nil
+	}
+	if dry {
+		u.Info("[dry-run] remove stock default.conf and write %s", l.DefaultVhost())
+		return nil
+	}
+	if err := os.Remove(l.Vhost("default")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove stock default.conf: %w", err)
+	}
+	if err := sys.WriteFile(l.DefaultVhost(), []byte(nginx.DefaultVhostConf(nginx.HasIPv6())), 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", l.DefaultVhost(), err)
+	}
+	if _, err := runner.Run(ctx, sys.Cmd{Name: "nginx", Args: []string{"-t"}}); err == nil {
+		_, _ = runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"reload", "nginx"}})
+	}
+	res.record(u, "Installed catch-all nginx fallback vhost (00-default.conf)")
+	return nil
 }
 
 func relocatePanelAndRenderUnits(ctx context.Context, opts MigrateOptions, runner sys.Runner, u *ui.UI, legacyPanel, panelBin, unitDir string, res *MigrateResult) error {

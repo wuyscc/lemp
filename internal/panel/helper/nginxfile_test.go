@@ -53,7 +53,7 @@ func TestNginxFileNameAllowlist(t *testing.T) {
 	}
 	bad := []string{
 		"", "../nginx.conf", "../conf.d/a.conf", "snippets/../a.conf", "./a.conf", "/etc/nginx/conf.d/a.conf",
-		"00-lemp.conf", "a.conf/", "a.txt", "a", ".hidden.conf", "snippets/.x.conf", "snippets/sub/x.conf", "other/x.conf",
+		"00-lemp.conf", "00-default.conf", "a.conf/", "a.txt", "a", ".hidden.conf", "snippets/.x.conf", "snippets/sub/x.conf", "other/x.conf",
 		"a\x00.conf", "a b.conf", "a.conf\n", "snippets/", "snippets", "..", "../../etc/passwd", `a\b.conf`,
 		strings.Repeat("a", 250) + ".conf",
 	}

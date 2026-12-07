@@ -500,13 +500,23 @@ func (d *rhel) FirewallHarden(ctx context.Context, sshPort int) error {
 			return err
 		}
 	}
-	if err := d.o.UI.Run(ctx, "Enabling firewalld", sys.Cmd{Name: "systemctl", Args: []string{"enable", "--now", "firewalld"}}); err != nil {
+	active, _, err := d.FirewallStatus(ctx)
+	if err != nil {
 		return err
 	}
-	args := []string{"--permanent", "--add-service=ssh", "--add-service=http", "--add-service=https"}
+	args := []string{"--add-service=ssh", "--add-service=http", "--add-service=https"}
 	if sshPort != 22 {
 		args = append(args, fmt.Sprintf("--add-port=%d/tcp", sshPort))
 	}
+	if !active {
+		for _, rule := range args {
+			if err := d.o.UI.Run(ctx, "Preparing firewalld rule "+rule, sys.Cmd{Name: "firewall-offline-cmd", Args: []string{rule}}); err != nil {
+				return err
+			}
+		}
+		return d.o.UI.Run(ctx, "Enabling firewalld", sys.Cmd{Name: "systemctl", Args: []string{"enable", "--now", "firewalld"}})
+	}
+	args = append([]string{"--permanent"}, args...)
 	if err := d.o.UI.Run(ctx, "Configuring firewalld rules", sys.Cmd{Name: "firewall-cmd", Args: args}); err != nil {
 		return err
 	}

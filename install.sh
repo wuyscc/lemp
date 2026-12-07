@@ -41,6 +41,19 @@ die()  { printf '%s%s%s %sinstall.sh:%s %s\n' "$c_red" "$sym_err" "$c_reset" "$c
 [ -n "${MEOW_BIN_DIR:-}" ] || [ "$(id -u)" = 0 ] || die "run as root (use sudo)"
 command -v curl >/dev/null 2>&1 || die "curl is required"
 
+bootstrap_log=
+if [ -z "${MEOW_BIN_DIR:-}" ]; then
+  log_dir=/var/log/meow-lemp/bootstrap
+  if (umask 022; mkdir -p "${log_dir%/*}"; umask 077; mkdir -p "$log_dir") 2>/dev/null; then
+    bootstrap_log="$log_dir/$(date -u +%F).log"
+    find "$log_dir" -maxdepth 1 -type f -name '????-??-??.log' -mtime +6 -delete 2>/dev/null || :
+  fi
+fi
+record() {
+  [ -n "$bootstrap_log" ] || return 0
+  (umask 077; printf '%s bootstrap %s\n' "$(date -u +%FT%TZ)" "$1" >>"$bootstrap_log") 2>/dev/null || :
+}
+
 case $(uname -m) in
   x86_64|amd64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -74,15 +87,18 @@ esac
 
 tmp=$(mktemp -d)
 cleanup() { rm -rf "$tmp"; for b in ${files:-}; do rm -f "$BIN/.$b.new.$$"; done; }
-trap cleanup EXIT
+trap 'status=$?; cleanup; record "exit=$status"' EXIT
 trap "exit 130" INT
 trap "exit 143" TERM
-info "Downloading meow ${ed:-cli} ${c_dim}(linux/$arch)${c_reset}..."
+record "download started"
+info "[1/3] Downloading meow ${ed:-cli} ${c_dim}(linux/$arch)${c_reset}..."
 if [ -t 2 ]; then
   curl -fL --progress-bar "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
 else
   curl -fsSL "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
 fi
+info "[2/3] Verifying checksum"
+record "checksum verification started"
 curl -fsSL "$BASE/$name.tar.gz.sha256" -o "$tmp/sum" || die "checksum download failed"
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$name.tar.gz"); else got=$(shasum -a 256 "$tmp/$name.tar.gz"); fi
 [ "${got%% *}" = "$(cut -d' ' -f1 "$tmp/sum")" ] || die "checksum mismatch"
@@ -92,6 +108,8 @@ mkdir "$tmp/x" && tar -xzf "$tmp/$name.tar.gz" -C "$tmp/x"
 for b in $files; do
   [ -f "$tmp/x/$b" ] && [ ! -L "$tmp/x/$b" ] || die "bad archive: $b missing or not a regular file"
 done
+info "[3/3] Installing binaries"
+record "binary installation started"
 mkdir -p "$BIN"
 for b in $files; do
   install -m 0755 "$tmp/x/$b" "$BIN/.$b.new.$$"
@@ -101,6 +119,7 @@ for b in $files; do
   mv -f "$BIN/.$b.new.$$" "$BIN/$b"
 done
 ok "Installed ${c_bold}${ed:-cli}${c_reset} edition to $BIN"
+record "bootstrap complete"
 cleanup; trap - EXIT
 if [ "${MEOW_NO_EXEC:-}" = "1" ]; then
   exit 0

@@ -383,15 +383,19 @@ func TestELFirewallHardenAndFail2banConfig(t *testing.T) {
 	// firewalld missing, custom SSH port
 	e := newEL(t, "rocky", 9)
 	e.f.On("rpm -qa firewalld", sys.Result{}, errors.New("not installed"))
+	e.f.On("systemctl is-active --quiet firewalld", sys.Result{}, errors.New("inactive"))
 	if err := e.d.FirewallHarden(bg, 2222); err != nil {
 		t.Fatal(err)
 	}
 	eqLines(t, e.f.Lines(), []string{
 		"rpm -qa firewalld",
 		"dnf -q install -y firewalld",
+		"systemctl is-active --quiet firewalld",
+		"firewall-offline-cmd --add-service=ssh",
+		"firewall-offline-cmd --add-service=http",
+		"firewall-offline-cmd --add-service=https",
+		"firewall-offline-cmd --add-port=2222/tcp",
 		"systemctl enable --now firewalld",
-		"firewall-cmd --permanent --add-service=ssh --add-service=http --add-service=https --add-port=2222/tcp",
-		"firewall-cmd --reload",
 	})
 
 	// firewalld installed, default SSH port 22
@@ -402,7 +406,7 @@ func TestELFirewallHardenAndFail2banConfig(t *testing.T) {
 	}
 	eqLines(t, a.f.Lines(), []string{
 		"rpm -qa firewalld",
-		"systemctl enable --now firewalld",
+		"systemctl is-active --quiet firewalld",
 		"firewall-cmd --permanent --add-service=ssh --add-service=http --add-service=https",
 		"firewall-cmd --reload",
 	})

@@ -63,7 +63,19 @@ func (s *Stack) HardenSecurity(ctx context.Context, dry bool) error {
 		return err
 	}
 
+	return s.configureFail2ban(ctx, sshPort, isDry, true)
+}
+
+func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firewallActive bool) error {
+	d := s.Distro
 	s.step("Configuring fail2ban")
+	if !firewallActive {
+		if _, err := s.opts.LookPath("nft"); err != nil {
+			if err := d.PkgInstall(ctx, "Installing nftables for Fail2Ban", "nftables"); err != nil {
+				return err
+			}
+		}
+	}
 	if _, err := s.opts.LookPath("fail2ban-client"); err != nil {
 		if err := d.PkgInstall(ctx, "Installing fail2ban", "fail2ban"); err != nil {
 			return err
@@ -71,6 +83,9 @@ func (s *Stack) HardenSecurity(ctx context.Context, dry bool) error {
 	}
 
 	banaction, backend := d.Fail2banConfig()
+	if !firewallActive {
+		banaction = "nftables-multiport"
+	}
 	conf := renderFail2banJail(banaction, backend, sshPort)
 	confPath := sys.NewRoot(s.opts.Root).Path(fail2banJailRel)
 	if err := s.writeAndVerifyConfig(ctx, confPath, []byte(conf), isDry, sys.Cmd{Name: "fail2ban-client", Args: []string{"-t"}}); err != nil {
@@ -139,9 +154,9 @@ func renderFail2banJail(banaction, backend string, sshPort int) string {
 	if sshPort != 22 {
 		fmt.Fprintf(&b, "port = %d\n", sshPort)
 	}
-	b.WriteString("\n[nginx-http-auth]\n")
+	b.WriteString("\n[nginx-http-auth]\nbackend = auto\n")
 	b.WriteString("enabled = true\n\n")
-	b.WriteString("[nginx-botsearch]\n")
+	b.WriteString("[nginx-botsearch]\nbackend = auto\n")
 	b.WriteString("enabled = true\n")
 	return b.String()
 }

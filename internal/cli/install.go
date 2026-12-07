@@ -121,7 +121,14 @@ func (e *cliEnv) runInstall() error {
 	} else {
 		e.ui.Info("Plan: %s + PHP %s", nginxLabel, phpLabel)
 	}
-	e.ui.StepsTotal(6)
+	selected, err := stack.SelectExtras(e.prompter, e.getenv)
+	if err != nil {
+		return err
+	}
+	if len(selected) > 0 {
+		e.ui.Info("Selected extras: %v", selected)
+	}
+	e.ui.StepsTotal(7)
 
 	res, err := e.stack.Install(e.ctx, stack.InstallPlan{
 		NginxTrack:  nginxTrack,
@@ -133,21 +140,22 @@ func (e *cliEnv) runInstall() error {
 		Dry:         e.dry,
 	})
 	if err != nil {
-		return err
+		return fmt.Errorf("stack setup stopped: %w", err)
 	}
 
 	e.ui.Step("Extras")
-	selected, err := stack.SelectExtras(e.prompter, e.getenv)
-	if err != nil {
-		return err
-	}
 	if len(selected) == 0 {
 		e.ui.Info("No extras selected")
 	}
 	if err := stack.RunExtras(e.ctx, selected, res.PHPVersion, e.ui, e.prompter, e.stack); err != nil {
-		return err
+		return fmt.Errorf("core stack installed; optional setup stopped: %w", err)
 	}
 
+	if !e.dry {
+		if active, _, err := d.FirewallStatus(e.ctx); err == nil && !active {
+			e.ui.Info("To enable the firewall later, run sudo meow security harden")
+		}
+	}
 	e.ui.Summary("meow install finished",
 		"nginx", res.NginxVersion,
 		"Database", dbLabel,

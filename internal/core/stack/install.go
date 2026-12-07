@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"meow/internal/core/applog"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/state"
@@ -181,6 +182,15 @@ func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, e
 	if err := s.TuneAll(ctx, TuneOptions{Role: plan.TuneRole}); err != nil {
 		return InstallResult{}, err
 	}
+	active, _, _ := d.FirewallStatus(ctx)
+	if err := s.configureFail2ban(ctx, DetectSSHPort(s.opts.Root, ctx, s.opts.Runner), plan.Dry, active); err != nil {
+		return InstallResult{}, fmt.Errorf("configuring Fail2Ban: %w", err)
+	}
+	if !plan.Dry && !s.opts.DryRun {
+		if err := applog.InstallRetention(s.opts.Root); err != nil {
+			return InstallResult{}, err
+		}
+	}
 	if err := s.opts.State.WriteInstalled(plan.Dry); err != nil {
 		return InstallResult{}, err
 	}
@@ -210,4 +220,3 @@ func dedupStrings(in []string) []string {
 	}
 	return out
 }
-

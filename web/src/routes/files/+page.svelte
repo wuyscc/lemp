@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -26,9 +27,9 @@
 {:else}
 	<div class="grid max-w-sm gap-1.5 pb-4">
 		<label for="fm-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<select id="fm-site" class={sel} value={String(id)} onchange={(e) => pick(e.currentTarget.value)}>
+		<NativeSelect id="fm-site" class={sel} value={String(id)} onchange={(e) => pick(e.currentTarget.value)}>
 			{#each data.sites as s (s.id)}<option value={s.id}>{s.domain}</option>{/each}
-		</select>
+		</NativeSelect>
 	</div>
 	{#if site}
 		<Panel title="Files">

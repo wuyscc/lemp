@@ -1,4 +1,5 @@
 <script lang="ts">
+ import SegTabs from '#lib/components/SegTabs.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Plus, Search } from '@lucide/svelte';
@@ -36,14 +37,6 @@
 		q = '';
 		goto(t === 'users' ? '/databases?tab=users' : '/databases');
 	}
-	function onkeydown(e: KeyboardEvent) {
-		const i = tabs.findIndex(([t]) => t === data.tab);
-		const n = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : null;
-		if (n === null) return;
-		const t = tabs[(n + tabs.length) % tabs.length][0];
-		pick(t);
-		document.getElementById(`tab-${t}`)?.focus();
-	}
 </script>
 
 <svelte:head><title>Databases · meow</title></svelte:head>
@@ -59,24 +52,8 @@
 		<p class="text-sm">No database server is installed on this host.</p>
 	</div>
 {:else}
-	<div role="tablist" aria-label="Databases and users" class="mb-4 flex overflow-x-auto border">
-		{#each tabs as [t, label]}
-			<button
-				role="tab"
-				id="tab-{t}"
-				aria-selected={data.tab === t}
-				aria-controls="panel-databases"
-				tabindex={data.tab === t ? 0 : -1}
-				{onkeydown}
-				onclick={() => pick(t)}
-				class="px-4 py-2.5 text-[11px] font-medium tracking-[0.14em] whitespace-nowrap uppercase aria-selected:bg-primary aria-selected:text-primary-foreground not-aria-selected:text-muted-foreground not-aria-selected:hover:bg-accent not-aria-selected:hover:text-foreground"
-			>
-				{label}
-			</button>
-		{/each}
-	</div>
-
-	<div role="tabpanel" id="panel-databases" aria-labelledby="tab-{data.tab}">
+	<SegTabs tabs={tabs.map(([value, label]) => ({ value, label }))} label="Databases and users" bind:value={() => data.tab, pick}>
+ <div>
 		<form
 			role="search"
 			class="flex flex-wrap items-end gap-3 pb-4"
@@ -121,4 +98,5 @@
 			</nav>
 		{/if}
 	</div>
+ </SegTabs>
 {/if}

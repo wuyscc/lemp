@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { Save, Trash2 } from '@lucide/svelte';
@@ -40,21 +42,21 @@
 		<Input id="g-domain" value={site.domain} readonly aria-describedby="g-domain-hint" />
 	</Field>
 	<Field id="g-status" label="Status" error={$errors.status} hint="Disabling a site removes its vhost and PHP pool but keeps the site and its files.">
-		<select id="g-status" class={sel} bind:value={$form.status} aria-describedby="g-status-hint{$errors.status ? ' g-status-err' : ''}">
+		<NativeSelect id="g-status" class={sel} bind:value={$form.status} aria-describedby="g-status-hint{$errors.status ? ' g-status-err' : ''}">
 			<option value="active">Active</option>
 			<option value="disabled">Disabled</option>
-		</select>
+		</NativeSelect>
 	</Field>
 	<Field id="g-root" label="Document root folder" error={$errors.root} hint="Currently serving {site.doc_root}. Relative to the site folder; blank serves the site folder itself.">
 		<Input id="g-root" bind:value={$form.root} autocomplete="off" spellcheck="false" aria-invalid={$errors.root ? 'true' : undefined} aria-describedby="g-root-hint{$errors.root ? ' g-root-err' : ''}" />
 	</Field>
 	<label class="flex items-center gap-2 text-sm">
-		<input type="checkbox" bind:checked={$form.ssl} class="size-4 accent-primary" />
+		<Checkbox bind:checked={$form.ssl} />
 		Serve over HTTPS (redirect HTTP to HTTPS)
 	</label>
 	<p class="-mt-2 text-xs text-muted-foreground">Needs a certificate for this domain under Certificates (Let's Encrypt or uploaded).</p>
 	<label class="flex items-center gap-2 text-sm">
-		<input type="checkbox" bind:checked={$form.monitor} class="size-4 accent-primary" />
+		<Checkbox bind:checked={$form.monitor} />
 		Monitor uptime
 	</label>
 	<p class="-mt-2 text-xs text-muted-foreground">

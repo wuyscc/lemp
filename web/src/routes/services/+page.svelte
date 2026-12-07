@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Table } from '#lib/components/ui/table/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { FileCheck2, Play, RefreshCw, RotateCw, Square, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -96,7 +97,7 @@
 	<HelperUnavailable />
 {:else}
 <div class="border bg-card">
-	<table class="w-full text-sm max-md:block">
+	<Table class="w-full text-sm max-md:block">
 		<thead class="border-b max-md:sr-only">
 			<tr>
 				<th scope="col" class={th}>Service</th>
@@ -127,7 +128,7 @@
 				</tr>
 			{/each}
 		</tbody>
-	</table>
+	</Table>
 </div>
 {/if}
 

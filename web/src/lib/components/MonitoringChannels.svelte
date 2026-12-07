@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { invalidateAll } from '$app/navigation';
@@ -141,7 +144,7 @@
 {:else}
 	<div class="flex justify-end pb-3"><Button onclick={() => openChannel(null)} class="h-9 {btn}"><Plus />Add channel</Button></div>
 	<div class="border bg-card">
-		<table class="w-full text-sm max-md:block">
+		<Table class="w-full text-sm max-md:block">
 			<thead class="border-b max-md:sr-only">
 				<tr>
 					<th scope="col" class={th}>Name</th>
@@ -171,7 +174,7 @@
 					</tr>
 				{/each}
 			</tbody>
-		</table>
+		</Table>
 	</div>
 {/if}
 
@@ -181,9 +184,9 @@
 			<Input id="ch-name" bind:value={$form.name} autocomplete="off" aria-invalid={$errors.name ? 'true' : undefined} />
 		</Field>
 		<Field id="ch-type" label="Type" error={$errors.type}>
-			<select id="ch-type" class={sel} bind:value={$form.type}>
+			<NativeSelect id="ch-type" class={sel} bind:value={$form.type}>
 				{#each Object.entries(CHANNEL_LABEL) as [v, l]}<option value={v as ChannelType}>{l}</option>{/each}
-			</select>
+			</NativeSelect>
 		</Field>
 
 		{#if $form.type === 'email'}
@@ -196,10 +199,10 @@
 				</Field>
 			</div>
 			<Field id="ch-sec" label="Encryption" hint="The server certificate is always verified.">
-				<select id="ch-sec" class={sel} bind:value={$form.security}>
+				<NativeSelect id="ch-sec" class={sel} bind:value={$form.security}>
 					<option value="starttls">STARTTLS (usually port 587)</option>
 					<option value="tls">Implicit TLS (usually port 465)</option>
-				</select>
+				</NativeSelect>
 			</Field>
 			<div class="grid grid-cols-2 gap-4">
 				<Field id="ch-user" label="Username" error={$errors.username} hint="Optional.">
@@ -231,11 +234,11 @@
 			<Field id="ch-sign" label="Signing secret" error={$errors.signing_secret} hint="Optional. Requests then carry an X-Signature-256 header: HMAC-SHA256 of the body. {keeping && editing?.secrets_set.signing_secret ? 'A value is stored; leave empty to keep it.' : ''}">
 				<Input id="ch-sign" type="password" bind:value={$form.signing_secret} autocomplete="new-password" aria-invalid={$errors.signing_secret ? 'true' : undefined} />
 			</Field>
-			<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="size-4 accent-primary" bind:checked={$form.allow_insecure} />Allow insecure http (localhost only)</label>
+			<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.allow_insecure} />Allow insecure http (localhost only)</label>
 			<p class="-mt-2 text-xs text-muted-foreground">Body: <code>{'{event, check, status, message, ts}'}</code>. Redirects are not followed.</p>
 		{/if}
 
-		<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="size-4 accent-primary" bind:checked={$form.enabled} />Enabled</label>
+		<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.enabled} />Enabled</label>
 		{#if formError}<p role="alert" class={alert}>{formError}</p>{/if}
 		<div class="flex flex-wrap justify-end gap-2">
 			<Button variant="outline" onclick={() => (open = false)} class={btn}>Cancel</Button>

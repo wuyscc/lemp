@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Table } from '#lib/components/ui/table/index.js';
 	import { onMount } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -74,16 +76,14 @@
 
 <PageHeader title="Monitoring" subtitle="Service, disk, certificate and site checks with alerts to email, Telegram or a webhook" />
 
-<div class="pb-4">
-	<SegTabs
+<SegTabs label="Monitoring"
 		tabs={[
 			{ value: 'status', label: `Status${failing ? ` (${failing})` : ''}` },
 			{ value: 'channels', label: `Channels (${data.channels.length})` },
 			{ value: 'settings', label: 'Settings' }
 		]}
-		bind:value={() => tab, setTab}
-	/>
-</div>
+		bind:value={() => tab, setTab}>
+
 
 {#if tab === 'status'}
 	{#if helperDown}
@@ -100,7 +100,7 @@
 			{#if st.checks.length === 0}
 				<p class="text-xs text-muted-foreground">{st.enabled ? 'No check has run yet.' : 'Monitoring is turned off in Settings.'}</p>
 			{:else}
-				<table class="w-full text-sm max-md:block">
+				<Table class="w-full text-sm max-md:block">
 					<thead class="border-b max-md:sr-only">
 						<tr>
 							<th scope="col" class={th}>Check</th>
@@ -123,7 +123,7 @@
 							</tr>
 						{/each}
 					</tbody>
-				</table>
+				</Table>
 			{/if}
 		</Panel>
 
@@ -162,7 +162,7 @@
 {:else}
 	<Panel title="Thresholds and timing">
 		<form method="POST" use:enhance novalidate class="grid max-w-xl gap-4">
-			<label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={$form.enabled} class="size-4 accent-primary" />Run checks</label>
+			<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.enabled} />Run checks</label>
 			<div class="grid items-start gap-4 sm:grid-cols-2">
 				<Field id="s-interval" label="Check interval (seconds)" error={$errors.interval_seconds} hint="30 to 3600.">
 					<Input id="s-interval" type="number" bind:value={$form.interval_seconds} aria-invalid={$errors.interval_seconds ? 'true' : undefined} />
@@ -189,3 +189,5 @@
 		</form>
 	</Panel>
 {/if}
+
+</SegTabs>

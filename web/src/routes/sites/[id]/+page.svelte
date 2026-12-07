@@ -1,4 +1,5 @@
 <script lang="ts">
+ import SegTabs from '#lib/components/SegTabs.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { ChevronLeft } from '@lucide/svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -31,13 +32,6 @@
 		tab = t;
 		status = '';
 	}
-	function onkeydown(e: KeyboardEvent) {
-		const i = tabs.findIndex(([t]) => t === tab);
-		const n = e.key === 'ArrowRight' ? i + 1 : e.key === 'ArrowLeft' ? i - 1 : null;
-		if (n === null) return;
-		pick(tabs[(n + tabs.length) % tabs.length][0]);
-		document.getElementById(`tab-${tab}`)?.focus();
-	}
 </script>
 
 <svelte:head><title>{data.site.domain} · meow</title></svelte:head>
@@ -55,23 +49,8 @@
 {/if}
 
 <div class="border bg-card">
-	<div role="tablist" aria-label="Site settings" class="flex overflow-x-auto border-b">
-		{#each tabs as [t, label]}
-			<button
-				role="tab"
-				id="tab-{t}"
-				aria-selected={tab === t}
-				aria-controls="panel-{t}"
-				tabindex={tab === t ? 0 : -1}
-				{onkeydown}
-				onclick={() => pick(t)}
-				class="px-4 py-2.5 text-[11px] font-medium tracking-[0.14em] whitespace-nowrap uppercase aria-selected:bg-primary aria-selected:text-primary-foreground not-aria-selected:text-muted-foreground not-aria-selected:hover:bg-accent not-aria-selected:hover:text-foreground"
-			>
-				{label}
-			</button>
-		{/each}
-	</div>
-	<div role="tabpanel" id="panel-{tab}" aria-labelledby="tab-{tab}" class="p-4">
+	<SegTabs tabs={tabs.map(([value, label]) => ({ value, label }))} label="Site settings" bind:value={() => tab, (v) => pick(v as typeof tab)}>
+ <div>
 		{#key data.site.updated_at + tab}
 			{#if tab === 'general'}
 				<GeneralTab site={data.site} rules={data.rules!.site} {saved} ondelete={() => (toDelete = data.site)} />
@@ -87,6 +66,7 @@
 		{/key}
 		<p role="status" class="pt-3 text-xs text-ok">{status}</p>
 	</div>
+ </SegTabs>
 </div>
 
 <DeleteSiteDialog bind:site={toDelete} ondone={() => goto('/sites', { invalidateAll: true })} />

@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { invalidateAll } from '$app/navigation';
@@ -178,7 +181,7 @@
 {:else}
 	<div class="flex justify-end pb-3"><Button onclick={() => openTarget(null)} class="h-9 {btn}"><Plus />Add target</Button></div>
 	<div class="border bg-card">
-		<table class="w-full text-sm max-md:block">
+		<Table class="w-full text-sm max-md:block">
 			<thead class="border-b max-md:sr-only">
 				<tr>
 					<th scope="col" class={th}>Name</th>
@@ -208,7 +211,7 @@
 					</tr>
 				{/each}
 			</tbody>
-		</table>
+		</Table>
 	</div>
 {/if}
 
@@ -218,9 +221,9 @@
 			<Input id="tg-name" bind:value={$form.name} autocomplete="off" aria-invalid={$errors.name ? 'true' : undefined} />
 		</Field>
 		<Field id="tg-type" label="Type" error={$errors.type}>
-			<select id="tg-type" class={sel} disabled={editing !== null && (editing.jobs > 0 || editing.remote_copies > 0)} bind:value={$form.type} onchange={() => { result = null; }}>
+			<NativeSelect id="tg-type" class={sel} disabled={editing !== null && (editing.jobs > 0 || editing.remote_copies > 0)} bind:value={$form.type} onchange={() => { result = null; }}>
 				{#each Object.entries(TARGET_LABEL) as [v, l]}<option value={v as TargetType}>{l}</option>{/each}
-			</select>
+			</NativeSelect>
 		</Field>
 
 		{#if $form.type === 's3'}
@@ -246,8 +249,8 @@
 					<Input id="tg-sk" type="password" bind:value={$form.secret_key} autocomplete="new-password" aria-invalid={$errors.secret_key ? 'true' : undefined} />
 				</Field>
 			</div>
-			<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="size-4 accent-primary" bind:checked={$form.path_style} />Path-style addressing (MinIO and most self-hosted S3)</label>
-			<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="size-4 accent-primary" bind:checked={$form.insecure} />Allow plain HTTP (development only; credentials travel unencrypted)</label>
+			<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.path_style} />Path-style addressing (MinIO and most self-hosted S3)</label>
+			<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.insecure} />Allow plain HTTP (development only; credentials travel unencrypted)</label>
 			{#if $form.insecure}<p role="alert" class={alert}>TLS is turned off for this target. Use this only for a local MinIO test server.</p>{/if}
 		{:else}
 			<div class="grid grid-cols-[1fr_6rem] gap-4">
@@ -267,10 +270,10 @@
 				</Field>
 			</div>
 			<Field id="tg-auth" label="Authentication">
-				<select id="tg-auth" class={sel} bind:value={$form.auth}>
+				<NativeSelect id="tg-auth" class={sel} bind:value={$form.auth}>
 					<option value="password">Password</option>
 					<option value="key">Private key</option>
-				</select>
+				</NativeSelect>
 			</Field>
 			{#if $form.auth === 'password'}
 				<Field id="tg-pw" label="Password" error={$errors.password} hint={secretLabel}>

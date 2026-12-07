@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -127,7 +128,7 @@
 	{#if (data.available_versions?.length ?? 0) > 0}
 		<div class="flex items-center gap-2">
 			<label for="install-php-ver" class="sr-only">PHP version to install</label>
-			<select
+			<NativeSelect
 				id="install-php-ver"
 				bind:value={selectedVer}
 				disabled={busy}
@@ -136,7 +137,7 @@
 				{#each data.available_versions ?? [] as v (v)}
 					<option value={v}>PHP {v}</option>
 				{/each}
-			</select>
+			</NativeSelect>
 			<Button type="button" disabled={busy || !selectedVer} onclick={handleInstall} class="h-9 text-[11px] tracking-[0.14em] uppercase">
 				<Plus />Install PHP
 			</Button>

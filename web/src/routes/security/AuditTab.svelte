@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -50,25 +52,25 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-method" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Method</label>
-		<select id="f-method" class="{sel} w-28" value={params.get('method') ?? ''} onchange={(e) => ongo({ method: e.currentTarget.value || null })}>
+		<NativeSelect id="f-method" class="{sel} w-28" value={params.get('method') ?? ''} onchange={(e) => ongo({ method: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			{#each ['POST', 'PUT', 'PATCH', 'DELETE'] as m}<option value={m}>{m}</option>{/each}
-		</select>
+		</NativeSelect>
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<select id="f-status" class="{sel} w-28" value={params.get('status') ?? ''} onchange={(e) => ongo({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="f-status" class="{sel} w-28" value={params.get('status') ?? ''} onchange={(e) => ongo({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			{#each ['2xx', '3xx', '4xx', '5xx'] as s}<option value={s}>{s}</option>{/each}
-		</select>
+		</NativeSelect>
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-from" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">From</label>
-		<input id="f-from" type="date" class="{sel} w-40" value={params.get('from') ?? ''} onchange={(e) => ongo({ from: e.currentTarget.value || null })} />
+		<Input id="f-from" type="date" class="{sel} w-40" value={params.get('from') ?? ''} onchange={(e) => ongo({ from: e.currentTarget.value || null })} />
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-to" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">To</label>
-		<input id="f-to" type="date" class="{sel} w-40" value={params.get('to') ?? ''} onchange={(e) => ongo({ to: e.currentTarget.value || null })} />
+		<Input id="f-to" type="date" class="{sel} w-40" value={params.get('to') ?? ''} onchange={(e) => ongo({ to: e.currentTarget.value || null })} />
 	</div>
 	<Button type="submit" variant="outline" class="h-9 {btn}">Apply</Button>
 </form>
@@ -77,7 +79,7 @@
 	<div class="border bg-card p-8 text-center text-sm">No audit entries{filtered ? ' match' : ' yet'}.</div>
 {:else}
 	<div class="border bg-card">
-		<table class="w-full text-sm max-md:block">
+		<Table class="w-full text-sm max-md:block">
 			<thead class="border-b max-md:sr-only">
 				<tr>
 					<th scope="col" class={th}>Time (UTC)</th>
@@ -108,7 +110,7 @@
 					</tr>
 				{/each}
 			</tbody>
-		</table>
+		</Table>
 	</div>
 	<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
 		<span>{meta.total} {meta.total === 1 ? 'entry' : 'entries'} · page {meta.page} of {Math.max(meta.total_pages, 1)}</span>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from './Field.svelte';
 
@@ -22,7 +23,7 @@
 <fieldset class="grid gap-3">
 	<legend class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Basic auth</legend>
 	<label class="flex items-center gap-2 text-sm">
-		<input type="checkbox" bind:checked={enabled} class="size-4 accent-primary" />
+		<Checkbox bind:checked={enabled} />
 		Require a username and password
 	</label>
 	{#if enabled}

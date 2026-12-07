@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { isPreset, joinPrivList, parsePrivList, PRIV_LABEL, type Database } from '#lib/api/databases.js';
 
 	/**
@@ -48,16 +50,16 @@
 			{#each databases as d (d.id)}
 				<div class="grid items-center gap-2 p-2 sm:grid-cols-[1fr_12rem]">
 					<label for="{prefix}-{d.id}" class="truncate text-sm">{d.name}</label>
-					<select id="{prefix}-{d.id}" class={sel} value={isCustom(d.id) ? CUSTOM : (value[d.id] ?? '')} onchange={(e) => choose(d.id, e.currentTarget.value)}>
+					<NativeSelect id="{prefix}-{d.id}" class={sel} value={isCustom(d.id) ? CUSTOM : (value[d.id] ?? '')} onchange={(e) => choose(d.id, e.currentTarget.value)}>
 						<option value="">No access</option>
 						{#each privileges as p}<option value={p}>{PRIV_LABEL[p] ?? p}</option>{/each}
 						{#if privilegeList.length > 0}<option value={CUSTOM}>Custom privileges</option>{/if}
-					</select>
+					</NativeSelect>
 					{#if privilegeList.length > 0 && isCustom(d.id)}
 						<fieldset class="grid grid-cols-2 gap-x-3 gap-y-1 sm:col-span-2" aria-label="Privileges on {d.name}">
 							{#each privilegeList as p}
 								<label class="flex items-center gap-2 text-xs">
-									<input type="checkbox" checked={parsePrivList(value[d.id] ?? '', privileges).includes(p)} onchange={(e) => toggle(d.id, p, e.currentTarget.checked)} />
+									<Checkbox checked={parsePrivList(value[d.id] ?? '', privileges).includes(p)} onCheckedChange={(checked) => toggle(d.id, p, checked)} />
 									{p}
 								</label>
 							{/each}

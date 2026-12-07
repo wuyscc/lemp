@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { goto } from '$app/navigation';
 	import { Play } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -74,31 +76,31 @@
 				{#if a.type === 'domain'}
 					<Field id="t-domain" label={a.label} error={errors.domain} hint={a.help}>
 						{#if tool.site === 'existing'}
-							<select id="t-domain" class={sel} bind:value={f.domain} aria-invalid={errors.domain ? 'true' : undefined}>
+							<NativeSelect id="t-domain" class={sel} bind:value={f.domain} aria-invalid={errors.domain ? 'true' : undefined}>
 								<option value="">Choose a site</option>
 								{#each sites as d}<option value={d}>{d}</option>{/each}
-							</select>
+							</NativeSelect>
 						{:else}
 							<Input id="t-domain" bind:value={f.domain} placeholder="example.com" autocomplete="off" spellcheck="false" aria-invalid={errors.domain ? 'true' : undefined} />
 						{/if}
 					</Field>
 				{:else if a.type === 'php'}
 					<Field id="t-php" label={a.label} error={errors.php} hint={a.help}>
-						<select id="t-php" class={sel} bind:value={f.php}>
+						<NativeSelect id="t-php" class={sel} bind:value={f.php}>
 							<option value="">Default</option>
 							{#each a.options ?? [] as v}<option value={v}>{v}</option>{/each}
-						</select>
+						</NativeSelect>
 					</Field>
 				{:else if a.type === 'bool'}
 					<label class={check}>
-						<input type="checkbox" class="mt-0.5 size-4 accent-primary" bind:checked={f[a.name as 'db' | 'pma']} />
+						<Checkbox class="mt-0.5 size-4 accent-primary" bind:checked={f[a.name as 'db' | 'pma']} />
 						<span>{a.label}{#if a.help}<span class="block text-xs text-muted-foreground">{a.help}</span>{/if}</span>
 					</label>
 				{:else if a.type === 'wp_admin'}
 					<fieldset class="grid gap-3 border p-3">
 						<legend class="px-1 text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Admin account</legend>
 						<label class={check}>
-							<input type="checkbox" class="mt-0.5 size-4 accent-primary" bind:checked={f.admin.enabled} />
+							<Checkbox class="mt-0.5 size-4 accent-primary" bind:checked={f.admin.enabled} />
 							<span>{a.label}{#if a.help}<span class="block text-xs text-muted-foreground">{a.help}</span>{/if}</span>
 						</label>
 						{#if f.admin.enabled}
@@ -125,11 +127,11 @@
 							{#each a.fields ?? [] as s (s.key)}
 								{#if s.kind === 'onoff'}
 									<Field id="t-s-{s.key}" label={s.key} error={errors[`settings.${s.key}`]}>
-										<select id="t-s-{s.key}" class={sel} bind:value={f.settings[s.key]}>
+										<NativeSelect id="t-s-{s.key}" class={sel} bind:value={f.settings[s.key]}>
 											<option value="">Unchanged</option>
 											<option value="On">On</option>
 											<option value="Off">Off</option>
-										</select>
+										</NativeSelect>
 									</Field>
 								{:else}
 									<Field id="t-s-{s.key}" label={s.key} error={errors[`settings.${s.key}`]}>

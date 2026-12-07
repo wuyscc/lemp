@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Table } from '#lib/components/ui/table/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { Play } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -60,7 +61,7 @@
 			<p class="text-sm text-muted-foreground">{data.error ? 'Jobs cannot be listed while the helper is unavailable.' : 'No jobs since the helper started. Jobs are kept in memory only.'}</p>
 		{:else}
 			<div class="overflow-x-auto border">
-				<table class="w-full text-sm">
+				<Table class="w-full text-sm">
 					<thead class="border-b">
 						<tr>
 							<th scope="col" class={th}>Tool</th>
@@ -81,7 +82,7 @@
 							</tr>
 						{/each}
 					</tbody>
-				</table>
+				</Table>
 			</div>
 		{/if}
 	</Panel>

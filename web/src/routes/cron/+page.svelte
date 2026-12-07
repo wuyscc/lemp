@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -123,9 +126,9 @@
 {:else}
 	<div class="grid max-w-sm gap-1.5 pb-4">
 		<label for="cron-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<select id="cron-site" class={sel} value={String(data.site?.id ?? '')} onchange={(e) => pick(e.currentTarget.value)}>
+		<NativeSelect id="cron-site" class={sel} value={String(data.site?.id ?? '')} onchange={(e) => pick(e.currentTarget.value)}>
 			{#each data.sites as s (s.id)}<option value={s.id}>{s.domain}</option>{/each}
-		</select>
+		</NativeSelect>
 	</div>
 
 	{#if toggleError}<p role="alert" class="mb-3 border border-destructive px-3 py-2 text-xs text-destructive">{toggleError}</p>{/if}
@@ -137,7 +140,7 @@
 		</div>
 	{:else}
 		<div class="border bg-card">
-			<table class="w-full text-sm max-md:block">
+			<Table class="w-full text-sm max-md:block">
 				<thead class="border-b max-md:sr-only">
 					<tr>
 						<th scope="col" class={th}>Schedule</th>
@@ -176,7 +179,7 @@
 						</tr>
 					{/each}
 				</tbody>
-			</table>
+			</Table>
 		</div>
 		<p class="pt-3 text-xs text-muted-foreground">{data.entries.length} of {cronRules.max_entries} jobs. Output is discarded; jobs run with the server time zone.</p>
 	{/if}
@@ -185,10 +188,10 @@
 <Modal bind:open={editOpen} title={editing ? 'Edit cron job' : 'Add cron job'}>
 	<form method="POST" use:enhance novalidate class="grid gap-4">
 		<Field id="cj-preset" label="Schedule">
-			<select id="cj-preset" class={sel} value={preset} onchange={(e) => onPreset(e.currentTarget.value)}>
+			<NativeSelect id="cj-preset" class={sel} value={preset} onchange={(e) => onPreset(e.currentTarget.value)}>
 				{#each PRESETS as p}<option value={p.value}>{p.label}</option>{/each}
 				<option value={CUSTOM}>Custom…</option>
-			</select>
+			</NativeSelect>
 		</Field>
 		{#if preset === CUSTOM}
 			<Field id="cj-schedule" label="Cron expression" error={$errors.schedule} hint="Five numeric fields: minute hour day-of-month month day-of-week, e.g. 30 2 * * 1-5. Also @hourly, @daily, @weekly, @monthly, @yearly.">
@@ -197,10 +200,10 @@
 		{/if}
 		<p class="text-xs text-muted-foreground" aria-live="polite">{preview ? `Runs: ${preview}` : ''}</p>
 		<Field id="cj-kind" label="Job type">
-			<select id="cj-kind" class={sel} bind:value={$form.kind}>
+			<NativeSelect id="cj-kind" class={sel} bind:value={$form.kind}>
 				<option value="php">{KIND_LABEL.php}</option>
 				<option value="artisan">{KIND_LABEL.artisan}</option>
-			</select>
+			</NativeSelect>
 		</Field>
 		{#if $form.kind === 'php'}
 			<Field id="cj-script" label="Script path" error={$errors.script} hint="Relative to the site folder, e.g. scripts/job.php. Runs as: php <site folder>/<script>.">
@@ -210,7 +213,7 @@
 			<p class="text-xs text-muted-foreground">Runs <code>php artisan schedule:run</code> in the site folder; schedule it every minute.</p>
 		{/if}
 		<label class="flex items-center gap-2 text-sm">
-			<input type="checkbox" bind:checked={$form.enabled} class="size-4 accent-primary" />
+			<Checkbox bind:checked={$form.enabled} />
 			Enabled
 		</label>
 		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}

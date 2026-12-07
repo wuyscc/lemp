@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -96,7 +98,7 @@
 
 {#if rows.length > 0}
 <div class="border bg-card">
-	<table class="w-full text-sm max-md:block">
+	<Table class="w-full text-sm max-md:block">
 		<thead class="border-b max-md:sr-only">
 			<tr>
 				<SortHeader field="name" label="Name" {sort} {ontoggle} />
@@ -123,7 +125,7 @@
 				</tr>
 			{/each}
 		</tbody>
-	</table>
+	</Table>
 </div>
 {/if}
 
@@ -136,14 +138,14 @@
 		</Field>
 		<div class="grid gap-4 sm:grid-cols-2">
 			<Field id="db-charset" label="Charset" error={$errors.charset}>
-				<select id="db-charset" class={sel} value={$form.charset} onchange={(e) => pickCharset(e.currentTarget.value)}>
+				<NativeSelect id="db-charset" class={sel} value={$form.charset} onchange={(e) => pickCharset(e.currentTarget.value)}>
 					{#each charsets as c}<option value={c}>{c}</option>{/each}
-				</select>
+				</NativeSelect>
 			</Field>
 			<Field id="db-collation" label="Collation" error={$errors.collation}>
-				<select id="db-collation" class={sel} bind:value={$form.collation}>
+				<NativeSelect id="db-collation" class={sel} bind:value={$form.collation}>
 					{#each info.charsets[$form.charset] ?? [] as c}<option value={c}>{c}</option>{/each}
-				</select>
+				</NativeSelect>
 			</Field>
 		</div>
 		<p class="text-xs text-muted-foreground">Grant access to a database from the Users tab.</p>

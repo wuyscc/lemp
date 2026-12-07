@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -182,7 +185,7 @@
 	</div>
 {:else}
 	<div class="border bg-card">
-		<table class="w-full text-sm max-md:block">
+		<Table class="w-full text-sm max-md:block">
 			<thead class="border-b max-md:sr-only">
 				<tr>
 					<th scope="col" class={th}>Site</th>
@@ -240,22 +243,22 @@
 					</tr>
 				{/each}
 			</tbody>
-		</table>
+		</Table>
 	</div>
 {/if}
 
 <Modal bind:open={jobOpen} title={editing ? `Edit backup job · ${editing.domain}` : 'Add backup job'}>
 	<form method="POST" use:enhance novalidate class="grid gap-4">
 		<Field id="job-site" label="Site" error={$errors.site_id}>
-			<select id="job-site" class={sel} disabled={editing !== null} bind:value={$form.site_id} aria-invalid={$errors.site_id ? 'true' : undefined}>
+			<NativeSelect id="job-site" class={sel} disabled={editing !== null} bind:value={$form.site_id} aria-invalid={$errors.site_id ? 'true' : undefined}>
 				{#each sites as s}<option value={s.id}>{s.domain}</option>{/each}
-			</select>
+			</NativeSelect>
 		</Field>
 		<Field id="job-preset" label="Schedule" error={$errors.schedule} hint={preview}>
-			<select id="job-preset" class={sel} value={preset} onchange={(e) => onPreset(e.currentTarget.value)}>
+			<NativeSelect id="job-preset" class={sel} value={preset} onchange={(e) => onPreset(e.currentTarget.value)}>
 				{#each PRESETS as p}<option value={p.value}>{p.label}</option>{/each}
 				<option value={CUSTOM}>Custom…</option>
-			</select>
+			</NativeSelect>
 			{#if preset === CUSTOM}
 				<Input id="job-schedule" bind:value={$form.schedule} spellcheck="false" autocomplete="off" aria-label="Cron expression" aria-invalid={$errors.schedule ? 'true' : undefined} />
 			{/if}
@@ -272,7 +275,7 @@
 			<legend class="pb-1 text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Include databases</legend>
 			{#each databases as name}
 				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" class="size-4 accent-primary" checked={$form.databases.includes(name)} onchange={(e) => toggleDb(name, e.currentTarget.checked)} />
+					<Checkbox checked={$form.databases.includes(name)} onCheckedChange={(checked) => toggleDb(name, checked)} />
 					{name}
 				</label>
 			{:else}
@@ -280,19 +283,19 @@
 			{/each}
 		</fieldset>
 		<Field id="job-target" label="Remote target" error={$errors.target_id} hint={targets.length === 0 ? 'Add a target on the Targets tab to copy archives off this server.' : 'Every successful archive is uploaded after it is created. Requires encryption.'}>
-			<select id="job-target" class={sel} bind:value={$form.target_id} onchange={onTarget} disabled={targets.length === 0 && $form.target_id === null}>
+			<NativeSelect id="job-target" class={sel} bind:value={$form.target_id} onchange={onTarget} disabled={targets.length === 0 && $form.target_id === null}>
 				<option value={null}>None (local only)</option>
 				{#each targets as t}<option value={t.id}>{t.name}</option>{/each}
-			</select>
+			</NativeSelect>
 		</Field>
 		{#if $form.target_id !== null}
 			<label class="flex items-center gap-2 text-sm">
-				<input type="checkbox" class="size-4 accent-primary" bind:checked={$form.keep_local} />
+				<Checkbox bind:checked={$form.keep_local} />
 				Keep the local copy (otherwise it is deleted after a verified upload)
 			</label>
 		{/if}
 		<label class="flex items-center gap-2 text-sm">
-			<input type="checkbox" class="size-4 accent-primary" disabled={$form.target_id !== null} bind:checked={$form.encrypted} />
+			<Checkbox disabled={$form.target_id !== null} bind:checked={$form.encrypted} />
 			Encrypt archives (age passphrase)
 		</label>
 		{#if $errors.encrypted}<p class="text-xs text-destructive">{$errors.encrypted[0]}</p>{/if}
@@ -307,7 +310,7 @@
 			</Field>
 		{/if}
 		<label class="flex items-center gap-2 text-sm">
-			<input type="checkbox" class="size-4 accent-primary" bind:checked={$form.enabled} />
+			<Checkbox bind:checked={$form.enabled} />
 			Enabled
 		</label>
 		{#if jobError}<p role="alert" class={alert}>{jobError}</p>{/if}

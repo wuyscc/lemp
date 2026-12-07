@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -173,6 +174,7 @@ func (s *Server) phpList(ctx context.Context, raw json.RawMessage) (any, error) 
 	for _, r := range rows {
 		installed[r.Ver] = true
 		out = append(out, rpc.PHPVersionInfo{
+			CurrentIni: s.readCurrentIni(ctx, r.FPMBin),
 			Version:    r.Ver,
 			FPMService: r.FPMService,
 			Active:     r.Active,
@@ -271,4 +273,35 @@ func (s *Server) phpDefault(_ context.Context, raw json.RawMessage) (any, error)
 	}
 	s.syncPHPs(stk.Env)
 	return struct{}{}, nil
+}
+
+var phpIniNumber = regexp.MustCompile(`^-?[0-9]+[KMGkmg]?$`)
+
+func (s *Server) readCurrentIni(ctx context.Context, binary string) map[string]string {
+	if binary == "" {
+		return nil
+	}
+	res, err := (helperTxn{s}).Run(ctx, sys.Cmd{Name: binary, Args: []string{"-i"}})
+	if err != nil {
+		return nil
+	}
+	return parseCurrentIni(string(res.Stdout))
+}
+
+func parseCurrentIni(output string) map[string]string {
+	values := make(map[string]string)
+	for _, line := range strings.Split(output, "\n") {
+		key, rest, ok := strings.Cut(line, " => ")
+		if !ok {
+			continue
+		}
+		if _, allowed := rpc.IniLimits[key]; !allowed {
+			continue
+		}
+		local, _, _ := strings.Cut(rest, " => ")
+		if value := strings.TrimSpace(local); phpIniNumber.MatchString(value) {
+			values[key] = value
+		}
+	}
+	return values
 }

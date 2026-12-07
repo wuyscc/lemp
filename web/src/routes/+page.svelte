@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Table } from '#lib/components/ui/table/index.js';
 	import { onMount } from 'svelte';
 	import { Code, Database, Server, Cpu, MemoryStick, HardDrive, Activity, Clock } from '@lucide/svelte';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -307,7 +308,7 @@
 			{:else if audit.length === 0}
 				<p class="text-xs text-muted-foreground">No activity yet.</p>
 			{:else}
-				<table class="w-full text-sm max-md:block">
+				<Table class="w-full text-sm max-md:block">
 					<thead class="border-b max-md:sr-only">
 						<tr>
 							<th scope="col" class={th}>Request</th>
@@ -330,7 +331,7 @@
 							</tr>
 						{/each}
 					</tbody>
-				</table>
+				</Table>
 			{/if}
 		</Panel>
 	</div>

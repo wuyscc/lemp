@@ -1,7 +1,7 @@
 import { api } from './client.js';
 
 export type PhpInfo = {
-	versions: { version: string; fpm_service: string; active?: boolean; default?: boolean; ini: Record<string, number> }[];
+	versions: { version: string; fpm_service: string; active?: boolean; default?: boolean; ini: Record<string, number>; current_ini?: Record<string, string> }[];
 	available_versions?: string[];
 	ini_limits: Record<string, { min: number; max: number; unit?: string }>;
 	pool_limits: { pm: string[]; max_children: { min: number; max: number } };

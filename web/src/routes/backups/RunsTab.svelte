@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -110,19 +113,19 @@
 <div class="flex flex-wrap items-end gap-3 pb-4">
 	<div class="grid gap-1.5">
 		<label for="f-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<select id="f-site" class="{sel} w-48" value={params.get('site') ?? ''} onchange={(e) => ongo({ site: e.currentTarget.value || null })}>
+		<NativeSelect id="f-site" class="{sel} w-48" value={params.get('site') ?? ''} onchange={(e) => ongo({ site: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			{#each sites as s}<option value={String(s.id)}>{s.domain}</option>{/each}
-		</select>
+		</NativeSelect>
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<select id="f-status" class="{sel} w-36" value={params.get('status') ?? ''} onchange={(e) => ongo({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="f-status" class="{sel} w-36" value={params.get('status') ?? ''} onchange={(e) => ongo({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="ok">OK</option>
 			<option value="failed">Failed</option>
 			<option value="running">Running</option>
-		</select>
+		</NativeSelect>
 	</div>
 </div>
 
@@ -130,7 +133,7 @@
 	<div class="border bg-card p-8 text-center text-sm">No backup runs{params.get('status') || params.get('site') ? ' match' : ' yet'}.</div>
 {:else}
 	<div class="border bg-card">
-		<table class="w-full text-sm max-md:block">
+		<Table class="w-full text-sm max-md:block">
 			<thead class="border-b max-md:sr-only">
 				<tr>
 					<th scope="col" class={th}>Site</th>
@@ -187,7 +190,7 @@
 					</tr>
 				{/each}
 			</tbody>
-		</table>
+		</Table>
 	</div>
 	<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
 		<span>{meta.total} {meta.total === 1 ? 'run' : 'runs'} · page {meta.page} of {Math.max(meta.total_pages, 1)}</span>
@@ -216,9 +219,9 @@
 		</p>
 		<fieldset class="grid gap-2">
 			<legend class="pb-1 text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Restore</legend>
-			<label class="flex items-center gap-2 text-sm"><input type="checkbox" class="size-4 accent-primary" bind:checked={$rForm.files} />Site files</label>
+			<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$rForm.files} />Site files</label>
 			<label class="flex items-center gap-2 text-sm {restoring?.databases.length ? '' : 'text-muted-foreground'}">
-				<input type="checkbox" class="size-4 accent-primary" disabled={!restoring?.databases.length} bind:checked={$rForm.db} />
+				<Checkbox disabled={!restoring?.databases.length} bind:checked={$rForm.db} />
 				Databases{restoring?.databases.length ? ` (${restoring.databases.join(', ')})` : ' (none in this archive)'}
 			</label>
 			{#if $rErrors.files}<p class="text-xs text-destructive">{$rErrors.files[0]}</p>{/if}

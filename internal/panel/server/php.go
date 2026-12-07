@@ -16,11 +16,12 @@ import (
 )
 
 type phpVersion struct {
-	Version    string         `json:"version"`
-	FPMService string         `json:"fpm_service"`
-	Active     bool           `json:"active"`
-	Default    bool           `json:"default"`
-	Ini        map[string]int `json:"ini"` // panel overrides; unset keys keep the installer defaults
+	CurrentIni map[string]string `json:"current_ini,omitempty"`
+	Version    string            `json:"version"`
+	FPMService string            `json:"fpm_service"`
+	Active     bool              `json:"active"`
+	Default    bool              `json:"default"`
+	Ini        map[string]int    `json:"ini"` // panel overrides; unset keys keep the installer defaults
 }
 
 type iniReq struct {
@@ -60,6 +61,7 @@ func (s *sites) phpInfo(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		v.CurrentIni = p.CurrentIni
 		vers = append(vers, *v)
 	}
 	return api.OK(c, fiber.Map{

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -107,7 +109,7 @@
 	</div>
 {:else}
 	<div class="border bg-card">
-		<table class="w-full text-sm max-md:block">
+		<Table class="w-full text-sm max-md:block">
 			<thead class="border-b max-md:sr-only">
 				<tr>
 					<th scope="col" class={th}>Name</th>
@@ -140,7 +142,7 @@
 					</tr>
 				{/each}
 			</tbody>
-		</table>
+		</Table>
 	</div>
 {/if}
 
@@ -154,15 +156,15 @@
 			<Input id="tk-name" name="name" bind:value={$form.name} maxlength={64} aria-invalid={$errors.name ? 'true' : undefined} />
 		</Field>
 		<Field id="tk-scope" label="Access" error={$errors.scope}>
-			<select id="tk-scope" class={sel} bind:value={$form.scope}>
+			<NativeSelect id="tk-scope" class={sel} bind:value={$form.scope}>
 				<option value="read">Read only (GET)</option>
 				<option value="write">Read and write</option>
-			</select>
+			</NativeSelect>
 		</Field>
 		<Field id="tk-exp" label="Expires" error={$errors.expires_in_days}>
-			<select id="tk-exp" class={sel} bind:value={$form.expires_in_days}>
+			<NativeSelect id="tk-exp" class={sel} bind:value={$form.expires_in_days}>
 				{#each EXPIRY_CHOICES as [v, l]}<option value={v}>{l}</option>{/each}
-			</select>
+			</NativeSelect>
 		</Field>
 		{#if createError}<p role="alert" class={alert}>{createError}</p>{/if}
 		<div class="flex justify-end gap-2">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -22,10 +23,10 @@
 				<Input id="{prefix}-{i}-to" bind:value={r.to} placeholder="/new or https://example.org/new" autocomplete="off" spellcheck="false" aria-invalid={errors?.[i]?.to ? 'true' : undefined} aria-describedby={errors?.[i]?.to ? `${prefix}-${i}-to-err` : undefined} />
 			</Field>
 			<Field id="{prefix}-{i}-code" label="Code" error={errors?.[i]?.code}>
-				<select id="{prefix}-{i}-code" class={sel} value={r.code} onchange={(e) => (r.code = +e.currentTarget.value as 301 | 302)}>
+				<NativeSelect id="{prefix}-{i}-code" class={sel} value={r.code} onchange={(e) => (r.code = +e.currentTarget.value as 301 | 302)}>
 					<option value={301}>301 permanent</option>
 					<option value={302}>302 temporary</option>
-				</select>
+				</NativeSelect>
 			</Field>
 			<Button variant="outline" size="icon" class="sm:mt-5" aria-label="Remove redirect {i + 1}" onclick={() => (redirects = redirects.filter((_, j) => j !== i))}>
 				<Trash2 />

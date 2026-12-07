@@ -3810,7 +3810,7 @@
      {
       "name": "filter[host]",
       "in": "query",
-      "description": "localhost or 127.0.0.1",
+      "description": "an IP address or hostname",
       "schema": {
        "type": "string"
       }
@@ -8535,6 +8535,11 @@
      "fpm_service": {
       "type": "string"
      },
+     "current_ini": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Current FPM values for the managed settings when available."
+     },
      "ini": {
       "$ref": "#/components/schemas/IniMap"
      }
@@ -8780,11 +8785,7 @@
      },
      "host": {
       "type": "string",
-      "enum": [
-       "localhost",
-       "127.0.0.1"
-      ],
-      "description": "Default localhost"
+      "description": "Exact IP address or DNS hostname. Defaults to localhost."
      },
      "password": {
       "type": "string",
@@ -10067,11 +10068,7 @@
      },
      "host": {
       "type": "string",
-      "enum": [
-       "localhost",
-       "127.0.0.1"
-      ],
-      "description": "Users only; default localhost"
+      "description": "Exact IP address or DNS hostname for users. Defaults to localhost."
      }
     },
     "required": [

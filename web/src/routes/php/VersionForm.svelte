@@ -13,7 +13,7 @@
 	import { createJobPoller } from '#lib/jobs.svelte.js';
 	import { toast } from '#lib/toast.svelte.js';
 	import { iniFromApi, iniSchema, iniToApi } from '#lib/schemas/php.js';
-	import { addPhpExtensions, listPhpExtensions, removePhpExtension, updatePhpIni, type PhpInfo } from '#lib/api/php.js';
+	import { addPhpExtensions, listPhpExtensions, removePhpExtension, updatePhpIni, getPhpInfo, type PhpInfo } from '#lib/api/php.js';
 	import { STATE_LABEL } from '#lib/api/tools.js';
 
 	const QUICK_EXTENSIONS = ['redis', 'imagick', 'intl', 'gd', 'mbstring', 'curl', 'xml', 'zip', 'bcmath', 'soap', 'sqlite3', 'opcache'] as const;
@@ -35,6 +35,7 @@
 	} = $props();
 	let formError = $state('');
 	let saved = $state(false);
+ let current = $derived(version.current_ini);
 
 	let extensions = $state<string[] | null>(null);
 	let extError = $state('');
@@ -137,6 +138,11 @@
 				else formError = e.message;
 				return;
 			}
+            try {
+                current = (await getPhpInfo()).versions.find((v) => v.version === version.version)?.current_ini;
+            } catch {
+                current = undefined;
+            }
 			saved = true;
 			toast.success(`Saved PHP ${version.version} settings`);
 		}
@@ -162,7 +168,7 @@
 		</div>
 	</div>
 	<form method="POST" use:enhance novalidate class="grid gap-4 p-4">
-		<IniFields bind:ini={$form} errors={$errors as never} {limits} prefix="php{version.version}" />
+		<IniFields {current} bind:ini={$form} errors={$errors as never} {limits} prefix="php{version.version}" />
 		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
 		<div class="flex items-center gap-3">
 			<Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Save />Save</Button>

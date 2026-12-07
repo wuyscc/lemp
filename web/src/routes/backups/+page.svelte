@@ -50,9 +50,8 @@
 	{/if}
 </PageHeader>
 
-<div class="pb-4">
-	<SegTabs tabs={[{ value: 'jobs', label: `Jobs (${data.jobs.length})` }, { value: 'runs', label: `Runs (${data.meta.total})` }, { value: 'targets', label: `Targets (${data.targets.length})` }]} bind:value={() => tab, setTab} />
-</div>
+<SegTabs label="Backups" tabs={[{ value: 'jobs', label: `Jobs (${data.jobs.length})` }, { value: 'runs', label: `Runs (${data.meta.total})` }, { value: 'targets', label: `Targets (${data.targets.length})` }]} bind:value={() => tab, setTab}>
+
 
 {#if tab === 'jobs'}
 	<JobsTab jobs={data.jobs} sites={data.sites} databases={data.databases} targets={data.targets} {rules} bind:createOpen />
@@ -61,3 +60,5 @@
 {:else}
 	<BackupTargets targets={data.targets} rules={rules.backup} />
 {/if}
+
+</SegTabs>

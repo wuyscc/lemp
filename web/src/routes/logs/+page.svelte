@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { tick } from 'svelte';
 	import { ArrowDown, Radio, Search } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -119,19 +120,19 @@
 	>
 		<div class="grid min-w-48 flex-1 gap-1.5 sm:max-w-xs">
 			<label for="log-file" class={label}>Log file</label>
-			<select id="log-file" class={sel} bind:value={id}>
+			<NativeSelect id="log-file" class={sel} bind:value={id}>
 				{#each groups as g (g.group)}
 					<optgroup label={GROUP_LABEL[g.group]}>
 						{#each g.files as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
 					</optgroup>
 				{/each}
-			</select>
+			</NativeSelect>
 		</div>
 		<div class="grid gap-1.5">
 			<label for="log-lines" class={label}>Lines</label>
-			<select id="log-lines" class="{sel} w-28" bind:value={lines}>
+			<NativeSelect id="log-lines" class="{sel} w-28" bind:value={lines}>
 				{#each LINE_CHOICES as n}<option value={n}>{n}</option>{/each}
-			</select>
+			</NativeSelect>
 		</div>
 		<div class="grid min-w-48 flex-1 gap-1.5 sm:max-w-sm">
 			<label for="log-q" class={label}>Search</label>

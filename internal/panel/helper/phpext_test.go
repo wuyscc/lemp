@@ -141,3 +141,10 @@ func TestPHPExtAddAndRemove(t *testing.T) {
 		wantCode(t, r, rpc.CodeInvalidArgs)
 	}
 }
+
+func TestParseCurrentIni(t *testing.T) {
+	got := parseCurrentIni("memory_limit => -1 => 128M\nupload_max_filesize => 32M => 32M\nPATH => private\nmax_input_vars => malformed\n")
+	if len(got) != 2 || got["memory_limit"] != "-1" || got["upload_max_filesize"] != "32M" {
+		t.Fatalf("unexpected settings: %v", got)
+	}
+}

@@ -818,10 +818,11 @@ type ToolSecret struct {
 }
 
 type PHPVersionInfo struct {
-	Version    string `json:"version"`
-	FPMService string `json:"fpm_service"`
-	Active     bool   `json:"active"`
-	Default    bool   `json:"default"`
+	CurrentIni map[string]string `json:"current_ini,omitempty"`
+	Version    string            `json:"version"`
+	FPMService string            `json:"fpm_service"`
+	Active     bool              `json:"active"`
+	Default    bool              `json:"default"`
 }
 
 type PHPListResult struct {

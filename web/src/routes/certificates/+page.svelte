@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -150,20 +152,20 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<select id="status" class="{sel} w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="status" class="{sel} w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="valid">Valid</option>
 			<option value="expiring">Expiring</option>
 			<option value="expired">Expired</option>
-		</select>
+		</NativeSelect>
 	</div>
 	<div class="grid gap-1.5">
 		<label for="source" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Source</label>
-		<select id="source" class="{sel} w-40" value={params.get('source') ?? ''} onchange={(e) => go({ source: e.currentTarget.value || null })}>
+		<NativeSelect id="source" class="{sel} w-40" value={params.get('source') ?? ''} onchange={(e) => go({ source: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="acme">Let's Encrypt</option>
 			<option value="custom">Uploaded</option>
-		</select>
+		</NativeSelect>
 	</div>
 	<Button type="submit" variant="outline" class="h-9 {btn}"><Search />Search</Button>
 </form>
@@ -180,7 +182,7 @@
 	</div>
 {:else}
 	<div class="border bg-card">
-		<table class="w-full text-sm max-md:block">
+		<Table class="w-full text-sm max-md:block">
 			<thead class="border-b max-md:sr-only">
 				<tr>
 					<SortHeader field="domain" label="Domain" {sort} ontoggle={toggleSort} />
@@ -226,7 +228,7 @@
 					</tr>
 				{/each}
 			</tbody>
-		</table>
+		</Table>
 	</div>
 	<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
 		<span>{data.meta.total} {data.meta.total === 1 ? 'certificate' : 'certificates'} · page {data.meta.page} of {Math.max(data.meta.total_pages, 1)}</span>
@@ -241,10 +243,10 @@
 <Modal bind:open={issueOpen} title="Issue Let's Encrypt certificate">
 	<form method="POST" use:iEnhance novalidate class="grid gap-4">
 		<Field id="issue-domain" label="Domain" error={$iErrors.domain} hint="Active sites only. DNS must point here and port 80 must be reachable.">
-			<select id="issue-domain" class={sel} bind:value={$iForm.domain} aria-invalid={$iErrors.domain ? 'true' : undefined} aria-describedby="issue-domain-hint{$iErrors.domain ? ' issue-domain-err' : ''}">
+			<NativeSelect id="issue-domain" class={sel} bind:value={$iForm.domain} aria-invalid={$iErrors.domain ? 'true' : undefined} aria-describedby="issue-domain-hint{$iErrors.domain ? ' issue-domain-err' : ''}">
 				<option value="">Select a site</option>
 				{#each data.domains as d}<option value={d}>{d}</option>{/each}
-			</select>
+			</NativeSelect>
 		</Field>
 		<Field id="issue-email" label="Contact email" error={$iErrors.email} hint="Used by Let's Encrypt for expiry notices.">
 			<Input id="issue-email" type="email" bind:value={$iForm.email} autocomplete="email" spellcheck="false" aria-invalid={$iErrors.email ? 'true' : undefined} aria-describedby="issue-email-hint{$iErrors.email ? ' issue-email-err' : ''}" />
@@ -260,10 +262,10 @@
 <Modal bind:open={uploadOpen} title="Upload certificate">
 	<form method="POST" use:uEnhance novalidate class="grid gap-4">
 		<Field id="up-domain" label="Domain" error={$uErrors.domain}>
-			<select id="up-domain" class={sel} bind:value={$uForm.domain} aria-invalid={$uErrors.domain ? 'true' : undefined} aria-describedby={$uErrors.domain ? 'up-domain-err' : undefined}>
+			<NativeSelect id="up-domain" class={sel} bind:value={$uForm.domain} aria-invalid={$uErrors.domain ? 'true' : undefined} aria-describedby={$uErrors.domain ? 'up-domain-err' : undefined}>
 				<option value="">Select a site</option>
 				{#each data.domains as d}<option value={d}>{d}</option>{/each}
-			</select>
+			</NativeSelect>
 		</Field>
 		<Field id="up-cert" label="Certificate chain (PEM)" error={$uErrors.cert} hint="Leaf first, then intermediates.">
 			<Textarea id="up-cert" bind:value={$uForm.cert} rows={6} spellcheck="false" autocomplete="off" class="font-mono text-xs" aria-invalid={$uErrors.cert ? 'true' : undefined} aria-describedby="up-cert-hint{$uErrors.cert ? ' up-cert-err' : ''}" />

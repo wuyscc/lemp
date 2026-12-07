@@ -7,11 +7,13 @@
 	let {
 		ini = $bindable(),
 		errors,
+        current = {},
 		limits,
 		prefix
 	}: {
 		ini: IniForm;
 		errors?: Partial<Record<string, string[]>>;
+        current?: Record<string, string>;
 		limits: PhpInfo['ini_limits'];
 		prefix: string;
 	} = $props();
@@ -24,7 +26,7 @@
 
 <div class="grid gap-4 sm:grid-cols-2">
 	{#each keys as k}
-		<Field id="{prefix}-{k}" label={k} error={errors?.[k]} hint={range(k)}>
+		<Field id="{prefix}-{k}" label={k} error={errors?.[k]} hint={`Current value: ${current[k] ?? 'Unavailable'}. ${range(k)}`}>
 			<Input
 				id="{prefix}-{k}"
 				type="number"

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { Eye, TextCursorInput } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Panel from '#lib/components/Panel.svelte';
@@ -66,16 +67,16 @@
 	<div class="grid gap-4">
 		<div class="grid gap-4 sm:grid-cols-2">
 			<Field id="ng-tpl" label="Template" hint={picked?.description}>
-				<select id="ng-tpl" class={sel} value={pickName} onchange={(e) => pickSnippet(e.currentTarget.value)}>
+				<NativeSelect id="ng-tpl" class={sel} value={pickName} onchange={(e) => pickSnippet(e.currentTarget.value)}>
 					<option value="">Choose…</option>
 					{#each catalogue as s (s.name)}<option value={s.name}>{s.title}</option>{/each}
-				</select>
+				</NativeSelect>
 			</Field>
 			<Field id="ng-dom" label="Render for site" hint="Names the snippet's files and zones; nothing is written.">
-				<select id="ng-dom" class={sel} bind:value={pickDomain}>
+				<NativeSelect id="ng-dom" class={sel} bind:value={pickDomain}>
 					{#each sites as s (s.id)}<option value={s.domain}>{s.domain}</option>{/each}
 					{#if sites.length === 0}<option value="example.com">example.com</option>{/if}
-				</select>
+				</NativeSelect>
 			</Field>
 		</div>
 		{#if picked}

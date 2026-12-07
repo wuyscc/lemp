@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import Field from '#lib/components/Field.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import type { SnippetVar } from '#lib/schemas/nginx.js';
@@ -26,14 +27,14 @@
 			{@const id = `${prefix}-${v.name}`}
 			<Field {id} label={v.label + (v.required ? ' *' : '')} error={errors[v.name]} hint={hint(v)}>
 				{#if v.kind === 'bool'}
-					<select {id} class={sel} bind:value={values[v.name]} aria-invalid={!!errors[v.name]}>
+					<NativeSelect {id} class={sel} bind:value={values[v.name]} aria-invalid={!!errors[v.name]}>
 						<option value="true">On</option>
 						<option value="false">Off</option>
-					</select>
+					</NativeSelect>
 				{:else if v.kind === 'enum'}
-					<select {id} class={sel} bind:value={values[v.name]} aria-invalid={!!errors[v.name]}>
+					<NativeSelect {id} class={sel} bind:value={values[v.name]} aria-invalid={!!errors[v.name]}>
 						{#each v.options ?? [] as o}<option value={o}>{o}</option>{/each}
-					</select>
+					</NativeSelect>
 				{:else}
 					<Input
 						{id}

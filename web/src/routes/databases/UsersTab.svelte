@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Table } from '#lib/components/ui/table/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -144,7 +145,7 @@
 		grantUser = u;
 	}
 	async function saveGrants() {
-		if (!grantUser) return;
+		if (!grantUser || grantBusy) return;
 		grantBusy = true;
 		grantError = '';
 		try {
@@ -198,7 +199,7 @@
 
 {#if rows.length > 0}
 <div class="border bg-card">
-	<table class="w-full text-sm max-md:block">
+	<Table class="w-full text-sm max-md:block">
 		<thead class="border-b max-md:sr-only">
 			<tr>
 				<SortHeader field="name" label="User" {sort} {ontoggle} />
@@ -229,7 +230,7 @@
 				</tr>
 			{/each}
 		</tbody>
-	</table>
+	</Table>
 </div>
 {/if}
 
@@ -240,11 +241,10 @@
 		<Field id="user-name" label="Username" error={$ce.name} hint="1-32 characters: lowercase letters, digits and _, starting with a letter. Not a reserved name ({info.reserved_names.join(', ')}).">
 			<Input id="user-name" bind:value={$cf.name} autocomplete="off" spellcheck="false" aria-invalid={$ce.name ? 'true' : undefined} aria-describedby="user-name-hint{$ce.name ? ' user-name-err' : ''}" />
 		</Field>
-		<Field id="user-host" label="Host" error={$ce.host}>
-			<select id="user-host" class={sel} bind:value={$cf.host}>
-				{#each info.hosts as h}<option value={h}>{h}</option>{/each}
-			</select>
-		</Field>
+		<Field id="user-host" label="Allowed host" error={$ce.host} hint="Enter the connecting server’s IP address or hostname.">
+   <Input id="user-host" bind:value={$cf.host} list="db-host-suggestions" spellcheck="false" />
+   <datalist id="db-host-suggestions">{#each info.hosts as host}<option value={host}></option>{/each}</datalist>
+  </Field>
 		<PasswordFields bind:generate={$cf.generate} bind:password={$cf.password} error={$ce.password} min={info.password.min} max={info.password.max} prefix="new-user" />
 		<GrantsEditor databases={options} bind:value={newGrants} privileges={info.privileges} privilegeList={info.privilege_list} prefix="new-grant" />
 		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
@@ -267,13 +267,13 @@
 	</form>
 </Modal>
 
-<Modal bind:open={() => grantUser !== null, (v) => { if (!v) grantUser = null; }} title="Grants">
+<Modal bind:open={() => grantUser !== null, (v) => { if (!v) grantUser = null; }} title="Database grants" busy={grantBusy} wide>
 	<div class="grid gap-4">
 		<p class="text-sm">Database access for <strong>{grantUser?.name}@{grantUser?.host}</strong>. Saving replaces all of this user's grants.</p>
 		<GrantsEditor databases={options} bind:value={grants} privileges={info.privileges} privilegeList={info.privilege_list} prefix="grant-{grantUser?.id}" />
 		{#if grantError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{grantError}</p>{/if}
 		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (grantUser = null)} class={btn}>Cancel</Button>
+			<Button type="button" variant="outline" disabled={grantBusy} onclick={() => (grantUser = null)} class={btn}>Cancel</Button>
 			<Button disabled={grantBusy} onclick={saveGrants} class={btn}>Save grants</Button>
 		</div>
 	</div>

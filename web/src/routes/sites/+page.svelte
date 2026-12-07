@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { Table } from '#lib/components/ui/table/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -86,7 +89,7 @@
 			try {
 				site = await createSite({
 					domain: d.domain,
-					php_version: d.php_version,
+					php_version: preset === 'static' ? '' : selectedPHP,
 					root: d.root,
 					redirects: d.redirects,
 					basic_auth: authBody(d)
@@ -105,8 +108,8 @@
 	// panel-created vhost would make them fail. The job page imports the finished site into the panel.
 	type Preset = 'static' | 'php' | 'wordpress' | 'laravel';
 	let preset = $state<Preset>('php');
-	let pDomain = $state('');
-	let pPhp = $state('');
+	let selectedPHP = $state('');
+
 	let pDb = $state(true);
 	let pError = $state('');
 	let pDomainError = $state('');
@@ -126,13 +129,12 @@
 	function setPreset(v: string) {
 		preset = v as Preset;
 		pError = pDomainError = formError = '';
-		if (preset === 'static') $form.php_version = '';
-		else if (!$form.php_version) $form.php_version = data.php[0] ?? '';
 	}
 	async function startPreset(e: SubmitEvent) {
 		e.preventDefault();
 		pError = pDomainError = '';
-		const d = checkDomain.safeParse(pDomain);
+		if (pBusy) return;
+		const d = checkDomain.safeParse($form.domain);
 		if (!d.success) {
 			pDomainError = d.error.issues[0].message;
 			return;
@@ -141,8 +143,8 @@
 		try {
 			const tool = preset === 'wordpress' ? 'wp_install' : 'laravel_new';
 			const r = await runTool(tool, {
-				domain: pDomain,
-				php: pPhp || undefined,
+				domain: d.data,
+				php: selectedPHP || undefined,
 				...(preset === 'laravel' && pDb ? { db: true } : {})
 			});
 			createOpen = false;
@@ -158,11 +160,10 @@
 	function openCreate() {
 		reset();
 		formError = '';
-		pDomain = pError = pDomainError = '';
-		pPhp = data.php[0] ?? '';
+		pError = pDomainError = '';
+		selectedPHP = data.php[0] ?? '';
 		pDb = true;
 		preset = data.php.length > 0 ? 'php' : 'static';
-		$form.php_version = preset === 'php' ? data.php[0] : '';
 		createOpen = true;
 	}
 	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
@@ -191,11 +192,11 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<select id="status" class="{sel} w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="status" class="{sel} w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="active">Active</option>
 			<option value="disabled">Disabled</option>
-		</select>
+		</NativeSelect>
 	</div>
 	<Button type="submit" variant="outline" class="h-9 text-[11px] tracking-[0.14em] uppercase"><Search />Search</Button>
 	<div role="group" aria-label="View mode" class="ml-auto flex h-9 border border-input">
@@ -281,7 +282,7 @@
 		</div>
 	{:else}
 		<div class="border bg-card">
-			<table class="w-full text-sm max-md:block">
+			<Table class="w-full text-sm max-md:block">
 				<thead class="border-b max-md:sr-only">
 					<tr>
 						{#each cols as [f, label]}
@@ -327,7 +328,7 @@
 						</tr>
 					{/each}
 				</tbody>
-			</table>
+			</Table>
 		</div>
 	{/if}
 	<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
@@ -341,11 +342,8 @@
 
 <DeleteSiteDialog bind:site={toDelete} ondone={() => invalidateAll()} />
 
-<Modal bind:open={createOpen} title="Add site">
-	<div class="mb-4 grid gap-1.5">
-		<span class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Preset</span>
-		<SegTabs tabs={presets} bind:value={() => preset, setPreset} />
-	</div>
+<Modal bind:open={createOpen} title="Add site" busy={pBusy || $submitting}>
+	<SegTabs disabled={pBusy || $submitting} tabs={presets} label="Site preset" bind:value={() => preset, setPreset}>
 	{#if preset === 'wordpress' || preset === 'laravel'}
 		<form onsubmit={startPreset} novalidate class="grid gap-4">
 			<p class="text-xs text-muted-foreground">
@@ -357,21 +355,21 @@
 				It runs as a background job; you can follow it live. Redirects, basic auth and HTTPS are set on the site page afterwards.
 			</p>
 			<Field id="p-domain" label="Domain" error={pDomainError} hint="A new domain: the installer creates its nginx site. It cannot be changed later.">
-				<Input id="p-domain" bind:value={pDomain} placeholder="example.com" autocomplete="off" spellcheck="false" aria-invalid={pDomainError ? 'true' : undefined} aria-describedby="p-domain-hint{pDomainError ? ' p-domain-err' : ''}" />
+				<Input id="p-domain" bind:value={$form.domain} placeholder="example.com" autocomplete="off" spellcheck="false" aria-invalid={pDomainError ? 'true' : undefined} aria-describedby="p-domain-hint{pDomainError ? ' p-domain-err' : ''}" />
 			</Field>
 			<Field id="p-php" label="PHP version">
-				<select id="p-php" class={sel} bind:value={pPhp}>
+				<NativeSelect id="p-php" class={sel} bind:value={selectedPHP}>
 					{#each data.php as v}<option value={v}>{v}</option>{/each}
-				</select>
+				</NativeSelect>
 			</Field>
 			{#if preset === 'laravel'}
 				<label class="flex items-center gap-2 text-sm">
-					<input type="checkbox" class="size-4 accent-primary" bind:checked={pDb} />Create a database and user
+					<Checkbox bind:checked={pDb} />Create a database and user
 				</label>
 			{/if}
 			{#if pError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{pError}</p>{/if}
 			<div class="flex justify-end gap-2">
-				<Button variant="outline" onclick={() => (createOpen = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
+				<Button type="button" variant="outline" disabled={pBusy || $submitting} onclick={() => (createOpen = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 				<Button type="submit" disabled={pBusy} class="text-[11px] tracking-[0.14em] uppercase"><Plus />Install {preset === 'wordpress' ? 'WordPress' : 'Laravel'}</Button>
 			</div>
 		</form>
@@ -382,9 +380,9 @@
 		</Field>
 		{#if preset === 'php'}
 		<Field id="php_version" label="PHP version" error={$errors.php_version}>
-			<select id="php_version" class={sel} bind:value={$form.php_version}>
+			<NativeSelect id="php_version" class={sel} bind:value={selectedPHP}>
 				{#each data.php as v}<option value={v}>{v}</option>{/each}
-			</select>
+			</NativeSelect>
 		</Field>
 		{/if}
 		<Field id="root" label="Document root folder" error={$errors.root} hint="Relative to the site folder. Leave blank to serve the site folder itself.">
@@ -394,9 +392,10 @@
 		<AuthFields bind:enabled={$form.auth_enabled} bind:user={$form.auth_user} bind:password={$form.auth_password} errors={$errors} prefix="new-auth" />
 		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
 		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (createOpen = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
+			<Button type="button" variant="outline" disabled={pBusy || $submitting} onclick={() => (createOpen = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 			<Button type="submit" disabled={$submitting} class="text-[11px] tracking-[0.14em] uppercase"><Plus />Add site</Button>
 		</div>
 	</form>
 	{/if}
+	</SegTabs>
 </Modal>

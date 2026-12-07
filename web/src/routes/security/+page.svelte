@@ -33,9 +33,8 @@
 	{/if}
 </PageHeader>
 
-<div class="pb-4">
-	<SegTabs tabs={[{ value: 'overview', label: 'Overview' }, { value: 'audit', label: 'Audit log' }, { value: 'tokens', label: 'API tokens' }]} bind:value={() => data.tab, setTab} />
-</div>
+<SegTabs label="Security" tabs={[{ value: 'overview', label: 'Overview' }, { value: 'audit', label: 'Audit log' }, { value: 'tokens', label: 'API tokens' }]} bind:value={() => data.tab, setTab}>
+
 
 {#if data.tab === 'overview'}
 	<div class="grid gap-6">
@@ -47,3 +46,5 @@
 {:else}
 	<TokensTab tokens={data.tokens} bind:createOpen={createTokenOpen} />
 {/if}
+
+</SegTabs>

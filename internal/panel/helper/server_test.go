@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"meow/internal/panel/helper/rpc"
 	"net"
 	"os"
 	"path/filepath"
@@ -63,10 +64,10 @@ func TestListenRefusesToRemoveNonSocket(t *testing.T) {
 func TestClientRoundTrip(t *testing.T) {
 	s, fx := newTestServer(t)
 	fx.out["systemctl show --property=ActiveState --value -- nginx"] = []byte("inactive\n")
-	c := &Client{Socket: startServer(t, s)}
+	c := &rpc.Client{Socket: startServer(t, s)}
 
-	var res SvcControlResult
-	if err := c.Call(ctx5(t), ActionSvcControl, SvcControlArgs{Unit: "nginx", Op: "status"}, &res); err != nil {
+	var res rpc.SvcControlResult
+	if err := c.Call(ctx5(t), rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: "nginx", Op: "status"}, &res); err != nil {
 		t.Fatal(err)
 	}
 	if res.State != "inactive" {
@@ -74,8 +75,8 @@ func TestClientRoundTrip(t *testing.T) {
 	}
 
 	err := c.Call(ctx5(t), "rm.rf", nil, nil)
-	var he *Error
-	if !errors.As(err, &he) || he.Code != CodeUnknownAction {
+	var he *rpc.Error
+	if !errors.As(err, &he) || he.Code != rpc.CodeUnknownAction {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -86,10 +87,10 @@ func TestPeerCredRejection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &Client{Socket: startServer(t, s)}
-	err = c.Call(ctx5(t), ActionSvcControl, SvcControlArgs{Unit: "nginx", Op: "stop"}, nil)
-	var he *Error
-	if !errors.As(err, &he) || he.Code != CodeForbidden {
+	c := &rpc.Client{Socket: startServer(t, s)}
+	err = c.Call(ctx5(t), rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: "nginx", Op: "stop"}, nil)
+	var he *rpc.Error
+	if !errors.As(err, &he) || he.Code != rpc.CodeForbidden {
 		t.Fatalf("got %v", err)
 	}
 	if len(fx.calls) != 0 {
@@ -97,7 +98,7 @@ func TestPeerCredRejection(t *testing.T) {
 	}
 }
 
-func rawExchange(t *testing.T, sock string, payload []byte) Response {
+func rawExchange(t *testing.T, sock string, payload []byte) rpc.Response {
 	t.Helper()
 	conn, err := net.Dial("unix", sock)
 	if err != nil {
@@ -106,7 +107,7 @@ func rawExchange(t *testing.T, sock string, payload []byte) Response {
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	go conn.Write(payload) // server may stop reading early; ignore write errors
-	var r Response
+	var r rpc.Response
 	if err := json.NewDecoder(conn).Decode(&r); err != nil {
 		t.Fatal(err)
 	}
@@ -116,11 +117,11 @@ func rawExchange(t *testing.T, sock string, payload []byte) Response {
 func TestMalformedAndOversizedRequests(t *testing.T) {
 	s, fx := newTestServer(t)
 	sock := startServer(t, s)
-	wantCode(t, rawExchange(t, sock, []byte("{not json\n")), CodeBadRequest)
-	wantCode(t, rawExchange(t, sock, []byte(`{"action":"svc.control","args":{},"sudo":true}`)), CodeBadRequest)
+	wantCode(t, rawExchange(t, sock, []byte("{not json\n")), rpc.CodeBadRequest)
+	wantCode(t, rawExchange(t, sock, []byte(`{"action":"svc.control","args":{},"sudo":true}`)), rpc.CodeBadRequest)
 
-	big := `{"action":"fs.write_atomic","args":{"path":"/x","content":"` + strings.Repeat("a", MaxRequestBytes) + `"}}`
-	wantCode(t, rawExchange(t, sock, []byte(big)), CodeBadRequest)
+	big := `{"action":"fs.write_atomic","args":{"path":"/x","content":"` + strings.Repeat("a", rpc.MaxRequestBytes) + `"}}`
+	wantCode(t, rawExchange(t, sock, []byte(big)), rpc.CodeBadRequest)
 	if len(fx.calls) != 0 {
 		t.Fatal(fx.calls)
 	}
@@ -137,9 +138,9 @@ func TestSlowClientTimesOut(t *testing.T) {
 	defer conn.Close()
 	conn.Write([]byte(`{"action":`)) // never finish
 	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	var r Response
+	var r rpc.Response
 	if err := json.NewDecoder(conn).Decode(&r); err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, r, CodeBadRequest)
+	wantCode(t, r, rpc.CodeBadRequest)
 }

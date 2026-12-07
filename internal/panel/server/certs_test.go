@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"meow/internal/panel/certtest"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func certSite(t *testing.T, se *siteEnv, domain string) {
@@ -52,7 +52,7 @@ func TestCertIssueRenewListDelete(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("issue %d %v", code, out)
 	}
-	if want := []string{helper.ActionCertIssue}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionCertIssue}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	d := out["data"].(map[string]any)
@@ -119,7 +119,7 @@ func TestCertIssueErrors(t *testing.T) {
 		}
 	}
 	se.acme.Err, se.acme.Out = nil, ""
-	// No vhost for the domain: rejected by the helper.
+	// No vhost for the domain: rejected by the rpc.
 	code, out := se.req(t, "POST", "/api/v1/certificates", map[string]any{"domain": "nosite.com", "email": "a@example.com"})
 	if c, _, _ := errOf(out); code != 422 || c != "no_site" {
 		t.Fatalf("no site: %d %v", code, out)
@@ -173,7 +173,7 @@ func TestCertUpload(t *testing.T) {
 		t.Fatalf("empty %d", code)
 	}
 	// Helper-side rejection is mapped to field errors too.
-	se.h.fail[helper.ActionCertUpload] = &helper.Error{Code: helper.CodeCertInvalid, Message: "key: does not match the certificate"}
+	se.h.fail[rpc.ActionCertUpload] = &rpc.Error{Code: rpc.CodeCertInvalid, Message: "key: does not match the certificate"}
 	code, out = se.req(t, "POST", "/api/v1/certificates/upload", map[string]any{"domain": "example.com", "cert": chain, "key": key})
 	if _, _, f := errOf(out); code != 422 || f["key"] != "does not match the certificate" {
 		t.Fatalf("%d %v", code, out)
@@ -226,7 +226,7 @@ func TestCertListQuery(t *testing.T) {
 // listHelper is a Helper fake for the scheduler.
 type listHelper struct {
 	mu      sync.Mutex
-	certs   []helper.CertInfo
+	certs   []rpc.CertInfo
 	renewed []string
 	failFor string
 }
@@ -235,10 +235,10 @@ func (l *listHelper) Call(_ context.Context, action string, args, out any) error
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	switch action {
-	case helper.ActionCertList:
-		*(out.(*helper.CertListResult)) = helper.CertListResult{Certs: l.certs}
-	case helper.ActionCertRenew:
-		d := args.(helper.DomainArgs).Domain
+	case rpc.ActionCertList:
+		*(out.(*rpc.CertListResult)) = rpc.CertListResult{Certs: l.certs}
+	case rpc.ActionCertRenew:
+		d := args.(rpc.DomainArgs).Domain
 		l.renewed = append(l.renewed, d)
 		if d == l.failFor {
 			return errors.New("fail")
@@ -250,7 +250,7 @@ func (l *listHelper) Call(_ context.Context, action string, args, out any) error
 func TestRenewDue(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	day := 24 * time.Hour
-	l := &listHelper{failFor: "bad.com", certs: []helper.CertInfo{
+	l := &listHelper{failFor: "bad.com", certs: []rpc.CertInfo{
 		{Domain: "soon.com", Source: "acme", NotAfter: now.Add(20 * day)},
 		{Domain: "bad.com", Source: "acme", NotAfter: now.Add(5 * day)},
 		{Domain: "expired.com", Source: "acme", NotAfter: now.Add(-day)},
@@ -265,7 +265,7 @@ func TestRenewDue(t *testing.T) {
 
 func TestRunRenewerTicksAndStops(t *testing.T) {
 	now := time.Now()
-	l := &listHelper{certs: []helper.CertInfo{{Domain: "soon.com", Source: "acme", NotAfter: now.Add(time.Hour)}}}
+	l := &listHelper{certs: []rpc.CertInfo{{Domain: "soon.com", Source: "acme", NotAfter: now.Add(time.Hour)}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

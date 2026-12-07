@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 type rtFunc func(*http.Request) (*http.Response, error)
@@ -61,7 +61,7 @@ type monEnv struct {
 	*siteEnv
 	hook   *hook
 	svc    map[string]string // unit -> systemd state
-	certs  []helper.CertInfo
+	certs  []rpc.CertInfo
 	diskPC int
 }
 
@@ -72,14 +72,14 @@ func newMonEnv(t *testing.T) *monEnv {
 	me.mon.disk = func() (uint64, uint64, error) { return 100, uint64(100 - me.diskPC), nil }
 	me.h.on = func(action string, args any) (any, bool) {
 		switch action {
-		case helper.ActionSvcControl:
-			st := me.svc[args.(helper.SvcControlArgs).Unit]
+		case rpc.ActionSvcControl:
+			st := me.svc[args.(rpc.SvcControlArgs).Unit]
 			if st == "" {
 				st = "active"
 			}
-			return helper.SvcControlResult{State: st}, true
-		case helper.ActionCertList:
-			return helper.CertListResult{Certs: me.certs}, true
+			return rpc.SvcControlResult{State: st}, true
+		case rpc.ActionCertList:
+			return rpc.CertListResult{Certs: me.certs}, true
 		}
 		return nil, false
 	}
@@ -182,7 +182,7 @@ func TestMonitorGlobalRateLimit(t *testing.T) {
 
 func TestMonitorHelperUnreachable(t *testing.T) {
 	me := newMonEnv(t)
-	me.h.fail = map[string]error{helper.ActionCertList: errors.New("dial unix: no such file")}
+	me.h.fail = map[string]error{rpc.ActionCertList: errors.New("dial unix: no such file")}
 	me.pass(t)
 	if s, _ := me.state(t, "service:nginx"); s != "unknown" {
 		t.Fatalf("service state %s", s)
@@ -208,7 +208,7 @@ func TestMonitorHelperUnreachable(t *testing.T) {
 
 func TestMonitorHelperErrorIsNotUnreachable(t *testing.T) {
 	me := newMonEnv(t)
-	me.h.fail = map[string]error{helper.ActionSvcControl: &helper.Error{Code: "exec_failed", Message: "secret path /etc/x"}}
+	me.h.fail = map[string]error{rpc.ActionSvcControl: &rpc.Error{Code: "exec_failed", Message: "secret path /etc/x"}}
 	me.pass(t)
 	me.pass(t)
 	if s, _ := me.state(t, "helper"); s != "ok" {
@@ -222,7 +222,7 @@ func TestMonitorHelperErrorIsNotUnreachable(t *testing.T) {
 func TestMonitorDiskAndCerts(t *testing.T) {
 	me := newMonEnv(t)
 	me.diskPC = 90
-	me.certs = []helper.CertInfo{{Domain: "a.example.com", NotAfter: me.clock.Add(5 * 24 * time.Hour)}, {Domain: "b.example.com", NotAfter: me.clock.Add(90 * 24 * time.Hour)}}
+	me.certs = []rpc.CertInfo{{Domain: "a.example.com", NotAfter: me.clock.Add(5 * 24 * time.Hour)}, {Domain: "b.example.com", NotAfter: me.clock.Add(90 * 24 * time.Hour)}}
 	me.pass(t)
 	me.pass(t)
 	eq(t, me.hook.events(), []string{"opened disk", "opened cert:a.example.com"})

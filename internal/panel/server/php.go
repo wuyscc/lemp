@@ -10,7 +10,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 type phpVersion struct {
@@ -36,10 +36,10 @@ func (s *sites) phpInfo(c fiber.Ctx) error {
 	}
 	return api.OK(c, fiber.Map{
 		"versions":   vers,
-		"ini_limits": helper.IniLimits,
+		"ini_limits": rpc.IniLimits,
 		"pool_limits": fiber.Map{
-			"pm":           helper.PMs,
-			"max_children": helper.IniLimit{Min: helper.MinChildren, Max: helper.MaxChildren},
+			"pm":           rpc.PMs,
+			"max_children": rpc.IniLimit{Min: rpc.MinChildren, Max: rpc.MaxChildren},
 		},
 	})
 }
@@ -71,7 +71,7 @@ func (s *sites) putIni(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if k, m := helper.CheckIni(in.Ini); k != "" {
+	if k, m := rpc.CheckIni(in.Ini); k != "" {
 		return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
 			Fields: []api.FieldError{{Field: "ini." + k, Message: m}}}
 	}
@@ -82,7 +82,7 @@ func (s *sites) putIni(c fiber.Ctx) error {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	if err := s.h.Call(ctx, helper.ActionPHPWriteIni, helper.IniArgs{PHP: ver, Ini: in.Ini}, nil); err != nil {
+	if err := s.h.Call(ctx, rpc.ActionPHPWriteIni, rpc.IniArgs{PHP: ver, Ini: in.Ini}, nil); err != nil {
 		return helperErr(err)
 	}
 	b, _ := json.Marshal(in.Ini)

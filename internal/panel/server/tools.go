@@ -12,7 +12,7 @@ import (
 	"meow/internal/panel/api"
 	coresite "meow/internal/core/stack/site"
 	"meow/internal/core/state"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // Tools: the panel side of the helper's tools.* actions (`meow` subcommands as
@@ -57,51 +57,51 @@ type toolMeta struct {
 }
 
 var toolCatalogMeta = map[string]toolMeta{
-	helper.ToolWPInstall: {
+	rpc.ToolWPInstall: {
 		Label: "Install WordPress", Group: "apps", DomainHelp: "A new domain: meow creates its nginx site.",
 		Description: "Creates a new site with a database and wp-cli (meow wp install). The domain must not have a site yet; it is imported into the panel afterwards.",
 	},
-	helper.ToolLaravelNew: {
+	rpc.ToolLaravelNew: {
 		Label: "New Laravel project", Group: "apps", DomainHelp: "A new domain: meow creates its nginx site.",
 		Description: "Creates a new site with a Laravel project via Composer (meow laravel new). The domain must not have a site yet.",
 	},
-	helper.ToolPMAInstall: {
+	rpc.ToolPMAInstall: {
 		Label: "Install phpMyAdmin", Group: "pma",
 		Description: "Downloads phpMyAdmin (checksum verified) and creates its /pma login. Attach it to sites afterwards.",
 	},
-	helper.ToolPMAAttach: {
+	rpc.ToolPMAAttach: {
 		Label: "Attach phpMyAdmin to a site", Group: "pma", DomainHelp: "A site that already exists.",
 		Description: "Adds /pma to the site's nginx config. A later save of the site in the panel drops it again.",
 	},
-	helper.ToolPMARemove: {
+	rpc.ToolPMARemove: {
 		Label: "Remove phpMyAdmin", Group: "pma", Confirm: true,
 		Description: "Removes phpMyAdmin, its /pma login and the include from every site.",
 	},
-	helper.ToolPHPSet: {
+	rpc.ToolPHPSet: {
 		Label: "Change PHP settings", Group: "php",
 		Description: "meow php set: values kept across meow tune. The panel's own PHP page (zz-lemp-panel.ini) loads later and wins for the keys both set.",
 	},
-	helper.ToolPHPShow: {
+	rpc.ToolPHPShow: {
 		Label: "Show PHP settings", Group: "php",
 		Description: "meow php show: the effective values.",
 	},
-	helper.ToolComposerInstall: {
+	rpc.ToolComposerInstall: {
 		Label: "Install Composer", Group: "maintenance",
 		Description: "Installs Composer with its installer signature verified (kept if already installed).",
 	},
-	helper.ToolTuneShow: {
+	rpc.ToolTuneShow: {
 		Label: "Preview tuning", Group: "maintenance",
 		Description: "meow tune --show: what the installer would set for this server's RAM and CPUs. Changes nothing.",
 	},
-	helper.ToolStatus: {
+	rpc.ToolStatus: {
 		Label: "Installer status", Group: "maintenance",
 		Description: "meow status: versions, sites and what is installed.",
 	},
-	helper.ToolVerify: {
+	rpc.ToolVerify: {
 		Label: "Verify installer files", Group: "maintenance",
 		Description: "meow verify: checks the installed meow-lemp files against its manifest.",
 	},
-	helper.ToolVersions: {
+	rpc.ToolVersions: {
 		Label: "Installable versions", Group: "maintenance",
 		Description: "meow versions: PHP and database versions with LTS/EOL status.",
 	},
@@ -116,7 +116,7 @@ func toolCatalog(e *state.Env) []toolDef {
 	pmaArg := toolArg{Name: "pma", Type: "bool", Label: "Enable phpMyAdmin on this site", Help: "Needs phpMyAdmin installed."}
 	hasDB := e.DB.Engine != ""
 
-	specs := helper.ToolSpecs()
+	specs := rpc.ToolSpecs()
 	out := make([]toolDef, 0, len(specs))
 	for _, sp := range specs {
 		meta := toolCatalogMeta[sp.ID]
@@ -190,18 +190,18 @@ func (t *tools) list(c fiber.Ctx) error { return api.OK(c, t.catalog) }
 // toolErr maps helper errors. invalid_args errors from the tools actions carry
 // a structured Field and fixed Message (never echoing a value), so they can be shown.
 func toolErr(err error) error {
-	var he *helper.Error
+	var he *rpc.Error
 	if !errors.As(err, &he) {
 		return helperErr(err)
 	}
 	switch he.Code {
-	case helper.CodeBusy:
+	case rpc.CodeBusy:
 		return api.Err(fiber.StatusConflict, "busy", "another tool is still running; wait for it to finish")
-	case helper.CodeNotFound:
+	case rpc.CodeNotFound:
 		return api.Err(fiber.StatusNotFound, "not_found", "no such job (jobs are forgotten when the helper restarts)")
-	case helper.CodeConflict:
+	case rpc.CodeConflict:
 		return api.Err(fiber.StatusConflict, "site_exists", "a site for this domain already exists; the installer only creates new sites")
-	case helper.CodeInvalidArgs:
+	case rpc.CodeInvalidArgs:
 		if he.Message == "domain has no managed vhost" {
 			return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no site yet")
 		}
@@ -230,14 +230,14 @@ func (t *tools) run(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	a := helper.ToolRunArgs{Tool: id, Domain: in.Domain, PHP: in.PHP, DB: in.DB, PMA: in.PMA, Settings: in.Settings}
+	a := rpc.ToolRunArgs{Tool: id, Domain: in.Domain, PHP: in.PHP, DB: in.DB, PMA: in.PMA, Settings: in.Settings}
 	if in.Admin != nil {
-		a.Admin = &helper.WPAdmin{User: in.Admin.User, Email: in.Admin.Email, Password: in.Admin.Password, Title: in.Admin.Title}
+		a.Admin = &rpc.WPAdmin{User: in.Admin.User, Email: in.Admin.Email, Password: in.Admin.Password, Title: in.Admin.Title}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
 	defer cancel()
-	var res helper.ToolRunResult
-	if err := t.h.Call(ctx, helper.ActionToolsRun, a, &res); err != nil {
+	var res rpc.ToolRunResult
+	if err := t.h.Call(ctx, rpc.ActionToolsRun, a, &res); err != nil {
 		return toolErr(err)
 	}
 	auditActor(c, nil, "tool "+id) // a catalog id, never user input
@@ -247,8 +247,8 @@ func (t *tools) run(c fiber.Ctx) error {
 func (t *tools) jobs(c fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
 	defer cancel()
-	var res helper.ToolListResult
-	if err := t.h.Call(ctx, helper.ActionToolsList, struct{}{}, &res); err != nil {
+	var res rpc.ToolListResult
+	if err := t.h.Call(ctx, rpc.ActionToolsList, struct{}{}, &res); err != nil {
 		return toolErr(err)
 	}
 	return api.OK(c, res.Jobs)
@@ -273,8 +273,8 @@ func (t *tools) job(c fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
 	defer cancel()
-	var res helper.ToolStatusResult
-	if err := t.h.Call(ctx, helper.ActionToolsStatus, helper.ToolStatusArgs{Job: id, Offset: off}, &res); err != nil {
+	var res rpc.ToolStatusResult
+	if err := t.h.Call(ctx, rpc.ActionToolsStatus, rpc.ToolStatusArgs{Job: id, Offset: off}, &res); err != nil {
 		return toolErr(err)
 	}
 	return api.OK(c, res)

@@ -22,8 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/panel/certtest"
 	"meow/internal/core/sys"
+	"meow/internal/panel/certtest"
+	"meow/internal/panel/helper/rpc"
 )
 
 type certFix struct {
@@ -53,20 +54,20 @@ func newCertFix(t *testing.T) *certFix {
 		res, err := f.acme.Run(context.Background(), sys.Cmd{Name: c[0], Args: c[1:]})
 		return res.Stdout, err, true
 	}
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), "")
 	f.fx.calls = nil
 	return f
 }
 
 func (f *certFix) path(domain, name string) string { return filepath.Join(f.certs, domain, name) }
 
-func certOf(t *testing.T, r Response) CertInfo {
+func certOf(t *testing.T, r rpc.Response) rpc.CertInfo {
 	t.Helper()
 	wantCode(t, r, "")
 	if bytes.Contains(r.Data, []byte("PRIVATE KEY")) {
 		t.Fatal("private key in response")
 	}
-	var c CertInfo
+	var c rpc.CertInfo
 	if err := json.Unmarshal(r.Data, &c); err != nil {
 		t.Fatal(err)
 	}
@@ -94,13 +95,13 @@ func TestCheckUpload(t *testing.T) {
 	ecDER, _ := x509.MarshalECPrivateKey(ec.(*ecdsa.PrivateKey))
 	rsaLeaf := inter.Leaf(rsaKey, []string{"example.com"}, now.Add(-time.Hour), now.AddDate(0, 0, 60))
 	wild := inter.Leaf(ec, []string{"*.example.com"}, now.Add(-time.Hour), now.AddDate(0, 0, 60))
-	big := "-----BEGIN CERTIFICATE-----\n" + strings.Repeat("A", MaxCertPEM) + "\n-----END CERTIFICATE-----\n"
+	big := "-----BEGIN CERTIFICATE-----\n" + strings.Repeat("A", rpc.MaxCertPEM) + "\n-----END CERTIFICATE-----\n"
 	weakLeaf := inter.Leaf(weak, []string{"example.com"}, now.Add(-time.Hour), now.AddDate(0, 0, 60))
 	p224Leaf := inter.Leaf(p224, []string{"example.com"}, now.Add(-time.Hour), now.AddDate(0, 0, 60))
 	ec384Leaf := inter.Leaf(ec384, []string{"example.com"}, now.Add(-time.Hour), now.AddDate(0, 0, 60))
 	edDER, _ := x509.MarshalPKCS8PrivateKey(edKey)
 	var many []*x509.Certificate
-	for range MaxChainCerts + 1 {
+	for range rpc.MaxChainCerts + 1 {
 		many = append(many, leaf)
 	}
 
@@ -153,11 +154,11 @@ func TestCheckUpload(t *testing.T) {
 		{"weak rsa", "example.com", certtest.PEM(weakLeaf), certtest.KeyPEM(weak), "key"},
 		{"p224", "example.com", certtest.PEM(p224Leaf), certtest.KeyPEM(p224), "key"},
 		{"ed25519", "example.com", chain, encKey(t, "PRIVATE KEY", edDER, nil), "key"},
-		{"oversize key", "example.com", chain, strings.Repeat("k", MaxKeyPEM+1), "key"},
+		{"oversize key", "example.com", chain, strings.Repeat("k", rpc.MaxKeyPEM+1), "key"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, k, err := CheckUpload(c.domain, c.cert, c.key, now)
+			got, k, err := rpc.CheckUpload(c.domain, c.cert, c.key, now)
 			if c.field == "" {
 				if err != nil || len(got) == 0 || k == nil {
 					t.Fatalf("rejected: %v", err)
@@ -180,8 +181,8 @@ func TestCertUploadInstalls(t *testing.T) {
 	_, inter := certtest.NewCA("Up")
 	leaf := inter.Leaf(k, []string{"example.com"}, time.Now().Add(-time.Hour), time.Now().AddDate(0, 0, 30))
 	keyPEM := encKey(t, "RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(k.(*rsa.PrivateKey)), nil)
-	c := certOf(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: "\n" + certtest.PEM(leaf, inter.Cert) + "\n", Key: keyPEM}))
-	if c.Domain != "example.com" || c.Source != SourceCustom || !reflect.DeepEqual(c.Names, []string{"example.com"}) ||
+	c := certOf(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: "\n" + certtest.PEM(leaf, inter.Cert) + "\n", Key: keyPEM}))
+	if c.Domain != "example.com" || c.Source != rpc.SourceCustom || !reflect.DeepEqual(c.Names, []string{"example.com"}) ||
 		c.Issuer != "Up Intermediate" || c.Serial != leaf.SerialNumber.Text(16) || len(c.Fingerprint) != 64 ||
 		!c.NotAfter.Equal(leaf.NotAfter) {
 		t.Fatalf("%+v", c)
@@ -207,25 +208,25 @@ func TestCertUploadRefusals(t *testing.T) {
 	f := newCertFix(t)
 	chain, key := certtest.Pair("other.com")
 	// no managed vhost for other.com
-	wantCode(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "other.com", Cert: chain, Key: key}), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "other.com", Cert: chain, Key: key}), rpc.CodeInvalidArgs)
 	// invalid pair is cert_invalid with a fixed message
-	r := do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain, Key: key})
-	wantCode(t, r, CodeCertInvalid)
+	r := do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key})
+	wantCode(t, r, rpc.CodeCertInvalid)
 	if r.Error.Message != "cert: does not cover the site's domain" {
 		t.Fatalf("%q", r.Error.Message)
 	}
 	for _, d := range []string{"", "../etc", "example.com/../x", "EXAMPLE.com", "example.com\n", ".", "a/b.com", strings.Repeat("a", 60) + ".com"} {
-		wantCode(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: d, Cert: chain, Key: key}), CodeInvalidArgs)
-		wantCode(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: d}), CodeInvalidArgs)
-		wantCode(t, do(f.s, ActionCertRenew, DomainArgs{Domain: d}), CodeInvalidArgs)
-		wantCode(t, do(f.s, ActionCertRemove, DomainArgs{Domain: d}), CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: d, Cert: chain, Key: key}), rpc.CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: d}), rpc.CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionCertRenew, rpc.DomainArgs{Domain: d}), rpc.CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: d}), rpc.CodeInvalidArgs)
 	}
 	for _, raw := range []string{`{"domain":"example.com","cert":"x","key":"y","path":"/etc/x"}`, `{"domain":"example.com","dir":"/tmp"}`, `[]`} {
-		wantCode(t, f.s.Handle(ctx5(t), Request{Action: ActionCertUpload, Args: json.RawMessage(raw)}), CodeInvalidArgs)
-		wantCode(t, f.s.Handle(ctx5(t), Request{Action: ActionCertIssue, Args: json.RawMessage(raw)}), CodeInvalidArgs)
+		wantCode(t, f.s.Handle(ctx5(t), rpc.Request{Action: rpc.ActionCertUpload, Args: json.RawMessage(raw)}), rpc.CodeInvalidArgs)
+		wantCode(t, f.s.Handle(ctx5(t), rpc.Request{Action: rpc.ActionCertIssue, Args: json.RawMessage(raw)}), rpc.CodeInvalidArgs)
 	}
 	for _, e := range []string{"a b@example.com", "x@Example.com", "x@example.com\nfoo", "@example.com", "x@localhost", strings.Repeat("a", 65) + "@example.com"} {
-		wantCode(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com", Email: e}), CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: e}), rpc.CodeInvalidArgs)
 	}
 	if len(f.fx.calls) != 0 || len(f.acme.Calls) != 0 {
 		t.Fatalf("calls %v %v", f.fx.calls, f.acme.Calls)
@@ -238,21 +239,21 @@ func TestCertUploadRefusals(t *testing.T) {
 func TestCertUploadRollsBack(t *testing.T) {
 	f := newCertFix(t)
 	chain1, key1 := certtest.Pair("example.com")
-	certOf(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain1, Key: key1}))
+	certOf(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain1, Key: key1}))
 	old := readOr(f.path("example.com", "privkey.pem"), "")
 
 	f.fx.fail["nginx -t"] = errors.New("exit status 1")
 	chain2, key2 := certtest.Pair("example.com")
-	wantCode(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain2, Key: key2}), CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain2, Key: key2}), rpc.CodeNginxTestFailed)
 	assertFile(t, f.path("example.com", "privkey.pem"), old, 0o600)
 	assertFile(t, f.path("example.com", "fullchain.pem"), chain1, 0o644)
 
 	// A first install that fails leaves no files behind.
 	delete(f.fx.fail, "nginx -t")
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "new.example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "new.example.com"}), "")
 	f.fx.fail["systemctl reload -- nginx"] = errors.New("exit status 1")
 	c3, k3 := certtest.Pair("new.example.com")
-	wantCode(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "new.example.com", Cert: c3, Key: k3}), CodeExecFailed)
+	wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "new.example.com", Cert: c3, Key: k3}), rpc.CodeExecFailed)
 	if ents, _ := os.ReadDir(filepath.Join(f.certs, "new.example.com")); len(ents) != 0 {
 		t.Fatalf("files left: %v", ents)
 	}
@@ -262,7 +263,7 @@ func TestCertDirSymlinkRefused(t *testing.T) {
 	f := newCertFix(t)
 	os.Symlink(f.outside, filepath.Join(f.certs, "example.com"))
 	chain, key := certtest.Pair("example.com")
-	wantCode(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}), CodePathEscape)
+	wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}), rpc.CodePathEscape)
 	if ents, _ := os.ReadDir(f.outside); len(ents) != 0 {
 		t.Fatalf("wrote through symlink: %v", ents)
 	}
@@ -275,8 +276,8 @@ func TestCertIssueViaCertbot(t *testing.T) {
 	docroot := filepath.Join(f.www, "example.com") // the vhost's root
 
 	// explicit email wins; webroot is the vhost's doc root; certbot is the only ACME client
-	c := certOf(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com", Email: "admin@example.org"}))
-	if c.Source != SourceACME || c.Issuer != "Fake LE Intermediate" || !reflect.DeepEqual(f.acme.Calls, []string{"example.com admin@example.org"}) {
+	c := certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "admin@example.org"}))
+	if c.Source != rpc.SourceACME || c.Issuer != "Fake LE Intermediate" || !reflect.DeepEqual(f.acme.Calls, []string{"example.com admin@example.org"}) {
 		t.Fatalf("%+v %v", c, f.acme.Calls)
 	}
 	wantArgs := []string{"certonly", "--webroot", "-w", docroot, "--cert-name", "example.com", "-d", "example.com", "--non-interactive",
@@ -293,21 +294,21 @@ func TestCertIssueViaCertbot(t *testing.T) {
 	assertFile(t, hook, "#!/bin/sh\nsystemctl reload nginx\n", 0o755)
 
 	// no email given: the installer's acme_email
-	certOf(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"}))
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}))
 	if f.acme.Calls[1] != "example.com meow@example.org" {
 		t.Fatal(f.acme.Calls)
 	}
 	// neither: certbot is told explicitly
 	f.s.cfg.StateFile = ""
-	certOf(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"}))
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}))
 	if !slices.Contains(f.acme.Argv[2], "--register-unsafely-without-email") {
 		t.Fatal(f.acme.Argv[2])
 	}
 
 	// Renew goes through `certbot renew`, which only renews what is due.
-	c2 := certOf(t, do(f.s, ActionCertRenew, DomainArgs{Domain: "example.com"}))
+	c2 := certOf(t, do(f.s, rpc.ActionCertRenew, rpc.DomainArgs{Domain: "example.com"}))
 	last := f.acme.Argv[len(f.acme.Argv)-1]
-	if c2.Fingerprint == c.Fingerprint || c2.Source != SourceACME ||
+	if c2.Fingerprint == c.Fingerprint || c2.Source != rpc.SourceACME ||
 		!reflect.DeepEqual(last, []string{"renew", "--cert-name", "example.com", "--non-interactive", "--config-dir", f.le}) {
 		t.Fatalf("%+v %v", c2, last)
 	}
@@ -318,23 +319,23 @@ func TestCertIssueFailures(t *testing.T) {
 	conf := readOr(filepath.Join(f.nginx, "example.com.conf"), "")
 	failure := errors.New("exit status 1")
 	for out, reason := range map[string]string{
-		certtest.OutUnauthorized: ACMEReasonChallenge,
-		certtest.OutRateLimited:  ACMEReasonRateLimited,
-		certtest.OutNXDomain:     ACMEReasonDNS,
-		"something /etc/secret":  ACMEReasonOther,
+		certtest.OutUnauthorized: rpc.ACMEReasonChallenge,
+		certtest.OutRateLimited:  rpc.ACMEReasonRateLimited,
+		certtest.OutNXDomain:     rpc.ACMEReasonDNS,
+		"something /etc/secret":  rpc.ACMEReasonOther,
 	} {
 		f.acme.Err, f.acme.Out = failure, out
-		r := do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"})
-		wantCode(t, r, CodeACMEFailed)
+		r := do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"})
+		wantCode(t, r, rpc.CodeACMEFailed)
 		if r.Error.Message != reason {
 			t.Errorf("%q: %q", out, r.Error.Message)
 		}
 	}
 	// certbot missing
 	f.acme.Err = exec.ErrNotFound
-	r := do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"})
-	wantCode(t, r, CodeACMEFailed)
-	if r.Error.Message != ACMEReasonMissing {
+	r := do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"})
+	wantCode(t, r, rpc.CodeACMEFailed)
+	if r.Error.Message != rpc.ACMEReasonMissing {
 		t.Fatal(r.Error.Message)
 	}
 	if ents, _ := os.ReadDir(f.certs); len(ents) != 0 || len(f.fx.calls) != 0 {
@@ -347,16 +348,16 @@ func TestCertIssueFailures(t *testing.T) {
 	// No vhost / bad email / no doc root: refused before certbot runs.
 	f.acme.Err = nil
 	n := len(f.acme.Argv)
-	wantCode(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "nosite.com"}), CodeInvalidArgs)
-	wantCode(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com", Email: "no"}), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "nosite.com"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "no"}), rpc.CodeInvalidArgs)
 	os.RemoveAll(filepath.Join(f.www, "example.com"))
-	wantCode(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"}), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeInvalidArgs)
 	if len(f.acme.Argv) != n {
 		t.Fatal(f.acme.Argv[n:])
 	}
 	// not configured
 	f.s.cfg.LEDir = ""
-	wantCode(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"}), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeInvalidArgs)
 }
 
 func TestCertbotTimeout(t *testing.T) {
@@ -366,15 +367,15 @@ func TestCertbotTimeout(t *testing.T) {
 		time.Sleep(100 * time.Millisecond) // a certbot that outlives its timeout (the real executor kills it)
 		return nil, context.DeadlineExceeded, true
 	}
-	wantCode(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"}), CodeTimeout)
+	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeTimeout)
 }
 
 func TestCertRenewOnlyACME(t *testing.T) {
 	f := newCertFix(t)
-	wantCode(t, do(f.s, ActionCertRenew, DomainArgs{Domain: "example.com"}), CodeNotFound)
+	wantCode(t, do(f.s, rpc.ActionCertRenew, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeNotFound)
 	chain, key := certtest.Pair("example.com")
-	certOf(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
-	wantCode(t, do(f.s, ActionCertRenew, DomainArgs{Domain: "example.com"}), CodeInvalidArgs)
+	certOf(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
+	wantCode(t, do(f.s, rpc.ActionCertRenew, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeInvalidArgs)
 	if len(f.acme.Argv) != 0 {
 		t.Fatal(f.acme.Argv)
 	}
@@ -384,12 +385,12 @@ func TestCertRenewOnlyACME(t *testing.T) {
 func TestCertOnePerDomain(t *testing.T) {
 	f := newCertFix(t)
 	chain, key := certtest.Pair("example.com")
-	certOf(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
-	wantCode(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"}), CodeInvalidArgs)
-	wantCode(t, do(f.s, ActionCertRemove, DomainArgs{Domain: "example.com"}), "")
+	certOf(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
+	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "example.com"}), "")
 
-	certOf(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"}))
-	wantCode(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}), CodeInvalidArgs)
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}))
+	wantCode(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}), rpc.CodeInvalidArgs)
 	if _, err := os.Stat(f.path("example.com", "fullchain.pem")); err == nil {
 		t.Fatal("upload written next to certbot's certificate")
 	}
@@ -397,9 +398,9 @@ func TestCertOnePerDomain(t *testing.T) {
 
 func TestVhostSSLNeedsCertAndRemoveNeedsSSLOff(t *testing.T) {
 	f := newCertFix(t)
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", SSL: true}), CodeInvalidArgs)
-	certOf(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"}))
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", SSL: true}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", SSL: true}), rpc.CodeInvalidArgs)
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}))
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", SSL: true}), "")
 	live := filepath.Join(f.le, "live", "example.com")
 	conf := readOr(filepath.Join(f.nginx, "example.com.conf"), "")
 	if !strings.Contains(conf, "ssl_certificate_key "+live+"/privkey.pem;") {
@@ -407,13 +408,13 @@ func TestVhostSSLNeedsCertAndRemoveNeedsSSLOff(t *testing.T) {
 	}
 	f.fx.calls = nil
 	n := len(f.acme.Argv)
-	wantCode(t, do(f.s, ActionCertRemove, DomainArgs{Domain: "example.com"}), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeInvalidArgs)
 	if _, err := os.Stat(filepath.Join(live, "privkey.pem")); err != nil || len(f.acme.Argv) != n {
 		t.Fatal("removed while ssl on")
 	}
 
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com"}), "")
-	wantCode(t, do(f.s, ActionCertRemove, DomainArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "example.com"}), "")
 	if got := f.acme.Argv[n]; !reflect.DeepEqual(got, []string{"delete", "--cert-name", "example.com", "--non-interactive", "--config-dir", f.le}) {
 		t.Fatalf("certbot %v", got)
 	}
@@ -421,19 +422,19 @@ func TestVhostSSLNeedsCertAndRemoveNeedsSSLOff(t *testing.T) {
 		t.Fatal("live dir left")
 	}
 	// idempotent; also works once the vhost is gone (disabled/deleted site)
-	wantCode(t, do(f.s, ActionCertRemove, DomainArgs{Domain: "example.com"}), "")
-	wantCode(t, do(f.s, ActionCertRemove, DomainArgs{Domain: "gone.example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "gone.example.com"}), "")
 
 	// uploaded certificate: the panel's dir is used and removed
 	chain, key := certtest.Pair("example.com")
-	certOf(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", SSL: true}), "")
+	certOf(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", SSL: true}), "")
 	if !strings.Contains(readOr(filepath.Join(f.nginx, "example.com.conf"), ""), "ssl_certificate "+f.certs+"/example.com/fullchain.pem;") {
 		t.Fatal("uploaded cert not used")
 	}
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), "")
 	f.fx.calls = nil
-	wantCode(t, do(f.s, ActionCertRemove, DomainArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "example.com"}), "")
 	if _, err := os.Lstat(filepath.Join(f.certs, "example.com")); err == nil {
 		t.Fatal("cert dir left")
 	}
@@ -445,9 +446,9 @@ func TestVhostSSLNeedsCertAndRemoveNeedsSSLOff(t *testing.T) {
 func TestCertRemoveRollsBack(t *testing.T) {
 	f := newCertFix(t)
 	chain, key := certtest.Pair("example.com")
-	certOf(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
+	certOf(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}))
 	f.fx.fail["nginx -t"] = errors.New("exit status 1")
-	wantCode(t, do(f.s, ActionCertRemove, DomainArgs{Domain: "example.com"}), CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionCertRemove, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeNginxTestFailed)
 	assertFile(t, f.path("example.com", "fullchain.pem"), chain, 0o644)
 	if _, err := os.Stat(f.path("example.com", "privkey.pem")); err != nil {
 		t.Fatal("key not restored")
@@ -456,10 +457,10 @@ func TestCertRemoveRollsBack(t *testing.T) {
 
 func TestCertList(t *testing.T) {
 	f := newCertFix(t)
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "b.example.com"}), "")
-	certOf(t, do(f.s, ActionCertIssue, CertIssueArgs{Domain: "example.com"}))
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "b.example.com"}), "")
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}))
 	chain, key := certtest.Pair("b.example.com")
-	certOf(t, do(f.s, ActionCertUpload, CertUploadArgs{Domain: "b.example.com", Cert: chain, Key: key}))
+	certOf(t, do(f.s, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "b.example.com", Cert: chain, Key: key}))
 	os.Mkdir(filepath.Join(f.certs, "empty.example.com"), 0o700)
 	os.Mkdir(filepath.Join(f.certs, "Not_A_Domain"), 0o700)
 	os.WriteFile(filepath.Join(f.certs, "file.com"), []byte("x"), 0o600)
@@ -470,12 +471,12 @@ func TestCertList(t *testing.T) {
 	os.Mkdir(filepath.Join(f.le, "live", "nofiles.example.com"), 0o755)
 	f.acme.Run(context.Background(), sys.Cmd{Name: "certbot", Args: []string{"certonly", "--cert-name", "meow.example.com"}})
 
-	r := do(f.s, ActionCertList, nil)
+	r := do(f.s, rpc.ActionCertList, nil)
 	wantCode(t, r, "")
 	if bytes.Contains(r.Data, []byte("PRIVATE")) {
 		t.Fatal("key listed")
 	}
-	var res CertListResult
+	var res rpc.CertListResult
 	json.Unmarshal(r.Data, &res)
 	var got []string
 	for _, c := range res.Certs {
@@ -484,7 +485,7 @@ func TestCertList(t *testing.T) {
 	if want := []string{"b.example.com custom", "example.com acme", "meow.example.com acme"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("%v", got)
 	}
-	wantCode(t, f.s.Handle(ctx5(t), Request{Action: ActionCertList, Args: json.RawMessage(`{"dir":"/etc"}`)}), CodeInvalidArgs)
+	wantCode(t, f.s.Handle(ctx5(t), rpc.Request{Action: rpc.ActionCertList, Args: json.RawMessage(`{"dir":"/etc"}`)}), rpc.CodeInvalidArgs)
 }
 
 // Over the real socket: the log has action, domain and result, never the key.
@@ -493,16 +494,16 @@ func TestCertUploadNotLogged(t *testing.T) {
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	f := newCertFix(t)
-	c := &Client{Socket: startServer(t, f.s)}
+	c := &rpc.Client{Socket: startServer(t, f.s)}
 	chain, key := certtest.Pair("example.com")
-	var info CertInfo
-	if err := c.Call(ctx5(t), ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}, &info); err != nil {
+	var info rpc.CertInfo
+	if err := c.Call(ctx5(t), rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: key}, &info); err != nil {
 		t.Fatal(err)
 	}
 	_, other := certtest.Pair("example.com")
-	err := c.Call(ctx5(t), ActionCertUpload, CertUploadArgs{Domain: "example.com", Cert: chain, Key: other}, nil)
-	var he *Error
-	if !errors.As(err, &he) || he.Code != CodeCertInvalid || strings.Contains(he.Message, "PRIVATE") {
+	err := c.Call(ctx5(t), rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: "example.com", Cert: chain, Key: other}, nil)
+	var he *rpc.Error
+	if !errors.As(err, &he) || he.Code != rpc.CodeCertInvalid || strings.Contains(he.Message, "PRIVATE") {
 		t.Fatalf("%v", err)
 	}
 	l := logs.String()
@@ -518,8 +519,8 @@ func TestCertUploadNotLogged(t *testing.T) {
 
 func TestACMETimeouts(t *testing.T) {
 	f := newCertFix(t)
-	if f.s.timeout(ActionCertIssue) != 150*time.Second+60*time.Second || f.s.timeout(ActionCertRenew) != f.s.timeout(ActionCertIssue) ||
-		f.s.timeout(ActionCertUpload) != 60*time.Second {
+	if f.s.timeout(rpc.ActionCertIssue) != 150*time.Second+60*time.Second || f.s.timeout(rpc.ActionCertRenew) != f.s.timeout(rpc.ActionCertIssue) ||
+		f.s.timeout(rpc.ActionCertUpload) != 60*time.Second {
 		t.Fatal("timeouts")
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func cronFile(se *siteEnv) string { return filepath.Join(se.cronDir, "lemp-example_com") }
@@ -32,7 +32,7 @@ func TestCronCRUD(t *testing.T) {
 	if e["enabled"] != true || e["command"] != "php "+se.www+"/example.com/scripts/job.php" || e["kind"] != "php" {
 		t.Fatalf("entry %v", e)
 	}
-	if want := []string{helper.ActionCronWrite}; fmt.Sprint(se.h.calls) != fmt.Sprint(want) {
+	if want := []string{rpc.ActionCronWrite}; fmt.Sprint(se.h.calls) != fmt.Sprint(want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	b, err := os.ReadFile(cronFile(se))
@@ -111,7 +111,7 @@ func TestCronValidation(t *testing.T) {
 		t.Fatal("file written")
 	}
 	ok := map[string]any{"schedule": "0 * * * *", "kind": "php", "script": "a.php"}
-	for i := 0; i < helper.MaxCronEntries; i++ {
+	for i := 0; i < rpc.MaxCronEntries; i++ {
 		if code, out := se.req(t, "POST", base, ok); code != 201 {
 			t.Fatalf("%d: %d %v", i, code, out)
 		}
@@ -124,24 +124,24 @@ func TestCronValidation(t *testing.T) {
 func TestCronHelperFailureRollsBackDB(t *testing.T) {
 	se, id := newFileEnv(t)
 	base := "/api/v1/sites/" + id + "/cron"
-	se.h.fail[helper.ActionCronWrite] = errors.New("boom")
+	se.h.fail[rpc.ActionCronWrite] = errors.New("boom")
 	if code, _ := se.req(t, "POST", base, map[string]any{"schedule": "@daily", "kind": "artisan"}); code != 502 {
 		t.Fatalf("create %d", code)
 	}
-	delete(se.h.fail, helper.ActionCronWrite)
+	delete(se.h.fail, rpc.ActionCronWrite)
 	if _, out := se.req(t, "GET", base, nil); len(out["data"].([]any)) != 0 {
 		t.Fatalf("row kept after helper failure: %v", out)
 	}
 	_, out := se.req(t, "POST", base, map[string]any{"schedule": "@daily", "kind": "artisan"})
 	cid := fmt.Sprint(out["data"].(map[string]any)["id"])
-	se.h.fail[helper.ActionCronWrite] = errors.New("boom")
+	se.h.fail[rpc.ActionCronWrite] = errors.New("boom")
 	if code, _ := se.req(t, "DELETE", base+"/"+cid, nil); code != 502 {
 		t.Fatalf("delete %d", code)
 	}
 	if code, _ := se.req(t, "PUT", base+"/"+cid, map[string]any{"schedule": "@hourly", "kind": "artisan"}); code != 502 {
 		t.Fatalf("update %d", code)
 	}
-	delete(se.h.fail, helper.ActionCronWrite)
+	delete(se.h.fail, rpc.ActionCronWrite)
 	_, out = se.req(t, "GET", base, nil)
 	rows := out["data"].([]any)
 	if len(rows) != 1 || rows[0].(map[string]any)["schedule"] != "@daily" {

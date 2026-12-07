@@ -12,12 +12,12 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func init() {
-	api.Register("cron_schedule", helper.ValidCronSchedule, "must be five numeric cron fields or @hourly, @daily, @weekly, @monthly, @yearly")
-	api.Register("cron_script", func(s string) bool { return s == "" || helper.ValidCronScript(s) },
+	api.Register("cron_schedule", rpc.ValidCronSchedule, "must be five numeric cron fields or @hourly, @daily, @weekly, @monthly, @yearly")
+	api.Register("cron_script", func(s string) bool { return s == "" || rpc.ValidCronScript(s) },
 		"must be a .php path inside the site (letters, digits, '.', '_' and '-' folders, up to 8 levels)")
 }
 
@@ -71,16 +71,16 @@ func (cj *cronJobs) load(site *Site) ([]CronEntry, error) {
 }
 
 func (cj *cronJobs) command(site *Site, e CronEntry) string {
-	return helper.CronCommand(cj.sites.env.SitesRoot, site.Domain, helper.CronEntry{Kind: e.Kind, Script: e.Script})
+	return rpc.CronCommand(cj.sites.env.SitesRoot, site.Domain, rpc.CronEntry{Kind: e.Kind, Script: e.Script})
 }
 
 // push renders the site's cron file from entries (none removes it).
 func (cj *cronJobs) push(ctx context.Context, site *Site, entries []CronEntry) error {
-	es := make([]helper.CronEntry, 0, len(entries))
+	es := make([]rpc.CronEntry, 0, len(entries))
 	for _, e := range entries {
-		es = append(es, helper.CronEntry{Schedule: e.Schedule, Kind: e.Kind, Script: e.Script, Enabled: e.Enabled})
+		es = append(es, rpc.CronEntry{Schedule: e.Schedule, Kind: e.Kind, Script: e.Script, Enabled: e.Enabled})
 	}
-	if err := cj.h.Call(ctx, helper.ActionCronWrite, helper.CronWriteArgs{Domain: site.Domain, Entries: es}, nil); err != nil {
+	if err := cj.h.Call(ctx, rpc.ActionCronWrite, rpc.CronWriteArgs{Domain: site.Domain, Entries: es}, nil); err != nil {
 		return cronErr(err)
 	}
 	return nil
@@ -94,8 +94,8 @@ func (cj *cronJobs) revert(ctx context.Context, site *Site, entries []CronEntry)
 }
 
 func cronErr(err error) error {
-	var he *helper.Error
-	if errors.As(err, &he) && he.Code == helper.CodeInvalidArgs {
+	var he *rpc.Error
+	if errors.As(err, &he) && he.Code == rpc.CodeInvalidArgs {
 		log.Printf("cron: helper rejected: %s", he.Message)
 		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the cron entry")
 	}
@@ -106,9 +106,9 @@ func cronErr(err error) error {
 func cronBuild(in cronReq) (CronEntry, error) {
 	e := CronEntry{Schedule: in.Schedule, Kind: in.Kind, Script: in.Script, Enabled: in.Enabled == nil || *in.Enabled}
 	switch {
-	case in.Kind == helper.CronPHP && in.Script == "":
+	case in.Kind == rpc.CronPHP && in.Script == "":
 		return e, queryErr("script", "is required for a PHP script")
-	case in.Kind == helper.CronArtisan && in.Script != "":
+	case in.Kind == rpc.CronArtisan && in.Script != "":
 		return e, queryErr("script", "must be empty for Laravel schedule:run")
 	}
 	return e, nil
@@ -153,8 +153,8 @@ func (cj *cronJobs) create(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if len(cur) >= helper.MaxCronEntries {
-		return api.Err(fiber.StatusUnprocessableEntity, "too_many", "a site can have at most "+strconv.Itoa(helper.MaxCronEntries)+" cron entries")
+	if len(cur) >= rpc.MaxCronEntries {
+		return api.Err(fiber.StatusUnprocessableEntity, "too_many", "a site can have at most "+strconv.Itoa(rpc.MaxCronEntries)+" cron entries")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
@@ -281,7 +281,7 @@ func cronCount(db *sql.DB, siteID int64) int {
 // dropCron removes the cron file of a deleted site (its rows went with it via
 // ON DELETE CASCADE). Best effort: the site is already gone.
 func dropCron(ctx context.Context, h Helper, site *Site) {
-	if err := h.Call(ctx, helper.ActionCronWrite, helper.CronWriteArgs{Domain: site.Domain}, nil); err != nil {
+	if err := h.Call(ctx, rpc.ActionCronWrite, rpc.CronWriteArgs{Domain: site.Domain}, nil); err != nil {
 		log.Printf("cron: remove file for %s: %v", site.Domain, err)
 	}
 }

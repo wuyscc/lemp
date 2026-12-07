@@ -18,7 +18,7 @@ import (
 
 	"meow/internal/panel/api"
 	"meow/internal/core/secrets"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // backupHelperTimeout bounds one helper backup call; it is a little longer
@@ -31,8 +31,8 @@ const (
 )
 
 func init() {
-	api.Register("backup_passphrase", func(s string) bool { return s == "" || helper.ValidBackupPassphrase(s) },
-		fmt.Sprintf("must be %d-%d characters without control characters", helper.MinPassphrase, helper.MaxPassphrase))
+	api.Register("backup_passphrase", func(s string) bool { return s == "" || rpc.ValidBackupPassphrase(s) },
+		fmt.Sprintf("must be %d-%d characters without control characters", rpc.MinPassphrase, rpc.MaxPassphrase))
 }
 
 // BackupRun is one backup execution (and, after a restore, its outcome).
@@ -257,7 +257,7 @@ func errToken(err error) string {
 	if errors.Is(err, errNoKey) {
 		return "no_key"
 	}
-	return helper.ErrorToken(err, "helper_unavailable")
+	return rpc.ErrorToken(err, "helper_unavailable")
 }
 
 // begin records a running run for job and takes the single-flight slot; the
@@ -283,15 +283,15 @@ func (b *Backups) begin(j *BackupJob, source string) (*BackupRun, error) {
 // outcome and prunes old archives on success.
 func (b *Backups) finish(ctx context.Context, j *BackupJob, r *BackupRun) {
 	defer b.busy.Store(false)
-	args := helper.BackupRunArgs{Domain: j.Domain, DBs: j.Databases}
-	var info helper.BackupInfo
+	args := rpc.BackupRunArgs{Domain: j.Domain, DBs: j.Databases}
+	var info rpc.BackupInfo
 	var err error
 	if j.Encrypted {
 		args.Passphrase, err = b.open(j.secret)
 	}
 	if err == nil {
 		cctx, cancel := context.WithTimeout(ctx, backupHelperTimeout)
-		err = b.h.Call(cctx, helper.ActionBackupRun, args, &info)
+		err = b.h.Call(cctx, rpc.ActionBackupRun, args, &info)
 		cancel()
 	}
 	t := b.now().Unix()
@@ -312,17 +312,17 @@ func (b *Backups) finish(ctx context.Context, j *BackupJob, r *BackupRun) {
 // push uploads the archive of a successful run. A failed push is recorded on
 // the run (the local backup itself succeeded) and the local copy is only
 // removed after the helper verified the stored size and the sent checksum.
-func (b *Backups) push(ctx context.Context, j *BackupJob, r *BackupRun, info helper.BackupInfo) {
+func (b *Backups) push(ctx context.Context, j *BackupJob, r *BackupRun, info rpc.BackupInfo) {
 	b.db.Exec(`UPDATE backup_runs SET remote_status = 'running', remote_error = '' WHERE id = ?`, r.ID)
 	spec, err := b.targetSpec(*j.TargetID)
-	var res helper.BackupPushResult
+	var res rpc.BackupPushResult
 	if err == nil {
 		cctx, cancel := context.WithTimeout(ctx, backupHelperTimeout)
-		err = b.h.Call(cctx, helper.ActionBackupPush, helper.BackupPushArgs{ID: info.ID, Target: spec}, &res)
+		err = b.h.Call(cctx, rpc.ActionBackupPush, rpc.BackupPushArgs{ID: info.ID, Target: spec}, &res)
 		cancel()
 	}
 	if err == nil && (res.SHA256 != info.SHA256 || res.Size != info.Size) {
-		err = &helper.Error{Code: helper.CodeChecksum, Message: helper.CodeChecksum}
+		err = &rpc.Error{Code: rpc.CodeChecksum, Message: rpc.CodeChecksum}
 	}
 	if err != nil {
 		log.Printf("backups: %s: push failed: %v", j.Domain, err)
@@ -395,9 +395,9 @@ func (b *Backups) removeCopies(ctx context.Context, r *BackupRun) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	err = b.h.Call(cctx, helper.ActionBackupRemoteDelete, helper.BackupRemoteDeleteArgs{ID: r.ArchiveID, Target: spec}, nil)
-	var he *helper.Error
-	if errors.As(err, &he) && he.Code == helper.CodeNotFound {
+	err = b.h.Call(cctx, rpc.ActionBackupRemoteDelete, rpc.BackupRemoteDeleteArgs{ID: r.ArchiveID, Target: spec}, nil)
+	var he *rpc.Error
+	if errors.As(err, &he) && he.Code == rpc.CodeNotFound {
 		return nil
 	}
 	return err
@@ -407,9 +407,9 @@ func (b *Backups) removeCopies(ctx context.Context, r *BackupRun) error {
 func (b *Backups) deleteArchive(ctx context.Context, id string) error {
 	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	err := b.h.Call(cctx, helper.ActionBackupDelete, helper.BackupIDArgs{ID: id}, nil)
-	var he *helper.Error
-	if errors.As(err, &he) && he.Code == helper.CodeNotFound {
+	err := b.h.Call(cctx, rpc.ActionBackupDelete, rpc.BackupIDArgs{ID: id}, nil)
+	var he *rpc.Error
+	if errors.As(err, &he) && he.Code == rpc.CodeNotFound {
 		return nil
 	}
 	return err
@@ -771,7 +771,7 @@ func (b *Backups) RestoreRun(id int64, in restoreReq) (*BackupRun, error) {
 		defer b.busy.Store(false)
 		ctx, cancel := context.WithTimeout(context.Background(), backupHelperTimeout)
 		defer cancel()
-		err := b.restoreArchive(ctx, r, helper.BackupRestoreArgs{ID: r.ArchiveID, Files: in.Files, DB: in.DB, Passphrase: pass})
+		err := b.restoreArchive(ctx, r, rpc.BackupRestoreArgs{ID: r.ArchiveID, Files: in.Files, DB: in.DB, Passphrase: pass})
 		status, tok := "ok", ""
 		if err != nil {
 			log.Printf("backups: restore %s: %v", r.Domain, err)
@@ -784,13 +784,13 @@ func (b *Backups) RestoreRun(id int64, in restoreReq) (*BackupRun, error) {
 
 // restoreArchive restores r, first pulling the archive from its target when
 // the local copy is gone. A copy pulled only for this restore is removed again.
-func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args helper.BackupRestoreArgs) error {
+func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args rpc.BackupRestoreArgs) error {
 	pull := func() error {
 		spec, err := b.targetSpec(*r.TargetID)
 		if err != nil {
 			return err
 		}
-		return b.h.Call(ctx, helper.ActionBackupPull, helper.BackupPullArgs{ID: r.ArchiveID, SHA256: r.SHA256, Target: spec}, nil)
+		return b.h.Call(ctx, rpc.ActionBackupPull, rpc.BackupPullArgs{ID: r.ArchiveID, SHA256: r.SHA256, Target: spec}, nil)
 	}
 	pulled := false
 	if !r.LocalPresent {
@@ -804,12 +804,12 @@ func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args helper.
 			}
 		}()
 	}
-	var res helper.BackupRestoreResult
-	err := b.h.Call(ctx, helper.ActionBackupRestore, args, &res)
-	var he *helper.Error
-	if errors.As(err, &he) && he.Code == helper.CodeNotFound && !pulled && r.RemoteStatus == "ok" && r.TargetID != nil {
+	var res rpc.BackupRestoreResult
+	err := b.h.Call(ctx, rpc.ActionBackupRestore, args, &res)
+	var he *rpc.Error
+	if errors.As(err, &he) && he.Code == rpc.CodeNotFound && !pulled && r.RemoteStatus == "ok" && r.TargetID != nil {
 		if err = pull(); err == nil { // the local file vanished: the pulled copy stays
-			err = b.h.Call(ctx, helper.ActionBackupRestore, args, &res)
+			err = b.h.Call(ctx, rpc.ActionBackupRestore, args, &res)
 		}
 	}
 	return err

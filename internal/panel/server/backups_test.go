@@ -12,16 +12,16 @@ import (
 
 	"meow/internal/panel/api"
 	"meow/internal/core/secrets"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // bkEnv scripts the helper's backup actions.
 type bkEnv struct {
 	*siteEnv
 	siteID  string
-	runs    []helper.BackupRunArgs
+	runs    []rpc.BackupRunArgs
 	deleted []string
-	restore []helper.BackupRestoreArgs
+	restore []rpc.BackupRestoreArgs
 	n       int
 }
 
@@ -31,18 +31,18 @@ func newBkEnv(t *testing.T) *bkEnv {
 	be := &bkEnv{siteEnv: se, siteID: id}
 	se.h.on = func(action string, args any) (any, bool) {
 		switch action {
-		case helper.ActionBackupRun:
-			a := args.(helper.BackupRunArgs)
+		case rpc.ActionBackupRun:
+			a := args.(rpc.BackupRunArgs)
 			be.runs = append(be.runs, a)
 			be.n++
-			return helper.BackupInfo{ID: fmt.Sprintf("example.com_20260310T120000Z_%08x", be.n), Domain: a.Domain, Size: 1000 + int64(be.n),
+			return rpc.BackupInfo{ID: fmt.Sprintf("example.com_20260310T120000Z_%08x", be.n), Domain: a.Domain, Size: 1000 + int64(be.n),
 				SHA256: "abc", Encrypted: a.Passphrase != ""}, true
-		case helper.ActionBackupDelete:
-			be.deleted = append(be.deleted, args.(helper.BackupIDArgs).ID)
+		case rpc.ActionBackupDelete:
+			be.deleted = append(be.deleted, args.(rpc.BackupIDArgs).ID)
 			return struct{}{}, true
-		case helper.ActionBackupRestore:
-			be.restore = append(be.restore, args.(helper.BackupRestoreArgs))
-			return helper.BackupRestoreResult{DBs: []string{}}, true
+		case rpc.ActionBackupRestore:
+			be.restore = append(be.restore, args.(rpc.BackupRestoreArgs))
+			return rpc.BackupRestoreResult{DBs: []string{}}, true
 		}
 		return nil, false
 	}
@@ -209,7 +209,7 @@ func TestBackupKeepDays(t *testing.T) {
 	}
 	// The newest archive survives even when it is older than keep_days.
 	be.clock = be.clock.Add(30 * 24 * time.Hour)
-	be.h.fail[helper.ActionBackupRun] = &helper.Error{Code: helper.CodeIO, Message: "x"}
+	be.h.fail[rpc.ActionBackupRun] = &rpc.Error{Code: rpc.CodeIO, Message: "x"}
 	be.run(t, j["id"])
 	_, out := be.req(t, "GET", "/api/v1/backups/runs?filter[status]=ok", nil)
 	if out["meta"].(map[string]any)["total"] != 2.0 {
@@ -220,12 +220,12 @@ func TestBackupKeepDays(t *testing.T) {
 func TestBackupFailureTokenOnly(t *testing.T) {
 	be := newBkEnv(t)
 	j := be.job(t, nil)
-	be.h.fail[helper.ActionBackupRun] = &helper.Error{Code: helper.CodeNoSpace, Message: "secret detail /var/backups/lemp"}
+	be.h.fail[rpc.ActionBackupRun] = &rpc.Error{Code: rpc.CodeNoSpace, Message: "secret detail /var/backups/lemp"}
 	r := be.run(t, j["id"])
 	if r["status"] != "failed" || r["error"] != "no_space" || r["archive_id"] != "" || r["finished_at"] == nil {
 		t.Fatalf("run %v", r)
 	}
-	be.h.fail[helper.ActionBackupRun] = errors.New("dial unix: no such file")
+	be.h.fail[rpc.ActionBackupRun] = errors.New("dial unix: no such file")
 	if r = be.run(t, j["id"]); r["error"] != "helper_unavailable" {
 		t.Fatalf("run %v", r)
 	}
@@ -373,7 +373,7 @@ func TestBackupRestore(t *testing.T) {
 		t.Fatalf("run %v", got)
 	}
 
-	be.h.fail[helper.ActionBackupRestore] = &helper.Error{Code: helper.CodeBadPassphrase, Message: "leak"}
+	be.h.fail[rpc.ActionBackupRestore] = &rpc.Error{Code: rpc.CodeBadPassphrase, Message: "leak"}
 	be.req(t, "POST", url, map[string]any{"files": true})
 	be.bk.Wait()
 	_, out = be.req(t, "GET", "/api/v1/backups/runs", nil)
@@ -388,7 +388,7 @@ func TestBackupRestore(t *testing.T) {
 	if code, _ = be.req(t, "POST", fmt.Sprintf("/api/v1/backups/runs/%v/restore", r2["id"]), map[string]any{"db": true}); code != 422 {
 		t.Errorf("db restore without dump: %d", code)
 	}
-	be.h.fail[helper.ActionBackupRun] = errors.New("x")
+	be.h.fail[rpc.ActionBackupRun] = errors.New("x")
 	r3 := be.run(t, j2["id"])
 	if code, _ = be.req(t, "POST", fmt.Sprintf("/api/v1/backups/runs/%v/restore", r3["id"]), map[string]any{"files": true}); code != 422 {
 		t.Errorf("restore failed run: %d", code)
@@ -420,13 +420,13 @@ func TestBackupDeleteRun(t *testing.T) {
 	}
 	// An archive that is already gone does not block deleting its row.
 	r = be.run(t, j["id"])
-	be.h.fail[helper.ActionBackupDelete] = &helper.Error{Code: helper.CodeNotFound, Message: "x"}
+	be.h.fail[rpc.ActionBackupDelete] = &rpc.Error{Code: rpc.CodeNotFound, Message: "x"}
 	if code, _ := be.req(t, "DELETE", fmt.Sprintf("/api/v1/backups/runs/%v", r["id"]), nil); code != 200 {
 		t.Fatalf("missing archive %d", code)
 	}
 	// Other helper failures keep the row.
 	r = be.run(t, j["id"])
-	be.h.fail[helper.ActionBackupDelete] = &helper.Error{Code: helper.CodeIO, Message: "x"}
+	be.h.fail[rpc.ActionBackupDelete] = &rpc.Error{Code: rpc.CodeIO, Message: "x"}
 	if code, _ := be.req(t, "DELETE", fmt.Sprintf("/api/v1/backups/runs/%v", r["id"]), nil); code == 200 {
 		t.Fatal("deleted row although the archive remains")
 	}
@@ -503,7 +503,7 @@ func TestBackupScheduler(t *testing.T) {
 	}
 	// A failing run is recorded and not retried before the next fire time.
 	be.clock = be.clock.Add(24 * time.Hour)
-	be.h.fail[helper.ActionBackupRun] = errors.New("boom")
+	be.h.fail[rpc.ActionBackupRun] = errors.New("boom")
 	be.bk.runDue(ctx)
 	be.bk.runDue(ctx)
 	_, out = be.req(t, "GET", "/api/v1/backups/runs?filter[status]=failed", nil)
@@ -557,17 +557,17 @@ func TestBackupsDomainOrchestration(t *testing.T) {
 	// Target lifecycle through Backups domain methods (no HTTP).
 	tg, err := te.bk.CreateTarget(targetReq{
 		Name:    "s3-direct",
-		Type:    helper.TargetS3,
-		Config:  helper.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AKID"},
-		Secrets: helper.TargetSecrets{SecretKey: "SK-1"},
+		Type:    rpc.TargetS3,
+		Config:  rpc.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AKID"},
+		Secrets: rpc.TargetSecrets{SecretKey: "SK-1"},
 	})
-	if err != nil || !tg.SecretSet || tg.Type != helper.TargetS3 {
+	if err != nil || !tg.SecretSet || tg.Type != rpc.TargetS3 {
 		t.Fatalf("CreateTarget: tg=%+v err=%v", tg, err)
 	}
 	res, err := te.bk.TestTarget(ctx, targetTestReq{
 		ID:     &tg.ID,
-		Type:   helper.TargetS3,
-		Config: helper.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AKID"},
+		Type:   rpc.TargetS3,
+		Config: rpc.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AKID"},
 	})
 	if err != nil || !res.OK {
 		t.Fatalf("TestTarget: res=%+v err=%v", res, err)

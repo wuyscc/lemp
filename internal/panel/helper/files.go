@@ -14,39 +14,15 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"unicode"
 	"unicode/utf8"
 
 	"meow/internal/core/sys"
+	"meow/internal/panel/helper/rpc"
 )
 
-// ValidFilePath: "" (the site root) or a relative path of at most
-// MaxPathDepth non-empty segments, none "." or "..", each at most MaxNameLen
-// bytes of valid UTF-8 without control characters (NUL included) or '\'.
-// No leading or trailing '/'. Symlink escapes are stopped later by os.Root.
-func ValidFilePath(p string) bool {
-	if p == "" {
-		return true
-	}
-	if len(p) > MaxPathLen || !utf8.ValidString(p) {
-		return false
-	}
-	segs := strings.Split(p, "/")
-	if len(segs) > MaxPathDepth {
-		return false
-	}
-	for _, s := range segs {
-		if s == "" || s == "." || s == ".." || len(s) > MaxNameLen ||
-			strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\\' }) >= 0 {
-			return false
-		}
-	}
-	return true
-}
-
 func checkRel(p string, needNonEmpty bool) error {
-	if !ValidFilePath(p) || (needNonEmpty && p == "") {
-		return errf(CodeInvalidArgs, "invalid path")
+	if !rpc.ValidFilePath(p) || (needNonEmpty && p == "") {
+		return errf(rpc.CodeInvalidArgs, "invalid path")
 	}
 	return nil
 }
@@ -73,46 +49,46 @@ const (
 // mapFSErr turns os errors into structured ones. Messages are fixed strings:
 // the panel logs but never shows them.
 func mapFSErr(err error) error {
-	var he *Error
+	var he *rpc.Error
 	if errors.As(err, &he) {
 		return err
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return errf(CodeNotFound, "not found")
+		return errf(rpc.CodeNotFound, "not found")
 	case errors.Is(err, syscall.ENOTEMPTY): // before ErrExist: ENOTEMPTY matches it too
-		return errf(CodeNotEmpty, "directory is not empty")
+		return errf(rpc.CodeNotEmpty, "directory is not empty")
 	case errors.Is(err, fs.ErrExist):
-		return errf(CodeExists, "already exists")
+		return errf(rpc.CodeExists, "already exists")
 	case errors.Is(err, syscall.ENOTDIR):
-		return errf(CodeInvalidArgs, "a path component is not a directory")
+		return errf(rpc.CodeInvalidArgs, "a path component is not a directory")
 	case errors.Is(err, syscall.EISDIR):
-		return errf(CodeInvalidArgs, "is a directory")
+		return errf(rpc.CodeInvalidArgs, "is a directory")
 	case errors.Is(err, syscall.ELOOP), strings.Contains(err.Error(), "escapes from parent"):
-		return errf(CodePathEscape, "path escapes the site directory")
+		return errf(rpc.CodePathEscape, "path escapes the site directory")
 	}
-	return errf(CodeIO, err.Error())
+	return errf(rpc.CodeIO, err.Error())
 }
 
 // openSite opens <sites_root>/<domain> as a jail.
 func (s *Server) openSite(domain string) (*os.Root, error) {
-	if !ValidDomain(domain) {
-		return nil, errf(CodeInvalidArgs, "invalid domain")
+	if !rpc.ValidDomain(domain) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
 	if s.cfg.SitesRoot == "" {
-		return nil, errf(CodeInvalidArgs, "file manager not configured")
+		return nil, errf(rpc.CodeInvalidArgs, "file manager not configured")
 	}
 	r, err := os.OpenRoot(s.cfg.SitesRoot)
 	if err != nil {
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
 	defer r.Close()
 	site, err := r.OpenRoot(domain)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, errf(CodeNotFound, "site directory not found")
+			return nil, errf(rpc.CodeNotFound, "site directory not found")
 		}
-		return nil, errf(CodePathEscape, "site directory is not usable")
+		return nil, errf(rpc.CodePathEscape, "site directory is not usable")
 	}
 	return site, nil
 }
@@ -149,7 +125,7 @@ func entryType(m fs.FileMode) string {
 func modeStr(m fs.FileMode) string { return "0" + strconv.FormatUint(uint64(m.Perm()), 8) }
 
 func (s *Server) fsList(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[FileArgs](raw)
+	a, err := decodeArgs[rpc.FileArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -169,22 +145,22 @@ func (s *Server) fsList(ctx context.Context, raw json.RawMessage) (any, error) {
 	if fi, err := d.Stat(); err != nil {
 		return nil, mapFSErr(err)
 	} else if !fi.IsDir() {
-		return nil, errf(CodeInvalidArgs, "not a directory")
+		return nil, errf(rpc.CodeInvalidArgs, "not a directory")
 	}
 	des, err := d.ReadDir(-1)
 	if err != nil {
 		return nil, mapFSErr(err)
 	}
-	res := FSListResult{Entries: []FSEntry{}}
+	res := rpc.FSListResult{Entries: []rpc.FSEntry{}}
 	for _, de := range des {
 		fi, err := de.Info()
 		if err != nil {
 			continue // vanished while listing
 		}
-		res.Entries = append(res.Entries, FSEntry{Name: de.Name(), Type: entryType(fi.Mode()), Size: fi.Size(),
+		res.Entries = append(res.Entries, rpc.FSEntry{Name: de.Name(), Type: entryType(fi.Mode()), Size: fi.Size(),
 			Mode: modeStr(fi.Mode()), MTime: fi.ModTime().Unix()})
 	}
-	slices.SortFunc(res.Entries, func(x, y FSEntry) int {
+	slices.SortFunc(res.Entries, func(x, y rpc.FSEntry) int {
 		if (x.Type == "dir") != (y.Type == "dir") {
 			if x.Type == "dir" {
 				return -1
@@ -196,14 +172,14 @@ func (s *Server) fsList(ctx context.Context, raw json.RawMessage) (any, error) {
 		}
 		return strings.Compare(x.Name, y.Name)
 	})
-	if len(res.Entries) > MaxListEntries {
-		res.Entries, res.Truncated = res.Entries[:MaxListEntries], true
+	if len(res.Entries) > rpc.MaxListEntries {
+		res.Entries, res.Truncated = res.Entries[:rpc.MaxListEntries], true
 	}
 	return res, nil
 }
 
 func (s *Server) fsRead(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[FileArgs](raw)
+	a, err := decodeArgs[rpc.FileArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -226,22 +202,22 @@ func (s *Server) fsRead(ctx context.Context, raw json.RawMessage) (any, error) {
 		return nil, mapFSErr(err)
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, errf(CodeInvalidArgs, "not a regular file")
+		return nil, errf(rpc.CodeInvalidArgs, "not a regular file")
 	}
-	if fi.Size() > MaxEditBytes {
-		return nil, errf(CodeTooLarge, "file too large to edit")
+	if fi.Size() > rpc.MaxEditBytes {
+		return nil, errf(rpc.CodeTooLarge, "file too large to edit")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, MaxEditBytes+1))
+	b, err := io.ReadAll(io.LimitReader(f, rpc.MaxEditBytes+1))
 	if err != nil {
 		return nil, mapFSErr(err)
 	}
-	if len(b) > MaxEditBytes {
-		return nil, errf(CodeTooLarge, "file too large to edit")
+	if len(b) > rpc.MaxEditBytes {
+		return nil, errf(rpc.CodeTooLarge, "file too large to edit")
 	}
 	if bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) {
-		return nil, errf(CodeBinary, "not a text file")
+		return nil, errf(rpc.CodeBinary, "not a text file")
 	}
-	return FSReadResult{Content: string(b), Size: int64(len(b)), Mode: modeStr(fi.Mode()), MTime: fi.ModTime().Unix()}, nil
+	return rpc.FSReadResult{Content: string(b), Size: int64(len(b)), Mode: modeStr(fi.Mode()), MTime: fi.ModTime().Unix()}, nil
 }
 
 // putFile creates or atomically replaces the regular file rel in the site.
@@ -264,10 +240,10 @@ func (s *Server) putFile(domain, rel string, data []byte, overwrite bool) error 
 	switch {
 	case err == nil:
 		if !fi.Mode().IsRegular() {
-			return errf(CodeInvalidArgs, "target exists and is not a regular file")
+			return errf(rpc.CodeInvalidArgs, "target exists and is not a regular file")
 		}
 		if !overwrite {
-			return errf(CodeExists, "already exists")
+			return errf(rpc.CodeExists, "already exists")
 		}
 		st := fi.Sys().(*syscall.Stat_t)
 		uid, gid, perm = int(st.Uid), int(st.Gid), fi.Mode().Perm()
@@ -288,42 +264,42 @@ func (s *Server) putFile(domain, rel string, data []byte, overwrite bool) error 
 }
 
 func (s *Server) fsWrite(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[FSWriteArgs](raw)
+	a, err := decodeArgs[rpc.FSWriteArgs](raw)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkRel(a.Path, true); err != nil {
 		return nil, err
 	}
-	if len(a.Content) > MaxEditBytes {
-		return nil, errf(CodeTooLarge, "content too large")
+	if len(a.Content) > rpc.MaxEditBytes {
+		return nil, errf(rpc.CodeTooLarge, "content too large")
 	}
 	return struct{}{}, s.putFile(a.Domain, a.Path, []byte(a.Content), true)
 }
 
 func (s *Server) fsUpload(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[FSUploadArgs](raw)
+	a, err := decodeArgs[rpc.FSUploadArgs](raw)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkRel(a.Path, true); err != nil {
 		return nil, err
 	}
-	if base64.StdEncoding.DecodedLen(len(a.Data)) > MaxUploadBytes+2 {
-		return nil, errf(CodeTooLarge, "upload too large")
+	if base64.StdEncoding.DecodedLen(len(a.Data)) > rpc.MaxUploadBytes+2 {
+		return nil, errf(rpc.CodeTooLarge, "upload too large")
 	}
 	data, err := base64.StdEncoding.DecodeString(a.Data)
 	if err != nil {
-		return nil, errf(CodeInvalidArgs, "data is not valid base64")
+		return nil, errf(rpc.CodeInvalidArgs, "data is not valid base64")
 	}
-	if len(data) > MaxUploadBytes {
-		return nil, errf(CodeTooLarge, "upload too large")
+	if len(data) > rpc.MaxUploadBytes {
+		return nil, errf(rpc.CodeTooLarge, "upload too large")
 	}
 	return struct{}{}, s.putFile(a.Domain, a.Path, data, a.Overwrite)
 }
 
 func (s *Server) fsMkdir(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[FileArgs](raw)
+	a, err := decodeArgs[rpc.FileArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +342,7 @@ func (s *Server) fsMkdir(ctx context.Context, raw json.RawMessage) (any, error) 
 }
 
 func (s *Server) fsDelete(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[FSDeleteArgs](raw)
+	a, err := decodeArgs[rpc.FSDeleteArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -399,15 +375,15 @@ func (s *Server) fsDelete(ctx context.Context, raw json.RawMessage) (any, error)
 }
 
 func (s *Server) fsRename(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[FSRenameArgs](raw)
+	a, err := decodeArgs[rpc.FSRenameArgs](raw)
 	if err != nil {
 		return nil, err
 	}
 	if err := errors.Join(checkRel(a.From, true), checkRel(a.To, true)); err != nil {
-		return nil, errf(CodeInvalidArgs, "invalid path")
+		return nil, errf(rpc.CodeInvalidArgs, "invalid path")
 	}
 	if a.From == a.To || strings.HasPrefix(a.To, a.From+"/") {
-		return nil, errf(CodeInvalidArgs, "cannot move a path into itself")
+		return nil, errf(rpc.CodeInvalidArgs, "cannot move a path into itself")
 	}
 	site, err := s.openSite(a.Domain)
 	if err != nil {
@@ -419,7 +395,7 @@ func (s *Server) fsRename(ctx context.Context, raw json.RawMessage) (any, error)
 	}
 	// Root.Rename would silently replace an existing file.
 	if _, err := site.Lstat(a.To); err == nil {
-		return nil, errf(CodeExists, "target already exists")
+		return nil, errf(rpc.CodeExists, "target already exists")
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, mapFSErr(err)
 	}

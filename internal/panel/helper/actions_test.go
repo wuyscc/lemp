@@ -13,6 +13,7 @@ import (
 
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
+	"meow/internal/panel/helper/rpc"
 )
 
 type call []string
@@ -63,12 +64,12 @@ func newTestServer(t *testing.T, roots ...string) (*Server, *fakeExec) {
 	return s, fx
 }
 
-func do(s *Server, action string, args any) Response {
+func do(s *Server, action string, args any) rpc.Response {
 	raw, _ := json.Marshal(args)
-	return s.Handle(context.Background(), Request{Action: action, Args: raw})
+	return s.Handle(context.Background(), rpc.Request{Action: action, Args: raw})
 }
 
-func wantCode(t *testing.T, r Response, code string) {
+func wantCode(t *testing.T, r rpc.Response, code string) {
 	t.Helper()
 	if code == "" {
 		if !r.OK || r.Error != nil {
@@ -83,7 +84,7 @@ func wantCode(t *testing.T, r Response, code string) {
 
 func TestUnitsFromEnv(t *testing.T) {
 	e := &state.Env{PHP: []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}, {Ver: "8.2", FPMService: "php-fpm"}}, DB: state.DB{Service: "mariadb"}}
-	got := Units(e)
+	got := rpc.Units(e)
 	want := []string{"nginx", "php8.3-fpm", "php-fpm", "mariadb"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
@@ -107,8 +108,8 @@ func TestNewRejectsBadConfig(t *testing.T) {
 
 func TestUnknownAction(t *testing.T) {
 	s, fx := newTestServer(t)
-	wantCode(t, do(s, "shell.exec", map[string]string{"cmd": "id"}), CodeUnknownAction)
-	wantCode(t, do(s, "", nil), CodeUnknownAction)
+	wantCode(t, do(s, "shell.exec", map[string]string{"cmd": "id"}), rpc.CodeUnknownAction)
+	wantCode(t, do(s, "", nil), rpc.CodeUnknownAction)
 	if len(fx.calls) != 0 {
 		t.Fatal(fx.calls)
 	}
@@ -116,16 +117,16 @@ func TestUnknownAction(t *testing.T) {
 
 func TestSvcControl(t *testing.T) {
 	s, fx := newTestServer(t)
-	wantCode(t, do(s, ActionSvcControl, SvcControlArgs{Unit: "php8.3-fpm", Op: "restart"}), "")
+	wantCode(t, do(s, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: "php8.3-fpm", Op: "restart"}), "")
 	if want := (call{"systemctl", "restart", "--", "php8.3-fpm"}); !reflect.DeepEqual(fx.calls, []call{want}) {
 		t.Fatalf("calls %v", fx.calls)
 	}
 
 	fx.calls = nil
 	fx.out["systemctl show --property=ActiveState --value -- mariadb"] = []byte("active\n")
-	r := do(s, ActionSvcControl, SvcControlArgs{Unit: "mariadb", Op: "status"})
+	r := do(s, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: "mariadb", Op: "status"})
 	wantCode(t, r, "")
-	var res SvcControlResult
+	var res rpc.SvcControlResult
 	json.Unmarshal(r.Data, &res)
 	if res.State != "active" {
 		t.Fatalf("state %q", res.State)
@@ -135,18 +136,18 @@ func TestSvcControl(t *testing.T) {
 func TestSvcControlValidation(t *testing.T) {
 	s, fx := newTestServer(t)
 	for _, a := range []any{
-		SvcControlArgs{Unit: "sshd", Op: "stop"},
-		SvcControlArgs{Unit: "nginx; reboot", Op: "stop"},
-		SvcControlArgs{Unit: "--help", Op: "stop"},
-		SvcControlArgs{Unit: "nginx", Op: "enable"},
-		SvcControlArgs{Unit: "nginx", Op: ""},
+		rpc.SvcControlArgs{Unit: "sshd", Op: "stop"},
+		rpc.SvcControlArgs{Unit: "nginx; reboot", Op: "stop"},
+		rpc.SvcControlArgs{Unit: "--help", Op: "stop"},
+		rpc.SvcControlArgs{Unit: "nginx", Op: "enable"},
+		rpc.SvcControlArgs{Unit: "nginx", Op: ""},
 		map[string]string{"unit": "nginx", "op": "stop", "extra": "x"},
 		"not an object",
 	} {
-		wantCode(t, do(s, ActionSvcControl, a), CodeInvalidArgs)
+		wantCode(t, do(s, rpc.ActionSvcControl, a), rpc.CodeInvalidArgs)
 	}
-	r := s.Handle(context.Background(), Request{Action: ActionSvcControl, Args: json.RawMessage(`{"unit":"nginx","op":"stop"}{"unit":"x"}`)})
-	wantCode(t, r, CodeInvalidArgs)
+	r := s.Handle(context.Background(), rpc.Request{Action: rpc.ActionSvcControl, Args: json.RawMessage(`{"unit":"nginx","op":"stop"}{"unit":"x"}`)})
+	wantCode(t, r, rpc.CodeInvalidArgs)
 	if len(fx.calls) != 0 {
 		t.Fatal(fx.calls)
 	}
@@ -155,18 +156,18 @@ func TestSvcControlValidation(t *testing.T) {
 func TestSvcControlExecErrors(t *testing.T) {
 	s, fx := newTestServer(t)
 	fx.fail["systemctl stop -- nginx"] = errors.New("exit status 1")
-	wantCode(t, do(s, ActionSvcControl, SvcControlArgs{Unit: "nginx", Op: "stop"}), CodeExecFailed)
+	wantCode(t, do(s, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: "nginx", Op: "stop"}), rpc.CodeExecFailed)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	fx.fail["systemctl start -- nginx"] = context.Canceled
-	raw, _ := json.Marshal(SvcControlArgs{Unit: "nginx", Op: "start"})
-	wantCode(t, s.Handle(ctx, Request{Action: ActionSvcControl, Args: raw}), CodeTimeout)
+	raw, _ := json.Marshal(rpc.SvcControlArgs{Unit: "nginx", Op: "start"})
+	wantCode(t, s.Handle(ctx, rpc.Request{Action: rpc.ActionSvcControl, Args: raw}), rpc.CodeTimeout)
 }
 
 func TestNginxTestReload(t *testing.T) {
 	s, fx := newTestServer(t)
-	wantCode(t, do(s, ActionNginxTestReload, nil), "")
+	wantCode(t, do(s, rpc.ActionNginxTestReload, nil), "")
 	want := []call{{"nginx", "-t"}, {"systemctl", "reload", "--", "nginx"}}
 	if !reflect.DeepEqual(fx.calls, want) {
 		t.Fatalf("calls %v", fx.calls)
@@ -175,8 +176,8 @@ func TestNginxTestReload(t *testing.T) {
 	fx.calls = nil
 	fx.out["nginx -t"] = []byte("nginx: [emerg] unexpected \"}\"")
 	fx.fail["nginx -t"] = errors.New("exit status 1")
-	r := do(s, ActionNginxTestReload, nil)
-	wantCode(t, r, CodeNginxTestFailed)
+	r := do(s, rpc.ActionNginxTestReload, nil)
+	wantCode(t, r, rpc.CodeNginxTestFailed)
 	if !strings.Contains(r.Error.Message, "emerg") {
 		t.Fatalf("message %q", r.Error.Message)
 	}
@@ -184,7 +185,7 @@ func TestNginxTestReload(t *testing.T) {
 		t.Fatalf("reloaded after failed test: %v", fx.calls)
 	}
 
-	wantCode(t, do(s, ActionNginxTestReload, map[string]string{"x": "y"}), CodeInvalidArgs)
+	wantCode(t, do(s, rpc.ActionNginxTestReload, map[string]string{"x": "y"}), rpc.CodeInvalidArgs)
 }
 
 // --- fs.write_atomic ---
@@ -207,14 +208,14 @@ func TestWriteAtomicNewAndReplace(t *testing.T) {
 	s, root, _ := jailFixture(t)
 	p := filepath.Join(root, "site", "conf", "a.conf")
 
-	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "one"}), "")
+	wantCode(t, do(s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: p, Content: "one"}), "")
 	assertFile(t, p, "one", 0o644)
 
 	os.Chmod(p, 0o640)
-	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "two"}), "")
+	wantCode(t, do(s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: p, Content: "two"}), "")
 	assertFile(t, p, "two", 0o640) // existing mode preserved
 
-	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "three", Mode: 0o600}), "")
+	wantCode(t, do(s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: p, Content: "three", Mode: 0o600}), "")
 	assertFile(t, p, "three", 0o600)
 
 	ents, _ := os.ReadDir(filepath.Dir(p))
@@ -226,12 +227,12 @@ func TestWriteAtomicNewAndReplace(t *testing.T) {
 func TestWriteAtomicSymlinkInsideRootAllowed(t *testing.T) {
 	s, root, _ := jailFixture(t)
 	os.Symlink("site", filepath.Join(root, "alias"))
-	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: filepath.Join(root, "alias", "b.conf"), Content: "x"}), "")
+	wantCode(t, do(s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: filepath.Join(root, "alias", "b.conf"), Content: "x"}), "")
 	assertFile(t, filepath.Join(root, "site", "b.conf"), "x", 0o644)
 
 	// os.Root treats absolute symlinks as escapes even when they point inside.
 	os.Symlink(filepath.Join(root, "site"), filepath.Join(root, "abs"))
-	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: filepath.Join(root, "abs", "c.conf"), Content: "x"}), CodePathEscape)
+	wantCode(t, do(s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: filepath.Join(root, "abs", "c.conf"), Content: "x"}), rpc.CodePathEscape)
 }
 
 func TestWriteAtomicJailEscapes(t *testing.T) {
@@ -243,27 +244,27 @@ func TestWriteAtomicJailEscapes(t *testing.T) {
 	os.Symlink(filepath.Join(root, "evil"), filepath.Join(root, "hop")) // chained symlink
 
 	cases := map[string]string{
-		filepath.Join(outside, "x"):              CodePathEscape,
-		root:                                     CodePathEscape,
-		root + "x/a":                             CodePathEscape, // sibling sharing prefix
-		"/etc/passwd":                            CodePathEscape,
-		filepath.Join(root, "evil", "victim"):    CodePathEscape,
-		filepath.Join(root, "evil", "new"):       CodePathEscape,
-		filepath.Join(root, "hop", "victim"):     CodePathEscape,
-		filepath.Join(root, "site", "link.conf"): CodePathEscape,
-		filepath.Join(root, "site"):              CodePathEscape, // directory target
-		root + "/site/../../outside/victim":      CodeInvalidArgs,
-		root + "/site/./a":                       CodeInvalidArgs,
-		root + "//site/a":                        CodeInvalidArgs,
-		root + "/site/a/":                        CodeInvalidArgs,
-		"site/a":                                 CodeInvalidArgs,
-		"":                                       CodeInvalidArgs,
-		root + "/site/a\x00b":                    CodeInvalidArgs,
-		filepath.Join(root, "missing", "dir", "a"): CodeInvalidArgs,
+		filepath.Join(outside, "x"):              rpc.CodePathEscape,
+		root:                                     rpc.CodePathEscape,
+		root + "x/a":                             rpc.CodePathEscape, // sibling sharing prefix
+		"/etc/passwd":                            rpc.CodePathEscape,
+		filepath.Join(root, "evil", "victim"):    rpc.CodePathEscape,
+		filepath.Join(root, "evil", "new"):       rpc.CodePathEscape,
+		filepath.Join(root, "hop", "victim"):     rpc.CodePathEscape,
+		filepath.Join(root, "site", "link.conf"): rpc.CodePathEscape,
+		filepath.Join(root, "site"):              rpc.CodePathEscape, // directory target
+		root + "/site/../../outside/victim":      rpc.CodeInvalidArgs,
+		root + "/site/./a":                       rpc.CodeInvalidArgs,
+		root + "//site/a":                        rpc.CodeInvalidArgs,
+		root + "/site/a/":                        rpc.CodeInvalidArgs,
+		"site/a":                                 rpc.CodeInvalidArgs,
+		"":                                       rpc.CodeInvalidArgs,
+		root + "/site/a\x00b":                    rpc.CodeInvalidArgs,
+		filepath.Join(root, "missing", "dir", "a"): rpc.CodeInvalidArgs,
 	}
 	for p, code := range cases {
 		t.Run(p, func(t *testing.T) {
-			wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "pwned"}), code)
+			wantCode(t, do(s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: p, Content: "pwned"}), code)
 		})
 	}
 	assertFile(t, victim, "orig", 0o644)
@@ -279,13 +280,13 @@ func TestWriteAtomicValidation(t *testing.T) {
 	s, root, _ := jailFixture(t)
 	p := filepath.Join(root, "site", "a")
 	for _, a := range []any{
-		WriteAtomicArgs{Path: p, Content: "x", Mode: 0o777},
-		WriteAtomicArgs{Path: p, Content: "x", Mode: 0o4755},
-		WriteAtomicArgs{Path: p, Content: "x", Mode: 0o666},
-		WriteAtomicArgs{Path: p, Content: strings.Repeat("a", MaxContentBytes+1)},
+		rpc.WriteAtomicArgs{Path: p, Content: "x", Mode: 0o777},
+		rpc.WriteAtomicArgs{Path: p, Content: "x", Mode: 0o4755},
+		rpc.WriteAtomicArgs{Path: p, Content: "x", Mode: 0o666},
+		rpc.WriteAtomicArgs{Path: p, Content: strings.Repeat("a", rpc.MaxContentBytes+1)},
 		map[string]any{"path": p, "content": "x", "owner": "root"},
 	} {
-		wantCode(t, do(s, ActionFSWriteAtomic, a), CodeInvalidArgs)
+		wantCode(t, do(s, rpc.ActionFSWriteAtomic, a), rpc.CodeInvalidArgs)
 	}
 	if _, err := os.Stat(p); err == nil {
 		t.Fatal("file written despite invalid args")
@@ -345,10 +346,10 @@ func TestWriteAtomicNginxDirRefused(t *testing.T) {
 		filepath.Join(ls, "sub", "x.conf"),
 	} {
 		t.Run(p, func(t *testing.T) {
-			wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "load_module /x.so;"}), CodePathEscape)
+			wantCode(t, do(s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: p, Content: "load_module /x.so;"}), rpc.CodePathEscape)
 		})
 	}
-	wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: sites + "/x/../lemp-sites.conf", Content: "x"}), CodeInvalidArgs)
+	wantCode(t, do(s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: sites + "/x/../lemp-sites.conf", Content: "x"}), rpc.CodeInvalidArgs)
 	if ents, _ := os.ReadDir(ls); len(ents) != 1 { // only "sub"
 		t.Fatalf("nginx dir modified: %v", ents)
 	}
@@ -360,7 +361,7 @@ func TestWriteAtomicSitesRootCannotReachNginxDir(t *testing.T) {
 	rel, _ := filepath.Rel(sites, filepath.Join(nc, "lemp-sites"))
 	os.Symlink(rel, filepath.Join(sites, "rel"))
 	for _, p := range []string{filepath.Join(sites, "abs", "evil.conf"), filepath.Join(sites, "rel", "evil.conf")} {
-		wantCode(t, do(s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "x"}), CodePathEscape)
+		wantCode(t, do(s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: p, Content: "x"}), rpc.CodePathEscape)
 	}
 	if ents, _ := os.ReadDir(filepath.Join(nc, "lemp-sites")); len(ents) != 1 { // only "sub"
 		t.Fatalf("nginx dir modified: %v", ents)

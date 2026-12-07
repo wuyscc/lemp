@@ -9,6 +9,7 @@ import (
 
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
+	"meow/internal/panel/helper/rpc"
 )
 
 // snippetVars are non-default values that exercise the branches of a template.
@@ -38,7 +39,7 @@ func TestSnippetsGolden(t *testing.T) {
 					if c.tag != "" && c.vars == nil {
 						continue
 					}
-					p, err := s.planSnippet(NginxSnippetArgs{Domain: "example.com", Name: sn.Name, Vars: c.vars})
+					p, err := s.planSnippet(rpc.NginxSnippetArgs{Domain: "example.com", Name: sn.Name, Vars: c.vars})
 					if err != nil {
 						t.Fatalf("%s: %v", sn.Name, err)
 					}
@@ -55,7 +56,7 @@ func TestVhostSnippetIncludesGolden(t *testing.T) {
 	for layout, envFile := range map[string]string{"debian": "env.json", "rhel": "env-rhel.json"} {
 		t.Run(layout, func(t *testing.T) {
 			s := layoutServer(t, envFile)
-			v, err := s.renderVhost(VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
+			v, err := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
 				Snippets: []string{"security-headers", "rate-limit", "gzip"}}, site.Vhost{}, "")
 			if err != nil {
 				t.Fatal(err)
@@ -67,8 +68,8 @@ func TestVhostSnippetIncludesGolden(t *testing.T) {
 
 func TestVhostWithoutSnippetsUnchanged(t *testing.T) {
 	s := layoutServer(t, "env.json")
-	a, _ := s.renderVhost(VhostArgs{Domain: "example.com", PHP: "8.3"}, site.Vhost{}, "")
-	b, _ := s.renderVhost(VhostArgs{Domain: "example.com", PHP: "8.3", Snippets: []string{}}, site.Vhost{}, "")
+	a, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3"}, site.Vhost{}, "")
+	b, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Snippets: []string{}}, site.Vhost{}, "")
 	if a != b || strings.Contains(a, "snippets/example.com--") {
 		t.Fatal("empty snippet list changed the vhost")
 	}
@@ -77,12 +78,12 @@ func TestVhostWithoutSnippetsUnchanged(t *testing.T) {
 func TestWriteVhostRejectsUnknownSnippet(t *testing.T) {
 	f := newSiteFix(t)
 	for _, n := range [][]string{{"nope"}, {"../x"}, {"gzip", "gzip"}} {
-		wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", Snippets: n}), CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", Snippets: n}), rpc.CodeInvalidArgs)
 	}
 }
 
-func snip(name string, vars map[string]string) NginxSnippetArgs {
-	return NginxSnippetArgs{Domain: "example.com", Name: name, Vars: vars}
+func snip(name string, vars map[string]string) rpc.NginxSnippetArgs {
+	return rpc.NginxSnippetArgs{Domain: "example.com", Name: name, Vars: vars}
 }
 
 func TestSnippetList(t *testing.T) {
@@ -90,9 +91,9 @@ func TestSnippetList(t *testing.T) {
 	os.MkdirAll(filepath.Join(f.nginx, "snippets"), 0o755)
 	p, _ := f.s.planSnippet(snip("gzip", nil))
 	os.WriteFile(filepath.Join(f.nginx, p.files[0].Name), []byte(p.files[0].Content), 0o644)
-	r := do(f.s, ActionNginxSnippetList, NginxSnippetListArgs{Domain: "example.com"})
+	r := do(f.s, rpc.ActionNginxSnippetList, rpc.NginxSnippetListArgs{Domain: "example.com"})
 	wantCode(t, r, "")
-	res := decode[NginxSnippetListResult](t, r)
+	res := decode[rpc.NginxSnippetListResult](t, r)
 	if len(res.Snippets) != len(snippets.Catalogue()) {
 		t.Fatalf("catalogue size %d", len(res.Snippets))
 	}
@@ -101,14 +102,14 @@ func TestSnippetList(t *testing.T) {
 			t.Errorf("%s applied=%v", sn.Name, sn.Applied)
 		}
 	}
-	wantCode(t, do(f.s, ActionNginxSnippetList, NginxSnippetListArgs{Domain: "../x"}), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetList, rpc.NginxSnippetListArgs{Domain: "../x"}), rpc.CodeInvalidArgs)
 }
 
 func TestSnippetPreviewWritesNothing(t *testing.T) {
 	f := newSiteFix(t)
-	r := do(f.s, ActionNginxSnippetPreview, snip("security-headers", map[string]string{"hsts": "true"}))
+	r := do(f.s, rpc.ActionNginxSnippetPreview, snip("security-headers", map[string]string{"hsts": "true"}))
 	wantCode(t, r, "")
-	res := decode[NginxSnippetResult](t, r)
+	res := decode[rpc.NginxSnippetResult](t, r)
 	if len(res.Files) != 1 || !strings.Contains(res.Files[0].Content, "Strict-Transport-Security") || res.Vars["hsts_max_age"] != "15552000" {
 		t.Fatalf("%+v", res)
 	}
@@ -120,12 +121,12 @@ func TestSnippetPreviewWritesNothing(t *testing.T) {
 	}
 
 	failStage(f, "nginx: [emerg] nope")
-	wantCode(t, do(f.s, ActionNginxSnippetPreview, snip("gzip", nil)), CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetPreview, snip("gzip", nil)), rpc.CodeNginxTestFailed)
 }
 
 func TestSnippetHostileInput(t *testing.T) {
 	f := newSiteFix(t)
-	for _, a := range []NginxSnippetArgs{
+	for _, a := range []rpc.NginxSnippetArgs{
 		snip("gzip", map[string]string{"level": "5; return 200"}),
 		snip("gzip", map[string]string{"level": "5\n}"}),
 		snip("gzip", map[string]string{"unknown": "1"}),
@@ -137,8 +138,8 @@ func TestSnippetHostileInput(t *testing.T) {
 		{Domain: "a b.com", Name: "gzip"},
 		snip("../gzip", nil),
 	} {
-		for _, act := range []string{ActionNginxSnippetPreview, ActionNginxSnippetApply} {
-			wantCode(t, do(f.s, act, a), CodeInvalidArgs)
+		for _, act := range []string{rpc.ActionNginxSnippetPreview, rpc.ActionNginxSnippetApply} {
+			wantCode(t, do(f.s, act, a), rpc.CodeInvalidArgs)
 		}
 	}
 	if len(f.fx.calls) != 0 {
@@ -148,9 +149,9 @@ func TestSnippetHostileInput(t *testing.T) {
 
 func TestSnippetApplyWritesAndReloads(t *testing.T) {
 	f := newSiteFix(t)
-	r := do(f.s, ActionNginxSnippetApply, snip("rate-limit", map[string]string{"rate": "5"}))
+	r := do(f.s, rpc.ActionNginxSnippetApply, snip("rate-limit", map[string]string{"rate": "5"}))
 	wantCode(t, r, "")
-	res := decode[NginxSnippetResult](t, r)
+	res := decode[rpc.NginxSnippetResult](t, r)
 	if len(res.Files) != 2 || res.Vars["rate"] != "5" {
 		t.Fatalf("%+v", res)
 	}
@@ -165,7 +166,7 @@ func TestSnippetApplyWritesAndReloads(t *testing.T) {
 		t.Fatal("test vhost leaked into the live tree")
 	}
 	// The snippet shows as its own state in the file list.
-	l := decode[NginxFileListResult](t, do(f.s, ActionNginxFileList, struct{}{}))
+	l := decode[rpc.NginxFileListResult](t, do(f.s, rpc.ActionNginxFileList, struct{}{}))
 	if len(l.Files) != 2 || l.Files[0].State != "snippet" {
 		t.Fatalf("%+v", l.Files)
 	}
@@ -185,7 +186,7 @@ func equalCalls(a, b []call) bool {
 
 func TestSnippetApplyRollsBack(t *testing.T) {
 	f := newSiteFix(t)
-	wantCode(t, do(f.s, ActionNginxSnippetApply, snip("rate-limit", map[string]string{"rate": "5"})), "")
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetApply, snip("rate-limit", map[string]string{"rate": "5"})), "")
 	file := filepath.Join(f.nginx, "snippets", "example.com--rate-limit.conf")
 	httpFile := filepath.Join(f.nginx, "snippets", "example.com--rate-limit.http.conf")
 	oldA, oldB := readOr(file, ""), readOr(httpFile, "")
@@ -193,7 +194,7 @@ func TestSnippetApplyRollsBack(t *testing.T) {
 	// Staged test fails: nothing changes, live nginx is not run.
 	f.fx.calls = nil
 	failStage(f, "nginx: [emerg] bad")
-	wantCode(t, do(f.s, ActionNginxSnippetApply, snip("rate-limit", map[string]string{"rate": "9"})), CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetApply, snip("rate-limit", map[string]string{"rate": "9"})), rpc.CodeNginxTestFailed)
 	assertFile(t, file, oldA, 0o644)
 	assertFile(t, httpFile, oldB, 0o644)
 	if _, rest := stagedCalls(f); len(rest) != 0 {
@@ -204,7 +205,7 @@ func TestSnippetApplyRollsBack(t *testing.T) {
 	f.fx.on = nil
 	f.fx.calls = nil
 	f.fx.fail["nginx -t"] = errors.New("exit status 1")
-	wantCode(t, do(f.s, ActionNginxSnippetApply, snip("rate-limit", map[string]string{"rate": "9"})), CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetApply, snip("rate-limit", map[string]string{"rate": "9"})), rpc.CodeNginxTestFailed)
 	assertFile(t, file, oldA, 0o644)
 	assertFile(t, httpFile, oldB, 0o644)
 	for _, c := range f.fx.calls {
@@ -216,7 +217,7 @@ func TestSnippetApplyRollsBack(t *testing.T) {
 	// A first-time apply that fails leaves no file behind.
 	g := newSiteFix(t)
 	g.fx.fail["nginx -t"] = errors.New("exit status 1")
-	wantCode(t, do(g.s, ActionNginxSnippetApply, snip("gzip", nil)), CodeNginxTestFailed)
+	wantCode(t, do(g.s, rpc.ActionNginxSnippetApply, snip("gzip", nil)), rpc.CodeNginxTestFailed)
 	if _, err := os.Stat(filepath.Join(g.nginx, "snippets", "example.com--gzip.conf")); err == nil {
 		t.Fatal("file left after rollback")
 	}
@@ -227,13 +228,13 @@ func TestSnippetApplyRefusesHandEditedFile(t *testing.T) {
 	os.MkdirAll(filepath.Join(f.nginx, "snippets"), 0o755)
 	file := filepath.Join(f.nginx, "snippets", "example.com--gzip.conf")
 	os.WriteFile(file, []byte("gzip off;\n"), 0o644)
-	wantCode(t, do(f.s, ActionNginxSnippetApply, snip("gzip", nil)), CodeConflict)
-	wantCode(t, do(f.s, ActionNginxSnippetRemove, snip("gzip", nil)), CodeConflict)
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetApply, snip("gzip", nil)), rpc.CodeConflict)
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetRemove, snip("gzip", nil)), rpc.CodeConflict)
 	assertFile(t, file, "gzip off;\n", 0o644)
 
 	a := snip("gzip", nil)
 	a.Reset = true
-	wantCode(t, do(f.s, ActionNginxSnippetApply, a), "")
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetApply, a), "")
 	if !snippets.Owned(readOr(file, "")) {
 		t.Fatal("reset did not rewrite the file")
 	}
@@ -252,7 +253,7 @@ func TestSnippetStagedWithLiveVhost(t *testing.T) {
 		}
 		return nil, nil, false
 	}
-	wantCode(t, do(f.s, ActionNginxSnippetPreview, snip("gzip", nil)), "")
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetPreview, snip("gzip", nil)), "")
 	if staged != "" {
 		t.Fatal("throwaway vhost used although the live vhost includes the snippet")
 	}
@@ -260,14 +261,14 @@ func TestSnippetStagedWithLiveVhost(t *testing.T) {
 
 func TestSnippetRemove(t *testing.T) {
 	f := newSiteFix(t)
-	wantCode(t, do(f.s, ActionNginxSnippetApply, snip("rate-limit", nil)), "")
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetApply, snip("rate-limit", nil)), "")
 	file := filepath.Join(f.nginx, "snippets", "example.com--rate-limit.conf")
 	httpFile := filepath.Join(f.nginx, "snippets", "example.com--rate-limit.http.conf")
 	before := readOr(file, "")
 
 	// nginx rejects the result (a vhost still includes it): restored.
 	f.fx.fail["nginx -t"] = errors.New("exit status 1")
-	wantCode(t, do(f.s, ActionNginxSnippetRemove, snip("rate-limit", nil)), CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetRemove, snip("rate-limit", nil)), rpc.CodeNginxTestFailed)
 	assertFile(t, file, before, 0o644)
 	if readOr(httpFile, "") == "" {
 		t.Fatal("http part lost on rollback")
@@ -275,7 +276,7 @@ func TestSnippetRemove(t *testing.T) {
 
 	delete(f.fx.fail, "nginx -t")
 	f.fx.calls = nil
-	wantCode(t, do(f.s, ActionNginxSnippetRemove, snip("rate-limit", nil)), "")
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetRemove, snip("rate-limit", nil)), "")
 	for _, p := range []string{file, httpFile} {
 		if _, err := os.Stat(p); err == nil {
 			t.Fatalf("%s still there", p)
@@ -287,7 +288,7 @@ func TestSnippetRemove(t *testing.T) {
 
 	// Removing what is not there is a no-op: no nginx run.
 	f.fx.calls = nil
-	wantCode(t, do(f.s, ActionNginxSnippetRemove, snip("rate-limit", nil)), "")
+	wantCode(t, do(f.s, rpc.ActionNginxSnippetRemove, snip("rate-limit", nil)), "")
 	if len(f.fx.calls) != 0 {
 		t.Fatalf("calls: %v", f.fx.calls)
 	}

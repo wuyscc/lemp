@@ -14,6 +14,7 @@ import (
 
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
+	"meow/internal/panel/helper/rpc"
 )
 
 const testPass = "S3cret-Pa55word!"
@@ -80,23 +81,23 @@ func TestDBActionsGolden(t *testing.T) {
 			args   any
 			sql    []string
 		}{
-			{ActionDBCreate, DBCreateArgs{Name: "shop_db", Charset: "utf8mb4", Collation: "utf8mb4_unicode_ci"},
+			{rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "shop_db", Charset: "utf8mb4", Collation: "utf8mb4_unicode_ci"},
 				[]string{"CREATE DATABASE `shop_db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"}},
-			{ActionDBCreate, DBCreateArgs{Name: "legacy", Charset: "latin1", Collation: "latin1_swedish_ci"},
+			{rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "legacy", Charset: "latin1", Collation: "latin1_swedish_ci"},
 				[]string{"CREATE DATABASE `legacy` CHARACTER SET latin1 COLLATE latin1_swedish_ci;\n"}},
-			{ActionDBDrop, DBNameArgs{Name: "shop_db"}, []string{"DROP DATABASE IF EXISTS `shop_db`;\n"}},
-			{ActionDBUserCreate, DBUserArgs{User: "app", Host: "localhost", Password: testPass},
+			{rpc.ActionDBDrop, rpc.DBNameArgs{Name: "shop_db"}, []string{"DROP DATABASE IF EXISTS `shop_db`;\n"}},
+			{rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "app", Host: "localhost", Password: testPass},
 				[]string{"CREATE USER 'app'@'localhost' IDENTIFIED BY '" + testPass + "';\n"}},
-			{ActionDBUserSetPassword, DBUserArgs{User: "app", Host: "127.0.0.1", Password: testPass},
+			{rpc.ActionDBUserSetPassword, rpc.DBUserArgs{User: "app", Host: "127.0.0.1", Password: testPass},
 				[]string{"ALTER USER 'app'@'127.0.0.1' IDENTIFIED BY '" + testPass + "';\n"}},
-			{ActionDBUserDrop, DBUserRef{User: "app", Host: "localhost"}, []string{"DROP USER IF EXISTS 'app'@'localhost';\n"}},
-			{ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "read_only"},
+			{rpc.ActionDBUserDrop, rpc.DBUserRef{User: "app", Host: "localhost"}, []string{"DROP USER IF EXISTS 'app'@'localhost';\n"}},
+			{rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "read_only"},
 				[]string{revoke, revokeGO, grant(engine, "SELECT, SHOW VIEW")}},
-			{ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "read_write"},
+			{rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "read_write"},
 				[]string{revoke, revokeGO, grant(engine, "SELECT, INSERT, UPDATE, DELETE, CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, SHOW VIEW")}},
-			{ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "all"},
+			{rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "all"},
 				[]string{revoke, revokeGO, grant(engine, "ALL PRIVILEGES")}},
-			{ActionDBGrantRevoke, DBGrantRef{DB: "shop_db", User: "app", Host: "localhost"}, []string{revoke, revokeGO}},
+			{rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: "shop_db", User: "app", Host: "localhost"}, []string{revoke, revokeGO}},
 		}
 		db := map[string]state.DB{"mariadb": mariadbDB, "mysql": mysqlRHEL}[engine]
 		for _, c := range cases {
@@ -119,7 +120,7 @@ func TestDBActionsGolden(t *testing.T) {
 
 func TestDBActionsNeedEngine(t *testing.T) {
 	s, fx := newDBServer(t, state.DB{})
-	wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: "shop", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), CodeInvalidArgs)
+	wantCode(t, do(s, rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "shop", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), rpc.CodeInvalidArgs)
 	if len(fx.calls) != 0 {
 		t.Fatal(fx.calls)
 	}
@@ -146,34 +147,34 @@ func TestDBActionsRejectHostileInput(t *testing.T) {
 	var cases []tc
 	for _, id := range hostileIdents {
 		cases = append(cases,
-			tc{ActionDBCreate, DBCreateArgs{Name: id, Charset: "utf8mb4", Collation: "utf8mb4_bin"}},
-			tc{ActionDBDrop, DBNameArgs{Name: id}},
-			tc{ActionDBUserCreate, DBUserArgs{User: id, Host: "localhost", Password: testPass}},
-			tc{ActionDBUserSetPassword, DBUserArgs{User: id, Host: "localhost", Password: testPass}},
-			tc{ActionDBUserDrop, DBUserRef{User: id, Host: "localhost"}},
-			tc{ActionDBGrantSet, DBGrantArgs{DB: id, User: "app", Host: "localhost", Privileges: "all"}},
-			tc{ActionDBGrantSet, DBGrantArgs{DB: "shop", User: id, Host: "localhost", Privileges: "all"}},
-			tc{ActionDBGrantRevoke, DBGrantRef{DB: id, User: "app", Host: "localhost"}},
-			tc{ActionDBGrantRevoke, DBGrantRef{DB: "shop", User: id, Host: "localhost"}},
+			tc{rpc.ActionDBCreate, rpc.DBCreateArgs{Name: id, Charset: "utf8mb4", Collation: "utf8mb4_bin"}},
+			tc{rpc.ActionDBDrop, rpc.DBNameArgs{Name: id}},
+			tc{rpc.ActionDBUserCreate, rpc.DBUserArgs{User: id, Host: "localhost", Password: testPass}},
+			tc{rpc.ActionDBUserSetPassword, rpc.DBUserArgs{User: id, Host: "localhost", Password: testPass}},
+			tc{rpc.ActionDBUserDrop, rpc.DBUserRef{User: id, Host: "localhost"}},
+			tc{rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: id, User: "app", Host: "localhost", Privileges: "all"}},
+			tc{rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop", User: id, Host: "localhost", Privileges: "all"}},
+			tc{rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: id, User: "app", Host: "localhost"}},
+			tc{rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: "shop", User: id, Host: "localhost"}},
 		)
 	}
 	for _, pw := range hostilePasswords {
 		cases = append(cases,
-			tc{ActionDBUserCreate, DBUserArgs{User: "app", Host: "localhost", Password: pw}},
-			tc{ActionDBUserSetPassword, DBUserArgs{User: "app", Host: "localhost", Password: pw}})
+			tc{rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "app", Host: "localhost", Password: pw}},
+			tc{rpc.ActionDBUserSetPassword, rpc.DBUserArgs{User: "app", Host: "localhost", Password: pw}})
 	}
 	for _, h := range []string{"", "%", "10.0.0.1", "localhost'", "localhost\n", "LOCALHOST", "::1", "example.com"} {
 		cases = append(cases,
-			tc{ActionDBUserCreate, DBUserArgs{User: "app", Host: h, Password: testPass}},
-			tc{ActionDBUserDrop, DBUserRef{User: "app", Host: h}},
-			tc{ActionDBGrantSet, DBGrantArgs{DB: "shop", User: "app", Host: h, Privileges: "all"}})
+			tc{rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "app", Host: h, Password: testPass}},
+			tc{rpc.ActionDBUserDrop, rpc.DBUserRef{User: "app", Host: h}},
+			tc{rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop", User: "app", Host: h, Privileges: "all"}})
 	}
 	for _, p := range []string{"", "ALL", "all privileges", "SUPER", "all, GRANT OPTION", "read_only;", "grant"} {
-		cases = append(cases, tc{ActionDBGrantSet, DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: p}})
+		cases = append(cases, tc{rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: p}})
 	}
 	for _, cs := range [][2]string{{"", ""}, {"utf8mb4", ""}, {"utf8mb4", "latin1_bin"}, {"utf8", "utf8_general_ci"},
 		{"utf8mb4", "utf8mb4_bin; DROP"}, {"binary", "binary"}} {
-		cases = append(cases, tc{ActionDBCreate, DBCreateArgs{Name: "shop", Charset: cs[0], Collation: cs[1]}})
+		cases = append(cases, tc{rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "shop", Charset: cs[0], Collation: cs[1]}})
 	}
 	// unknown fields (raw SQL, privileges as list, global scope) are refused by strict decoding
 	for _, raw := range []map[string]any{
@@ -181,15 +182,15 @@ func TestDBActionsRejectHostileInput(t *testing.T) {
 		{"db": "shop", "user": "app", "host": "localhost", "privileges": "all", "scope": "*.*"},
 		{"db": "shop", "user": "app", "host": "localhost", "privileges": []string{"SUPER"}},
 	} {
-		action := ActionDBCreate
+		action := rpc.ActionDBCreate
 		if _, ok := raw["db"]; ok {
-			action = ActionDBGrantSet
+			action = rpc.ActionDBGrantSet
 		}
 		cases = append(cases, tc{action, raw})
 	}
 	for _, c := range cases {
 		r := do(s, c.action, c.args)
-		if r.OK || r.Error == nil || r.Error.Code != CodeInvalidArgs {
+		if r.OK || r.Error == nil || r.Error.Code != rpc.CodeInvalidArgs {
 			t.Errorf("%s %#v: accepted (%+v)", c.action, c.args, r.Error)
 		}
 		if r.Error != nil && strings.Contains(r.Error.Message, testPass) {
@@ -235,18 +236,18 @@ func TestDBErrorsHidePassword(t *testing.T) {
 	key := strings.Join(append([]string{"mariadb"}, s.dbArgv()...), " ")
 	fx.out[key] = []byte("ERROR 1064 (42000) at line 1: You have an error in your SQL syntax near '" + testPass + "'")
 	fx.fail[key] = errors.New("exit status 1")
-	c := &Client{Socket: startServer(t, s)}
-	for _, action := range []string{ActionDBUserCreate, ActionDBUserSetPassword} {
-		err := c.Call(ctx5(t), action, DBUserArgs{User: "app", Host: "localhost", Password: testPass}, nil)
-		var he *Error
-		if !errors.As(err, &he) || he.Code != CodeDBFailed || he.Message != "db client failed: ERROR 1064 (42000)" {
+	c := &rpc.Client{Socket: startServer(t, s)}
+	for _, action := range []string{rpc.ActionDBUserCreate, rpc.ActionDBUserSetPassword} {
+		err := c.Call(ctx5(t), action, rpc.DBUserArgs{User: "app", Host: "localhost", Password: testPass}, nil)
+		var he *rpc.Error
+		if !errors.As(err, &he) || he.Code != rpc.CodeDBFailed || he.Message != "db client failed: ERROR 1064 (42000)" {
 			t.Fatalf("%s: %v", action, err)
 		}
 	}
 	// no parsable error line: only the exit status
 	fx.out[key] = []byte("garbage " + testPass)
-	r := do(s, ActionDBUserCreate, DBUserArgs{User: "app", Host: "localhost", Password: testPass})
-	if r.Error == nil || r.Error.Code != CodeDBFailed || strings.Contains(r.Error.Message, testPass) || strings.Contains(r.Error.Message, "garbage") {
+	r := do(s, rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "app", Host: "localhost", Password: testPass})
+	if r.Error == nil || r.Error.Code != rpc.CodeDBFailed || strings.Contains(r.Error.Message, testPass) || strings.Contains(r.Error.Message, "garbage") {
 		t.Fatalf("%+v", r.Error)
 	}
 	if strings.Contains(logs.String(), testPass) {
@@ -259,11 +260,11 @@ func TestDBExistsCodes(t *testing.T) {
 	key := strings.Join(append([]string{"mariadb"}, s.dbArgv()...), " ")
 	fx.fail[key] = errors.New("exit status 1")
 	fx.out[key] = []byte("ERROR 1007 (HY000) at line 1: Can't create database 'shop'; database exists")
-	wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: "shop", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), CodeDBExists)
+	wantCode(t, do(s, rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "shop", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), rpc.CodeDBExists)
 	fx.out[key] = []byte("ERROR 1396 (HY000) at line 1: Operation CREATE USER failed for 'app'@'localhost'")
-	wantCode(t, do(s, ActionDBUserCreate, DBUserArgs{User: "app", Host: "localhost", Password: testPass}), CodeDBExists)
+	wantCode(t, do(s, rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "app", Host: "localhost", Password: testPass}), rpc.CodeDBExists)
 	// 1396 on ALTER USER means the user is missing, not a duplicate
-	wantCode(t, do(s, ActionDBUserSetPassword, DBUserArgs{User: "app", Host: "localhost", Password: testPass}), CodeDBFailed)
+	wantCode(t, do(s, rpc.ActionDBUserSetPassword, rpc.DBUserArgs{User: "app", Host: "localhost", Password: testPass}), rpc.CodeDBFailed)
 }
 
 func TestNewRejectsBadDBConfig(t *testing.T) {
@@ -289,8 +290,8 @@ func TestDBNameTestPrefixReserved(t *testing.T) {
 		if db.ValidName(n) {
 			t.Errorf("accepted %q", n)
 		}
-		wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: n, Charset: "utf8mb4", Collation: "utf8mb4_bin"}), CodeInvalidArgs)
-		wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: n, User: "app", Host: "localhost", Privileges: "all"}), CodeInvalidArgs)
+		wantCode(t, do(s, rpc.ActionDBCreate, rpc.DBCreateArgs{Name: n, Charset: "utf8mb4", Collation: "utf8mb4_bin"}), rpc.CodeInvalidArgs)
+		wantCode(t, do(s, rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: n, User: "app", Host: "localhost", Privileges: "all"}), rpc.CodeInvalidArgs)
 	}
 	for _, n := range []string{"tests", "testshop", "mytest_x"} {
 		if !db.ValidName(n) {
@@ -315,7 +316,7 @@ func sqlFail(code string) ([]byte, error) {
 func TestRevokeNeverGrants(t *testing.T) {
 	s, fx := newDBServer(t, mariadbDB)
 	fx.fn = func(in string) ([]byte, error) { return sqlFail("1141") }
-	wantCode(t, do(s, ActionDBGrantRevoke, DBGrantRef{DB: "shop", User: "app", Host: "localhost"}), "")
+	wantCode(t, do(s, rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: "shop", User: "app", Host: "localhost"}), "")
 	if len(fx.stdin) != 2 {
 		t.Fatalf("%q", fx.stdin)
 	}
@@ -327,7 +328,7 @@ func TestRevokeNeverGrants(t *testing.T) {
 	}
 	for _, code := range []string{"1044", "1045", "1133", "1396"} {
 		fx.fn = func(in string) ([]byte, error) { return sqlFail(code) }
-		wantCode(t, do(s, ActionDBGrantRevoke, DBGrantRef{DB: "shop", User: "app", Host: "localhost"}), CodeDBFailed)
+		wantCode(t, do(s, rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: "shop", User: "app", Host: "localhost"}), rpc.CodeDBFailed)
 	}
 	// 1141 in a GRANT run is not tolerated
 	fx.fn = func(in string) ([]byte, error) {
@@ -336,7 +337,7 @@ func TestRevokeNeverGrants(t *testing.T) {
 		}
 		return sqlFail("1141")
 	}
-	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: "all"}), CodeDBFailed)
+	wantCode(t, do(s, rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: "all"}), rpc.CodeDBFailed)
 }
 
 func TestGrantSetRevokeThenGrant(t *testing.T) {
@@ -348,14 +349,14 @@ func TestGrantSetRevokeThenGrant(t *testing.T) {
 		}
 		return nil, nil
 	}
-	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: "read_only"}), "")
+	wantCode(t, do(s, rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: "read_only"}), "")
 	if len(fx.stdin) != 3 || !strings.HasPrefix(fx.stdin[2], db.NoAutoCreateUser) {
 		t.Fatalf("%q", fx.stdin)
 	}
 	// any other revoke failure stops before the grant
 	fx.stdin = nil
 	fx.fn = func(in string) ([]byte, error) { return sqlFail("1044") }
-	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: "all"}), CodeDBFailed)
+	wantCode(t, do(s, rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop", User: "app", Host: "localhost", Privileges: "all"}), rpc.CodeDBFailed)
 	if len(fx.stdin) != 1 {
 		t.Fatalf("%q", fx.stdin)
 	}
@@ -368,16 +369,16 @@ func TestDBOwnershipEnforced(t *testing.T) {
 		action string
 		args   any
 	}{
-		{ActionDBDrop, DBNameArgs{Name: "wordpress"}},
-		{ActionDBUserDrop, DBUserRef{User: "wp", Host: "localhost"}},
-		{ActionDBUserSetPassword, DBUserArgs{User: "wp", Host: "localhost", Password: testPass}},
-		{ActionDBGrantSet, DBGrantArgs{DB: "wordpress", User: "app", Host: "localhost", Privileges: "all"}},
-		{ActionDBGrantSet, DBGrantArgs{DB: "shop", User: "wp", Host: "localhost", Privileges: "all"}},
-		{ActionDBGrantRevoke, DBGrantRef{DB: "wordpress", User: "app", Host: "localhost"}},
-		{ActionDBGrantRevoke, DBGrantRef{DB: "shop", User: "wp", Host: "localhost"}},
+		{rpc.ActionDBDrop, rpc.DBNameArgs{Name: "wordpress"}},
+		{rpc.ActionDBUserDrop, rpc.DBUserRef{User: "wp", Host: "localhost"}},
+		{rpc.ActionDBUserSetPassword, rpc.DBUserArgs{User: "wp", Host: "localhost", Password: testPass}},
+		{rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "wordpress", User: "app", Host: "localhost", Privileges: "all"}},
+		{rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop", User: "wp", Host: "localhost", Privileges: "all"}},
+		{rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: "wordpress", User: "app", Host: "localhost"}},
+		{rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: "shop", User: "wp", Host: "localhost"}},
 	} {
 		r := do(s, c.action, c.args)
-		wantCode(t, r, CodeInvalidArgs)
+		wantCode(t, r, rpc.CodeInvalidArgs)
 		if r.Error.Message != "object not managed by the panel" {
 			t.Errorf("%s: %q", c.action, r.Error.Message)
 		}
@@ -387,7 +388,7 @@ func TestDBOwnershipEnforced(t *testing.T) {
 	}
 	// a known name with a different host is a different account
 	s2, _ := dbServerAt(t, mariadbDB, filepath.Join(t.TempDir(), "o.json"), &db.Owned{DBs: []string{"shop"}, Users: []string{"app@localhost"}})
-	wantCode(t, do(s2, ActionDBUserDrop, DBUserRef{User: "app", Host: "127.0.0.1"}), CodeInvalidArgs)
+	wantCode(t, do(s2, rpc.ActionDBUserDrop, rpc.DBUserRef{User: "app", Host: "127.0.0.1"}), rpc.CodeInvalidArgs)
 }
 
 // Names are listed only after the SQL succeeded, and unlisted after a drop.
@@ -401,37 +402,37 @@ func TestDBOwnershipLifecycle(t *testing.T) {
 			(strings.Contains(in, "'bloguser'") && slices.Contains(o.Users, "bloguser@localhost"))
 		return nil, nil
 	}
-	wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: "blog", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), "")
-	wantCode(t, do(s, ActionDBUserCreate, DBUserArgs{User: "bloguser", Host: "localhost", Password: testPass}), "")
+	wantCode(t, do(s, rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "blog", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), "")
+	wantCode(t, do(s, rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "bloguser", Host: "localhost", Password: testPass}), "")
 	if listedDuringExec {
 		t.Fatal("listed before the SQL ran")
 	}
 	if o := readOwned(t, path); !reflect.DeepEqual(o, db.Owned{DBs: []string{"blog"}, Users: []string{"bloguser@localhost"}}) {
 		t.Fatalf("%+v", o)
 	}
-	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "blog", User: "bloguser", Host: "localhost", Privileges: "all"}), "")
+	wantCode(t, do(s, rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "blog", User: "bloguser", Host: "localhost", Privileges: "all"}), "")
 
 	// failed create does not list; failed drop keeps the listing
 	fx.fn = func(string) ([]byte, error) { return sqlFail("1044") }
-	wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: "other", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), CodeDBFailed)
-	wantCode(t, do(s, ActionDBUserCreate, DBUserArgs{User: "otheruser", Host: "localhost", Password: testPass}), CodeDBFailed)
-	wantCode(t, do(s, ActionDBDrop, DBNameArgs{Name: "blog"}), CodeDBFailed)
+	wantCode(t, do(s, rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "other", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), rpc.CodeDBFailed)
+	wantCode(t, do(s, rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "otheruser", Host: "localhost", Password: testPass}), rpc.CodeDBFailed)
+	wantCode(t, do(s, rpc.ActionDBDrop, rpc.DBNameArgs{Name: "blog"}), rpc.CodeDBFailed)
 	if o := readOwned(t, path); !reflect.DeepEqual(o, db.Owned{DBs: []string{"blog"}, Users: []string{"bloguser@localhost"}}) {
 		t.Fatalf("%+v", o)
 	}
 
 	fx.fn = nil
-	wantCode(t, do(s, ActionDBDrop, DBNameArgs{Name: "blog"}), "")
-	wantCode(t, do(s, ActionDBUserDrop, DBUserRef{User: "bloguser", Host: "localhost"}), "")
+	wantCode(t, do(s, rpc.ActionDBDrop, rpc.DBNameArgs{Name: "blog"}), "")
+	wantCode(t, do(s, rpc.ActionDBUserDrop, rpc.DBUserRef{User: "bloguser", Host: "localhost"}), "")
 	if o := readOwned(t, path); len(o.DBs)+len(o.Users) != 0 {
 		t.Fatalf("%+v", o)
 	}
-	wantCode(t, do(s, ActionDBDrop, DBNameArgs{Name: "blog"}), CodeInvalidArgs)
+	wantCode(t, do(s, rpc.ActionDBDrop, rpc.DBNameArgs{Name: "blog"}), rpc.CodeInvalidArgs)
 
 	// the list survives a restart
-	wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: "kept", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), "")
+	wantCode(t, do(s, rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "kept", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), "")
 	s2, _ := dbServerAt(t, mariadbDB, path, nil)
-	wantCode(t, do(s2, ActionDBDrop, DBNameArgs{Name: "kept"}), "")
+	wantCode(t, do(s2, rpc.ActionDBDrop, rpc.DBNameArgs{Name: "kept"}), "")
 }
 
 // Atomic write: 0600, exact JSON, no temp files left behind.
@@ -439,7 +440,7 @@ func TestOwnedFileAtomicWrite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "db-owned.json")
 	s, _ := dbServerAt(t, mariadbDB, path, nil)
-	wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: "blog", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), "")
+	wantCode(t, do(s, rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "blog", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), "")
 	fi, err := os.Stat(path)
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("%v %v", err, fi)
@@ -506,8 +507,8 @@ func TestOwnedWriteFailureCompensates(t *testing.T) {
 	os.Chmod(dir, 0o500)
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
 
-	wantCode(t, do(s, ActionDBCreate, DBCreateArgs{Name: "blog", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), CodeIO)
-	wantCode(t, do(s, ActionDBUserCreate, DBUserArgs{User: "bloguser", Host: "localhost", Password: testPass}), CodeIO)
+	wantCode(t, do(s, rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "blog", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), rpc.CodeIO)
+	wantCode(t, do(s, rpc.ActionDBUserCreate, rpc.DBUserArgs{User: "bloguser", Host: "localhost", Password: testPass}), rpc.CodeIO)
 	want := []string{
 		"CREATE DATABASE `blog` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;\n", "DROP DATABASE IF EXISTS `blog`;\n",
 		"CREATE USER 'bloguser'@'localhost' IDENTIFIED BY '" + testPass + "';\n", "DROP USER IF EXISTS 'bloguser'@'localhost';\n",
@@ -516,7 +517,7 @@ func TestOwnedWriteFailureCompensates(t *testing.T) {
 		t.Fatalf("%q", fx.stdin)
 	}
 	// still not owned
-	wantCode(t, do(s, ActionDBDrop, DBNameArgs{Name: "blog"}), CodeInvalidArgs)
+	wantCode(t, do(s, rpc.ActionDBDrop, rpc.DBNameArgs{Name: "blog"}), rpc.CodeInvalidArgs)
 }
 
 const liveListing = "D\tinformation_schema\tutf8\tutf8_general_ci\nD\tshop_db\tutf8mb4\tutf8mb4_bin\nD\twordpress\tutf8mb4\tutf8mb4_unicode_ci\n" +
@@ -526,9 +527,9 @@ const liveListing = "D\tinformation_schema\tutf8\tutf8_general_ci\nD\tshop_db\tu
 func TestDBListAction(t *testing.T) {
 	s, fx := newDBServer(t, mariadbDB)
 	fx.fn = func(string) ([]byte, error) { return []byte(liveListing), nil }
-	r := do(s, ActionDBList, struct{}{})
+	r := do(s, rpc.ActionDBList, struct{}{})
 	wantCode(t, r, "")
-	var got DBListResult
+	var got rpc.DBListResult
 	if err := json.Unmarshal(r.Data, &got); err != nil {
 		t.Fatal(err)
 	}
@@ -541,36 +542,36 @@ func TestDBListAction(t *testing.T) {
 		t.Fatalf("list must be read-only: %q", fx.stdin)
 	}
 	fx.fn = func(string) ([]byte, error) { return sqlFail("1045") }
-	wantCode(t, do(s, ActionDBList, struct{}{}), CodeDBFailed)
+	wantCode(t, do(s, rpc.ActionDBList, struct{}{}), rpc.CodeDBFailed)
 	s2, _ := newDBServer(t, state.DB{})
-	wantCode(t, do(s2, ActionDBList, struct{}{}), CodeInvalidArgs)
+	wantCode(t, do(s2, rpc.ActionDBList, struct{}{}), rpc.CodeInvalidArgs)
 }
 
 func TestDBAdoptAction(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db-owned.json")
 	s, fx := dbServerAt(t, mariadbDB, path, &db.Owned{DBs: []string{}, Users: []string{}})
 	fx.fn = func(string) ([]byte, error) { return []byte(liveListing), nil }
-	wantCode(t, do(s, ActionDBAdopt, DBAdoptArgs{DB: "wordpress"}), "")
-	wantCode(t, do(s, ActionDBAdopt, DBAdoptArgs{User: "wp", Host: "localhost"}), "")
+	wantCode(t, do(s, rpc.ActionDBAdopt, rpc.DBAdoptArgs{DB: "wordpress"}), "")
+	wantCode(t, do(s, rpc.ActionDBAdopt, rpc.DBAdoptArgs{User: "wp", Host: "localhost"}), "")
 	if o := readOwned(t, path); !reflect.DeepEqual(o, db.Owned{DBs: []string{"wordpress"}, Users: []string{"wp@localhost"}}) {
 		t.Fatalf("%+v", o)
 	}
 	// the adopted objects are now manageable
 	fx.fn = nil
-	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "wordpress", User: "wp", Host: "localhost", Privileges: "read_only"}), "")
+	wantCode(t, do(s, rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "wordpress", User: "wp", Host: "localhost", Privileges: "read_only"}), "")
 
 	n := len(fx.calls)
-	for _, a := range []DBAdoptArgs{{DB: "mysql"}, {DB: "sys"}, {DB: "information_schema"}, {DB: "performance_schema"},
+	for _, a := range []rpc.DBAdoptArgs{{DB: "mysql"}, {DB: "sys"}, {DB: "information_schema"}, {DB: "performance_schema"},
 		{DB: "test_x"}, {DB: "Bad-Name"}, {DB: "a`b"}, {User: "mysql", Host: "localhost"}, {User: "wp", Host: "%"},
 		{User: "wp", Host: "10.0.0.1"}, {User: "wp'--", Host: "localhost"}, {}, {DB: "wordpress", User: "wp", Host: "localhost"}} {
-		wantCode(t, do(s, ActionDBAdopt, a), CodeInvalidArgs)
+		wantCode(t, do(s, rpc.ActionDBAdopt, a), rpc.CodeInvalidArgs)
 	}
 	if len(fx.calls) != n {
 		t.Fatalf("rejected adopt ran the client: %v", fx.calls[n:])
 	}
 	// valid name that is not on the server
 	fx.fn = func(string) ([]byte, error) { return []byte(liveListing), nil }
-	wantCode(t, do(s, ActionDBAdopt, DBAdoptArgs{DB: "ghost"}), CodeInvalidArgs)
+	wantCode(t, do(s, rpc.ActionDBAdopt, rpc.DBAdoptArgs{DB: "ghost"}), rpc.CodeInvalidArgs)
 	if o := readOwned(t, path); len(o.DBs) != 1 || len(o.Users) != 1 {
 		t.Fatalf("%+v", o)
 	}
@@ -579,14 +580,14 @@ func TestDBAdoptAction(t *testing.T) {
 func TestDBGrantCustomPrivileges(t *testing.T) {
 	maria := "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'NO_AUTO_CREATE_USER');\n"
 	s, fx := newDBServer(t, mariadbDB)
-	wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "insert, select, create temporary tables"}), "")
+	wantCode(t, do(s, rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: "insert, select, create temporary tables"}), "")
 	want := maria + "GRANT SELECT, INSERT, CREATE TEMPORARY TABLES ON `shop\\_db`.* TO 'app'@'localhost';\n"
 	if len(fx.stdin) != 3 || fx.stdin[2] != want {
 		t.Fatalf("%q", fx.stdin)
 	}
 	for _, p := range []string{"", "ALL PRIVILEGES", "ALL", "SELECT,GRANT OPTION", "SELECT, FILE", "SELECT;DROP USER x", "read_only,SELECT", "SUPER"} {
 		s, fx := newDBServer(t, mariadbDB)
-		wantCode(t, do(s, ActionDBGrantSet, DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: p}), CodeInvalidArgs)
+		wantCode(t, do(s, rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: "shop_db", User: "app", Host: "localhost", Privileges: p}), rpc.CodeInvalidArgs)
 		if len(fx.calls) != 0 {
 			t.Errorf("%q ran the client", p)
 		}

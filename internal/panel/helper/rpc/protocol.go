@@ -1,10 +1,10 @@
-// Package helper is the root helper daemon: a unix-socket server that runs a
-// fixed set of typed, validated actions on behalf of the unprivileged panel,
-// plus the client the panel uses to call it.
+// Package rpc defines the wire protocol, client, action/error constants,
+// validation rules, and pure validation helpers shared between the panel
+// server and the root helper daemon.
 //
 // Wire format: the client sends one JSON Request, the server answers with one
 // JSON Response and closes the connection.
-package helper
+package rpc
 
 import (
 	"encoding/json"
@@ -136,8 +136,6 @@ func (e *Error) Error() string {
 	}
 	return e.Code + ": " + e.Message
 }
-
-func errf(code, msg string) *Error { return &Error{Code: code, Message: msg} }
 
 // SvcControlArgs: Unit must be one of the units allowlisted from env.json;
 // Op is start|stop|restart|reload|status.

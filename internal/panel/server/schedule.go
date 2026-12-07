@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 var scheduleAliases = map[string]string{
@@ -17,12 +17,12 @@ type cronSpec struct {
 	domStar, dowStar         bool
 }
 
-// parseSchedule reads a schedule accepted by helper.ValidCronSchedule.
+// parseSchedule reads a schedule accepted by rpc.ValidCronSchedule.
 func parseSchedule(s string) (cronSpec, bool) {
 	if a, ok := scheduleAliases[s]; ok {
 		s = a
 	}
-	if !helper.ValidCronSchedule(s) {
+	if !rpc.ValidCronSchedule(s) {
 		return cronSpec{}, false
 	}
 	f := strings.Split(s, " ")

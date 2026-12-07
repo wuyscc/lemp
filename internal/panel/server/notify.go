@@ -27,7 +27,7 @@ import (
 
 	"meow/internal/panel/api"
 	"meow/internal/core/secrets"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 const (
@@ -265,10 +265,10 @@ func (n *Notifier) build(in channelReq, prev *Channel) (channelConfig, channelSe
 		if cfg.Security == "" {
 			return cfg, sec, queryErr("config.security", "must be starttls or tls")
 		}
-		if !helper.ValidEmail(cfg.From) {
+		if !rpc.ValidEmail(cfg.From) {
 			return cfg, sec, queryErr("config.from", "must be a valid email address")
 		}
-		if !helper.ValidEmail(cfg.To) {
+		if !rpc.ValidEmail(cfg.To) {
 			return cfg, sec, queryErr("config.to", "must be a valid email address")
 		}
 		if strings.ContainsAny(cfg.Username, "\r\n\x00") {

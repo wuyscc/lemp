@@ -19,6 +19,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"meow/internal/core/sys"
+	"meow/internal/panel/helper/rpc"
 )
 
 func init() { scryptWorkFactor = 10 }
@@ -92,7 +93,7 @@ func (f *bkFix) read(t *testing.T, rel string) string {
 	return string(b)
 }
 
-func decode[T any](t *testing.T, r Response) T {
+func decode[T any](t *testing.T, r rpc.Response) T {
 	t.Helper()
 	if !r.OK {
 		t.Fatalf("not ok: %+v", r.Error)
@@ -104,7 +105,7 @@ func decode[T any](t *testing.T, r Response) T {
 	return v
 }
 
-func code(r Response) string {
+func code(r rpc.Response) string {
 	if r.Error == nil {
 		return "ok"
 	}
@@ -121,8 +122,8 @@ func TestBackupRoundTrip(t *testing.T) {
 		os.Symlink("/etc/passwd", filepath.Join(f.site, "link"))
 		syscall.Mkfifo(filepath.Join(f.site, "fifo"), 0o600)
 
-		info := decode[BackupInfo](t, do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com", DBs: []string{"shop"}, Passphrase: pass}))
-		if !ValidBackupID(info.ID) || info.Domain != "example.com" || info.Encrypted != (pass != "") || info.Skipped != 2 {
+		info := decode[rpc.BackupInfo](t, do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com", DBs: []string{"shop"}, Passphrase: pass}))
+		if !rpc.ValidBackupID(info.ID) || info.Domain != "example.com" || info.Encrypted != (pass != "") || info.Skipped != 2 {
 			t.Fatalf("info %+v", info)
 		}
 		name := info.ID + ".tar.zst"
@@ -150,7 +151,7 @@ func TestBackupRoundTrip(t *testing.T) {
 			t.Fatalf("dump argv %v", got)
 		}
 
-		l := decode[BackupListResult](t, do(f.s, ActionBackupList, struct{}{}))
+		l := decode[rpc.BackupListResult](t, do(f.s, rpc.ActionBackupList, struct{}{}))
 		if len(l.Backups) != 1 || l.Backups[0].ID != info.ID || l.Backups[0].Encrypted != (pass != "") || l.Backups[0].Size != info.Size {
 			t.Fatalf("list %+v", l)
 		}
@@ -159,7 +160,7 @@ func TestBackupRoundTrip(t *testing.T) {
 		f.put(t, "index.php", "CHANGED", 0o640)
 		os.Remove(filepath.Join(f.site, "wp/uploads/a b.txt"))
 		os.RemoveAll(filepath.Join(f.site, "wp"))
-		res := decode[BackupRestoreResult](t, do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: info.ID, Files: true, DB: true, Passphrase: pass}))
+		res := decode[rpc.BackupRestoreResult](t, do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: info.ID, Files: true, DB: true, Passphrase: pass}))
 		if res.Files != 2 || len(res.DBs) != 1 || res.DBs[0] != "shop" {
 			t.Fatalf("restore %+v", res)
 		}
@@ -179,15 +180,15 @@ func TestBackupRoundTrip(t *testing.T) {
 		// db only: files untouched.
 		f.put(t, "index.php", "KEEP", 0o640)
 		f.x.restored = map[string]string{}
-		res = decode[BackupRestoreResult](t, do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: info.ID, DB: true, Passphrase: pass}))
+		res = decode[rpc.BackupRestoreResult](t, do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: info.ID, DB: true, Passphrase: pass}))
 		if res.Files != 0 || f.read(t, "index.php") != "KEEP" || f.x.restored["shop"] == "" {
 			t.Fatalf("db only %+v", res)
 		}
 
-		if r := do(f.s, ActionBackupDelete, BackupIDArgs{ID: info.ID}); !r.OK {
+		if r := do(f.s, rpc.ActionBackupDelete, rpc.BackupIDArgs{ID: info.ID}); !r.OK {
 			t.Fatal(r.Error)
 		}
-		if r := do(f.s, ActionBackupDelete, BackupIDArgs{ID: info.ID}); code(r) != CodeNotFound {
+		if r := do(f.s, rpc.ActionBackupDelete, rpc.BackupIDArgs{ID: info.ID}); code(r) != rpc.CodeNotFound {
 			t.Fatalf("delete again %v", code(r))
 		}
 	}
@@ -196,44 +197,44 @@ func TestBackupRoundTrip(t *testing.T) {
 func TestBackupPassphrase(t *testing.T) {
 	f := newBkFix(t)
 	f.put(t, "a.txt", "a", 0o640)
-	info := decode[BackupInfo](t, do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com", Passphrase: bkPass}))
-	for pass, want := range map[string]string{"": CodeBadPassphrase, "wrong passphrase here": CodeBadPassphrase, "short": CodeBadPassphrase} {
-		if r := do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: info.ID, Files: true, Passphrase: pass}); code(r) != want {
+	info := decode[rpc.BackupInfo](t, do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com", Passphrase: bkPass}))
+	for pass, want := range map[string]string{"": rpc.CodeBadPassphrase, "wrong passphrase here": rpc.CodeBadPassphrase, "short": rpc.CodeBadPassphrase} {
+		if r := do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: info.ID, Files: true, Passphrase: pass}); code(r) != want {
 			t.Errorf("%q: %v", pass, code(r))
 		}
 	}
-	if r := do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com", Passphrase: "short"}); code(r) != CodeInvalidArgs {
+	if r := do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com", Passphrase: "short"}); code(r) != rpc.CodeInvalidArgs {
 		t.Errorf("short pass on run: %v", code(r))
 	}
 }
 
 func TestBackupValidation(t *testing.T) {
 	f := newBkFix(t)
-	runs := []BackupRunArgs{
+	runs := []rpc.BackupRunArgs{
 		{Domain: "../x.com"}, {Domain: "nosuch.example"}, {Domain: "example.com", DBs: []string{"mysql"}},
 		{Domain: "example.com", DBs: []string{"nope"}}, {Domain: "example.com", DBs: []string{"shop", "shop"}},
 		{Domain: "example.com", DBs: []string{"a`b"}},
 	}
 	for _, a := range runs {
-		if r := do(f.s, ActionBackupRun, a); r.OK {
+		if r := do(f.s, rpc.ActionBackupRun, a); r.OK {
 			t.Errorf("accepted %+v", a)
 		}
 	}
 	for _, id := range []string{"", "../x", "example.com", "example.com_20260101T000000Z_zzzzzzzz", "example.com_20260101T000000Z_0123456/../", "/etc/passwd"} {
-		if r := do(f.s, ActionBackupDelete, BackupIDArgs{ID: id}); code(r) != CodeInvalidArgs {
+		if r := do(f.s, rpc.ActionBackupDelete, rpc.BackupIDArgs{ID: id}); code(r) != rpc.CodeInvalidArgs {
 			t.Errorf("delete %q: %v", id, code(r))
 		}
-		if r := do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: id, Files: true}); code(r) != CodeInvalidArgs {
+		if r := do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: id, Files: true}); code(r) != rpc.CodeInvalidArgs {
 			t.Errorf("restore %q: %v", id, code(r))
 		}
 	}
-	if r := do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: "example.com_20260101T000000Z_01234567"}); code(r) != CodeInvalidArgs {
+	if r := do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: "example.com_20260101T000000Z_01234567"}); code(r) != rpc.CodeInvalidArgs {
 		t.Errorf("nothing to restore: %v", code(r))
 	}
-	if r := do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: "example.com_20260101T000000Z_01234567", Files: true}); code(r) != CodeNotFound {
+	if r := do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: "example.com_20260101T000000Z_01234567", Files: true}); code(r) != rpc.CodeNotFound {
 		t.Errorf("missing: %v", code(r))
 	}
-	if r := do(f.s, ActionBackupRun, map[string]any{"domain": "example.com", "path": "/etc"}); code(r) != CodeInvalidArgs {
+	if r := do(f.s, rpc.ActionBackupRun, map[string]any{"domain": "example.com", "path": "/etc"}); code(r) != rpc.CodeInvalidArgs {
 		t.Errorf("unknown field: %v", code(r))
 	}
 	if len(f.x.argv) != 0 {
@@ -244,17 +245,17 @@ func TestBackupValidation(t *testing.T) {
 func TestBackupSingleFlightAndDirPerms(t *testing.T) {
 	f := newBkFix(t)
 	f.s.backupRunning.Store(true)
-	if r := do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com"}); code(r) != CodeBusy {
+	if r := do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com"}); code(r) != rpc.CodeBusy {
 		t.Fatalf("busy: %v", code(r))
 	}
 	f.s.backupRunning.Store(false)
 
 	os.Mkdir(f.dir, 0o755)
 	os.Chmod(f.dir, 0o755)
-	if r := do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com"}); code(r) != CodeIO {
+	if r := do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com"}); code(r) != rpc.CodeIO {
 		t.Fatalf("open dir: %v", code(r))
 	}
-	if r := do(f.s, ActionBackupList, struct{}{}); code(r) != CodeIO {
+	if r := do(f.s, rpc.ActionBackupList, struct{}{}); code(r) != rpc.CodeIO {
 		t.Fatalf("list open dir: %v", code(r))
 	}
 }
@@ -262,8 +263,8 @@ func TestBackupSingleFlightAndDirPerms(t *testing.T) {
 func TestBackupDumpFailureLeavesNothing(t *testing.T) {
 	f := newBkFix(t)
 	f.x.failDump = true
-	r := do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com", DBs: []string{"shop"}})
-	if code(r) != CodeDBFailed || !strings.Contains(r.Error.Message, "ERROR 1044 (42000)") || strings.Contains(r.Error.Message, "Access denied") {
+	r := do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com", DBs: []string{"shop"}})
+	if code(r) != rpc.CodeDBFailed || !strings.Contains(r.Error.Message, "ERROR 1044 (42000)") || strings.Contains(r.Error.Message, "Access denied") {
 		t.Fatalf("%+v", r.Error)
 	}
 	if ents, _ := os.ReadDir(f.dir); len(ents) != 0 {
@@ -279,9 +280,9 @@ func TestBackupRunTimeout(t *testing.T) {
 	f.put(t, "a.txt", "a", 0o640)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	raw, _ := json.Marshal(BackupRunArgs{Domain: "example.com"})
-	r := f.s.Handle(ctx, Request{Action: ActionBackupRun, Args: raw})
-	if code(r) != CodeTimeout {
+	raw, _ := json.Marshal(rpc.BackupRunArgs{Domain: "example.com"})
+	r := f.s.Handle(ctx, rpc.Request{Action: rpc.ActionBackupRun, Args: raw})
+	if code(r) != rpc.CodeTimeout {
 		t.Fatalf("%v", code(r))
 	}
 	if ents, _ := os.ReadDir(f.dir); len(ents) != 0 {
@@ -291,10 +292,10 @@ func TestBackupRunTimeout(t *testing.T) {
 
 func TestBackupTimeoutsLongerThanDefault(t *testing.T) {
 	f := newBkFix(t)
-	if f.s.timeout(ActionBackupRun) <= f.s.timeout(ActionFSList) || f.s.timeout(ActionBackupRestore) <= f.s.timeout(ActionFSList) {
+	if f.s.timeout(rpc.ActionBackupRun) <= f.s.timeout(rpc.ActionFSList) || f.s.timeout(rpc.ActionBackupRestore) <= f.s.timeout(rpc.ActionFSList) {
 		t.Fatal("backup timeouts not extended")
 	}
-	if f.s.timeout(ActionBackupList) != f.s.cfg.Timeout {
+	if f.s.timeout(rpc.ActionBackupList) != f.s.cfg.Timeout {
 		t.Fatal("list should use the default")
 	}
 }
@@ -362,11 +363,11 @@ func TestRestoreRejectsHostileArchives(t *testing.T) {
 			ents[0].body = "x"
 		}
 		before, _ := os.ReadDir(filepath.Dir(f.www))
-		r := do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: id, Files: true})
+		r := do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: id, Files: true})
 		if name == "bigger" {
 			continue // covered below
 		}
-		if code(r) != CodeBadArchive {
+		if code(r) != rpc.CodeBadArchive {
 			t.Errorf("%s: %v %+v", name, code(r), r.Error)
 		}
 		after, _ := os.ReadDir(filepath.Dir(f.www))
@@ -387,7 +388,7 @@ func TestRestoreSymlinkedParentCannotEscape(t *testing.T) {
 	outside := t.TempDir()
 	os.Symlink(outside, filepath.Join(f.site, "out"))
 	id := f.craft(t, []ent{{name: "site/out/evil.txt", typ: tar.TypeReg, body: "x"}})
-	if r := do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: id, Files: true}); r.OK {
+	if r := do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: id, Files: true}); r.OK {
 		t.Fatal("restored through a symlink")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "evil.txt")); err == nil {
@@ -399,7 +400,7 @@ func TestRestoreDoesNotReplaceDirWithFile(t *testing.T) {
 	f := newBkFix(t)
 	os.MkdirAll(filepath.Join(f.site, "d"), 0o755)
 	id := f.craft(t, []ent{{name: "site/d", typ: tar.TypeReg, body: "x"}})
-	if r := do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: id, Files: true}); code(r) != CodeBadArchive {
+	if r := do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: id, Files: true}); code(r) != rpc.CodeBadArchive {
 		t.Fatalf("%v", code(r))
 	}
 }
@@ -409,14 +410,14 @@ func TestRestoreGarbageArchive(t *testing.T) {
 	os.Mkdir(f.dir, 0o700)
 	id := "example.com_20260101T000000Z_deadbeef"
 	os.WriteFile(filepath.Join(f.dir, id+".tar.zst"), []byte("not an archive"), 0o600)
-	if r := do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: id, Files: true}); code(r) != CodeBadArchive {
+	if r := do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: id, Files: true}); code(r) != rpc.CodeBadArchive {
 		t.Fatalf("%v", code(r))
 	}
 }
 
 func TestBackupDisabledWithoutDir(t *testing.T) {
 	s, _ := newTestServer(t)
-	if r := do(s, ActionBackupRun, BackupRunArgs{Domain: "example.com"}); code(r) != CodeInvalidArgs {
+	if r := do(s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com"}); code(r) != rpc.CodeInvalidArgs {
 		t.Fatal(code(r))
 	}
 }
@@ -432,12 +433,12 @@ func TestBackupRunDoesNotBlockOtherActions(t *testing.T) {
 	longRunning["test.block"] = true
 	defer delete(longRunning, "test.block")
 	ctx, cancel := context.WithCancel(context.Background())
-	go f.s.Handle(ctx, Request{Action: "test.block"})
+	go f.s.Handle(ctx, rpc.Request{Action: "test.block"})
 	for n.Load() == 0 {
 		time.Sleep(time.Millisecond)
 	}
 	done := make(chan struct{})
-	go func() { do(f.s, ActionBackupList, struct{}{}); close(done) }()
+	go func() { do(f.s, rpc.ActionBackupList, struct{}{}); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):

@@ -15,6 +15,7 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+	"meow/internal/panel/helper/rpc"
 )
 
 const sftpDialTimeout = 20 * time.Second
@@ -29,14 +30,14 @@ type sftpTarget struct {
 // is refused unless the server presents exactly that key. With pin == "" no
 // credentials are ever offered: the handshake is aborted at the host-key
 // check and the presented fingerprint is returned (trust on first use).
-func dialSSH(ctx context.Context, spec TargetSpec, pin string) (client *ssh.Client, seen string, err error) {
+func dialSSH(ctx context.Context, spec rpc.TargetSpec, pin string) (client *ssh.Client, seen string, err error) {
 	var methods []ssh.AuthMethod
 	if pin != "" {
 		switch {
 		case spec.PrivateKey != "":
 			signer, perr := ssh.ParsePrivateKey([]byte(spec.PrivateKey))
 			if perr != nil {
-				return nil, "", tokenErr(CodeAuthFailed)
+				return nil, "", tokenErr(rpc.CodeAuthFailed)
 			}
 			methods = append(methods, ssh.PublicKeys(signer))
 		default:
@@ -61,7 +62,7 @@ func dialSSH(ctx context.Context, spec TargetSpec, pin string) (client *ssh.Clie
 		Timeout: sftpDialTimeout,
 	}
 	d := net.Dialer{Timeout: sftpDialTimeout}
-	conn, derr := d.DialContext(ctx, "tcp", net.JoinHostPort(spec.Host, strconv.Itoa(spec.port())))
+	conn, derr := d.DialContext(ctx, "tcp", net.JoinHostPort(spec.Host, strconv.Itoa(targetPort(spec))))
 	if derr != nil {
 		return nil, "", mapNetErr(ctx, derr)
 	}
@@ -69,21 +70,21 @@ func dialSSH(ctx context.Context, spec TargetSpec, pin string) (client *ssh.Clie
 		conn.SetDeadline(dl)
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	cc, chans, reqs, herr := ssh.NewClientConn(conn, net.JoinHostPort(spec.Host, strconv.Itoa(spec.port())), cfg)
+	cc, chans, reqs, herr := ssh.NewClientConn(conn, net.JoinHostPort(spec.Host, strconv.Itoa(targetPort(spec))), cfg)
 	if herr != nil {
 		stop()
 		conn.Close()
 		switch {
 		case mismatch:
-			return nil, seen, tokenErr(CodeHostKeyBad)
+			return nil, seen, tokenErr(rpc.CodeHostKeyBad)
 		case pin == "" && seen != "":
 			return nil, seen, nil // probe: fingerprint only
 		case ctx.Err() != nil:
-			return nil, seen, tokenErr(CodeTimeout)
+			return nil, seen, tokenErr(rpc.CodeTimeout)
 		case strings.Contains(herr.Error(), "unable to authenticate"):
-			return nil, seen, tokenErr(CodeAuthFailed)
+			return nil, seen, tokenErr(rpc.CodeAuthFailed)
 		}
-		return nil, seen, tokenErr(CodeUnreachable)
+		return nil, seen, tokenErr(rpc.CodeUnreachable)
 	}
 	// The connection lives on past this call; ctx ends it (AfterFunc stays armed).
 	return ssh.NewClient(cc, chans, reqs), seen, nil
@@ -91,7 +92,7 @@ func dialSSH(ctx context.Context, spec TargetSpec, pin string) (client *ssh.Clie
 
 // probeHostKey returns the fingerprint of the host key the server presents,
 // without authenticating.
-func probeHostKey(ctx context.Context, spec TargetSpec) (string, error) {
+func probeHostKey(ctx context.Context, spec rpc.TargetSpec) (string, error) {
 	c, seen, err := dialSSH(ctx, spec, "")
 	if c != nil {
 		c.Close()
@@ -100,12 +101,12 @@ func probeHostKey(ctx context.Context, spec TargetSpec) (string, error) {
 		return "", err
 	}
 	if seen == "" {
-		return "", tokenErr(CodeUnreachable)
+		return "", tokenErr(rpc.CodeUnreachable)
 	}
 	return seen, nil
 }
 
-func newSFTPTarget(ctx context.Context, spec TargetSpec) (Target, error) {
+func newSFTPTarget(ctx context.Context, spec rpc.TargetSpec) (Target, error) {
 	cl, _, err := dialSSH(ctx, spec, spec.HostKey)
 	if err != nil {
 		return nil, err
@@ -125,7 +126,7 @@ func (t *sftpTarget) Close() error {
 
 func (t *sftpTarget) file(name string) (string, error) {
 	if !remoteName.MatchString(name) {
-		return "", errf(CodeInvalidArgs, "invalid remote name")
+		return "", errf(rpc.CodeInvalidArgs, "invalid remote name")
 	}
 	if t.dir == "" { // dir "/" was configured
 		return "/" + name, nil
@@ -133,21 +134,21 @@ func (t *sftpTarget) file(name string) (string, error) {
 	return t.dir + "/" + name, nil
 }
 
-func mapSFTPErr(ctx context.Context, err error) *Error {
+func mapSFTPErr(ctx context.Context, err error) *rpc.Error {
 	var se *sftp.StatusError
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return tokenErr(CodeNotFound)
+		return tokenErr(rpc.CodeNotFound)
 	case errors.Is(err, os.ErrPermission):
-		return tokenErr(CodeNoPermission)
+		return tokenErr(rpc.CodeNoPermission)
 	case errors.As(err, &se):
 		switch se.Code {
 		case 2:
-			return tokenErr(CodeNotFound)
+			return tokenErr(rpc.CodeNotFound)
 		case 3:
-			return tokenErr(CodeNoPermission)
+			return tokenErr(rpc.CodeNoPermission)
 		}
-		return tokenErr(CodeRemoteFailed)
+		return tokenErr(rpc.CodeRemoteFailed)
 	}
 	return mapNetErr(ctx, err)
 }
@@ -174,13 +175,13 @@ func (t *sftpTarget) Put(ctx context.Context, name string, r io.Reader, size int
 		err = cerr
 	}
 	if err == nil && n != size {
-		err = tokenErr(CodeChecksum)
+		err = tokenErr(rpc.CodeChecksum)
 	}
 	if err == nil {
 		if st, serr := t.c.Stat(tmp); serr != nil {
 			err = serr
 		} else if st.Size() != size {
-			err = tokenErr(CodeChecksum)
+			err = tokenErr(rpc.CodeChecksum)
 		}
 	}
 	if err == nil {

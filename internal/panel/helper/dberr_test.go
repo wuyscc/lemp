@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"meow/internal/core/stack/db"
+	"meow/internal/panel/helper/rpc"
 )
 
 // sampleDBErr builds one error per db kind. A new kind without a sample
@@ -36,13 +37,13 @@ func sampleDBErr(t *testing.T, k db.ErrKind) error {
 // want pins the protocol code and message of every kind to the values the
 // helper has always sent (the table must not merely agree with itself).
 var wantDBErr = map[db.ErrKind]struct{ code, msg string }{
-	db.KindInvalid:     {CodeInvalidArgs, ""}, // message is the InvalidError's own
-	db.KindNotManaged:  {CodeInvalidArgs, "object not managed by the panel"},
-	db.KindNotOnServer: {CodeInvalidArgs, "not found on the database server"},
-	db.KindExists:      {CodeDBExists, "already exists"},
-	db.KindOwnedWrite:  {CodeIO, "ownership file write failed: disk"},
-	db.KindClient:      {CodeDBFailed, "db client failed: ERROR 1045 (28000)"},
-	db.KindOther:       {CodeDBFailed, "boom"},
+	db.KindInvalid:     {rpc.CodeInvalidArgs, ""}, // message is the InvalidError's own
+	db.KindNotManaged:  {rpc.CodeInvalidArgs, "object not managed by the panel"},
+	db.KindNotOnServer: {rpc.CodeInvalidArgs, "not found on the database server"},
+	db.KindExists:      {rpc.CodeDBExists, "already exists"},
+	db.KindOwnedWrite:  {rpc.CodeIO, "ownership file write failed: disk"},
+	db.KindClient:      {rpc.CodeDBFailed, "db client failed: ERROR 1045 (28000)"},
+	db.KindOther:       {rpc.CodeDBFailed, "boom"},
 }
 
 func TestEveryDBErrorKindIsMapped(t *testing.T) {
@@ -59,7 +60,7 @@ func TestEveryDBErrorKindIsMapped(t *testing.T) {
 			t.Errorf("no expected protocol code for kind %q", k)
 			continue
 		}
-		var he *Error
+		var he *rpc.Error
 		if !errors.As(dbErr(context.Background(), err), &he) {
 			t.Errorf("kind %q: not a helper error", k)
 			continue
@@ -80,17 +81,17 @@ func TestEveryDBErrorKindIsMapped(t *testing.T) {
 func TestDBErrTimeoutAndConflictCode(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	var he *Error
-	if !errors.As(dbErr(ctx, sampleDBErr(t, db.KindClient)), &he) || he.Code != CodeTimeout {
+	var he *rpc.Error
+	if !errors.As(dbErr(ctx, sampleDBErr(t, db.KindClient)), &he) || he.Code != rpc.CodeTimeout {
 		t.Errorf("cancelled ctx: %v", he)
 	}
-	for _, c := range []string{CodeDBExists} {
-		if !DBConflictCode(c) {
+	for _, c := range []string{rpc.CodeDBExists} {
+		if !rpc.DBConflictCode(c) {
 			t.Errorf("%s should conflict", c)
 		}
 	}
-	for _, c := range []string{CodeDBFailed, CodeInvalidArgs, CodeIO, CodeTimeout, ""} {
-		if DBConflictCode(c) {
+	for _, c := range []string{rpc.CodeDBFailed, rpc.CodeInvalidArgs, rpc.CodeIO, rpc.CodeTimeout, ""} {
+		if rpc.DBConflictCode(c) {
 			t.Errorf("%s should not conflict", c)
 		}
 	}

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 const liveSQLOut = "D\tinformation_schema\tutf8\tutf8_general_ci\nD\tmysql\tlatin1\tlatin1_swedish_ci\n" +
@@ -36,7 +36,7 @@ func TestDBLive(t *testing.T) {
 	if len(us) != 2 || us[0].(map[string]any)["adoptable"] != true || us[1].(map[string]any)["adoptable"] != false {
 		t.Fatalf("%v", us)
 	}
-	if len(d["grants"].([]any)) != 1 || !reflect.DeepEqual(de.h.calls, []string{helper.ActionDBList}) {
+	if len(d["grants"].([]any)) != 1 || !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBList}) {
 		t.Fatalf("%v %v", d["grants"], de.h.calls)
 	}
 	for _, in := range de.x.stdin[1:] { // read-only
@@ -105,7 +105,7 @@ func TestDBAdoptRefusals(t *testing.T) {
 		t.Fatal(out)
 	}
 	// helper failure after the registry insert removes the row again
-	de.h.fail[helper.ActionDBAdopt] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	de.h.fail[rpc.ActionDBAdopt] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
 	if code, _ := de.req(t, "POST", "/api/v1/db-server/adopt", map[string]any{"type": "database", "name": "wordpress"}); code != 502 {
 		t.Fatal(code)
 	}

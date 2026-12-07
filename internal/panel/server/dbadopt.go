@@ -12,7 +12,7 @@ import (
 
 	"meow/internal/panel/api"
 	"meow/internal/core/stack/db"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // liveDatabase and friends are what GET /db-server/live returns: the
@@ -82,15 +82,15 @@ func (d *dbs) registered() (dbNames, users map[string]bool, userNames map[string
 	return dbNames, users, userNames, rows.Err()
 }
 
-// live lists the real server through the helper.
+// live lists the real server through the rpc.
 func (d *dbs) live(c fiber.Ctx) error {
 	if err := d.needEngine(); err != nil {
 		return err
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var l helper.DBListResult
-	if err := d.h.Call(ctx, helper.ActionDBList, struct{}{}, &l); err != nil {
+	var l rpc.DBListResult
+	if err := d.h.Call(ctx, rpc.ActionDBList, struct{}{}, &l); err != nil {
 		return helperErr(err)
 	}
 	dbNames, users, userNames, err := d.registered()
@@ -152,29 +152,29 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 		if (in.Type == "database" && dbNames[in.Name]) || (in.Type == "user" && userNames[in.Name]) {
 			return nil, conflict("name", "is already managed by the panel")
 		}
-		var l helper.DBListResult
-		if err := d.h.Call(ctx, helper.ActionDBList, struct{}{}, &l); err != nil {
+		var l rpc.DBListResult
+		if err := d.h.Call(ctx, rpc.ActionDBList, struct{}{}, &l); err != nil {
 			return nil, helperErr(err)
 		}
 		now := time.Now().Unix()
 		var insert, remove string
 		var insertArgs []any
-		var args helper.DBAdoptArgs
+		var args rpc.DBAdoptArgs
 		switch in.Type {
 		case "database":
-			i := slices.IndexFunc(l.Databases, func(x helper.DBListDatabase) bool { return x.Name == in.Name })
+			i := slices.IndexFunc(l.Databases, func(x rpc.DBListDatabase) bool { return x.Name == in.Name })
 			if i < 0 {
 				return nil, dbNotFound("database on the server")
 			}
 			x := l.Databases[i]
 			insert, remove = `INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`, `DELETE FROM databases WHERE id = ?`
-			insertArgs, args = []any{x.Name, x.Charset, x.Collation, now}, helper.DBAdoptArgs{DB: in.Name}
+			insertArgs, args = []any{x.Name, x.Charset, x.Collation, now}, rpc.DBAdoptArgs{DB: in.Name}
 		default:
-			if !slices.ContainsFunc(l.Users, func(x helper.DBListUser) bool { return x.User == in.Name && x.Host == in.Host }) {
+			if !slices.ContainsFunc(l.Users, func(x rpc.DBListUser) bool { return x.User == in.Name && x.Host == in.Host }) {
 				return nil, dbNotFound("user on the server")
 			}
 			insert, remove = `INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)`, `DELETE FROM db_users WHERE id = ?`
-			insertArgs, args = []any{in.Name, in.Host, now, now}, helper.DBAdoptArgs{User: in.Name, Host: in.Host}
+			insertArgs, args = []any{in.Name, in.Host, now, now}, rpc.DBAdoptArgs{User: in.Name, Host: in.Host}
 		}
 		var id int64
 		plan := newStepPlan(ctx, d.h, helperErr)
@@ -185,7 +185,7 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 			}
 			return err
 		}, func(context.Context) error { _, err := d.db.Exec(remove, id); return err })
-		plan.call("adopt "+in.Name+" on the server", helper.ActionDBAdopt, args, "", nil)
+		plan.call("adopt "+in.Name+" on the server", rpc.ActionDBAdopt, args, "", nil)
 		if err := plan.run(); err != nil {
 			return nil, err
 		}
@@ -204,7 +204,7 @@ func lastID(r sql.Result) int64 { id, _ := r.LastInsertId(); return id }
 
 // importGrants registers live grants whose database and user are both in the
 // registry and not yet recorded there.
-func (d *dbs) importGrants(grants []helper.DBListGrant) error {
+func (d *dbs) importGrants(grants []rpc.DBListGrant) error {
 	for _, g := range grants {
 		privs, ok := db.ClassifyLive(g.Privileges)
 		if !ok {

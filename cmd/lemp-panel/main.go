@@ -18,6 +18,7 @@ import (
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/server"
 	"meow/internal/panel/store"
 )
@@ -68,7 +69,7 @@ func serve() {
 	if err := a.EnsureAdmin(os.Stdout); err != nil {
 		log.Fatal(err)
 	}
-	h := &helper.Client{Socket: *helperSock}
+	h := &rpc.Client{Socket: *helperSock}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go server.RunRenewer(ctx, h, 24*time.Hour, server.RenewWindow, time.Now)

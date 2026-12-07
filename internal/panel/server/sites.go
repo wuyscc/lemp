@@ -20,10 +20,10 @@ import (
 
 	"meow/internal/panel/api"
 	"meow/internal/core/state"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
-// Helper is the root helper client (*helper.Client); tests use a fake.
+// Helper is the root helper client (*rpc.Client); tests use a fake.
 type Helper interface {
 	Call(ctx context.Context, action string, args, out any) error
 }
@@ -33,16 +33,16 @@ type Helper interface {
 const helperTimeout = 3 * time.Minute
 
 func init() {
-	api.Register("domain", helper.ValidDomain, fmt.Sprintf("must be a lowercase domain name (at most %d chars)", helper.MaxDomainLen))
-	api.Register("site_root", helper.ValidRoot, "must be a relative path of letters, digits, '.', '_' and '-' segments")
-	api.Register("redirect_from", helper.ValidRedirectFrom, "must be an absolute path like /old-page")
-	api.Register("redirect_to", helper.ValidRedirectTo, "must be an absolute path or an http(s) URL")
+	api.Register("domain", rpc.ValidDomain, fmt.Sprintf("must be a lowercase domain name (at most %d chars)", rpc.MaxDomainLen))
+	api.Register("site_root", rpc.ValidRoot, "must be a relative path of letters, digits, '.', '_' and '-' segments")
+	api.Register("redirect_from", rpc.ValidRedirectFrom, "must be an absolute path like /old-page")
+	api.Register("redirect_to", rpc.ValidRedirectTo, "must be an absolute path or an http(s) URL")
 	api.Register("monitor_path", validMonitorPath, "must start with / and use URL path characters only (at most 200)")
-	api.Register("auth_user", helper.ValidAuthUser, "must be 1-32 letters, digits, '.', '_' or '-'")
+	api.Register("auth_user", rpc.ValidAuthUser, "must be 1-32 letters, digits, '.', '_' or '-'")
 	api.Register("auth_password", func(s string) bool { return authPasswordBounds.Contains(len(s)) },
 		fmt.Sprintf("must be %d-%d characters", authPasswordBounds.Min, authPasswordBounds.Max))
-	api.Register("pm", func(s string) bool { return slices.Contains(helper.PMs, s) },
-		"must be one of: "+strings.Join(helper.PMs, ", "))
+	api.Register("pm", func(s string) bool { return slices.Contains(rpc.PMs, s) },
+		"must be one of: "+strings.Join(rpc.PMs, ", "))
 }
 
 type Site struct {
@@ -52,7 +52,7 @@ type Site struct {
 	PHPVersion  string            `json:"php_version"`
 	Root        string            `json:"root"`
 	DocRoot     string            `json:"doc_root"`
-	Redirects   []helper.Redirect `json:"redirects"`
+	Redirects   []rpc.Redirect `json:"redirects"`
 	SSL         bool              `json:"ssl"`          // serve the domain's certificate over HTTPS
 	Imported    bool              `json:"imported"`     // installer vhost adopted as is; the first save re-renders it
 	BasicAuth   *siteAuth         `json:"basic_auth"`   // null = off
@@ -215,7 +215,7 @@ func (s *sites) show(c fiber.Ctx) error {
 func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	var bad []api.FieldError
 	st := &Site{Domain: in.Domain, Status: in.Status, PHPVersion: in.PHPVersion, Root: in.Root, SSL: in.SSL,
-		Monitor: in.Monitor, MonitorPath: in.MonitorPath, resetEdited: in.ResetEdited, Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
+		Monitor: in.Monitor, MonitorPath: in.MonitorPath, resetEdited: in.ResetEdited, Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
 	if st.Status == "" {
 		st.Status = "active"
 	}
@@ -232,8 +232,8 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	if st.PHPVersion != "" && !s.hasPHP(st.PHPVersion) {
 		bad = append(bad, api.FieldError{Field: "php_version", Message: "is not installed"})
 	}
-	if len(in.Redirects) > helper.MaxRedirects {
-		bad = append(bad, api.FieldError{Field: "redirects", Message: fmt.Sprintf("must have at most %d entries", helper.MaxRedirects)})
+	if len(in.Redirects) > rpc.MaxRedirects {
+		bad = append(bad, api.FieldError{Field: "redirects", Message: fmt.Sprintf("must have at most %d entries", rpc.MaxRedirects)})
 	}
 	seen := map[string]bool{}
 	for i, r := range in.Redirects {
@@ -241,18 +241,18 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 			bad = append(bad, api.FieldError{Field: fmt.Sprintf("redirects[%d].from", i), Message: "is duplicated"})
 		}
 		seen[r.From] = true
-		st.Redirects = append(st.Redirects, helper.Redirect{From: r.From, To: r.To, Code: r.Code})
+		st.Redirects = append(st.Redirects, rpc.Redirect{From: r.From, To: r.To, Code: r.Code})
 	}
 	if in.Pool != nil {
-		if in.Pool.MaxChildren < helper.MinChildren || in.Pool.MaxChildren > helper.MaxChildren {
+		if in.Pool.MaxChildren < rpc.MinChildren || in.Pool.MaxChildren > rpc.MaxChildren {
 			bad = append(bad, api.FieldError{
 				Field:   "pool.max_children",
-				Message: fmt.Sprintf("must be between %d and %d", helper.MinChildren, helper.MaxChildren),
+				Message: fmt.Sprintf("must be between %d and %d", rpc.MinChildren, rpc.MaxChildren),
 			})
 		}
 		st.Pool = *in.Pool
 	}
-	if k, m := helper.CheckIni(in.Ini); k != "" {
+	if k, m := rpc.CheckIni(in.Ini); k != "" {
 		bad = append(bad, api.FieldError{Field: "ini." + k, Message: m})
 	}
 	if in.Ini != nil {
@@ -370,9 +370,9 @@ func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
 }
 
 // importable lists the installer's vhosts the panel does not manage yet.
-func (s *sites) importable(ctx context.Context) ([]helper.ScannedSite, error) {
-	var res helper.SiteScanResult
-	if err := s.h.Call(ctx, helper.ActionSiteScan, struct{}{}, &res); err != nil {
+func (s *sites) importable(ctx context.Context) ([]rpc.ScannedSite, error) {
+	var res rpc.SiteScanResult
+	if err := s.h.Call(ctx, rpc.ActionSiteScan, struct{}{}, &res); err != nil {
 		return nil, helperErr(err)
 	}
 	rows, err := s.db.Query(`SELECT domain FROM sites`)
@@ -388,7 +388,7 @@ func (s *sites) importable(ctx context.Context) ([]helper.ScannedSite, error) {
 		}
 		known[d] = true
 	}
-	out := []helper.ScannedSite{}
+	out := []rpc.ScannedSite{}
 	for _, c := range res.Sites {
 		if !known[c.Domain] {
 			out = append(out, c)
@@ -431,7 +431,7 @@ func (s *sites) importScanned(domains []string) ([]*Site, error) {
 		if err != nil {
 			return nil, err
 		}
-		byDomain := map[string]helper.ScannedSite{}
+		byDomain := map[string]rpc.ScannedSite{}
 		for _, c := range cands {
 			byDomain[c.Domain] = c
 		}
@@ -455,7 +455,7 @@ func (s *sites) importScanned(domains []string) ([]*Site, error) {
 		for _, d := range domains {
 			c := byDomain[d]
 			st := &Site{Domain: d, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
-				Redirects: []helper.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
+				Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
 			if _, err := tx.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
 				return nil, err
@@ -540,11 +540,11 @@ func (s *sites) planTransition(plan *stepPlan, old, new *Site) {
 		op = "" // no panel pool exists for it
 	}
 	if np != "" {
-		undoAction, undoArgs := helper.ActionPHPDeletePool, any(helper.DeletePoolArgs{Domain: new.Domain, PHP: np})
+		undoAction, undoArgs := rpc.ActionPHPDeletePool, any(rpc.DeletePoolArgs{Domain: new.Domain, PHP: np})
 		if op == np {
-			undoAction, undoArgs = helper.ActionPHPWritePool, poolArgs(old, op)
+			undoAction, undoArgs = rpc.ActionPHPWritePool, poolArgs(old, op)
 		}
-		plan.call("write php pool "+new.Domain, helper.ActionPHPWritePool, poolArgs(new, np), undoAction, undoArgs)
+		plan.call("write php pool "+new.Domain, rpc.ActionPHPWritePool, poolArgs(new, np), undoAction, undoArgs)
 	}
 	if nv {
 		var undoAction string
@@ -553,35 +553,35 @@ func (s *sites) planTransition(plan *stepPlan, old, new *Site) {
 		case adopt:
 			// installer's vhost cannot be restored once replaced
 		case ov:
-			undoAction, undoArgs = helper.ActionNginxWriteVhost, vhostArgs(old, op, false)
+			undoAction, undoArgs = rpc.ActionNginxWriteVhost, vhostArgs(old, op, false)
 		default:
-			undoAction, undoArgs = helper.ActionNginxDeleteVhost, helper.DeleteVhostArgs{Domain: new.Domain}
+			undoAction, undoArgs = rpc.ActionNginxDeleteVhost, rpc.DeleteVhostArgs{Domain: new.Domain}
 		}
-		plan.call("write nginx vhost "+new.Domain, helper.ActionNginxWriteVhost, vhostArgs(new, np, adopt), undoAction, undoArgs)
+		plan.call("write nginx vhost "+new.Domain, rpc.ActionNginxWriteVhost, vhostArgs(new, np, adopt), undoAction, undoArgs)
 	} else if ov {
 		var undoAction string
 		var undoArgs any
 		if !adopt {
-			undoAction, undoArgs = helper.ActionNginxWriteVhost, vhostArgs(old, op, false)
+			undoAction, undoArgs = rpc.ActionNginxWriteVhost, vhostArgs(old, op, false)
 		}
-		plan.call("delete nginx vhost "+old.Domain, helper.ActionNginxDeleteVhost, helper.DeleteVhostArgs{Domain: old.Domain, Adopt: adopt}, undoAction, undoArgs)
+		plan.call("delete nginx vhost "+old.Domain, rpc.ActionNginxDeleteVhost, rpc.DeleteVhostArgs{Domain: old.Domain, Adopt: adopt}, undoAction, undoArgs)
 	}
 	if op != "" && op != np {
-		plan.call("delete php pool "+old.Domain, helper.ActionPHPDeletePool, helper.DeletePoolArgs{Domain: old.Domain, PHP: op},
-			helper.ActionPHPWritePool, poolArgs(old, op))
+		plan.call("delete php pool "+old.Domain, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: old.Domain, PHP: op},
+			rpc.ActionPHPWritePool, poolArgs(old, op))
 	}
 }
 
-func poolArgs(st *Site, php string) helper.PoolArgs {
-	return helper.PoolArgs{Domain: st.Domain, PHP: php, PM: st.Pool.PM, MaxChildren: st.Pool.MaxChildren, Ini: st.Ini}
+func poolArgs(st *Site, php string) rpc.PoolArgs {
+	return rpc.PoolArgs{Domain: st.Domain, PHP: php, PM: st.Pool.PM, MaxChildren: st.Pool.MaxChildren, Ini: st.Ini}
 }
 
 // vhostArgs is what the helper needs to render a site's vhost.
-func vhostArgs(st *Site, php string, adopt bool) helper.VhostArgs {
-	a := helper.VhostArgs{Domain: st.Domain, PHP: php, Root: st.Root, Redirects: st.Redirects, SSL: st.SSL, Adopt: adopt,
+func vhostArgs(st *Site, php string, adopt bool) rpc.VhostArgs {
+	a := rpc.VhostArgs{Domain: st.Domain, PHP: php, Root: st.Root, Redirects: st.Redirects, SSL: st.SSL, Adopt: adopt,
 		ResetEdited: st.resetEdited, Snippets: snippetNames(st.Snippets)}
 	if st.BasicAuth != nil {
-		a.BasicAuth = &helper.BasicAuth{User: st.BasicAuth.User, Hash: st.authHash}
+		a.BasicAuth = &rpc.BasicAuth{User: st.BasicAuth.User, Hash: st.authHash}
 	}
 	return a
 }
@@ -590,23 +590,23 @@ func vhostArgs(st *Site, php string, adopt bool) helper.VhostArgs {
 // (command output, paths) is logged, never sent to the browser.
 func helperErr(err error) error {
 	log.Printf("helper call failed: %v", err)
-	var he *helper.Error
+	var he *rpc.Error
 	if !errors.As(err, &he) {
 		return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
 	}
 	switch he.Code {
-	case helper.CodeNginxTestFailed:
+	case rpc.CodeNginxTestFailed:
 		return api.Err(fiber.StatusUnprocessableEntity, "nginx_test_failed", "nginx rejected the configuration; the change was rolled back")
-	case helper.CodePHPTestFailed:
+	case rpc.CodePHPTestFailed:
 		return api.Err(fiber.StatusUnprocessableEntity, "php_test_failed", "PHP-FPM rejected the configuration; the change was rolled back")
-	case helper.CodeDBFailed:
+	case rpc.CodeDBFailed:
 		return api.Err(fiber.StatusBadGateway, "db_failed", "the database server rejected the operation")
-	case helper.CodeConflict:
+	case rpc.CodeConflict:
 		if strings.Contains(he.Message, "edited by hand") {
 			return api.Err(fiber.StatusConflict, "vhost_user_edited", "the site's nginx config was edited by hand; reset it to the template to let the panel manage it again")
 		}
 		return api.Err(fiber.StatusConflict, "vhost_conflict", "an nginx config for this domain exists that the panel does not manage; import the site first")
-	case helper.CodeInvalidArgs, helper.CodePathEscape:
+	case rpc.CodeInvalidArgs, rpc.CodePathEscape:
 		if he.Message == "ssl needs an installed certificate" {
 			return api.Err(fiber.StatusUnprocessableEntity, "no_certificate", "HTTPS needs an installed certificate for this domain")
 		}

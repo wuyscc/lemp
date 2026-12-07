@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func TestReconcile(t *testing.T) {
@@ -76,7 +76,7 @@ func TestSnippetListReportsRowWithoutFile(t *testing.T) {
 func TestSnippetListReportsFileWithoutRow(t *testing.T) {
 	se := newSiteEnv(t)
 	id := se.siteWithID(t)
-	if r := se.h.srv.Handle(context.Background(), helper.Request{Action: helper.ActionNginxSnippetApply,
+	if r := se.h.srv.Handle(context.Background(), rpc.Request{Action: rpc.ActionNginxSnippetApply,
 		Args: json.RawMessage(`{"domain":"example.com","name":"gzip"}`)}); r.Error != nil {
 		t.Fatal(r.Error)
 	}
@@ -90,7 +90,7 @@ func TestSnippetListReportsFileWithoutRow(t *testing.T) {
 	if code != 200 || out["data"].(map[string]any)["vhost_rendered"] != false {
 		t.Fatalf("disable orphan %d %v", code, out)
 	}
-	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxSnippetList, helper.ActionNginxSnippetRemove}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionNginxFileRead, rpc.ActionNginxSnippetList, rpc.ActionNginxSnippetRemove}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(gzipFile(se)); err == nil {
@@ -115,16 +115,16 @@ func TestSnippetFailureInjectionEndsConsistent(t *testing.T) {
 	}{
 		// enable: the row write fails after snippet.apply wrote the files
 		{"enable row fails", false, "PUT", "",
-			[]string{helper.ActionNginxFileRead, helper.ActionNginxSnippetApply, helper.ActionNginxSnippetRemove}, false},
+			[]string{rpc.ActionNginxFileRead, rpc.ActionNginxSnippetApply, rpc.ActionNginxSnippetRemove}, false},
 		// enable: write_vhost fails after the row was stored
-		{"enable vhost fails", false, "PUT", helper.ActionNginxWriteVhost,
-			[]string{helper.ActionNginxFileRead, helper.ActionNginxSnippetApply, helper.ActionNginxWriteVhost, helper.ActionNginxSnippetRemove}, false},
+		{"enable vhost fails", false, "PUT", rpc.ActionNginxWriteVhost,
+			[]string{rpc.ActionNginxFileRead, rpc.ActionNginxSnippetApply, rpc.ActionNginxWriteVhost, rpc.ActionNginxSnippetRemove}, false},
 		// disable: the row write fails after the vhost was re-rendered
 		{"disable row fails", true, "DELETE", "",
-			[]string{helper.ActionNginxFileRead, helper.ActionNginxWriteVhost, helper.ActionNginxWriteVhost}, true},
+			[]string{rpc.ActionNginxFileRead, rpc.ActionNginxWriteVhost, rpc.ActionNginxWriteVhost}, true},
 		// disable: snippet.remove fails after the row was stored
-		{"disable remove fails", true, "DELETE", helper.ActionNginxSnippetRemove,
-			[]string{helper.ActionNginxFileRead, helper.ActionNginxWriteVhost, helper.ActionNginxSnippetRemove, helper.ActionNginxWriteVhost}, true},
+		{"disable remove fails", true, "DELETE", rpc.ActionNginxSnippetRemove,
+			[]string{rpc.ActionNginxFileRead, rpc.ActionNginxWriteVhost, rpc.ActionNginxSnippetRemove, rpc.ActionNginxWriteVhost}, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			se := newSiteEnv(t)
@@ -138,7 +138,7 @@ func TestSnippetFailureInjectionEndsConsistent(t *testing.T) {
 			if c.action == "" {
 				se.breakWrites(t, "UPDATE OF snippets ON sites")
 			} else {
-				se.h.fail[c.action] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "injected"}
+				se.h.fail[c.action] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "injected"}
 			}
 			if code, out := se.req(t, c.method, "/api/v1/sites/"+id+"/snippets/gzip", map[string]any{}); code < 400 {
 				t.Fatalf("%d %v", code, out)
@@ -166,15 +166,15 @@ func TestSnippetFailureInjectionEndsConsistent(t *testing.T) {
 func TestSnippetUnfinishedRollbackIsReported(t *testing.T) {
 	se := newSiteEnv(t)
 	id := se.siteWithID(t)
-	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "vhost rejected"}
-	se.h.fail[helper.ActionNginxSnippetRemove] = &helper.Error{Code: helper.CodeIO, Message: "disk gone"}
+	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "vhost rejected"}
+	se.h.fail[rpc.ActionNginxSnippetRemove] = &rpc.Error{Code: rpc.CodeIO, Message: "disk gone"}
 	code, out := se.req(t, "PUT", "/api/v1/sites/"+id+"/snippets/gzip", map[string]any{})
 	c, msg, _ := errOf(out)
 	if code != 422 || c != "nginx_test_failed" || !strings.Contains(msg, "vhost rejected") || !strings.Contains(msg, "rollback did not finish") {
 		t.Fatalf("%d %v", code, out)
 	}
-	delete(se.h.fail, helper.ActionNginxWriteVhost)
-	delete(se.h.fail, helper.ActionNginxSnippetRemove)
+	delete(se.h.fail, rpc.ActionNginxWriteVhost)
+	delete(se.h.fail, rpc.ActionNginxSnippetRemove)
 	if m := se.snippetEntry(t, id, "gzip"); m["drift"] != "file_without_row" {
 		t.Fatalf("%v", m)
 	}

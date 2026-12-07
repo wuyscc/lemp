@@ -16,6 +16,7 @@ import (
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/store"
 )
 
@@ -115,7 +116,7 @@ func TestDatabaseCreateShowDelete(t *testing.T) {
 	if d["name"] != "shop_db" || d["charset"] != "utf8mb4" || d["collation"] != "utf8mb4_unicode_ci" || len(d["grants"].([]any)) != 0 {
 		t.Fatalf("%v", d)
 	}
-	if !reflect.DeepEqual(de.h.calls, []string{helper.ActionDBCreate}) ||
+	if !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBCreate}) ||
 		de.x.stdin[0] != "CREATE DATABASE `shop_db` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n" {
 		t.Fatalf("%v %q", de.h.calls, de.x.stdin)
 	}
@@ -144,7 +145,7 @@ func TestDatabaseCreateShowDelete(t *testing.T) {
 	if code, out := de.req(t, "DELETE", "/api/v1/databases/"+id+"?confirm=shop_db", nil); code != 200 {
 		t.Fatalf("%d %v", code, out)
 	}
-	if !reflect.DeepEqual(de.h.calls, []string{helper.ActionDBDrop}) {
+	if !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBDrop}) {
 		t.Fatal(de.h.calls)
 	}
 	if code, _ := de.req(t, "GET", "/api/v1/databases/"+id, nil); code != 404 {
@@ -152,7 +153,7 @@ func TestDatabaseCreateShowDelete(t *testing.T) {
 	}
 }
 
-// Only registry rows can be dropped or changed: unknown ids never reach the helper.
+// Only registry rows can be dropped or changed: unknown ids never reach the rpc.
 func TestUnregisteredObjectsUntouchable(t *testing.T) {
 	de := newDBEnv(t)
 	for _, r := range [][2]string{{"DELETE", "/api/v1/databases/1?confirm=mysql"}, {"DELETE", "/api/v1/databases/x?confirm=x"},
@@ -198,17 +199,17 @@ func TestDatabaseValidation(t *testing.T) {
 
 func TestDBHelperErrors(t *testing.T) {
 	de := newDBEnv(t)
-	de.h.fail[helper.ActionDBCreate] = &helper.Error{Code: helper.CodeDBExists, Message: "already exists"}
+	de.h.fail[rpc.ActionDBCreate] = &rpc.Error{Code: rpc.CodeDBExists, Message: "already exists"}
 	code, out := de.req(t, "POST", "/api/v1/databases", map[string]any{"name": "shop"})
 	if c, _, f := errOf(out); code != 409 || c != "conflict" || f["name"] != "already exists on the database server" {
 		t.Fatalf("%d %v", code, out)
 	}
 	for err, want := range map[error][2]any{
-		&helper.Error{Code: helper.CodeDBFailed, Message: "db client failed: ERROR 1045 (28000)"}: {502, "db_failed"},
-		&helper.Error{Code: helper.CodeTimeout, Message: "db client: context deadline exceeded"}:  {502, "helper_failed"},
-		&helper.Error{Code: helper.CodeInvalidArgs, Message: "invalid or reserved database name"}: {422, "helper_rejected"},
+		&rpc.Error{Code: rpc.CodeDBFailed, Message: "db client failed: ERROR 1045 (28000)"}: {502, "db_failed"},
+		&rpc.Error{Code: rpc.CodeTimeout, Message: "db client: context deadline exceeded"}:  {502, "helper_failed"},
+		&rpc.Error{Code: rpc.CodeInvalidArgs, Message: "invalid or reserved database name"}: {422, "helper_rejected"},
 	} {
-		de.h.fail[helper.ActionDBCreate] = err
+		de.h.fail[rpc.ActionDBCreate] = err
 		code, out := de.req(t, "POST", "/api/v1/databases", map[string]any{"name": "shop"})
 		c, msg, _ := errOf(out)
 		if code != want[0] || c != want[1] || strings.Contains(msg, "ERROR") || strings.Contains(msg, "context") {
@@ -259,7 +260,7 @@ func TestDBUserCreateGeneratedPassword(t *testing.T) {
 	if len(g) != 1 || g[0].(map[string]any)["database"] != "shop" || g[0].(map[string]any)["privileges"] != "all" {
 		t.Fatalf("%v", u)
 	}
-	if !reflect.DeepEqual(de.h.calls, []string{helper.ActionDBUserCreate, helper.ActionDBGrantSet}) {
+	if !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBUserCreate, rpc.ActionDBGrantSet}) {
 		t.Fatal(de.h.calls)
 	}
 	if de.x.stdin[0] != "CREATE USER 'app'@'localhost' IDENTIFIED BY '"+pw+"';\n" ||
@@ -341,22 +342,22 @@ func TestDBUserValidation(t *testing.T) {
 func TestDBUserGrantFailureCompensates(t *testing.T) {
 	de := newDBEnv(t)
 	db := de.mustCreate(t, "/api/v1/databases", map[string]any{"name": "shop"})
-	de.h.fail[helper.ActionDBGrantSet] = &helper.Error{Code: helper.CodeDBFailed, Message: "db client failed: ERROR 1044 (42000)"}
+	de.h.fail[rpc.ActionDBGrantSet] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "db client failed: ERROR 1044 (42000)"}
 	code, out := de.req(t, "POST", "/api/v1/db-users", map[string]any{"name": "app", "password": "long-enough-pw",
 		"grants": []any{map[string]any{"database_id": db["id"], "privileges": "read_write"}}})
 	if c, msg, _ := errOf(out); code != 502 || c != "db_failed" || strings.Contains(msg, "ERROR") {
 		t.Fatalf("%d %v", code, out)
 	}
-	if want := []string{helper.ActionDBUserCreate, helper.ActionDBGrantSet, helper.ActionDBUserDrop}; !reflect.DeepEqual(de.h.calls, want) {
+	if want := []string{rpc.ActionDBUserCreate, rpc.ActionDBGrantSet, rpc.ActionDBUserDrop}; !reflect.DeepEqual(de.h.calls, want) {
 		t.Fatal(de.h.calls)
 	}
 	if _, out := de.req(t, "GET", "/api/v1/db-users", nil); out["meta"].(map[string]any)["total"] != 0.0 {
 		t.Fatal("user stored")
 	}
 	// already on the server (not in the registry): 409, nothing to compensate
-	de.h.fail = map[string]error{helper.ActionDBUserCreate: &helper.Error{Code: helper.CodeDBExists, Message: "already exists"}}
+	de.h.fail = map[string]error{rpc.ActionDBUserCreate: &rpc.Error{Code: rpc.CodeDBExists, Message: "already exists"}}
 	code, out = de.req(t, "POST", "/api/v1/db-users", map[string]any{"name": "app", "password": "long-enough-pw"})
-	if c, _, f := errOf(out); code != 409 || c != "conflict" || f["name"] == "" || !reflect.DeepEqual(de.h.calls, []string{helper.ActionDBUserCreate}) {
+	if c, _, f := errOf(out); code != 409 || c != "conflict" || f["name"] == "" || !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBUserCreate}) {
 		t.Fatalf("%d %v %v", code, out, de.h.calls)
 	}
 }
@@ -385,7 +386,7 @@ func TestDBUserPassword(t *testing.T) {
 	if code, out := de.req(t, "POST", url, map[string]any{}); code != 422 {
 		t.Fatalf("%d %v", code, out)
 	}
-	de.h.fail[helper.ActionDBUserSetPassword] = &helper.Error{Code: helper.CodeDBFailed, Message: "db client failed: ERROR 1396 (HY000)"}
+	de.h.fail[rpc.ActionDBUserSetPassword] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "db client failed: ERROR 1396 (HY000)"}
 	if code, _ := de.req(t, "POST", url, map[string]any{"password": "third-password"}); code != 502 {
 		t.Fatal(code)
 	}
@@ -413,7 +414,7 @@ func TestDBUserGrantsReplace(t *testing.T) {
 	if len(g) != 1 || g[0].(map[string]any)["database"] != "shop_b" || g[0].(map[string]any)["privileges"] != "all" {
 		t.Fatal(out)
 	}
-	if !reflect.DeepEqual(de.h.calls, []string{helper.ActionDBGrantSet, helper.ActionDBGrantRevoke}) {
+	if !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBGrantSet, rpc.ActionDBGrantRevoke}) {
 		t.Fatal(de.h.calls)
 	}
 	// '_' is escaped so the grant cannot match other databases
@@ -428,13 +429,13 @@ func TestDBUserGrantsReplace(t *testing.T) {
 	}
 
 	// failure part-way: the changed grants are restored, the registry is unchanged
-	de.h.fail[helper.ActionDBGrantRevoke] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	de.h.fail[rpc.ActionDBGrantRevoke] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
 	code, out = de.req(t, "PUT", url, map[string]any{"grants": []any{map[string]any{"database_id": a["id"], "privileges": "read_write"}}})
 	if code != 502 {
 		t.Fatalf("%d %v", code, out)
 	}
 	// set a; revoke b fails; undo: b back to all, then a revoked (it had no grant)
-	want := []string{helper.ActionDBGrantSet, helper.ActionDBGrantRevoke, helper.ActionDBGrantSet, helper.ActionDBGrantRevoke}
+	want := []string{rpc.ActionDBGrantSet, rpc.ActionDBGrantRevoke, rpc.ActionDBGrantSet, rpc.ActionDBGrantRevoke}
 	if !reflect.DeepEqual(de.h.calls, want) {
 		t.Fatal(de.h.calls)
 	}
@@ -452,25 +453,25 @@ func TestDeleteDatabaseRevokesGrants(t *testing.T) {
 	u := de.mustCreate(t, "/api/v1/db-users", map[string]any{"name": "app", "generate_password": true,
 		"grants": []any{map[string]any{"database_id": db["id"], "privileges": "all"}}})
 
-	de.h.fail[helper.ActionDBDrop] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	de.h.fail[rpc.ActionDBDrop] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
 	if code, _ := de.req(t, "DELETE", "/api/v1/databases/"+idOf(db)+"?confirm=shop", nil); code != 502 {
 		t.Fatal(code)
 	}
-	if want := []string{helper.ActionDBGrantRevoke, helper.ActionDBDrop, helper.ActionDBGrantSet}; !reflect.DeepEqual(de.h.calls, want) {
+	if want := []string{rpc.ActionDBGrantRevoke, rpc.ActionDBDrop, rpc.ActionDBGrantSet}; !reflect.DeepEqual(de.h.calls, want) {
 		t.Fatal(de.h.calls)
 	}
-	delete(de.h.fail, helper.ActionDBDrop)
+	delete(de.h.fail, rpc.ActionDBDrop)
 	if code, _ := de.req(t, "DELETE", "/api/v1/databases/"+idOf(db)+"?confirm=shop", nil); code != 200 {
 		t.Fatal(code)
 	}
-	if want := []string{helper.ActionDBGrantRevoke, helper.ActionDBDrop}; !reflect.DeepEqual(de.h.calls, want) {
+	if want := []string{rpc.ActionDBGrantRevoke, rpc.ActionDBDrop}; !reflect.DeepEqual(de.h.calls, want) {
 		t.Fatal(de.h.calls)
 	}
 	_, out := de.req(t, "GET", "/api/v1/db-users/"+idOf(u), nil)
 	if g := out["data"].(map[string]any)["grants"].([]any); len(g) != 0 {
 		t.Fatal(out)
 	}
-	if code, _ := de.req(t, "DELETE", "/api/v1/db-users/"+idOf(u), nil); code != 200 || !reflect.DeepEqual(de.h.calls, []string{helper.ActionDBUserDrop}) {
+	if code, _ := de.req(t, "DELETE", "/api/v1/db-users/"+idOf(u), nil); code != 200 || !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBUserDrop}) {
 		t.Fatal(code, de.h.calls)
 	}
 	if code, _ := de.req(t, "GET", "/api/v1/db-users/"+idOf(u), nil); code != 404 {
@@ -555,9 +556,9 @@ func (de *dbEnv) grantUsers() *[]string {
 	var seen []string
 	de.h.on = func(action string, args any) (any, bool) {
 		switch a := args.(type) {
-		case helper.DBGrantArgs:
+		case rpc.DBGrantArgs:
 			seen = append(seen, action+":"+a.User)
-		case helper.DBGrantRef:
+		case rpc.DBGrantRef:
 			seen = append(seen, action+":"+a.User)
 		}
 		return nil, false
@@ -575,12 +576,12 @@ func TestDeleteDatabaseDropFailureRestoresAllGrantsInReverse(t *testing.T) {
 			"grants": []any{map[string]any{"database_id": db["id"], "privileges": "all"}}})
 	}
 	seen := de.grantUsers()
-	de.h.fail[helper.ActionDBDrop] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	de.h.fail[rpc.ActionDBDrop] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
 	if code, _ := de.req(t, "DELETE", "/api/v1/databases/"+idOf(db)+"?confirm=shop", nil); code != 502 {
 		t.Fatal(code)
 	}
-	if got := strings.Join(*seen, " "); got != helper.ActionDBGrantRevoke+":app1 "+helper.ActionDBGrantRevoke+":app2 "+
-		helper.ActionDBGrantSet+":app2 "+helper.ActionDBGrantSet+":app1" {
+	if got := strings.Join(*seen, " "); got != rpc.ActionDBGrantRevoke+":app1 "+rpc.ActionDBGrantRevoke+":app2 "+
+		rpc.ActionDBGrantSet+":app2 "+rpc.ActionDBGrantSet+":app1" {
 		t.Fatal(got)
 	}
 	if _, out := de.req(t, "GET", "/api/v1/databases/"+idOf(db), nil); len(out["data"].(map[string]any)["grants"].([]any)) != 2 {
@@ -603,18 +604,18 @@ func TestDeleteDatabaseRevokeFailureRestoresAttempted(t *testing.T) {
 		if r, ok := inner(action, args); ok {
 			return r, ok
 		}
-		if action == helper.ActionDBGrantRevoke {
-			de.h.fail[action] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+		if action == rpc.ActionDBGrantRevoke {
+			de.h.fail[action] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
 		}
 		return nil, false
 	}
 	if code, _ := de.req(t, "DELETE", "/api/v1/databases/"+idOf(db)+"?confirm=shop", nil); code != 502 {
 		t.Fatal(code)
 	}
-	if got := strings.Join(*seen, " "); got != helper.ActionDBGrantRevoke+":app1 "+helper.ActionDBGrantSet+":app2 "+helper.ActionDBGrantSet+":app1" { // the failing revoke is not recorded by the fake's hook
+	if got := strings.Join(*seen, " "); got != rpc.ActionDBGrantRevoke+":app1 "+rpc.ActionDBGrantSet+":app2 "+rpc.ActionDBGrantSet+":app1" { // the failing revoke is not recorded by the fake's hook
 		t.Fatal(got)
 	}
-	if want := []string{helper.ActionDBGrantRevoke, helper.ActionDBGrantRevoke, helper.ActionDBGrantSet, helper.ActionDBGrantSet}; !reflect.DeepEqual(de.h.calls, want) {
+	if want := []string{rpc.ActionDBGrantRevoke, rpc.ActionDBGrantRevoke, rpc.ActionDBGrantSet, rpc.ActionDBGrantSet}; !reflect.DeepEqual(de.h.calls, want) {
 		t.Fatal(de.h.calls)
 	}
 	if code, _ := de.req(t, "GET", "/api/v1/databases/"+idOf(db), nil); code != 200 {
@@ -630,7 +631,7 @@ func TestCreateDatabaseInsertFailureDropsIt(t *testing.T) {
 	if code, _ := de.req(t, "POST", "/api/v1/databases", map[string]any{"name": "shop"}); code != 500 {
 		t.Fatal(code)
 	}
-	if want := []string{helper.ActionDBCreate, helper.ActionDBDrop}; !reflect.DeepEqual(de.h.calls, want) {
+	if want := []string{rpc.ActionDBCreate, rpc.ActionDBDrop}; !reflect.DeepEqual(de.h.calls, want) {
 		t.Fatal(de.h.calls)
 	}
 }
@@ -646,7 +647,7 @@ func TestCreateUserInsertFailureDropsIt(t *testing.T) {
 		"grants": []any{map[string]any{"database_id": db["id"], "privileges": "all"}}}); code != 500 {
 		t.Fatal(code)
 	}
-	if want := []string{helper.ActionDBUserCreate, helper.ActionDBGrantSet, helper.ActionDBUserDrop}; !reflect.DeepEqual(de.h.calls, want) {
+	if want := []string{rpc.ActionDBUserCreate, rpc.ActionDBGrantSet, rpc.ActionDBUserDrop}; !reflect.DeepEqual(de.h.calls, want) {
 		t.Fatal(de.h.calls)
 	}
 }
@@ -657,7 +658,7 @@ func TestCreateUserInsertFailureDropsIt(t *testing.T) {
 func TestCreateDatabaseUnfinishedRollbackIsReported(t *testing.T) {
 	de := newDBEnv(t)
 	de.breakWrites(t, "INSERT ON databases")
-	de.h.fail[helper.ActionDBDrop] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	de.h.fail[rpc.ActionDBDrop] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
 	code, out := de.req(t, "POST", "/api/v1/databases", map[string]any{"name": "shop"})
 	c, msg, _ := errOf(out)
 	if code != 500 || c != "internal" || !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "shop") {
@@ -672,8 +673,8 @@ func TestDeleteDatabaseUnfinishedRollbackIsReported(t *testing.T) {
 	db := de.mustCreate(t, "/api/v1/databases", map[string]any{"name": "shop"})
 	de.mustCreate(t, "/api/v1/db-users", map[string]any{"name": "app1", "generate_password": true,
 		"grants": []any{map[string]any{"database_id": db["id"], "privileges": "all"}}})
-	de.h.fail[helper.ActionDBDrop] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
-	de.h.fail[helper.ActionDBGrantSet] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	de.h.fail[rpc.ActionDBDrop] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
+	de.h.fail[rpc.ActionDBGrantSet] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
 	code, out := de.req(t, "DELETE", "/api/v1/databases/"+idOf(db)+"?confirm=shop", nil)
 	c, msg, _ := errOf(out)
 	if code != 502 || c != "db_failed" || !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "app1") {
@@ -685,7 +686,7 @@ func TestDeleteDatabaseUnfinishedRollbackIsReported(t *testing.T) {
 func TestCreateUserUnfinishedRollbackIsReported(t *testing.T) {
 	de := newDBEnv(t)
 	de.breakWrites(t, "INSERT ON db_users")
-	de.h.fail[helper.ActionDBUserDrop] = &helper.Error{Code: helper.CodeDBFailed, Message: "x"}
+	de.h.fail[rpc.ActionDBUserDrop] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
 	code, out := de.req(t, "POST", "/api/v1/db-users", map[string]any{"name": "app", "generate_password": true})
 	c, msg, _ := errOf(out)
 	if code != 500 || c != "internal" || !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "app@localhost") {

@@ -17,20 +17,21 @@ import (
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
+	"meow/internal/panel/helper/rpc"
 )
 
 // toolRunnerFake fakes ToolRunner: it records the ToolRunArgs,
 // writes lines to out, and can block.
 type toolRunnerFake struct {
 	mu    sync.Mutex
-	calls []ToolRunArgs
+	calls []rpc.ToolRunArgs
 	lines []string
 	err   error
 	block chan struct{} // if set, wait for close or ctx
 	after func()        // runs before returning (writes creds)
 }
 
-func (x *toolRunnerFake) run(ctx context.Context, a ToolRunArgs, out io.Writer) error {
+func (x *toolRunnerFake) run(ctx context.Context, a rpc.ToolRunArgs, out io.Writer) error {
 	x.mu.Lock()
 	x.calls = append(x.calls, a)
 	x.mu.Unlock()
@@ -95,38 +96,38 @@ func newToolFix(t *testing.T, mod func(*Config)) *toolFix {
 	return f
 }
 
-func (f *toolFix) run(t *testing.T, a ToolRunArgs, want string) string {
+func (f *toolFix) run(t *testing.T, a rpc.ToolRunArgs, want string) string {
 	t.Helper()
-	r := do(f.s, ActionToolsRun, a)
+	r := do(f.s, rpc.ActionToolsRun, a)
 	wantCode(t, r, want)
 	if want != "" {
 		return ""
 	}
-	var res ToolRunResult
+	var res rpc.ToolRunResult
 	json.Unmarshal(r.Data, &res)
 	return res.Job
 }
 
-func (f *toolFix) status(t *testing.T, job string, off int64) ToolStatusResult {
+func (f *toolFix) status(t *testing.T, job string, off int64) rpc.ToolStatusResult {
 	t.Helper()
-	r := do(f.s, ActionToolsStatus, ToolStatusArgs{Job: job, Offset: off})
+	r := do(f.s, rpc.ActionToolsStatus, rpc.ToolStatusArgs{Job: job, Offset: off})
 	wantCode(t, r, "")
-	var res ToolStatusResult
+	var res rpc.ToolStatusResult
 	json.Unmarshal(r.Data, &res)
 	return res
 }
 
-func (f *toolFix) wait(t *testing.T, job string) ToolStatusResult {
+func (f *toolFix) wait(t *testing.T, job string) rpc.ToolStatusResult {
 	t.Helper()
 	for i := 0; i < 500; i++ {
 		f.s.tools.wg.Wait()
-		if st := f.status(t, job, 0); st.State != ToolRunning {
+		if st := f.status(t, job, 0); st.State != rpc.ToolRunning {
 			return st
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("job did not finish")
-	return ToolStatusResult{}
+	return rpc.ToolStatusResult{}
 }
 
 func (f *toolFix) vhost(domain string) {
@@ -135,21 +136,21 @@ func (f *toolFix) vhost(domain string) {
 
 func TestToolsDispatch(t *testing.T) {
 	cases := []struct {
-		a     ToolRunArgs
+		a     rpc.ToolRunArgs
 		vhost bool
 	}{
-		{ToolRunArgs{Tool: ToolWPInstall, Domain: "wp.example.com", PHP: "8.2", PMA: true}, false},
-		{ToolRunArgs{Tool: ToolLaravelNew, Domain: "app.example.com", DB: true}, false},
-		{ToolRunArgs{Tool: ToolPMAInstall}, false},
-		{ToolRunArgs{Tool: ToolPMARemove}, false},
-		{ToolRunArgs{Tool: ToolPMAAttach, Domain: "a.example.com"}, true},
-		{ToolRunArgs{Tool: ToolComposerInstall}, false},
-		{ToolRunArgs{Tool: ToolPHPSet, PHP: "8.3", Settings: map[string]string{"upload_max_filesize": "128M", "display_errors": "Off", "date.timezone": "Europe/Berlin"}}, false},
-		{ToolRunArgs{Tool: ToolPHPShow}, false},
-		{ToolRunArgs{Tool: ToolTuneShow}, false},
-		{ToolRunArgs{Tool: ToolStatus}, false},
-		{ToolRunArgs{Tool: ToolVerify}, false},
-		{ToolRunArgs{Tool: ToolVersions}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "wp.example.com", PHP: "8.2", PMA: true}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolLaravelNew, Domain: "app.example.com", DB: true}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolPMARemove}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolPMAAttach, Domain: "a.example.com"}, true},
+		{rpc.ToolRunArgs{Tool: rpc.ToolComposerInstall}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolPHPSet, PHP: "8.3", Settings: map[string]string{"upload_max_filesize": "128M", "display_errors": "Off", "date.timezone": "Europe/Berlin"}}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolPHPShow}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolTuneShow}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolStatus}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolVerify}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolVersions}, false},
 	}
 	for _, c := range cases {
 		f := newToolFix(t, nil)
@@ -157,7 +158,7 @@ func TestToolsDispatch(t *testing.T) {
 			f.vhost(c.a.Domain)
 		}
 		st := f.wait(t, f.run(t, c.a, ""))
-		if st.State != ToolOK || st.ExitCode != 0 {
+		if st.State != rpc.ToolOK || st.ExitCode != 0 {
 			t.Fatalf("%s: %+v", c.a.Tool, st)
 		}
 		if len(f.x.calls) != 1 || !reflect.DeepEqual(f.x.calls[0], c.a) {
@@ -181,8 +182,8 @@ func TestToolsDirectCoreExecution(t *testing.T) {
 		c.ToolRunner = nil // exercise real runCoreTool
 		c.Runner = &sys.Fake{}
 	})
-	st := f.wait(t, f.run(t, ToolRunArgs{Tool: ToolTuneShow}, ""))
-	if st.State != ToolOK || st.ExitCode != 0 || !strings.Contains(st.Output, "PHP-FPM") {
+	st := f.wait(t, f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolTuneShow}, ""))
+	if st.State != rpc.ToolOK || st.ExitCode != 0 || !strings.Contains(st.Output, "PHP-FPM") {
 		t.Fatalf("tune_show: %+v", st)
 	}
 }
@@ -191,43 +192,43 @@ func TestToolsValidation(t *testing.T) {
 	f := newToolFix(t, nil)
 	f.vhost("have.example.com")
 	long := strings.Repeat("a", 129)
-	bad := []ToolRunArgs{
+	bad := []rpc.ToolRunArgs{
 		{Tool: "rm"},
-		{Tool: ToolWPInstall},                                          // domain missing
-		{Tool: ToolWPInstall, Domain: "Bad.com"},                       // not lowercase
-		{Tool: ToolWPInstall, Domain: "a.example.com; id"},             // injection
-		{Tool: ToolWPInstall, Domain: "a.example.com", PHP: "7.4"},     // not installed
-		{Tool: ToolWPInstall, Domain: "a.example.com", PHP: "8.3 --x"}, // injection
-		{Tool: ToolWPInstall, Domain: "a.example.com", DB: true},       // not a wp flag
-		{Tool: ToolWPInstall, Domain: "a.example.com", Settings: map[string]string{"memory_limit": "1M"}},
-		{Tool: ToolWPInstall, Domain: "a.example.com", Admin: &WPAdmin{User: "a b"}},
-		{Tool: ToolWPInstall, Domain: "a.example.com", Admin: &WPAdmin{User: "admin", Email: "nope"}},
-		{Tool: ToolWPInstall, Domain: "a.example.com", Admin: &WPAdmin{User: "admin", Password: "short"}},
-		{Tool: ToolWPInstall, Domain: "a.example.com", Admin: &WPAdmin{User: "admin", Password: long}},
-		{Tool: ToolWPInstall, Domain: "a.example.com", Admin: &WPAdmin{User: "admin", Title: "x\ny"}},
-		{Tool: ToolWPInstall, Domain: "a.example.com", Admin: &WPAdmin{}},
-		{Tool: ToolPMAInstall, Domain: "a.example.com"},
-		{Tool: ToolPMAInstall, PHP: "8.3"},
-		{Tool: ToolStatus, PMA: true},
-		{Tool: ToolPMAAttach},
-		{Tool: ToolPHPSet},
-		{Tool: ToolPHPSet, Settings: map[string]string{}},
-		{Tool: ToolPHPSet, Settings: map[string]string{"disable_functions": ""}},
-		{Tool: ToolPHPSet, Settings: map[string]string{"memory_limit": "128"}},
-		{Tool: ToolPHPSet, Settings: map[string]string{"memory_limit": "128M\n"}},
-		{Tool: ToolPHPSet, Settings: map[string]string{"display_errors": "on"}},
-		{Tool: ToolPHPSet, Settings: map[string]string{"max_input_vars": "-1"}},
-		{Tool: ToolPHPSet, Settings: map[string]string{"date.timezone": "Europe/../x y"}},
-		{Tool: ToolPHPSet, Settings: map[string]string{"error_reporting": "E_ALL; rm"}},
-		{Tool: ToolPHPSet, Settings: map[string]string{"memory_limit": "128M"}, PHP: "5.6"},
+		{Tool: rpc.ToolWPInstall}, // domain missing
+		{Tool: rpc.ToolWPInstall, Domain: "Bad.com"},                       // not lowercase
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com; id"},             // injection
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", PHP: "7.4"},     // not installed
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", PHP: "8.3 --x"}, // injection
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", DB: true},       // not a wp flag
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Settings: map[string]string{"memory_limit": "1M"}},
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{User: "a b"}},
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{User: "admin", Email: "nope"}},
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{User: "admin", Password: "short"}},
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{User: "admin", Password: long}},
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{User: "admin", Title: "x\ny"}},
+		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{}},
+		{Tool: rpc.ToolPMAInstall, Domain: "a.example.com"},
+		{Tool: rpc.ToolPMAInstall, PHP: "8.3"},
+		{Tool: rpc.ToolStatus, PMA: true},
+		{Tool: rpc.ToolPMAAttach},
+		{Tool: rpc.ToolPHPSet},
+		{Tool: rpc.ToolPHPSet, Settings: map[string]string{}},
+		{Tool: rpc.ToolPHPSet, Settings: map[string]string{"disable_functions": ""}},
+		{Tool: rpc.ToolPHPSet, Settings: map[string]string{"memory_limit": "128"}},
+		{Tool: rpc.ToolPHPSet, Settings: map[string]string{"memory_limit": "128M\n"}},
+		{Tool: rpc.ToolPHPSet, Settings: map[string]string{"display_errors": "on"}},
+		{Tool: rpc.ToolPHPSet, Settings: map[string]string{"max_input_vars": "-1"}},
+		{Tool: rpc.ToolPHPSet, Settings: map[string]string{"date.timezone": "Europe/../x y"}},
+		{Tool: rpc.ToolPHPSet, Settings: map[string]string{"error_reporting": "E_ALL; rm"}},
+		{Tool: rpc.ToolPHPSet, Settings: map[string]string{"memory_limit": "128M"}, PHP: "5.6"},
 	}
 	for _, a := range bad {
-		if r := do(f.s, ActionToolsRun, a); r.OK || r.Error == nil || r.Error.Code != CodeInvalidArgs {
+		if r := do(f.s, rpc.ActionToolsRun, a); r.OK || r.Error == nil || r.Error.Code != rpc.CodeInvalidArgs {
 			t.Errorf("%+v: %+v", a, r)
 		}
 	}
 	// field names, never values, in structured errors
-	r := do(f.s, ActionToolsRun, ToolRunArgs{Tool: ToolWPInstall, Domain: "a.example.com", Admin: &WPAdmin{User: "admin", Password: "short"}})
+	r := do(f.s, rpc.ActionToolsRun, rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{User: "admin", Password: "short"}})
 	if strings.Contains(r.Error.Message, "short") || r.Error.Field != "admin.password" {
 		t.Fatalf("error %+v", r.Error)
 	}
@@ -241,7 +242,7 @@ func TestToolsValidation(t *testing.T) {
 		t.Fatal("nothing may have run")
 	}
 	// unknown fields and trailing data are refused by the strict decoder
-	if r := f.s.Handle(context.Background(), Request{Action: ActionToolsRun, Args: json.RawMessage(`{"tool":"status","argv":["x"]}`)}); r.OK {
+	if r := f.s.Handle(context.Background(), rpc.Request{Action: rpc.ActionToolsRun, Args: json.RawMessage(`{"tool":"status","argv":["x"]}`)}); r.OK {
 		t.Fatal("unknown field accepted")
 	}
 }
@@ -250,24 +251,24 @@ func TestToolsVhostRules(t *testing.T) {
 	f := newToolFix(t, nil)
 	f.vhost("have.example.com")
 	// wp_install / laravel_new create the vhost: it must not exist yet
-	f.run(t, ToolRunArgs{Tool: ToolWPInstall, Domain: "have.example.com"}, CodeConflict)
-	f.run(t, ToolRunArgs{Tool: ToolLaravelNew, Domain: "have.example.com"}, CodeConflict)
+	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "have.example.com"}, rpc.CodeConflict)
+	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolLaravelNew, Domain: "have.example.com"}, rpc.CodeConflict)
 	// pma_attach edits an existing vhost: it must exist
-	f.run(t, ToolRunArgs{Tool: ToolPMAAttach, Domain: "none.example.com"}, CodeInvalidArgs)
-	f.wait(t, f.run(t, ToolRunArgs{Tool: ToolPMAAttach, Domain: "have.example.com"}, ""))
+	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAAttach, Domain: "none.example.com"}, rpc.CodeInvalidArgs)
+	f.wait(t, f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAAttach, Domain: "have.example.com"}, ""))
 }
 
 func TestToolsOutputOffsetAndStates(t *testing.T) {
 	f := newToolFix(t, nil)
 	f.x.lines = []string{"one", "\x1b[32mtwo\x1b[0m", "  ", "three\t"}
 	f.x.block = make(chan struct{})
-	job := f.run(t, ToolRunArgs{Tool: ToolStatus}, "")
-	var st ToolStatusResult
+	job := f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolStatus}, "")
+	var st rpc.ToolStatusResult
 	for i := 0; i < 200 && !strings.Contains(st.Output, "three"); i++ {
 		time.Sleep(5 * time.Millisecond)
 		st = f.status(t, job, 0)
 	}
-	if st.State != ToolRunning || st.ExitCode != -1 || st.Output != "one\ntwo\nthree\n" || st.NextOffset != 14 || st.Truncated {
+	if st.State != rpc.ToolRunning || st.ExitCode != -1 || st.Output != "one\ntwo\nthree\n" || st.NextOffset != 14 || st.Truncated {
 		t.Fatalf("%+v", st)
 	}
 	if again := f.status(t, job, st.NextOffset); again.Output != "" || again.Offset != 14 || again.NextOffset != 14 {
@@ -280,26 +281,26 @@ func TestToolsOutputOffsetAndStates(t *testing.T) {
 		t.Fatalf("past %+v", past)
 	}
 	// single flight, even for a read-only tool
-	f.run(t, ToolRunArgs{Tool: ToolVerify}, CodeBusy)
+	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolVerify}, rpc.CodeBusy)
 	close(f.x.block)
 	done := f.wait(t, job)
-	if done.State != ToolOK || done.ExitCode != 0 || done.FinishedAt == nil {
+	if done.State != rpc.ToolOK || done.ExitCode != 0 || done.FinishedAt == nil {
 		t.Fatalf("%+v", done)
 	}
 	// list: newest first, and a second job may start now
-	j2 := f.run(t, ToolRunArgs{Tool: ToolVerify}, "")
+	j2 := f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolVerify}, "")
 	f.wait(t, j2)
-	r := do(f.s, ActionToolsList, struct{}{})
+	r := do(f.s, rpc.ActionToolsList, struct{}{})
 	wantCode(t, r, "")
-	var l ToolListResult
+	var l rpc.ToolListResult
 	json.Unmarshal(r.Data, &l)
-	if len(l.Jobs) != 2 || l.Jobs[0].ID != j2 || l.Jobs[0].Tool != ToolVerify || l.Jobs[1].ID != job {
+	if len(l.Jobs) != 2 || l.Jobs[0].ID != j2 || l.Jobs[0].Tool != rpc.ToolVerify || l.Jobs[1].ID != job {
 		t.Fatalf("%+v", l)
 	}
-	if r := do(f.s, ActionToolsStatus, ToolStatusArgs{Job: "0123456789abcdef"}); r.Error == nil || r.Error.Code != CodeNotFound {
+	if r := do(f.s, rpc.ActionToolsStatus, rpc.ToolStatusArgs{Job: "0123456789abcdef"}); r.Error == nil || r.Error.Code != rpc.CodeNotFound {
 		t.Fatal(r)
 	}
-	if r := do(f.s, ActionToolsStatus, ToolStatusArgs{Job: "../x"}); r.Error == nil || r.Error.Code != CodeInvalidArgs {
+	if r := do(f.s, rpc.ActionToolsStatus, rpc.ToolStatusArgs{Job: "../x"}); r.Error == nil || r.Error.Code != rpc.CodeInvalidArgs {
 		t.Fatal(r)
 	}
 }
@@ -308,13 +309,13 @@ func TestToolsFailedAndTimeout(t *testing.T) {
 	f := newToolFix(t, nil)
 	f.x.err = &sys.ExitError{Cmd: sys.Cmd{Name: "verify"}, Code: 3}
 	f.x.lines = []string{"x Failed: something"}
-	st := f.wait(t, f.run(t, ToolRunArgs{Tool: ToolVerify}, ""))
-	if st.State != ToolFailed || st.ExitCode != 3 || !strings.Contains(st.Output, "Failed") {
+	st := f.wait(t, f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolVerify}, ""))
+	if st.State != rpc.ToolFailed || st.ExitCode != 3 || !strings.Contains(st.Output, "Failed") {
 		t.Fatalf("%+v", st)
 	}
 	g := newToolFix(t, func(c *Config) { c.ToolTimeout = 30 * time.Millisecond })
 	g.x.block = make(chan struct{})
-	if st := g.wait(t, g.run(t, ToolRunArgs{Tool: ToolVerify}, "")); st.State != ToolTimeout {
+	if st := g.wait(t, g.run(t, rpc.ToolRunArgs{Tool: rpc.ToolVerify}, "")); st.State != rpc.ToolTimeout {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -322,12 +323,12 @@ func TestToolsFailedAndTimeout(t *testing.T) {
 func TestToolsCloseCancels(t *testing.T) {
 	f := newToolFix(t, nil)
 	f.x.block = make(chan struct{})
-	job := f.run(t, ToolRunArgs{Tool: ToolVerify}, "")
+	job := f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolVerify}, "")
 	f.s.Close()
-	if st := f.status(t, job, 0); st.State != ToolFailed {
+	if st := f.status(t, job, 0); st.State != rpc.ToolFailed {
 		t.Fatalf("%+v", st)
 	}
-	f.run(t, ToolRunArgs{Tool: ToolVerify}, CodeBusy) // no new jobs after shutdown
+	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolVerify}, rpc.CodeBusy) // no new jobs after shutdown
 }
 
 func TestToolsOutputCap(t *testing.T) {
@@ -336,7 +337,7 @@ func TestToolsOutputCap(t *testing.T) {
 	for i := 0; i < 5000; i++ { // ~500 KiB
 		f.x.lines = append(f.x.lines, line)
 	}
-	st := f.wait(t, f.run(t, ToolRunArgs{Tool: ToolVerify}, ""))
+	st := f.wait(t, f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolVerify}, ""))
 	if len(st.Output) > toolOutputCap*5/4 || len(st.Output) < toolOutputCap || st.NextOffset != 5000*100 {
 		t.Fatalf("len %d next %d", len(st.Output), st.NextOffset)
 	}
@@ -356,7 +357,7 @@ func TestToolsSecretsMaskedAndSurfacedOnce(t *testing.T) {
 	_ = f.store.Set("other_secret", "KEEPOUT")
 	pw := "Sup3r-secret-pw"
 	f.x.lines = []string{"creating admin with " + pw, "plain line"}
-	a := ToolRunArgs{Tool: ToolWPInstall, Domain: "wp.example.com", Admin: &WPAdmin{User: "admin"}}
+	a := rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "wp.example.com", Admin: &rpc.WPAdmin{User: "admin"}}
 	f.x.after = func() {
 		_ = f.store.Set("wp_example_com_db_password", "DBPASS1234")
 		_ = f.store.Set("wp_example_com_db_user", "wpuser")
@@ -383,8 +384,8 @@ func TestToolsSecretsMaskedAndSurfacedOnce(t *testing.T) {
 	// password passed by the caller is forwarded in ToolRunArgs and masked in output
 	g := newToolFix(t, nil)
 	g.x.lines = []string{"creating admin with " + pw, "plain line"}
-	wantAdmin := &WPAdmin{User: "admin", Email: "a@example.com", Password: pw, Title: "My Blog"}
-	st = g.wait(t, g.run(t, ToolRunArgs{Tool: ToolWPInstall, Domain: "wp.example.com", Admin: wantAdmin}, ""))
+	wantAdmin := &rpc.WPAdmin{User: "admin", Email: "a@example.com", Password: pw, Title: "My Blog"}
+	st = g.wait(t, g.run(t, rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "wp.example.com", Admin: wantAdmin}, ""))
 	if len(g.x.calls) != 1 || !reflect.DeepEqual(g.x.calls[0].Admin, wantAdmin) {
 		t.Fatalf("admin args %+v want %+v", g.x.calls, wantAdmin)
 	}
@@ -401,7 +402,7 @@ func TestToolsCredsIgnoredWhenUnchangedOrFailed(t *testing.T) {
 	f := newToolFix(t, nil)
 	_ = f.store.Set("pma_htpasswd_user", "pma")
 	_ = f.store.Set("pma_htpasswd_password", "PMAPASS99")
-	if st := f.wait(t, f.run(t, ToolRunArgs{Tool: ToolPMAInstall}, "")); len(st.Secrets) != 0 {
+	if st := f.wait(t, f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall}, "")); len(st.Secrets) != 0 {
 		t.Fatalf("unchanged creds surfaced: %+v", st.Secrets)
 	}
 
@@ -411,7 +412,7 @@ func TestToolsCredsIgnoredWhenUnchangedOrFailed(t *testing.T) {
 		_ = g.store.Set("pma_htpasswd_user", "pma")
 		_ = g.store.Set("pma_htpasswd_password", "PMAPASS99")
 	}
-	st := g.wait(t, g.run(t, ToolRunArgs{Tool: ToolPMAInstall}, ""))
+	st := g.wait(t, g.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall}, ""))
 	if len(st.Secrets) != 2 {
 		t.Fatalf("%+v", st.Secrets)
 	}
@@ -420,7 +421,7 @@ func TestToolsCredsIgnoredWhenUnchangedOrFailed(t *testing.T) {
 	h := newToolFix(t, nil)
 	h.x.err = os.ErrInvalid
 	h.x.after = func() { _ = h.store.Set("pma_htpasswd_password", "PMAPASS99") }
-	if st := h.wait(t, h.run(t, ToolRunArgs{Tool: ToolPMAInstall}, "")); st.State != ToolFailed || len(st.Secrets) != 0 {
+	if st := h.wait(t, h.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall}, "")); st.State != rpc.ToolFailed || len(st.Secrets) != 0 {
 		t.Fatalf("%+v", st)
 	}
 }

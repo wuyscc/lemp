@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"meow/internal/core/state"
+	"meow/internal/panel/helper/rpc"
 )
 
 func logServer(t *testing.T) (*Server, string) {
@@ -25,7 +26,7 @@ func logServer(t *testing.T) (*Server, string) {
 	must(os.WriteFile(filepath.Join(dir, "Bad_Name.access.log"), []byte("x\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "other.txt"), []byte("x\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "php.log"), []byte("fpm\n"), 0o644))
-	s, err := New(Config{Units: []string{"nginx"}, Runner: &fakeExec{}, LogDir: dir, Logs: []LogFile{
+	s, err := New(Config{Units: []string{"nginx"}, Runner: &fakeExec{}, LogDir: dir, Logs: []rpc.LogFile{
 		{"nginx-access", "nginx access", "nginx", filepath.Join(dir, "access.log")},
 		{"nginx-error", "nginx error", "nginx", filepath.Join(dir, "error.log")},
 		{"php-8.3", "PHP 8.3 FPM", "php-fpm", filepath.Join(dir, "php.log")},
@@ -35,11 +36,11 @@ func logServer(t *testing.T) (*Server, string) {
 	return s, dir
 }
 
-func tail(t *testing.T, s *Server, a LogTailArgs) LogTailResult {
+func tail(t *testing.T, s *Server, a rpc.LogTailArgs) rpc.LogTailResult {
 	t.Helper()
-	r := do(s, ActionLogTail, a)
+	r := do(s, rpc.ActionLogTail, a)
 	wantCode(t, r, "")
-	var res LogTailResult
+	var res rpc.LogTailResult
 	if err := json.Unmarshal(r.Data, &res); err != nil {
 		t.Fatal(err)
 	}
@@ -48,9 +49,9 @@ func tail(t *testing.T, s *Server, a LogTailArgs) LogTailResult {
 
 func TestLogList(t *testing.T) {
 	s, _ := logServer(t)
-	r := do(s, ActionLogList, struct{}{})
+	r := do(s, rpc.ActionLogList, struct{}{})
 	wantCode(t, r, "")
-	var res LogListResult
+	var res rpc.LogListResult
 	json.Unmarshal(r.Data, &res)
 	var ids []string
 	for _, l := range res.Logs {
@@ -67,19 +68,19 @@ func TestLogList(t *testing.T) {
 
 func TestLogTail(t *testing.T) {
 	s, _ := logServer(t)
-	if res := tail(t, s, LogTailArgs{ID: "nginx-access"}); strings.Join(res.Lines, "|") != "GET /a|GET /B 500|GET /c" || res.Offset != 25 {
+	if res := tail(t, s, rpc.LogTailArgs{ID: "nginx-access"}); strings.Join(res.Lines, "|") != "GET /a|GET /B 500|GET /c" || res.Offset != 25 {
 		t.Fatalf("%+v", res)
 	}
-	if res := tail(t, s, LogTailArgs{ID: "nginx-access", Lines: 2}); strings.Join(res.Lines, "|") != "GET /B 500|GET /c" {
+	if res := tail(t, s, rpc.LogTailArgs{ID: "nginx-access", Lines: 2}); strings.Join(res.Lines, "|") != "GET /B 500|GET /c" {
 		t.Fatalf("%+v", res)
 	}
-	if res := tail(t, s, LogTailArgs{ID: "nginx-access", Q: "b"}); strings.Join(res.Lines, "|") != "GET /B 500" {
+	if res := tail(t, s, rpc.LogTailArgs{ID: "nginx-access", Q: "b"}); strings.Join(res.Lines, "|") != "GET /B 500" {
 		t.Fatalf("%+v", res)
 	}
-	if res := tail(t, s, LogTailArgs{ID: "site:example.com:access"}); strings.Join(res.Lines, "|") != "site line" {
+	if res := tail(t, s, rpc.LogTailArgs{ID: "site:example.com:access"}); strings.Join(res.Lines, "|") != "site line" {
 		t.Fatalf("%+v", res)
 	}
-	if res := tail(t, s, LogTailArgs{ID: "nginx-access", Q: "zzz"}); res.Lines == nil || len(res.Lines) != 0 {
+	if res := tail(t, s, rpc.LogTailArgs{ID: "nginx-access", Q: "zzz"}); res.Lines == nil || len(res.Lines) != 0 {
 		t.Fatalf("%+v", res)
 	}
 }
@@ -91,35 +92,35 @@ func TestLogTailLargeFileDropsCutLine(t *testing.T) {
 		fmt.Fprintf(&b, "line-%07d\n", i)
 	}
 	os.WriteFile(filepath.Join(dir, "error.log"), []byte(b.String()), 0o644)
-	res := tail(t, s, LogTailArgs{ID: "nginx-error", Lines: MaxTailLines})
-	if len(res.Lines) != MaxTailLines || !strings.HasPrefix(res.Lines[0], "line-") || len(res.Lines[0]) != 12 {
+	res := tail(t, s, rpc.LogTailArgs{ID: "nginx-error", Lines: rpc.MaxTailLines})
+	if len(res.Lines) != rpc.MaxTailLines || !strings.HasPrefix(res.Lines[0], "line-") || len(res.Lines[0]) != 12 {
 		t.Fatalf("%d %q", len(res.Lines), res.Lines[0])
 	}
 }
 
 func TestLogFollow(t *testing.T) {
 	s, dir := logServer(t)
-	first := tail(t, s, LogTailArgs{ID: "nginx-error"})
+	first := tail(t, s, rpc.LogTailArgs{ID: "nginx-error"})
 	p := filepath.Join(dir, "error.log")
 	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString("one\ntwo\npart")
-	res := tail(t, s, LogTailArgs{ID: "nginx-error", Follow: true, From: first.Offset})
+	res := tail(t, s, rpc.LogTailArgs{ID: "nginx-error", Follow: true, From: first.Offset})
 	if strings.Join(res.Lines, "|") != "one|two" || res.Offset != first.Offset+8 {
 		t.Fatalf("%+v", res)
 	}
 	f.WriteString("ial\n")
 	f.Close()
-	res = tail(t, s, LogTailArgs{ID: "nginx-error", Follow: true, From: res.Offset})
+	res = tail(t, s, rpc.LogTailArgs{ID: "nginx-error", Follow: true, From: res.Offset})
 	if strings.Join(res.Lines, "|") != "partial" {
 		t.Fatalf("%+v", res)
 	}
-	again := tail(t, s, LogTailArgs{ID: "nginx-error", Follow: true, From: res.Offset})
+	again := tail(t, s, rpc.LogTailArgs{ID: "nginx-error", Follow: true, From: res.Offset})
 	if len(again.Lines) != 0 || again.Offset != res.Offset {
 		t.Fatalf("%+v", again)
 	}
 	// Truncation/rotation restarts from the beginning.
 	os.WriteFile(p, []byte("new\n"), 0o644)
-	if rot := tail(t, s, LogTailArgs{ID: "nginx-error", Follow: true, From: 9999}); strings.Join(rot.Lines, "|") != "new" || rot.Offset != 4 {
+	if rot := tail(t, s, rpc.LogTailArgs{ID: "nginx-error", Follow: true, From: 9999}); strings.Join(rot.Lines, "|") != "new" || rot.Offset != 4 {
 		t.Fatalf("%+v", rot)
 	}
 }
@@ -133,21 +134,21 @@ func TestLogRejects(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Symlink(secret, filepath.Join(dir, "evil.example.com.error.log"))
-	wantCode(t, do(s, ActionLogTail, LogTailArgs{ID: "nginx-error"}), CodePathEscape)
-	wantCode(t, do(s, ActionLogTail, LogTailArgs{ID: "site:evil.example.com:error"}), CodePathEscape)
+	wantCode(t, do(s, rpc.ActionLogTail, rpc.LogTailArgs{ID: "nginx-error"}), rpc.CodePathEscape)
+	wantCode(t, do(s, rpc.ActionLogTail, rpc.LogTailArgs{ID: "site:evil.example.com:error"}), rpc.CodePathEscape)
 	// A symlink that stays inside the log dir is fine.
 	os.Symlink("php.log", filepath.Join(dir, "ok.example.com.error.log"))
-	if res := tail(t, s, LogTailArgs{ID: "site:ok.example.com:error"}); strings.Join(res.Lines, "|") != "fpm" {
+	if res := tail(t, s, rpc.LogTailArgs{ID: "site:ok.example.com:error"}); strings.Join(res.Lines, "|") != "fpm" {
 		t.Fatalf("%+v", res)
 	}
 	for _, id := range []string{"", "../../etc/passwd", "/etc/passwd", "nginx-access/../x", "site:../x:access", "nope", "db"} {
-		wantCode(t, do(s, ActionLogTail, LogTailArgs{ID: id}), CodeNotFound)
+		wantCode(t, do(s, rpc.ActionLogTail, rpc.LogTailArgs{ID: id}), rpc.CodeNotFound)
 	}
-	for _, a := range []LogTailArgs{{ID: "nginx-access", Lines: -1}, {ID: "nginx-access", Lines: MaxTailLines + 1},
-		{ID: "nginx-access", Q: strings.Repeat("a", MaxQueryLen+1)}, {ID: "nginx-access", From: -1}, {ID: "nginx-access", Q: "a\nb"}} {
-		wantCode(t, do(s, ActionLogTail, a), CodeInvalidArgs)
+	for _, a := range []rpc.LogTailArgs{{ID: "nginx-access", Lines: -1}, {ID: "nginx-access", Lines: rpc.MaxTailLines + 1},
+		{ID: "nginx-access", Q: strings.Repeat("a", rpc.MaxQueryLen+1)}, {ID: "nginx-access", From: -1}, {ID: "nginx-access", Q: "a\nb"}} {
+		wantCode(t, do(s, rpc.ActionLogTail, a), rpc.CodeInvalidArgs)
 	}
-	wantCode(t, do(s, ActionLogTail, map[string]any{"id": "nginx-access", "path": "/etc/passwd"}), CodeInvalidArgs)
+	wantCode(t, do(s, rpc.ActionLogTail, map[string]any{"id": "nginx-access", "path": "/etc/passwd"}), rpc.CodeInvalidArgs)
 }
 
 func TestLogsFor(t *testing.T) {

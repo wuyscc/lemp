@@ -27,6 +27,7 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+	"meow/internal/panel/helper/rpc"
 )
 
 // memTarget is an in-memory Target.
@@ -70,71 +71,71 @@ func (m *memTarget) List(ctx context.Context) ([]RemoteObject, error) {
 func (m *memTarget) Get(ctx context.Context, name string) (io.ReadCloser, error) {
 	b, ok := m.objs[name]
 	if !ok {
-		return nil, tokenErr(CodeNotFound)
+		return nil, tokenErr(rpc.CodeNotFound)
 	}
 	return io.NopCloser(bytes.NewReader(b)), nil
 }
 func (m *memTarget) Delete(ctx context.Context, name string) error {
 	if _, ok := m.objs[name]; !ok {
-		return tokenErr(CodeNotFound)
+		return tokenErr(rpc.CodeNotFound)
 	}
 	delete(m.objs, name)
 	return nil
 }
 func (m *memTarget) Close() error { return nil }
 
-var s3Spec = TargetSpec{Type: TargetS3, Endpoint: "s3.example.com", Bucket: "backups", Prefix: "lemp/a", AccessKey: "AK", SecretKey: "SK-secret"}
+var s3Spec = rpc.TargetSpec{Type: rpc.TargetS3, Endpoint: "s3.example.com", Bucket: "backups", Prefix: "lemp/a", AccessKey: "AK", SecretKey: "SK-secret"}
 
 func remoteFix(t *testing.T) (*bkFix, *memTarget) {
 	f := newBkFix(t)
 	m := newMem()
-	f.s.cfg.OpenTarget = func(_ context.Context, spec TargetSpec) (Target, error) { return m, nil }
-	f.s.cfg.ProbeHostKey = func(context.Context, TargetSpec) (string, error) { return "SHA256:" + strings.Repeat("A", 43), nil }
+	f.s.cfg.OpenTarget = func(_ context.Context, spec rpc.TargetSpec) (Target, error) { return m, nil }
+	f.s.cfg.ProbeHostKey = func(context.Context, rpc.TargetSpec) (string, error) { return "SHA256:" + strings.Repeat("A", 43), nil }
 	return f, m
 }
 
 func TestTargetSpecCheck(t *testing.T) {
-	ok := []TargetSpec{
+	ok := []rpc.TargetSpec{
 		s3Spec,
-		{Type: TargetS3, Endpoint: "127.0.0.1:9000", Bucket: "backups", AccessKey: "a", SecretKey: "b", Insecure: true, PathStyle: true, Region: "us-east-1"},
-		{Type: TargetSFTP, Host: "backup.example.com", User: "u", Password: "pw", Dir: "/srv/backups", HostKey: "SHA256:" + strings.Repeat("a", 43)},
-		{Type: TargetSFTP, Host: "10.0.0.1", Port: 2222, User: "u", PrivateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n", Dir: "bk"},
+		{Type: rpc.TargetS3, Endpoint: "127.0.0.1:9000", Bucket: "backups", AccessKey: "a", SecretKey: "b", Insecure: true, PathStyle: true, Region: "us-east-1"},
+		{Type: rpc.TargetSFTP, Host: "backup.example.com", User: "u", Password: "pw", Dir: "/srv/backups", HostKey: "SHA256:" + strings.Repeat("a", 43)},
+		{Type: rpc.TargetSFTP, Host: "10.0.0.1", Port: 2222, User: "u", PrivateKey: "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n", Dir: "bk"},
 	}
 	for i, s := range ok {
 		if f, m := s.Check(false); f != "" {
 			t.Errorf("ok[%d]: %s %s", i, f, m)
 		}
 	}
-	mod := func(s TargetSpec, f func(*TargetSpec)) TargetSpec { f(&s); return s }
+	mod := func(s rpc.TargetSpec, f func(*rpc.TargetSpec)) rpc.TargetSpec { f(&s); return s }
 	sf := ok[2]
-	bad := map[string]TargetSpec{
-		"endpoint":    mod(s3Spec, func(s *TargetSpec) { s.Endpoint = "https://s3.example.com" }),
-		"endpoint ":   mod(s3Spec, func(s *TargetSpec) { s.Endpoint = "user:pw@s3.example.com" }),
-		"endpoint  ":  mod(s3Spec, func(s *TargetSpec) { s.Endpoint = "s3.example.com/x" }),
-		"endpoint   ": mod(s3Spec, func(s *TargetSpec) { s.Endpoint = "s3.example.com:99999" }),
-		"bucket":      mod(s3Spec, func(s *TargetSpec) { s.Bucket = "Bad_Bucket" }),
-		"prefix":      mod(s3Spec, func(s *TargetSpec) { s.Prefix = "a/../b" }),
-		"prefix ":     mod(s3Spec, func(s *TargetSpec) { s.Prefix = "/abs" }),
-		"secret_key":  mod(s3Spec, func(s *TargetSpec) { s.SecretKey = "" }),
-		"type":        mod(s3Spec, func(s *TargetSpec) { s.Host = "x.example.com" }),
+	bad := map[string]rpc.TargetSpec{
+		"endpoint":    mod(s3Spec, func(s *rpc.TargetSpec) { s.Endpoint = "https://s3.example.com" }),
+		"endpoint ":   mod(s3Spec, func(s *rpc.TargetSpec) { s.Endpoint = "user:pw@s3.example.com" }),
+		"endpoint  ":  mod(s3Spec, func(s *rpc.TargetSpec) { s.Endpoint = "s3.example.com/x" }),
+		"endpoint   ": mod(s3Spec, func(s *rpc.TargetSpec) { s.Endpoint = "s3.example.com:99999" }),
+		"bucket":      mod(s3Spec, func(s *rpc.TargetSpec) { s.Bucket = "Bad_Bucket" }),
+		"prefix":      mod(s3Spec, func(s *rpc.TargetSpec) { s.Prefix = "a/../b" }),
+		"prefix ":     mod(s3Spec, func(s *rpc.TargetSpec) { s.Prefix = "/abs" }),
+		"secret_key":  mod(s3Spec, func(s *rpc.TargetSpec) { s.SecretKey = "" }),
+		"type":        mod(s3Spec, func(s *rpc.TargetSpec) { s.Host = "x.example.com" }),
 		"type ":       {Type: "ftp"},
-		"host":        mod(sf, func(s *TargetSpec) { s.Host = "a b" }),
-		"host ":       mod(sf, func(s *TargetSpec) { s.Host = "sftp://x" }),
-		"user":        mod(sf, func(s *TargetSpec) { s.User = "a@b" }),
-		"dir":         mod(sf, func(s *TargetSpec) { s.Dir = "/srv/../etc" }),
-		"dir ":        mod(sf, func(s *TargetSpec) { s.Dir = "" }),
-		"password":    mod(sf, func(s *TargetSpec) { s.PrivateKey = "-----BEGIN X" }),
-		"password ":   mod(sf, func(s *TargetSpec) { s.Password = "" }),
-		"private_key": mod(sf, func(s *TargetSpec) { s.Password = ""; s.PrivateKey = "not a key" }),
-		"host_key":    mod(sf, func(s *TargetSpec) { s.HostKey = "MD5:aa" }),
-		"port":        mod(sf, func(s *TargetSpec) { s.Port = 70000 }),
+		"host":        mod(sf, func(s *rpc.TargetSpec) { s.Host = "a b" }),
+		"host ":       mod(sf, func(s *rpc.TargetSpec) { s.Host = "sftp://x" }),
+		"user":        mod(sf, func(s *rpc.TargetSpec) { s.User = "a@b" }),
+		"dir":         mod(sf, func(s *rpc.TargetSpec) { s.Dir = "/srv/../etc" }),
+		"dir ":        mod(sf, func(s *rpc.TargetSpec) { s.Dir = "" }),
+		"password":    mod(sf, func(s *rpc.TargetSpec) { s.PrivateKey = "-----BEGIN X" }),
+		"password ":   mod(sf, func(s *rpc.TargetSpec) { s.Password = "" }),
+		"private_key": mod(sf, func(s *rpc.TargetSpec) { s.Password = ""; s.PrivateKey = "not a key" }),
+		"host_key":    mod(sf, func(s *rpc.TargetSpec) { s.HostKey = "MD5:aa" }),
+		"port":        mod(sf, func(s *rpc.TargetSpec) { s.Port = 70000 }),
 	}
 	for want, s := range bad {
 		if f, _ := s.Check(false); f != strings.TrimSpace(want) {
 			t.Errorf("%q: field %q", want, f)
 		}
 	}
-	if f, _ := (TargetSpec{Type: TargetSFTP, Host: "h.example.com", User: "u", Password: "p", Dir: "x"}).Check(true); f != "host_key" {
+	if f, _ := (rpc.TargetSpec{Type: rpc.TargetSFTP, Host: "h.example.com", User: "u", Password: "p", Dir: "x"}).Check(true); f != "host_key" {
 		t.Errorf("unpinned allowed: %q", f)
 	}
 }
@@ -156,46 +157,46 @@ func TestPushPullRemoteListDelete(t *testing.T) {
 	for _, pass := range []string{"", bkPass} {
 		f, m := remoteFix(t)
 		f.put(t, "index.php", "<?php", 0o640)
-		info := decode[BackupInfo](t, do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com", Passphrase: pass}))
+		info := decode[rpc.BackupInfo](t, do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com", Passphrase: pass}))
 
-		push := decode[BackupPushResult](t, do(f.s, ActionBackupPush, BackupPushArgs{ID: info.ID, Target: s3Spec}))
+		push := decode[rpc.BackupPushResult](t, do(f.s, rpc.ActionBackupPush, rpc.BackupPushArgs{ID: info.ID, Target: s3Spec}))
 		if push.SHA256 != info.SHA256 || push.Size != info.Size || len(m.objs) != 1 {
 			t.Fatalf("push %+v info %+v objs %d", push, info, len(m.objs))
 		}
 		if _, ok := m.objs[push.Name]; !ok || !strings.HasPrefix(push.Name, info.ID) {
 			t.Fatalf("name %q", push.Name)
 		}
-		l := decode[BackupListResult](t, do(f.s, ActionBackupRemoteList, BackupRemoteListArgs{Target: s3Spec}))
+		l := decode[rpc.BackupListResult](t, do(f.s, rpc.ActionBackupRemoteList, rpc.BackupRemoteListArgs{Target: s3Spec}))
 		if len(l.Backups) != 1 || l.Backups[0].ID != info.ID || l.Backups[0].Encrypted != (pass != "") {
 			t.Fatalf("list %+v", l)
 		}
 
 		// pull is a no-op while the local copy exists, and restores it after deletion
-		decode[BackupPullResult](t, do(f.s, ActionBackupPull, BackupPullArgs{ID: info.ID, Target: s3Spec}))
-		if r := do(f.s, ActionBackupDelete, BackupIDArgs{ID: info.ID}); !r.OK {
+		decode[rpc.BackupPullResult](t, do(f.s, rpc.ActionBackupPull, rpc.BackupPullArgs{ID: info.ID, Target: s3Spec}))
+		if r := do(f.s, rpc.ActionBackupDelete, rpc.BackupIDArgs{ID: info.ID}); !r.OK {
 			t.Fatal(r.Error)
 		}
-		if r := do(f.s, ActionBackupPull, BackupPullArgs{ID: info.ID, SHA256: strings.Repeat("0", 64), Target: s3Spec}); code(r) != CodeChecksum {
+		if r := do(f.s, rpc.ActionBackupPull, rpc.BackupPullArgs{ID: info.ID, SHA256: strings.Repeat("0", 64), Target: s3Spec}); code(r) != rpc.CodeChecksum {
 			t.Fatalf("bad sha: %s", code(r))
 		}
 		if es, _ := os.ReadDir(f.dir); len(es) != 0 {
 			t.Fatalf("partial left: %v", es)
 		}
-		res := decode[BackupPullResult](t, do(f.s, ActionBackupPull, BackupPullArgs{ID: info.ID, SHA256: info.SHA256, Target: s3Spec}))
+		res := decode[rpc.BackupPullResult](t, do(f.s, rpc.ActionBackupPull, rpc.BackupPullArgs{ID: info.ID, SHA256: info.SHA256, Target: s3Spec}))
 		if res.Size != info.Size || res.Encrypted != (pass != "") {
 			t.Fatalf("pull %+v", res)
 		}
-		rr := decode[BackupRestoreResult](t, do(f.s, ActionBackupRestore, BackupRestoreArgs{ID: info.ID, Files: true, Passphrase: pass}))
+		rr := decode[rpc.BackupRestoreResult](t, do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: info.ID, Files: true, Passphrase: pass}))
 		if rr.Files != 1 {
 			t.Fatalf("restore after pull %+v", rr)
 		}
 
-		decode[struct{}](t, do(f.s, ActionBackupRemoteDelete, BackupRemoteDeleteArgs{ID: info.ID, Target: s3Spec}))
+		decode[struct{}](t, do(f.s, rpc.ActionBackupRemoteDelete, rpc.BackupRemoteDeleteArgs{ID: info.ID, Target: s3Spec}))
 		if len(m.objs) != 0 {
 			t.Fatal("remote copy left")
 		}
-		decode[struct{}](t, do(f.s, ActionBackupRemoteDelete, BackupRemoteDeleteArgs{ID: info.ID, Target: s3Spec})) // idempotent
-		if r := do(f.s, ActionBackupPull, BackupPullArgs{ID: "example.com_20200101T000000Z_00000000", Target: s3Spec}); code(r) != CodeNotFound {
+		decode[struct{}](t, do(f.s, rpc.ActionBackupRemoteDelete, rpc.BackupRemoteDeleteArgs{ID: info.ID, Target: s3Spec})) // idempotent
+		if r := do(f.s, rpc.ActionBackupPull, rpc.BackupPullArgs{ID: "example.com_20200101T000000Z_00000000", Target: s3Spec}); code(r) != rpc.CodeNotFound {
 			t.Fatalf("pull missing: %s", code(r))
 		}
 	}
@@ -204,19 +205,19 @@ func TestPushPullRemoteListDelete(t *testing.T) {
 func TestRemoteActionsValidation(t *testing.T) {
 	f, m := remoteFix(t)
 	f.put(t, "a", "x", 0o640)
-	info := decode[BackupInfo](t, do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com"}))
+	info := decode[rpc.BackupInfo](t, do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com"}))
 	for _, c := range []struct {
 		action string
 		args   any
 		want   string
 	}{
-		{ActionBackupPush, BackupPushArgs{ID: "../etc/passwd", Target: s3Spec}, CodeInvalidArgs},
-		{ActionBackupPush, BackupPushArgs{ID: info.ID, Target: TargetSpec{Type: "s3", Endpoint: "http://x"}}, CodeInvalidArgs},
-		{ActionBackupPush, BackupPushArgs{ID: info.ID, Target: TargetSpec{Type: TargetSFTP, Host: "h.example.com", User: "u", Password: "p", Dir: "x"}}, CodeHostKeyMissing},
-		{ActionBackupPull, BackupPullArgs{ID: "x/../y", Target: s3Spec}, CodeInvalidArgs},
-		{ActionBackupPull, BackupPullArgs{ID: info.ID, SHA256: "zz", Target: s3Spec}, CodeInvalidArgs},
-		{ActionBackupRemoteDelete, BackupRemoteDeleteArgs{ID: "nope", Target: s3Spec}, CodeInvalidArgs},
-		{ActionBackupPush, BackupPushArgs{ID: "example.com_20200101T000000Z_00000000", Target: s3Spec}, CodeNotFound},
+		{rpc.ActionBackupPush, rpc.BackupPushArgs{ID: "../etc/passwd", Target: s3Spec}, rpc.CodeInvalidArgs},
+		{rpc.ActionBackupPush, rpc.BackupPushArgs{ID: info.ID, Target: rpc.TargetSpec{Type: "s3", Endpoint: "http://x"}}, rpc.CodeInvalidArgs},
+		{rpc.ActionBackupPush, rpc.BackupPushArgs{ID: info.ID, Target: rpc.TargetSpec{Type: rpc.TargetSFTP, Host: "h.example.com", User: "u", Password: "p", Dir: "x"}}, rpc.CodeHostKeyMissing},
+		{rpc.ActionBackupPull, rpc.BackupPullArgs{ID: "x/../y", Target: s3Spec}, rpc.CodeInvalidArgs},
+		{rpc.ActionBackupPull, rpc.BackupPullArgs{ID: info.ID, SHA256: "zz", Target: s3Spec}, rpc.CodeInvalidArgs},
+		{rpc.ActionBackupRemoteDelete, rpc.BackupRemoteDeleteArgs{ID: "nope", Target: s3Spec}, rpc.CodeInvalidArgs},
+		{rpc.ActionBackupPush, rpc.BackupPushArgs{ID: "example.com_20200101T000000Z_00000000", Target: s3Spec}, rpc.CodeNotFound},
 	} {
 		if r := do(f.s, c.action, c.args); code(r) != c.want {
 			t.Errorf("%s %+v: %s", c.action, c.args, code(r))
@@ -226,7 +227,7 @@ func TestRemoteActionsValidation(t *testing.T) {
 		t.Fatal("something was uploaded")
 	}
 	// unknown fields are rejected (no smuggled paths)
-	if r := f.s.Handle(context.Background(), Request{Action: ActionBackupPush, Args: []byte(`{"id":"` + info.ID + `","path":"/etc/shadow"}`)}); code(r) != CodeInvalidArgs {
+	if r := f.s.Handle(context.Background(), rpc.Request{Action: rpc.ActionBackupPush, Args: []byte(`{"id":"` + info.ID + `","path":"/etc/shadow"}`)}); code(r) != rpc.CodeInvalidArgs {
 		t.Fatalf("unknown field: %s", code(r))
 	}
 }
@@ -234,17 +235,17 @@ func TestRemoteActionsValidation(t *testing.T) {
 func TestPushErrorsAreTokensOnly(t *testing.T) {
 	f, m := remoteFix(t)
 	f.put(t, "a", "x", 0o640)
-	info := decode[BackupInfo](t, do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com"}))
-	f.s.cfg.OpenTarget = func(context.Context, TargetSpec) (Target, error) {
+	info := decode[rpc.BackupInfo](t, do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com"}))
+	f.s.cfg.OpenTarget = func(context.Context, rpc.TargetSpec) (Target, error) {
 		return nil, errors.New("dial tcp 10.1.2.3:9000: AKIA-SECRET-leak")
 	}
-	r := do(f.s, ActionBackupPush, BackupPushArgs{ID: info.ID, Target: s3Spec})
-	if r.OK || r.Error.Code != CodeRemoteFailed || strings.Contains(r.Error.Message, "10.1.2.3") || strings.Contains(r.Error.Message, "AKIA") {
+	r := do(f.s, rpc.ActionBackupPush, rpc.BackupPushArgs{ID: info.ID, Target: s3Spec})
+	if r.OK || r.Error.Code != rpc.CodeRemoteFailed || strings.Contains(r.Error.Message, "10.1.2.3") || strings.Contains(r.Error.Message, "AKIA") {
 		t.Fatalf("%+v", r.Error)
 	}
-	f.s.cfg.OpenTarget = func(context.Context, TargetSpec) (Target, error) { return m, nil }
-	m.fail["put"] = CodeNoPermission
-	if r := do(f.s, ActionBackupPush, BackupPushArgs{ID: info.ID, Target: s3Spec}); code(r) != CodeNoPermission {
+	f.s.cfg.OpenTarget = func(context.Context, rpc.TargetSpec) (Target, error) { return m, nil }
+	m.fail["put"] = rpc.CodeNoPermission
+	if r := do(f.s, rpc.ActionBackupPush, rpc.BackupPushArgs{ID: info.ID, Target: s3Spec}); code(r) != rpc.CodeNoPermission {
 		t.Fatalf("%s", code(r))
 	}
 	// the helper never logs or echoes secrets
@@ -253,36 +254,36 @@ func TestPushErrorsAreTokensOnly(t *testing.T) {
 	}
 }
 
-func json_(r Response) ([]byte, error) { return []byte(fmt.Sprint(r.Error, string(r.Data))), nil }
+func json_(r rpc.Response) ([]byte, error) { return []byte(fmt.Sprint(r.Error, string(r.Data))), nil }
 
 func TestPushSingleFlight(t *testing.T) {
 	f, _ := remoteFix(t)
 	f.put(t, "a", "x", 0o640)
-	info := decode[BackupInfo](t, do(f.s, ActionBackupRun, BackupRunArgs{Domain: "example.com"}))
+	info := decode[rpc.BackupInfo](t, do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com"}))
 	f.s.backupRunning.Store(true)
-	if r := do(f.s, ActionBackupPush, BackupPushArgs{ID: info.ID, Target: s3Spec}); code(r) != CodeBusy {
+	if r := do(f.s, rpc.ActionBackupPush, rpc.BackupPushArgs{ID: info.ID, Target: s3Spec}); code(r) != rpc.CodeBusy {
 		t.Fatalf("%s", code(r))
 	}
-	if r := do(f.s, ActionBackupPull, BackupPullArgs{ID: "example.com_20200101T000000Z_00000000", Target: s3Spec}); code(r) != CodeBusy {
+	if r := do(f.s, rpc.ActionBackupPull, rpc.BackupPullArgs{ID: "example.com_20200101T000000Z_00000000", Target: s3Spec}); code(r) != rpc.CodeBusy {
 		t.Fatalf("%s", code(r))
 	}
 }
 
 func TestTargetTest(t *testing.T) {
 	f, m := remoteFix(t)
-	res := decode[TargetTestResult](t, do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: s3Spec}))
+	res := decode[rpc.TargetTestResult](t, do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: s3Spec}))
 	if !res.Writable || len(m.objs) != 0 {
 		t.Fatalf("%+v left %d", res, len(m.objs))
 	}
-	m.fail["put"] = CodeNoPermission
-	if r := do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: s3Spec}); code(r) != CodeNoPermission {
+	m.fail["put"] = rpc.CodeNoPermission
+	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: s3Spec}); code(r) != rpc.CodeNoPermission {
 		t.Fatalf("%s", code(r))
 	}
 	// unpinned sftp: only the fingerprint comes back, the target is never opened
 	m.fail["put"] = ""
-	f.s.cfg.OpenTarget = func(context.Context, TargetSpec) (Target, error) { t.Fatal("opened"); return nil, nil }
-	sf := TargetSpec{Type: TargetSFTP, Host: "h.example.com", User: "u", Password: "p", Dir: "x"}
-	res = decode[TargetTestResult](t, do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: sf}))
+	f.s.cfg.OpenTarget = func(context.Context, rpc.TargetSpec) (Target, error) { t.Fatal("opened"); return nil, nil }
+	sf := rpc.TargetSpec{Type: rpc.TargetSFTP, Host: "h.example.com", User: "u", Password: "p", Dir: "x"}
+	res = decode[rpc.TargetTestResult](t, do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: sf}))
 	if res.Fingerprint != "SHA256:"+strings.Repeat("A", 43) || res.Pinned || res.Writable {
 		t.Fatalf("%+v", res)
 	}
@@ -291,12 +292,12 @@ func TestTargetTest(t *testing.T) {
 func TestMapS3ErrTLSAndNet(t *testing.T) {
 	ctx := context.Background()
 	for err, want := range map[error]string{
-		x509.UnknownAuthorityError{}:                                    CodeTLS,
-		x509.HostnameError{Certificate: &x509.Certificate{}, Host: "h"}: CodeTLS,
-		tls.RecordHeaderError{}:                                         CodeTLS,
-		errors.New("something odd"):                                     CodeRemoteFailed,
-		&net.OpError{Op: "dial", Err: errors.New("refused")}:            CodeUnreachable,
-		fmt.Errorf("x: %w", io.ErrUnexpectedEOF):                        CodeUnreachable,
+		x509.UnknownAuthorityError{}:                                    rpc.CodeTLS,
+		x509.HostnameError{Certificate: &x509.Certificate{}, Host: "h"}: rpc.CodeTLS,
+		tls.RecordHeaderError{}:                                         rpc.CodeTLS,
+		errors.New("something odd"):                                     rpc.CodeRemoteFailed,
+		&net.OpError{Op: "dial", Err: errors.New("refused")}:            rpc.CodeUnreachable,
+		fmt.Errorf("x: %w", io.ErrUnexpectedEOF):                        rpc.CodeUnreachable,
 	} {
 		if got := mapS3Err(ctx, err).Code; got != want {
 			t.Errorf("%T: %s want %s", err, got, want)
@@ -304,7 +305,7 @@ func TestMapS3ErrTLSAndNet(t *testing.T) {
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if mapS3Err(cctx, errors.New("x")).Code != CodeTimeout {
+	if mapS3Err(cctx, errors.New("x")).Code != rpc.CodeTimeout {
 		t.Error("ctx")
 	}
 }
@@ -411,7 +412,7 @@ func TestS3TargetAgainstFakeServer(t *testing.T) {
 	fs3 := &fakeS3{objs: map[string][]byte{}}
 	srv := httptest.NewServer(fs3)
 	defer srv.Close()
-	spec := TargetSpec{Type: TargetS3, Endpoint: strings.TrimPrefix(srv.URL, "http://"), Region: "us-east-1", Bucket: "backups", Prefix: "p/q",
+	spec := rpc.TargetSpec{Type: rpc.TargetS3, Endpoint: strings.TrimPrefix(srv.URL, "http://"), Region: "us-east-1", Bucket: "backups", Prefix: "p/q",
 		AccessKey: "AK", SecretKey: "SK", PathStyle: true, Insecure: true}
 	ctx := context.Background()
 
@@ -440,37 +441,37 @@ func TestS3TargetAgainstFakeServer(t *testing.T) {
 	if !bytes.Equal(got, payload) {
 		t.Fatal("get content")
 	}
-	if _, err := tg.Get(ctx, "nope.tar.zst"); errCode(err) != CodeNotFound {
+	if _, err := tg.Get(ctx, "nope.tar.zst"); errCode(err) != rpc.CodeNotFound {
 		t.Fatalf("get missing: %v", err)
 	}
-	if err := tg.Put(ctx, "../evil", bytes.NewReader(nil), 0); errCode(err) != CodeInvalidArgs {
+	if err := tg.Put(ctx, "../evil", bytes.NewReader(nil), 0); errCode(err) != rpc.CodeInvalidArgs {
 		t.Fatalf("path name: %v", err)
 	}
 	if err := tg.Delete(ctx, name); err != nil || len(fs3.objs) != 0 {
 		t.Fatalf("delete %v", err)
 	}
-	if err := tg.Delete(ctx, name); errCode(err) != CodeNotFound {
+	if err := tg.Delete(ctx, name); errCode(err) != rpc.CodeNotFound {
 		t.Fatalf("delete missing: %v", err)
 	}
 
 	// through the actions: test connection, permission and credential errors
 	f, _ := remoteFix(t)
 	f.s.cfg.OpenTarget = nil
-	if res := decode[TargetTestResult](t, do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: spec})); !res.Writable || len(fs3.objs) != 0 {
+	if res := decode[rpc.TargetTestResult](t, do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec})); !res.Writable || len(fs3.objs) != 0 {
 		t.Fatalf("%+v", res)
 	}
 	fs3.denyPut = true
-	if r := do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: spec}); code(r) != CodeNoPermission {
+	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}); code(r) != rpc.CodeNoPermission {
 		t.Fatalf("deny: %s", code(r))
 	}
 	fs3.denyPut, fs3.badCreds = false, true
-	if r := do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: spec}); code(r) != CodeRemoteFailed && code(r) != CodeAuthFailed {
+	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}); code(r) != rpc.CodeRemoteFailed && code(r) != rpc.CodeAuthFailed {
 		t.Fatalf("creds: %s", code(r))
 	}
 }
 
 func errCode(err error) string {
-	var he *Error
+	var he *rpc.Error
 	if errors.As(err, &he) {
 		return he.Code
 	}
@@ -480,10 +481,10 @@ func errCode(err error) string {
 func TestS3TLSRequiredUnlessInsecure(t *testing.T) {
 	srv := httptest.NewTLSServer(&fakeS3{objs: map[string][]byte{}}) // self-signed certificate
 	defer srv.Close()
-	spec := TargetSpec{Type: TargetS3, Endpoint: strings.TrimPrefix(srv.URL, "https://"), Region: "us-east-1", Bucket: "backups", AccessKey: "AK", SecretKey: "SK", PathStyle: true}
+	spec := rpc.TargetSpec{Type: rpc.TargetS3, Endpoint: strings.TrimPrefix(srv.URL, "https://"), Region: "us-east-1", Bucket: "backups", AccessKey: "AK", SecretKey: "SK", PathStyle: true}
 	f, _ := remoteFix(t)
 	f.s.cfg.OpenTarget = nil
-	if r := do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: spec}); code(r) != CodeTLS {
+	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}); code(r) != rpc.CodeTLS {
 		t.Fatalf("untrusted cert: %s", code(r))
 	}
 }
@@ -565,7 +566,7 @@ func newSFTPSrv(t *testing.T, user, pass string, clientKey ssh.PublicKey) *sftpS
 func TestSFTPTargetPinningAndRoundTrip(t *testing.T) {
 	srv := newSFTPSrv(t, "bob", "hunter2pw", nil)
 	dir := filepath.Join(t.TempDir(), "backups")
-	spec := TargetSpec{Type: TargetSFTP, Host: srv.host, Port: srv.port, User: "bob", Password: "hunter2pw", Dir: dir}
+	spec := rpc.TargetSpec{Type: rpc.TargetSFTP, Host: srv.host, Port: srv.port, User: "bob", Password: "hunter2pw", Dir: dir}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -573,10 +574,10 @@ func TestSFTPTargetPinningAndRoundTrip(t *testing.T) {
 	f.s.cfg.OpenTarget, f.s.cfg.ProbeHostKey = nil, nil
 
 	// 1. unpinned: refuses to connect, probe returns the fingerprint without sending credentials
-	if _, err := openTarget(ctx, spec); errCode(err) != CodeHostKeyMissing {
+	if _, err := openTarget(ctx, spec); errCode(err) != rpc.CodeHostKeyMissing {
 		t.Fatalf("unpinned open: %v", err)
 	}
-	res := decode[TargetTestResult](t, do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: spec}))
+	res := decode[rpc.TargetTestResult](t, do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}))
 	if res.Fingerprint != srv.fp || res.Writable {
 		t.Fatalf("probe %+v want %s", res, srv.fp)
 	}
@@ -587,7 +588,7 @@ func TestSFTPTargetPinningAndRoundTrip(t *testing.T) {
 	// 2. wrong pin
 	wrong := spec
 	wrong.HostKey = "SHA256:" + strings.Repeat("B", 43)
-	if r := do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: wrong}); code(r) != CodeHostKeyBad {
+	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: wrong}); code(r) != rpc.CodeHostKeyBad {
 		t.Fatalf("mismatch: %s", code(r))
 	}
 
@@ -595,12 +596,12 @@ func TestSFTPTargetPinningAndRoundTrip(t *testing.T) {
 	spec.HostKey = srv.fp
 	badpw := spec
 	badpw.Password = "wrong-password"
-	if r := do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: badpw}); code(r) != CodeAuthFailed {
+	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: badpw}); code(r) != rpc.CodeAuthFailed {
 		t.Fatalf("auth: %s", code(r))
 	}
 
 	// 4. pinned: test, put, list, get, delete
-	res = decode[TargetTestResult](t, do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: spec}))
+	res = decode[rpc.TargetTestResult](t, do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}))
 	if !res.Writable || !res.Pinned {
 		t.Fatalf("%+v", res)
 	}
@@ -620,7 +621,7 @@ func TestSFTPTargetPinningAndRoundTrip(t *testing.T) {
 	if es, _ := os.ReadDir(dir); len(es) != 1 {
 		t.Fatalf("temp file left: %v", es)
 	}
-	if err := tg.Put(ctx, name, bytes.NewReader(payload[:10]), 20); errCode(err) != CodeChecksum {
+	if err := tg.Put(ctx, name, bytes.NewReader(payload[:10]), 20); errCode(err) != rpc.CodeChecksum {
 		t.Fatalf("short put: %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, name)); !bytes.Equal(b, payload) {
@@ -642,10 +643,10 @@ func TestSFTPTargetPinningAndRoundTrip(t *testing.T) {
 	if err := tg.Delete(ctx, name); err != nil {
 		t.Fatal(err)
 	}
-	if err := tg.Delete(ctx, name); errCode(err) != CodeNotFound {
+	if err := tg.Delete(ctx, name); errCode(err) != rpc.CodeNotFound {
 		t.Fatalf("delete missing %v", err)
 	}
-	if err := tg.Put(ctx, "../x", bytes.NewReader(nil), 0); errCode(err) != CodeInvalidArgs {
+	if err := tg.Put(ctx, "../x", bytes.NewReader(nil), 0); errCode(err) != rpc.CodeInvalidArgs {
 		t.Fatalf("name: %v", err)
 	}
 
@@ -654,7 +655,7 @@ func TestSFTPTargetPinningAndRoundTrip(t *testing.T) {
 	l, _ := net.Listen("tcp", "127.0.0.1:0")
 	dead.Port = l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	if r := do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: dead}); code(r) != CodeUnreachable {
+	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: dead}); code(r) != rpc.CodeUnreachable {
 		t.Fatalf("dead: %s", code(r))
 	}
 }
@@ -665,20 +666,20 @@ func TestSFTPPrivateKeyAuth(t *testing.T) {
 	pemBlk, _ := ssh.MarshalPrivateKey(priv, "")
 	pemKey := string(pem.EncodeToMemory(pemBlk))
 	srv := newSFTPSrv(t, "bob", "", sshPub)
-	spec := TargetSpec{Type: TargetSFTP, Host: srv.host, Port: srv.port, User: "bob", PrivateKey: pemKey, Dir: t.TempDir(), HostKey: srv.fp}
+	spec := rpc.TargetSpec{Type: rpc.TargetSFTP, Host: srv.host, Port: srv.port, User: "bob", PrivateKey: pemKey, Dir: t.TempDir(), HostKey: srv.fp}
 	f, _ := remoteFix(t)
 	f.s.cfg.OpenTarget = nil
-	if res := decode[TargetTestResult](t, do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: spec})); !res.Writable {
+	if res := decode[rpc.TargetTestResult](t, do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec})); !res.Writable {
 		t.Fatalf("%+v", res)
 	}
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
 	ob, _ := ssh.MarshalPrivateKey(other, "")
 	spec.PrivateKey = string(pem.EncodeToMemory(ob))
-	if r := do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: spec}); code(r) != CodeAuthFailed {
+	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}); code(r) != rpc.CodeAuthFailed {
 		t.Fatalf("other key: %s", code(r))
 	}
 	spec.PrivateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\ngarbage\n-----END OPENSSH PRIVATE KEY-----"
-	if r := do(f.s, ActionBackupTargetTest, TargetTestArgs{Target: spec}); code(r) != CodeAuthFailed {
+	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}); code(r) != rpc.CodeAuthFailed {
 		t.Fatalf("garbage key: %s", code(r))
 	}
 }
@@ -688,37 +689,37 @@ var _ = hex.EncodeToString
 
 func TestTargetMergeAndCheckInput(t *testing.T) {
 	// CheckInput maps secret, config, and type fields to request paths.
-	if f, _ := (TargetSpec{Type: "ftp"}).CheckInput(false); f != "type" {
+	if f, _ := (rpc.TargetSpec{Type: "ftp"}).CheckInput(false); f != "type" {
 		t.Fatalf("type field = %q", f)
 	}
-	if f, _ := (TargetSpec{Type: TargetS3, Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AK"}).CheckInput(true); f != "secrets.secret_key" {
+	if f, _ := (rpc.TargetSpec{Type: rpc.TargetS3, Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AK"}).CheckInput(true); f != "secrets.secret_key" {
 		t.Fatalf("secret field = %q", f)
 	}
-	if f, _ := (TargetSpec{Type: TargetS3, Endpoint: "https://s3.example.com", Bucket: "backups", AccessKey: "AK", SecretKey: "SK"}).CheckInput(true); f != "config.endpoint" {
+	if f, _ := (rpc.TargetSpec{Type: rpc.TargetS3, Endpoint: "https://s3.example.com", Bucket: "backups", AccessKey: "AK", SecretKey: "SK"}).CheckInput(true); f != "config.endpoint" {
 		t.Fatalf("config field = %q", f)
 	}
 
 	// MergeTarget strips smuggled secrets from config, preserves same-type secrets, and drops cross-type secrets.
-	spec, sec, err := MergeTarget(TargetS3, TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AK", SecretKey: "smuggled"}, TargetSecrets{}, TargetS3, TargetSecrets{SecretKey: "kept"})
+	spec, sec, err := rpc.MergeTarget(rpc.TargetS3, rpc.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "AK", SecretKey: "smuggled"}, rpc.TargetSecrets{}, rpc.TargetS3, rpc.TargetSecrets{SecretKey: "kept"})
 	if err != nil || spec.SecretKey != "kept" || sec.SecretKey != "kept" {
 		t.Fatalf("s3 merge: spec=%+v sec=%+v err=%v", spec, sec, err)
 	}
 	// Switching SFTP password -> private key drops old password.
-	spec, sec, err = MergeTarget(TargetSFTP, TargetSpec{Host: "nas.example.com", User: "bk", Dir: "/bk"}, TargetSecrets{PrivateKey: "-----BEGIN K"}, TargetSFTP, TargetSecrets{Password: "oldpw"})
+	spec, sec, err = rpc.MergeTarget(rpc.TargetSFTP, rpc.TargetSpec{Host: "nas.example.com", User: "bk", Dir: "/bk"}, rpc.TargetSecrets{PrivateKey: "-----BEGIN K"}, rpc.TargetSFTP, rpc.TargetSecrets{Password: "oldpw"})
 	if err != nil || spec.Password != "" || spec.PrivateKey != "-----BEGIN K" || sec.Password != "" {
 		t.Fatalf("sftp switch: spec=%+v sec=%+v err=%v", spec, sec, err)
 	}
 	// Both password and private_key returns TargetFieldError on secrets.password.
-	if _, _, err := MergeTarget(TargetSFTP, TargetSpec{}, TargetSecrets{Password: "p", PrivateKey: "k"}, "", TargetSecrets{}); err == nil {
+	if _, _, err := rpc.MergeTarget(rpc.TargetSFTP, rpc.TargetSpec{}, rpc.TargetSecrets{Password: "p", PrivateKey: "k"}, "", rpc.TargetSecrets{}); err == nil {
 		t.Fatal("expected field error")
-	} else if fe, ok := err.(*TargetFieldError); !ok || fe.Field != "secrets.password" {
+	} else if fe, ok := err.(*rpc.TargetFieldError); !ok || fe.Field != "secrets.password" {
 		t.Fatalf("err = %#v", err)
 	}
 	// ErrorToken classifies *helper.Error vs non-helper errors.
-	if tok := ErrorToken(&Error{Code: CodeAuthFailed, Message: "detail"}, "fallback"); tok != CodeAuthFailed {
+	if tok := rpc.ErrorToken(&rpc.Error{Code: rpc.CodeAuthFailed, Message: "detail"}, "fallback"); tok != rpc.CodeAuthFailed {
 		t.Fatalf("tok = %q", tok)
 	}
-	if tok := ErrorToken(errors.New("boom"), "fallback"); tok != "fallback" {
+	if tok := rpc.ErrorToken(errors.New("boom"), "fallback"); tok != "fallback" {
 		t.Fatalf("tok = %q", tok)
 	}
 }

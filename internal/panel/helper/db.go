@@ -10,6 +10,7 @@ import (
 
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
+	"meow/internal/panel/helper/rpc"
 )
 
 // The helper owns only the socket protocol and the client config for DB
@@ -49,18 +50,14 @@ func invalidMsg(err error) string {
 
 // dbErrTable has a row for every db.ErrKinds entry (dberr_test.go proves it).
 var dbErrTable = map[db.ErrKind]dbErrRule{
-	db.KindInvalid:     {Code: CodeInvalidArgs, Msg: invalidMsg},
-	db.KindNotManaged:  {Code: CodeInvalidArgs, Msg: fixedMsg("object not managed by the panel")},
-	db.KindNotOnServer: {Code: CodeInvalidArgs, Msg: fixedMsg("not found on the database server")},
-	db.KindExists:      {Code: CodeDBExists, Msg: fixedMsg("already exists")},
-	db.KindOwnedWrite:  {Code: CodeIO, Msg: errMsg},
-	db.KindClient:      {Code: CodeDBFailed, Msg: errMsg},
-	db.KindOther:       {Code: CodeDBFailed, Msg: errMsg},
+	db.KindInvalid:     {Code: rpc.CodeInvalidArgs, Msg: invalidMsg},
+	db.KindNotManaged:  {Code: rpc.CodeInvalidArgs, Msg: fixedMsg("object not managed by the panel")},
+	db.KindNotOnServer: {Code: rpc.CodeInvalidArgs, Msg: fixedMsg("not found on the database server")},
+	db.KindExists:      {Code: rpc.CodeDBExists, Msg: fixedMsg("already exists")},
+	db.KindOwnedWrite:  {Code: rpc.CodeIO, Msg: errMsg},
+	db.KindClient:      {Code: rpc.CodeDBFailed, Msg: errMsg},
+	db.KindOther:       {Code: rpc.CodeDBFailed, Msg: errMsg},
 }
-
-// DBConflictCode reports whether a helper code is the one the table gives
-// db.KindExists, which the REST layer answers with 409 on the named field.
-func DBConflictCode(code string) bool { return code == dbErrTable[db.KindExists].Code }
 
 // dbErr maps a db module error to the helper's protocol errors.
 func dbErr(ctx context.Context, err error) error {
@@ -69,18 +66,18 @@ func dbErr(ctx context.Context, err error) error {
 	}
 	k := db.KindOf(err)
 	if (k == db.KindClient || k == db.KindOther) && ctx.Err() != nil {
-		return errf(CodeTimeout, "db client: "+ctx.Err().Error())
+		return errf(rpc.CodeTimeout, "db client: "+ctx.Err().Error())
 	}
 	r, ok := dbErrTable[k]
 	if !ok { // a kind without a row is a bug (dberr_test.go); fail as the generic db error
-		return errf(CodeDBFailed, err.Error())
+		return errf(rpc.CodeDBFailed, err.Error())
 	}
 	return errf(r.Code, r.Msg(err))
 }
 
 func (s *Server) needDB() error {
 	if s.cfg.DB.Engine == "" {
-		return errf(CodeInvalidArgs, "no database engine configured")
+		return errf(rpc.CodeInvalidArgs, "no database engine configured")
 	}
 	return nil
 }
@@ -96,7 +93,7 @@ func decodeDB[T any](s *Server, raw json.RawMessage) (T, error) {
 }
 
 func (s *Server) dbCreate(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeDB[DBCreateArgs](s, raw)
+	a, err := decodeDB[rpc.DBCreateArgs](s, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +101,7 @@ func (s *Server) dbCreate(ctx context.Context, raw json.RawMessage) (any, error)
 }
 
 func (s *Server) dbDrop(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeDB[DBNameArgs](s, raw)
+	a, err := decodeDB[rpc.DBNameArgs](s, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +109,7 @@ func (s *Server) dbDrop(ctx context.Context, raw json.RawMessage) (any, error) {
 }
 
 func (s *Server) dbUserCreate(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeDB[DBUserArgs](s, raw)
+	a, err := decodeDB[rpc.DBUserArgs](s, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +117,7 @@ func (s *Server) dbUserCreate(ctx context.Context, raw json.RawMessage) (any, er
 }
 
 func (s *Server) dbUserSetPassword(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeDB[DBUserArgs](s, raw)
+	a, err := decodeDB[rpc.DBUserArgs](s, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +125,7 @@ func (s *Server) dbUserSetPassword(ctx context.Context, raw json.RawMessage) (an
 }
 
 func (s *Server) dbUserDrop(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeDB[DBUserRef](s, raw)
+	a, err := decodeDB[rpc.DBUserRef](s, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +133,7 @@ func (s *Server) dbUserDrop(ctx context.Context, raw json.RawMessage) (any, erro
 }
 
 func (s *Server) dbGrantSet(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeDB[DBGrantArgs](s, raw)
+	a, err := decodeDB[rpc.DBGrantArgs](s, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +145,7 @@ func (s *Server) dbGrantSet(ctx context.Context, raw json.RawMessage) (any, erro
 }
 
 func (s *Server) dbGrantRevoke(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeDB[DBGrantRef](s, raw)
+	a, err := decodeDB[rpc.DBGrantRef](s, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -164,28 +161,28 @@ func (s *Server) dbList(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, dbErr(ctx, err)
 	}
-	r := DBListResult{Databases: []DBListDatabase{}, Users: []DBListUser{}, Grants: []DBListGrant{}}
+	r := rpc.DBListResult{Databases: []rpc.DBListDatabase{}, Users: []rpc.DBListUser{}, Grants: []rpc.DBListGrant{}}
 	for _, d := range l.Databases {
-		r.Databases = append(r.Databases, DBListDatabase{d.Name, d.Charset, d.Collation, d.Managed})
+		r.Databases = append(r.Databases, rpc.DBListDatabase{d.Name, d.Charset, d.Collation, d.Managed})
 	}
 	for _, u := range l.Users {
-		r.Users = append(r.Users, DBListUser{u.User, u.Host, u.Managed})
+		r.Users = append(r.Users, rpc.DBListUser{u.User, u.Host, u.Managed})
 	}
 	for _, g := range l.Grants {
-		r.Grants = append(r.Grants, DBListGrant{g.DB, g.User, g.Host, g.Privileges})
+		r.Grants = append(r.Grants, rpc.DBListGrant{g.DB, g.User, g.Host, g.Privileges})
 	}
 	return r, nil
 }
 
 // dbAdopt records an existing database or account in the ownership ledger.
 func (s *Server) dbAdopt(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeDB[DBAdoptArgs](s, raw)
+	a, err := decodeDB[rpc.DBAdoptArgs](s, raw)
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case a.DB != "" && (a.User != "" || a.Host != ""), a.DB == "" && a.User == "":
-		return nil, errf(CodeInvalidArgs, "give either db or user")
+		return nil, errf(rpc.CodeInvalidArgs, "give either db or user")
 	case a.DB != "":
 		err = s.dbServer().AdoptDB(ctx, a.DB)
 	default:

@@ -13,6 +13,7 @@ import (
 
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
+	"meow/internal/panel/helper/rpc"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -56,22 +57,22 @@ func TestTemplatesGolden(t *testing.T) {
 	for layout, envFile := range map[string]string{"debian": "env.json", "rhel": "env-rhel.json"} {
 		t.Run(layout, func(t *testing.T) {
 			s := layoutServer(t, envFile)
-			v, err := s.renderVhost(VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
-				Redirects: []Redirect{{"/old", "/new", 301}, {"/blog", "https://blog.example.org/a?b=1&c=2", 302}},
-				BasicAuth: &BasicAuth{User: "admin", Hash: testHash}}, site.Vhost{}, "")
+			v, err := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
+				Redirects: []rpc.Redirect{{"/old", "/new", 301}, {"/blog", "https://blog.example.org/a?b=1&c=2", 302}},
+				BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}, site.Vhost{}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			golden(t, layout+"/vhost-php.conf", v)
 
-			v, err = s.renderVhost(VhostArgs{Domain: "static.example.com", SSL: true}, site.Vhost{}, "/etc/letsencrypt/live/static.example.com")
+			v, err = s.renderVhost(rpc.VhostArgs{Domain: "static.example.com", SSL: true}, site.Vhost{}, "/etc/letsencrypt/live/static.example.com")
 			if err != nil {
 				t.Fatal(err)
 			}
 			golden(t, layout+"/vhost-static-ssl.conf", v)
 
-			v, err = s.renderVhost(VhostArgs{Domain: "example.com", PHP: "8.3", SSL: true,
-				Redirects: []Redirect{{"/old", "/new", 301}}, BasicAuth: &BasicAuth{User: "admin", Hash: testHash}},
+			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", SSL: true,
+				Redirects: []rpc.Redirect{{"/old", "/new", 301}}, BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}},
 				site.Vhost{}, "/etc/letsencrypt/live/example.com")
 			if err != nil {
 				t.Fatal(err)
@@ -82,15 +83,15 @@ func TestTemplatesGolden(t *testing.T) {
 			s.cfg.NginxDir = t.TempDir()
 			os.MkdirAll(filepath.Join(s.cfg.NginxDir, "snippets"), 0o755)
 			os.WriteFile(filepath.Join(s.cfg.NginxDir, "snippets", "meow-php.conf"), []byte("x"), 0o644)
-			v, err = s.renderVhost(VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"},
+			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"},
 				site.Vhost{Meow: true, Type: "wordpress", Names: []string{"example.com", "www.example.com"}}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			golden(t, layout+"/vhost-wordpress-www-snippet.conf", strings.ReplaceAll(v, s.cfg.NginxDir, "/etc/nginx/conf.d"))
 
-			for _, pm := range PMs {
-				p, err := s.renderPool(PoolArgs{Domain: "example.com", PHP: "8.3", PM: pm, MaxChildren: 10,
+			for _, pm := range rpc.PMs {
+				p, err := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: pm, MaxChildren: 10,
 					Ini: map[string]int{"memory_limit": 256, "max_execution_time": 60}})
 				if err != nil {
 					t.Fatal(err)
@@ -159,8 +160,8 @@ var (
 
 func TestWriteVhost(t *testing.T) {
 	f := newSiteFix(t)
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public/web",
-		BasicAuth: &BasicAuth{User: "admin", Hash: testHash}}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public/web",
+		BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}), "")
 	if !reflect.DeepEqual(f.fx.calls, nginxOK) {
 		t.Fatalf("calls %v", f.fx.calls)
 	}
@@ -177,7 +178,7 @@ func TestWriteVhost(t *testing.T) {
 	}
 
 	// Turning basic auth off removes the htpasswd file.
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), "")
 	if _, err := os.Stat(filepath.Join(f.htpasswd, "example.com")); err == nil {
 		t.Fatal("htpasswd left behind")
 	}
@@ -192,8 +193,8 @@ func TestWriteVhostRollsBackOnTestFailure(t *testing.T) {
 	f.fx.fail["nginx -t"] = errors.New("exit status 1")
 	f.fx.out["nginx -t"] = []byte("nginx: [emerg] something")
 
-	r := do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", PHP: "8.3"})
-	wantCode(t, r, CodeNginxTestFailed)
+	r := do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3"})
+	wantCode(t, r, rpc.CodeNginxTestFailed)
 	if !strings.Contains(r.Error.Message, "emerg") {
 		t.Errorf("message %q", r.Error.Message)
 	}
@@ -204,7 +205,7 @@ func TestWriteVhostRollsBackOnTestFailure(t *testing.T) {
 	}
 
 	// A brand-new vhost is removed again.
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "new.example.com", BasicAuth: &BasicAuth{"a", testHash}}), CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "new.example.com", BasicAuth: &rpc.BasicAuth{"a", testHash}}), rpc.CodeNginxTestFailed)
 	for _, p := range []string{filepath.Join(f.nginx, "new.example.com.conf"), filepath.Join(f.htpasswd, "new.example.com")} {
 		if _, err := os.Stat(p); err == nil {
 			t.Errorf("%s left behind", p)
@@ -215,7 +216,7 @@ func TestWriteVhostRollsBackOnTestFailure(t *testing.T) {
 func TestWriteVhostRollsBackOnReloadFailure(t *testing.T) {
 	f := newSiteFix(t)
 	f.fx.fail["systemctl reload -- nginx"] = errors.New("exit status 1")
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com"}), CodeExecFailed)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), rpc.CodeExecFailed)
 	if _, err := os.Stat(filepath.Join(f.nginx, "example.com.conf")); err == nil {
 		t.Fatal("vhost left behind after failed reload")
 	}
@@ -223,23 +224,23 @@ func TestWriteVhostRollsBackOnReloadFailure(t *testing.T) {
 
 func TestDeleteVhost(t *testing.T) {
 	f := newSiteFix(t)
-	wantCode(t, do(f.s, ActionNginxDeleteVhost, DomainArgs{"example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), "")
 	if len(f.fx.calls) != 0 {
 		t.Fatalf("nothing to delete but ran %v", f.fx.calls)
 	}
 	conf := filepath.Join(f.nginx, "example.com.conf")
 	os.WriteFile(conf, []byte(managedConf), 0o644)
 	f.fx.fail["nginx -t"] = errors.New("exit status 1")
-	wantCode(t, do(f.s, ActionNginxDeleteVhost, DomainArgs{"example.com"}), CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), rpc.CodeNginxTestFailed)
 	assertFile(t, conf, managedConf, 0o644)
 
 	delete(f.fx.fail, "nginx -t")
 	f.fx.calls = nil
-	wantCode(t, do(f.s, ActionNginxDeleteVhost, DomainArgs{"example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), "")
 	if _, err := os.Stat(conf); err == nil || !reflect.DeepEqual(f.fx.calls, nginxOK) {
 		t.Fatalf("not deleted / calls %v", f.fx.calls)
 	}
-	wantCode(t, do(f.s, ActionNginxDeleteVhost, DomainArgs{"../nginx"}), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"../nginx"}), rpc.CodeInvalidArgs)
 }
 
 const (
@@ -255,8 +256,8 @@ func TestVhostOwnership(t *testing.T) {
 	for name, body := range map[string]string{"foreign": "server { listen 80; }\n", "installer": meowConf} {
 		os.WriteFile(conf, []byte(body), 0o644)
 		f.fx.calls = nil
-		wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com"}), CodeConflict)
-		wantCode(t, do(f.s, ActionNginxDeleteVhost, DomainArgs{"example.com"}), CodeConflict)
+		wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), rpc.CodeConflict)
+		wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), rpc.CodeConflict)
 		assertFile(t, conf, body, 0o644)
 		if len(f.fx.calls) != 0 {
 			t.Fatalf("%s: exec %v", name, f.fx.calls)
@@ -264,12 +265,12 @@ func TestVhostOwnership(t *testing.T) {
 	}
 	// adopt does not override a foreign file
 	os.WriteFile(conf, []byte("server {}\n"), 0o644)
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", Adopt: true}), CodeConflict)
-	wantCode(t, do(f.s, ActionNginxDeleteVhost, DeleteVhostArgs{Domain: "example.com", Adopt: true}), CodeConflict)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", Adopt: true}), rpc.CodeConflict)
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DeleteVhostArgs{Domain: "example.com", Adopt: true}), rpc.CodeConflict)
 
 	// adopting an installer vhost re-renders it in the shared format
 	os.WriteFile(conf, []byte(meowConf), 0o644)
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public", Adopt: true}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public", Adopt: true}), "")
 	got := readOr(conf, "")
 	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + f.www + "/example.com\n" + site.ManagedMark,
 		"server_name example.com www.example.com;"} {
@@ -278,15 +279,15 @@ func TestVhostOwnership(t *testing.T) {
 		}
 	}
 	// now it is the panel's: later writes need no adopt, and a removal works
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"}), "")
-	wantCode(t, do(f.s, ActionNginxDeleteVhost, DomainArgs{"example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), "")
 	if _, err := os.Stat(conf); err == nil {
 		t.Fatal("not deleted")
 	}
 
 	// adopt deletes an installer vhost
 	os.WriteFile(conf, []byte(meowConf), 0o644)
-	wantCode(t, do(f.s, ActionNginxDeleteVhost, DeleteVhostArgs{Domain: "example.com", Adopt: true}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DeleteVhostArgs{Domain: "example.com", Adopt: true}), "")
 	if _, err := os.Stat(conf); err == nil {
 		t.Fatal("adopted vhost not deleted")
 	}
@@ -296,8 +297,8 @@ func TestVhostOwnership(t *testing.T) {
 // "# meow-lemp: type= php=", "# root: BASE" before the first non-comment line.
 func TestVhostHeaderMatchesInstaller(t *testing.T) {
 	f := newSiteFix(t)
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"}), "")
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "static.example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "static.example.com"}), "")
 	head := func(d string) string {
 		return strings.Join(strings.Split(readOr(filepath.Join(f.nginx, d+".conf"), ""), "\n")[:3], "\n")
 	}
@@ -329,11 +330,11 @@ func TestSiteScan(t *testing.T) {
 	w("foreign.example.com.conf", "server { listen 80; }\n") // not the installer's
 	w("00-lemp.conf", "worker_connections 1;\n")
 	w("README", "x")
-	var res SiteScanResult
-	r := do(f.s, ActionSiteScan, nil)
+	var res rpc.SiteScanResult
+	r := do(f.s, rpc.ActionSiteScan, nil)
 	wantCode(t, r, "")
 	json.Unmarshal(r.Data, &res)
-	want := []ScannedSite{
+	want := []rpc.ScannedSite{
 		{Domain: "custom.example.com", Type: "php", PHP: "8.3", Reason: "site directory is outside sites_root"},
 		{Domain: "odd.example.com", Type: "php", PHP: "8.3", Reason: "document root is outside the site directory"},
 		{Domain: "old.example.com", Type: "static", Root: "public", Importable: true},
@@ -346,13 +347,13 @@ func TestSiteScan(t *testing.T) {
 	if len(f.fx.calls) != 0 {
 		t.Fatalf("scan ran %v", f.fx.calls)
 	}
-	wantCode(t, f.s.Handle(ctx5(t), Request{Action: ActionSiteScan, Args: json.RawMessage(`{"dir":"/etc"}`)}), CodeInvalidArgs)
+	wantCode(t, f.s.Handle(ctx5(t), rpc.Request{Action: rpc.ActionSiteScan, Args: json.RawMessage(`{"dir":"/etc"}`)}), rpc.CodeInvalidArgs)
 }
 
 func TestWritePoolAndRollback(t *testing.T) {
 	f := newSiteFix(t)
-	args := PoolArgs{Domain: "example.com", PHP: "8.3", PM: "ondemand", MaxChildren: 5, Ini: map[string]int{"memory_limit": 128}}
-	wantCode(t, do(f.s, ActionPHPWritePool, args), "")
+	args := rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "ondemand", MaxChildren: 5, Ini: map[string]int{"memory_limit": 128}}
+	wantCode(t, do(f.s, rpc.ActionPHPWritePool, args), "")
 	if !reflect.DeepEqual(f.fx.calls, fpmOK) {
 		t.Fatalf("calls %v", f.fx.calls)
 	}
@@ -368,16 +369,16 @@ func TestWritePoolAndRollback(t *testing.T) {
 
 	f.fx.fail["/usr/sbin/php-fpm8.3 -t"] = errors.New("exit status 78")
 	args.MaxChildren = 50
-	wantCode(t, do(f.s, ActionPHPWritePool, args), CodePHPTestFailed)
+	wantCode(t, do(f.s, rpc.ActionPHPWritePool, args), rpc.CodePHPTestFailed)
 	if readOr(p, "") != conf {
 		t.Fatal("pool not restored after failed php-fpm -t")
 	}
-	wantCode(t, do(f.s, ActionPHPDeletePool, DeletePoolArgs{"example.com", "8.3"}), CodePHPTestFailed)
+	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{"example.com", "8.3"}), rpc.CodePHPTestFailed)
 	if readOr(p, "") != conf {
 		t.Fatal("pool not restored after failed delete")
 	}
 	delete(f.fx.fail, "/usr/sbin/php-fpm8.3 -t")
-	wantCode(t, do(f.s, ActionPHPDeletePool, DeletePoolArgs{"example.com", "8.3"}), "")
+	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{"example.com", "8.3"}), "")
 	if _, err := os.Stat(p); err == nil {
 		t.Fatal("pool not deleted")
 	}
@@ -386,9 +387,9 @@ func TestWritePoolAndRollback(t *testing.T) {
 func TestWriteIni(t *testing.T) {
 	f := newSiteFix(t)
 	p := filepath.Join(f.ini, IniFile)
-	wantCode(t, do(f.s, ActionPHPWriteIni, IniArgs{PHP: "8.3", Ini: map[string]int{"post_max_size": 72, "memory_limit": 512}}), "")
+	wantCode(t, do(f.s, rpc.ActionPHPWriteIni, rpc.IniArgs{PHP: "8.3", Ini: map[string]int{"post_max_size": 72, "memory_limit": 512}}), "")
 	assertFile(t, p, "; Managed by lemp-panel; manual edits are overwritten.\nmemory_limit = 512M\npost_max_size = 72M\n", 0o644)
-	wantCode(t, do(f.s, ActionPHPWriteIni, IniArgs{PHP: "8.3"}), "")
+	wantCode(t, do(f.s, rpc.ActionPHPWriteIni, rpc.IniArgs{PHP: "8.3"}), "")
 	if _, err := os.Stat(p); err == nil {
 		t.Fatal("empty ini should remove the drop-in")
 	}
@@ -401,48 +402,48 @@ func TestWriteIni(t *testing.T) {
 
 func TestVhostRejectsHostileInput(t *testing.T) {
 	f := newSiteFix(t)
-	ok := VhostArgs{Domain: "example.com"}
-	var cases []VhostArgs
+	ok := rpc.VhostArgs{Domain: "example.com"}
+	var cases []rpc.VhostArgs
 	for _, d := range []string{"", "Example.com", "example.com\n", "example.com;", "ex}ample.com", "$host.com", "../etc",
 		"exa mple.com", "exämple.com", "example.com\x00", "example", ".example.com", "-a.com", "a-.com", "a..com",
 		"example.com.", "*.example.com", "a_b.com", "x.c", strings.Repeat("a", 61) + ".com", "example.com/../../etc"} {
-		cases = append(cases, VhostArgs{Domain: d})
+		cases = append(cases, rpc.VhostArgs{Domain: d})
 	}
 	for _, r := range []string{"../x", "a/../../b", "/abs", ".hidden", "a/.", "a;b", "a b", "a\nb", "a/./b", "a{b}", "$x",
 		"a//b", "a/", "ä", "a\x00", strings.Repeat("a/", 9) + "a"} {
-		cases = append(cases, VhostArgs{Domain: "example.com", Root: r})
+		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Root: r})
 	}
 	for _, from := range []string{"", "a", "/a;", "/a b", "/a\nreturn 200 x", "/a/../b", "/..", "/a/.", "/a$host", "/{", "/a}",
 		"/ä", "//x", "/a#b", "/a'b", `/a"b`, "/a\\b", "/a?b", "/a\tb", "/a\x00"} {
-		cases = append(cases, VhostArgs{Domain: "example.com", Redirects: []Redirect{{from, "/b", 301}}})
+		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{from, "/b", 301}}})
 	}
 	for _, to := range []string{"", "javascript:alert(1)", "https://x.com/a;b", "https://x.com/$host", "https://X.com/",
 		"http://x.com/ a", "ftp://x.com", "https://x.com/a\n", "https://x.com/a#b", `https://x.com/"`, "https://user@x.com",
 		"https://x.com/{", "//evil.com", "https://x.com/a\r\nX: y", "https://x.com:99999999/", "https://x.com/\\"} {
-		cases = append(cases, VhostArgs{Domain: "example.com", Redirects: []Redirect{{"/a", to, 301}}})
+		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{"/a", to, 301}}})
 	}
 	for _, code := range []int{0, 200, 307, 444} {
-		cases = append(cases, VhostArgs{Domain: "example.com", Redirects: []Redirect{{"/a", "/b", code}}})
+		cases = append(cases, rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{"/a", "/b", code}}})
 	}
 	cases = append(cases,
-		VhostArgs{Domain: "example.com", Redirects: []Redirect{{"/a", "/b", 301}, {"/a", "/c", 301}}},
-		VhostArgs{Domain: "example.com", Redirects: make([]Redirect, MaxRedirects+1)},
-		VhostArgs{Domain: "example.com", PHP: "9.9"},
-		VhostArgs{Domain: "example.com", PHP: "8.3;"},
-		VhostArgs{Domain: "example.com", BasicAuth: &BasicAuth{"a:b", testHash}},
-		VhostArgs{Domain: "example.com", BasicAuth: &BasicAuth{"a\nb", testHash}},
-		VhostArgs{Domain: "example.com", BasicAuth: &BasicAuth{"", testHash}},
-		VhostArgs{Domain: "example.com", BasicAuth: &BasicAuth{"a", "plaintext"}},
-		VhostArgs{Domain: "example.com", BasicAuth: &BasicAuth{"a", testHash + "\nb:" + testHash}},
+		rpc.VhostArgs{Domain: "example.com", Redirects: []rpc.Redirect{{"/a", "/b", 301}, {"/a", "/c", 301}}},
+		rpc.VhostArgs{Domain: "example.com", Redirects: make([]rpc.Redirect, rpc.MaxRedirects+1)},
+		rpc.VhostArgs{Domain: "example.com", PHP: "9.9"},
+		rpc.VhostArgs{Domain: "example.com", PHP: "8.3;"},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"a:b", testHash}},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"a\nb", testHash}},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"", testHash}},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"a", "plaintext"}},
+		rpc.VhostArgs{Domain: "example.com", BasicAuth: &rpc.BasicAuth{"a", testHash + "\nb:" + testHash}},
 	)
-	wantCode(t, do(f.s, ActionNginxWriteVhost, ok), "") // baseline accepted
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, ok), "") // baseline accepted
 	f.fx.calls = nil
 	for _, c := range cases {
-		t.Run(fmt.Sprintf("%q", fmt.Sprint(c)), func(t *testing.T) { wantCode(t, do(f.s, ActionNginxWriteVhost, c), CodeInvalidArgs) })
+		t.Run(fmt.Sprintf("%q", fmt.Sprint(c)), func(t *testing.T) { wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, c), rpc.CodeInvalidArgs) })
 	}
 	for _, raw := range []string{`{"domain":"example.com","content":"server{}"}`, `{"domain":"example.com","include":"/etc/x"}`,
 		`{"domain":"example.com","access_log":"/etc/passwd"}`} {
-		wantCode(t, f.s.Handle(t.Context(), Request{Action: ActionNginxWriteVhost, Args: []byte(raw)}), CodeInvalidArgs)
+		wantCode(t, f.s.Handle(t.Context(), rpc.Request{Action: rpc.ActionNginxWriteVhost, Args: []byte(raw)}), rpc.CodeInvalidArgs)
 	}
 	if len(f.fx.calls) != 0 {
 		t.Fatalf("exec after invalid args: %v", f.fx.calls)
@@ -458,38 +459,38 @@ func TestVhostRejectsHostileInput(t *testing.T) {
 
 func TestPoolAndIniRejectHostileInput(t *testing.T) {
 	f := newSiteFix(t)
-	good := PoolArgs{Domain: "example.com", PHP: "8.3", PM: "dynamic", MaxChildren: 5}
-	mod := func(fn func(*PoolArgs)) PoolArgs { a := good; fn(&a); return a }
-	for _, a := range []PoolArgs{
-		mod(func(a *PoolArgs) { a.Domain = "example.com]\n[evil" }),
-		mod(func(a *PoolArgs) { a.Domain = "../x.com" }),
-		mod(func(a *PoolArgs) { a.PHP = "7.4" }),
-		mod(func(a *PoolArgs) { a.PHP = "" }),
-		mod(func(a *PoolArgs) { a.PM = "static\nuser = root" }),
-		mod(func(a *PoolArgs) { a.PM = "" }),
-		mod(func(a *PoolArgs) { a.MaxChildren = 0 }),
-		mod(func(a *PoolArgs) { a.MaxChildren = MaxChildren + 1 }),
-		mod(func(a *PoolArgs) { a.Ini = map[string]int{"open_basedir": 1} }),
-		mod(func(a *PoolArgs) { a.Ini = map[string]int{"disable_functions": 1} }),
-		mod(func(a *PoolArgs) { a.Ini = map[string]int{"memory_limit": -1} }),
-		mod(func(a *PoolArgs) { a.Ini = map[string]int{"memory_limit": 1 << 30} }),
-		mod(func(a *PoolArgs) { a.Ini = map[string]int{"memory_limit\nuser": 128} }),
+	good := rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "dynamic", MaxChildren: 5}
+	mod := func(fn func(*rpc.PoolArgs)) rpc.PoolArgs { a := good; fn(&a); return a }
+	for _, a := range []rpc.PoolArgs{
+		mod(func(a *rpc.PoolArgs) { a.Domain = "example.com]\n[evil" }),
+		mod(func(a *rpc.PoolArgs) { a.Domain = "../x.com" }),
+		mod(func(a *rpc.PoolArgs) { a.PHP = "7.4" }),
+		mod(func(a *rpc.PoolArgs) { a.PHP = "" }),
+		mod(func(a *rpc.PoolArgs) { a.PM = "static\nuser = root" }),
+		mod(func(a *rpc.PoolArgs) { a.PM = "" }),
+		mod(func(a *rpc.PoolArgs) { a.MaxChildren = 0 }),
+		mod(func(a *rpc.PoolArgs) { a.MaxChildren = rpc.MaxChildren + 1 }),
+		mod(func(a *rpc.PoolArgs) { a.Ini = map[string]int{"open_basedir": 1} }),
+		mod(func(a *rpc.PoolArgs) { a.Ini = map[string]int{"disable_functions": 1} }),
+		mod(func(a *rpc.PoolArgs) { a.Ini = map[string]int{"memory_limit": -1} }),
+		mod(func(a *rpc.PoolArgs) { a.Ini = map[string]int{"memory_limit": 1 << 30} }),
+		mod(func(a *rpc.PoolArgs) { a.Ini = map[string]int{"memory_limit\nuser": 128} }),
 	} {
-		wantCode(t, do(f.s, ActionPHPWritePool, a), CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionPHPWritePool, a), rpc.CodeInvalidArgs)
 	}
-	for _, a := range []IniArgs{
+	for _, a := range []rpc.IniArgs{
 		{PHP: "8.4", Ini: map[string]int{"memory_limit": 128}},
 		{PHP: "8.3", Ini: map[string]int{"auto_prepend_file": 1}},
 		{PHP: "8.3", Ini: map[string]int{"max_execution_time": 0}},
 	} {
-		wantCode(t, do(f.s, ActionPHPWriteIni, a), CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionPHPWriteIni, a), rpc.CodeInvalidArgs)
 	}
-	wantCode(t, do(f.s, ActionPHPDeletePool, DeletePoolArgs{"../x", "8.3"}), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{"../x", "8.3"}), rpc.CodeInvalidArgs)
 	if ents, _ := os.ReadDir(f.sessions); len(ents) != 0 {
 		t.Fatalf("session dirs created for invalid args: %v", ents)
 	}
-	wantCode(t, f.s.Handle(t.Context(), Request{Action: ActionPHPWritePool,
-		Args: []byte(`{"domain":"example.com","php":"8.3","pm":"static","max_children":2,"listen":"0.0.0.0:9000"}`)}), CodeInvalidArgs)
+	wantCode(t, f.s.Handle(t.Context(), rpc.Request{Action: rpc.ActionPHPWritePool,
+		Args: []byte(`{"domain":"example.com","php":"8.3","pm":"static","max_children":2,"listen":"0.0.0.0:9000"}`)}), rpc.CodeInvalidArgs)
 	if len(f.fx.calls) != 0 {
 		t.Fatalf("exec after invalid args: %v", f.fx.calls)
 	}
@@ -503,9 +504,9 @@ func TestDocRootCannotEscapeSitesRoot(t *testing.T) {
 	os.Symlink("../outside", filepath.Join(f.www, "rel.com"))  // relative escape
 	os.WriteFile(filepath.Join(f.www, "file.com"), nil, 0o644) // not a dir
 	for _, d := range []string{"evil.com", "rel.com"} {
-		wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: d, Root: "public"}), CodePathEscape)
+		wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: d, Root: "public"}), rpc.CodePathEscape)
 	}
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "file.com"}), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "file.com"}), rpc.CodeInvalidArgs)
 	if ents, _ := os.ReadDir(f.outside); len(ents) != 0 {
 		t.Fatalf("created outside sites root: %v", ents)
 	}
@@ -520,9 +521,9 @@ func TestManagedFileSymlinkRefused(t *testing.T) {
 	os.WriteFile(victim, []byte("orig"), 0o644)
 	os.Symlink(victim, filepath.Join(f.nginx, "example.com.conf"))
 	os.Symlink(victim, filepath.Join(f.pool, "lemp-example.com.conf"))
-	wantCode(t, do(f.s, ActionNginxWriteVhost, VhostArgs{Domain: "example.com"}), CodePathEscape)
-	wantCode(t, do(f.s, ActionNginxDeleteVhost, DomainArgs{"example.com"}), CodePathEscape)
-	wantCode(t, do(f.s, ActionPHPWritePool, PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 2}), CodePathEscape)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), rpc.CodePathEscape)
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{"example.com"}), rpc.CodePathEscape)
+	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 2}), rpc.CodePathEscape)
 	assertFile(t, victim, "orig", 0o644)
 }
 
@@ -535,9 +536,9 @@ func TestWriteAtomicRefusesManagedDirs(t *testing.T) {
 		filepath.Join(f.pool, "www.conf"),
 		filepath.Join(f.ini, IniFile),
 	} {
-		wantCode(t, do(f.s, ActionFSWriteAtomic, WriteAtomicArgs{Path: p, Content: "x"}), CodePathEscape)
+		wantCode(t, do(f.s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: p, Content: "x"}), rpc.CodePathEscape)
 	}
-	wantCode(t, do(f.s, ActionFSWriteAtomic, WriteAtomicArgs{Path: filepath.Join(f.www, "index.html"), Content: "x"}), "")
+	wantCode(t, do(f.s, rpc.ActionFSWriteAtomic, rpc.WriteAtomicArgs{Path: filepath.Join(f.www, "index.html"), Content: "x"}), "")
 }
 
 // --- sockets and sessions ---
@@ -553,8 +554,8 @@ func TestSocketPerVersion(t *testing.T) {
 		t.Fatalf("%s %s", a, b)
 	}
 	for _, ver := range []string{"8.3", "8.2"} {
-		v, _ := s.renderVhost(VhostArgs{Domain: "example.com", PHP: ver}, site.Vhost{}, "")
-		p, _ := s.renderPool(PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1})
+		v, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: ver}, site.Vhost{}, "")
+		p, _ := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1})
 		sock := s.sock(ver, "example.com")
 		if !strings.Contains(v, "fastcgi_pass unix:"+sock+";") || !strings.Contains(p, "listen = "+sock+"\n") {
 			t.Fatalf("vhost/pool socket mismatch for %s", ver)
@@ -563,8 +564,8 @@ func TestSocketPerVersion(t *testing.T) {
 }
 
 func TestSocketPathLength(t *testing.T) {
-	long := strings.Repeat("a", MaxDomainLen-4) + ".com"
-	if !ValidDomain(long) || ValidDomain("a"+long) {
+	long := strings.Repeat("a", rpc.MaxDomainLen-4) + ".com"
+	if !rpc.ValidDomain(long) || rpc.ValidDomain("a"+long) {
 		t.Fatal("MaxDomainLen not enforced")
 	}
 	var phps []state.PHP
@@ -604,15 +605,15 @@ func TestSocketPathLength(t *testing.T) {
 
 func TestPoolSessionDir(t *testing.T) {
 	f := newSiteFix(t)
-	wantCode(t, do(f.s, ActionPHPWritePool, PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 2}), "")
+	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 2}), "")
 	fi, err := os.Lstat(filepath.Join(f.sessions, "example.com"))
 	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("session dir: %v %v", fi, err)
 	}
 	// idempotent
-	wantCode(t, do(f.s, ActionPHPWritePool, PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 3}), "")
+	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 3}), "")
 	// kept on pool delete (version switches delete the old pool after the new one is live)
-	wantCode(t, do(f.s, ActionPHPDeletePool, DeletePoolArgs{"example.com", "8.3"}), "")
+	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{"example.com", "8.3"}), "")
 	if _, err := os.Stat(filepath.Join(f.sessions, "example.com")); err != nil {
 		t.Fatal("session dir removed")
 	}
@@ -620,7 +621,7 @@ func TestPoolSessionDir(t *testing.T) {
 	// A planted symlink is refused and its target untouched.
 	os.Symlink(f.outside, filepath.Join(f.sessions, "evil.com"))
 	f.fx.calls = nil
-	wantCode(t, do(f.s, ActionPHPWritePool, PoolArgs{Domain: "evil.com", PHP: "8.3", PM: "static", MaxChildren: 2}), CodePathEscape)
+	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "evil.com", PHP: "8.3", PM: "static", MaxChildren: 2}), rpc.CodePathEscape)
 	if fi, _ := os.Stat(f.outside); fi.Mode().Perm() != 0o755 || len(f.fx.calls) != 0 {
 		t.Fatal("followed session dir symlink")
 	}

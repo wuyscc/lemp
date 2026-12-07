@@ -20,6 +20,7 @@ import (
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
+	"meow/internal/panel/helper/rpc"
 )
 
 // LogDir is where vhost access/error logs go; never taken from input.
@@ -38,7 +39,7 @@ var tmpl = template.Must(template.New("").Option("missingkey=error").ParseFS(tmp
 func iniPairs(m map[string]int) []site.PoolIni {
 	out := make([]site.PoolIni, 0, len(m))
 	for k, v := range m {
-		out = append(out, site.PoolIni{Key: k, Value: strconv.Itoa(v) + IniLimits[k].Unit})
+		out = append(out, site.PoolIni{Key: k, Value: strconv.Itoa(v) + rpc.IniLimits[k].Unit})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
@@ -47,7 +48,7 @@ func iniPairs(m map[string]int) []site.PoolIni {
 func render(name string, data any) (string, error) {
 	var b bytes.Buffer
 	if err := tmpl.ExecuteTemplate(&b, name, data); err != nil {
-		return "", errf(CodeInternal, err.Error())
+		return "", errf(rpc.CodeInternal, err.Error())
 	}
 	return b.String(), nil
 }
@@ -68,7 +69,7 @@ func poolFile(domain string) string { return site.PanelPoolSpec.ConfFile(domain)
 // renderVhost renders conf.d/<domain>.conf. prev is the vhost being replaced
 // (zero if none): its installer type and www alias are kept. certDir is the
 // directory of the certificate to serve over HTTPS ("" = HTTP only).
-func (s *Server) renderVhost(a VhostArgs, prev site.Vhost, certDir string) (string, error) {
+func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string) (string, error) {
 	base := path.Join(s.cfg.SitesRoot, a.Domain)
 	names := a.Domain
 	if prev.HasName("www." + a.Domain) {
@@ -98,12 +99,12 @@ func (s *Server) renderVhost(a VhostArgs, prev site.Vhost, certDir string) (stri
 	}
 	out, err := site.RenderPanelVhost(data)
 	if err != nil {
-		return "", errf(CodeInternal, err.Error())
+		return "", errf(rpc.CodeInternal, err.Error())
 	}
 	return out, nil
 }
 
-func (s *Server) renderPool(a PoolArgs) (string, error) {
+func (s *Server) renderPool(a rpc.PoolArgs) (string, error) {
 	return site.RenderPool(site.PoolConfig{
 		Header:      site.PanelPoolSpec.Header,
 		Domain:      a.Domain,
@@ -118,7 +119,7 @@ func (s *Server) renderPool(a PoolArgs) (string, error) {
 }
 
 func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[VhostArgs](raw)
+	a, err := decodeArgs[rpc.VhostArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -135,14 +136,14 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 	certDir := ""
 	if a.SSL {
 		if s.cfg.CertDir == "" {
-			return nil, errf(CodeInvalidArgs, "certificates not configured")
+			return nil, errf(rpc.CodeInvalidArgs, "certificates not configured")
 		}
 		_, dir, ok, err := s.lookupCert(a.Domain)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
-			return nil, errf(CodeInvalidArgs, "ssl needs an installed certificate")
+			return nil, errf(rpc.CodeInvalidArgs, "ssl needs an installed certificate")
 		}
 		certDir = dir
 	}
@@ -164,12 +165,12 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 }
 
 func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[DeleteVhostArgs](raw)
+	a, err := decodeArgs[rpc.DeleteVhostArgs](raw)
 	if err != nil {
 		return nil, err
 	}
-	if !ValidDomain(a.Domain) {
-		return nil, errf(CodeInvalidArgs, "invalid domain")
+	if !rpc.ValidDomain(a.Domain) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
 	prev, exists, err := s.existing(a.Domain)
 	if err != nil {
@@ -186,7 +187,7 @@ func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, err
 }
 
 func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[PoolArgs](raw)
+	a, err := decodeArgs[rpc.PoolArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -205,28 +206,28 @@ func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error
 }
 
 func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[DeletePoolArgs](raw)
+	a, err := decodeArgs[rpc.DeletePoolArgs](raw)
 	if err != nil {
 		return nil, err
 	}
-	if !ValidDomain(a.Domain) || s.php[a.PHP] == nil {
-		return nil, errf(CodeInvalidArgs, "invalid domain or php version")
+	if !rpc.ValidDomain(a.Domain) || s.php[a.PHP] == nil {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain or php version")
 	}
 	p := s.php[a.PHP]
 	return struct{}{}, s.transact(ctx, []txn.Step{s.remove(p.PoolDir, poolFile(a.Domain))}, "php-fpm:"+p.Ver)
 }
 
 func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[IniArgs](raw)
+	a, err := decodeArgs[rpc.IniArgs](raw)
 	if err != nil {
 		return nil, err
 	}
 	p := s.php[a.PHP]
 	if p == nil {
-		return nil, errf(CodeInvalidArgs, "php version not installed")
+		return nil, errf(rpc.CodeInvalidArgs, "php version not installed")
 	}
-	if k, m := CheckIni(a.Ini); k != "" {
-		return nil, errf(CodeInvalidArgs, "ini "+k+" "+m)
+	if k, m := rpc.CheckIni(a.Ini); k != "" {
+		return nil, errf(rpc.CodeInvalidArgs, "ini "+k+" "+m)
 	}
 	st := s.remove(p.IniDir, IniFile)
 	if len(a.Ini) > 0 {
@@ -244,7 +245,7 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 func (s *Server) ensureDocRoot(domain, root string) error {
 	r, err := os.OpenRoot(s.cfg.SitesRoot)
 	if err != nil {
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	defer r.Close()
 	p := ""
@@ -257,19 +258,19 @@ func (s *Server) ensureDocRoot(domain, root string) error {
 		err := r.Mkdir(p, 0o755)
 		if err == nil {
 			if err := r.Chown(p, s.cfg.WebUID, s.cfg.WebGID); err != nil {
-				return errf(CodeIO, err.Error())
+				return errf(rpc.CodeIO, err.Error())
 			}
 			continue
 		}
 		if !errors.Is(err, fs.ErrExist) {
-			return errf(CodePathEscape, err.Error())
+			return errf(rpc.CodePathEscape, err.Error())
 		}
 		fi, err := r.Stat(p)
 		if err != nil {
-			return errf(CodePathEscape, err.Error())
+			return errf(rpc.CodePathEscape, err.Error())
 		}
 		if !fi.IsDir() {
-			return errf(CodeInvalidArgs, "doc root path exists and is not a directory")
+			return errf(rpc.CodeInvalidArgs, "doc root path exists and is not a directory")
 		}
 	}
 	return nil
@@ -282,22 +283,22 @@ func (s *Server) ensureDocRoot(domain, root string) error {
 func (s *Server) ensureSessionDir(domain string) error {
 	r, err := os.OpenRoot(s.cfg.SessionDir)
 	if err != nil {
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	defer r.Close()
 	err = r.Mkdir(domain, 0o700)
 	if errors.Is(err, fs.ErrExist) {
 		fi, err := r.Lstat(domain)
 		if err != nil || !fi.IsDir() {
-			return errf(CodePathEscape, "session dir exists and is not a directory")
+			return errf(rpc.CodePathEscape, "session dir exists and is not a directory")
 		}
 		return nil
 	}
 	if err != nil {
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	if err := r.Chown(domain, s.cfg.WebUID, s.cfg.WebGID); err != nil {
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	return nil
 }
@@ -344,12 +345,12 @@ func (d helperDistro) PHPFPMService(ver string) string {
 type helperServices struct{ s *Server }
 
 func (sv helperServices) Reload(ctx context.Context, svc string) error {
-	_, err := sv.s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", svc)
+	_, err := sv.s.run(ctx, rpc.CodeExecFailed, "systemctl", "reload", "--", svc)
 	return err
 }
 
 func (sv helperServices) Restart(ctx context.Context, svc string) error {
-	_, err := sv.s.run(ctx, CodeExecFailed, "systemctl", "restart", "--", svc)
+	_, err := sv.s.run(ctx, rpc.CodeExecFailed, "systemctl", "restart", "--", svc)
 	return err
 }
 
@@ -370,7 +371,7 @@ func (s *Server) transact(ctx context.Context, steps []txn.Step, targets ...stri
 			log.Printf("helper: reload %s after rollback: %v", re.Service, re.ReapplyErr)
 		}
 	}
-	var he *Error
+	var he *rpc.Error
 	if errors.As(err, &he) {
 		return he
 	}
@@ -380,15 +381,15 @@ func (s *Server) transact(ctx context.Context, steps []txn.Step, targets ...stri
 			log.Printf("helper: rollback: %v", ce.RollbackErr)
 		}
 		if ctx.Err() != nil {
-			return errf(CodeTimeout, ce.Cmd+": "+ctx.Err().Error())
+			return errf(rpc.CodeTimeout, ce.Cmd+": "+ctx.Err().Error())
 		}
-		code := CodeNginxTestFailed
+		code := rpc.CodeNginxTestFailed
 		if strings.HasPrefix(ce.Target, "php-fpm:") {
-			code = CodePHPTestFailed
+			code = rpc.CodePHPTestFailed
 		}
 		return errf(code, strings.TrimSpace(ce.Cmd+": "+ce.Err.Error()+"\n"+string(ce.Output)))
 	}
-	return errf(CodeInternal, err.Error())
+	return errf(rpc.CodeInternal, err.Error())
 }
 
 // fixNginxLabels repairs the SELinux label of /run/nginx.pid, which `nginx -t`
@@ -415,13 +416,13 @@ func take(d *os.Root, dir, base string) (snapshot, error) {
 		return sn, nil
 	}
 	if err != nil {
-		return sn, errf(CodeIO, err.Error())
+		return sn, errf(rpc.CodeIO, err.Error())
 	}
 	if !fi.Mode().IsRegular() {
-		return sn, errf(CodePathEscape, "managed file is not a regular file")
+		return sn, errf(rpc.CodePathEscape, "managed file is not a regular file")
 	}
 	if sn.data, err = d.ReadFile(base); err != nil {
-		return sn, errf(CodeIO, err.Error())
+		return sn, errf(rpc.CodeIO, err.Error())
 	}
 	st := fi.Sys().(*syscall.Stat_t)
 	sn.existed, sn.uid, sn.gid, sn.perm = true, int(st.Uid), int(st.Gid), fi.Mode().Perm()
@@ -433,7 +434,7 @@ func (s *Server) put(dir, base, content string, perm fs.FileMode, gid int) txn.S
 	return func() (func() error, bool, error) {
 		d, err := os.OpenRoot(dir)
 		if err != nil {
-			return nil, false, errf(CodeIO, err.Error())
+			return nil, false, errf(rpc.CodeIO, err.Error())
 		}
 		defer d.Close()
 		sn, err := take(d, dir, base)
@@ -442,14 +443,14 @@ func (s *Server) put(dir, base, content string, perm fs.FileMode, gid int) txn.S
 		}
 		fi, err := d.Stat(".")
 		if err != nil {
-			return nil, false, errf(CodeIO, err.Error())
+			return nil, false, errf(rpc.CodeIO, err.Error())
 		}
 		st := fi.Sys().(*syscall.Stat_t)
 		if gid < 0 {
 			gid = int(st.Gid)
 		}
 		if err := sys.WriteFileRoot(d, base, []byte(content), perm, int(st.Uid), gid); err != nil {
-			return nil, false, errf(CodeIO, err.Error())
+			return nil, false, errf(rpc.CodeIO, err.Error())
 		}
 		return sn.restore, true, nil
 	}
@@ -460,7 +461,7 @@ func (s *Server) remove(dir, base string) txn.Step {
 	return func() (func() error, bool, error) {
 		d, err := os.OpenRoot(dir)
 		if err != nil {
-			return nil, false, errf(CodeIO, err.Error())
+			return nil, false, errf(rpc.CodeIO, err.Error())
 		}
 		defer d.Close()
 		sn, err := take(d, dir, base)
@@ -468,7 +469,7 @@ func (s *Server) remove(dir, base string) txn.Step {
 			return nil, false, err
 		}
 		if err := d.Remove(base); err != nil {
-			return nil, false, errf(CodeIO, err.Error())
+			return nil, false, errf(rpc.CodeIO, err.Error())
 		}
 		return sn.restore, true, nil
 	}

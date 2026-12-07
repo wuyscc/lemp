@@ -18,7 +18,7 @@ import (
 
 	"meow/internal/panel/api"
 	"meow/internal/core/state"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/sysinfo"
 )
 
@@ -210,9 +210,9 @@ func (m *Monitor) collect(ctx context.Context, s MonitorSettings) ([]result, []s
 	out = append(out, m.diskResult(s))
 	out = append(out, m.siteResults(ctx)...)
 
-	var certs helper.CertListResult
+	var certs rpc.CertListResult
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	err := m.h.Call(cctx, helper.ActionCertList, struct{}{}, &certs)
+	err := m.h.Call(cctx, rpc.ActionCertList, struct{}{}, &certs)
 	cancel()
 	switch {
 	case err == nil:
@@ -240,9 +240,9 @@ func (m *Monitor) collect(ctx context.Context, s MonitorSettings) ([]result, []s
 			out = append(out, r)
 			continue
 		}
-		var res helper.SvcControlResult
+		var res rpc.SvcControlResult
 		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		err := m.h.Call(sctx, helper.ActionSvcControl, helper.SvcControlArgs{Unit: v.Unit, Op: "status"}, &res)
+		err := m.h.Call(sctx, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: v.Unit, Op: "status"}, &res)
 		cancel()
 		switch {
 		case err != nil && isTransport(err):
@@ -272,7 +272,7 @@ func (m *Monitor) collect(ctx context.Context, s MonitorSettings) ([]result, []s
 
 // isTransport: the helper could not be reached (as opposed to it answering with an error).
 func isTransport(err error) bool {
-	var he *helper.Error
+	var he *rpc.Error
 	return !errors.As(err, &he)
 }
 

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // siteWithID creates example.com and returns its id.
@@ -221,7 +221,7 @@ func TestSnippetEnableDisable(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("enable %d %v", code, out)
 	}
-	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxSnippetApply, helper.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionNginxFileRead, rpc.ActionNginxSnippetApply, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("enable order %v", se.h.calls)
 	}
 	d := out["data"].(map[string]any)
@@ -246,7 +246,7 @@ func TestSnippetEnableDisable(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("disable %d %v", code, out)
 	}
-	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxWriteVhost, helper.ActionNginxSnippetRemove}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionNginxFileRead, rpc.ActionNginxWriteVhost, rpc.ActionNginxSnippetRemove}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("disable order %v", se.h.calls)
 	}
 	conf, _ = os.ReadFile(filepath.Join(se.nginx, "example.com.conf"))
@@ -276,15 +276,15 @@ func TestSnippetEnableBadVariable(t *testing.T) {
 func TestSnippetEnableCompensatesWhenVhostFails(t *testing.T) {
 	se := newSiteEnv(t)
 	id := se.siteWithID(t)
-	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "nginx: [emerg] vhost rejected"}
+	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "nginx: [emerg] vhost rejected"}
 	code, out := se.req(t, "PUT", "/api/v1/sites/"+id+"/snippets/gzip", map[string]any{})
 	if c, msg, _ := errOf(out); code != 422 || c != "nginx_test_failed" || !strings.Contains(msg, "vhost rejected") {
 		t.Fatalf("%d %v", code, out)
 	}
-	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxSnippetApply, helper.ActionNginxWriteVhost, helper.ActionNginxSnippetRemove}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionNginxFileRead, rpc.ActionNginxSnippetApply, rpc.ActionNginxWriteVhost, rpc.ActionNginxSnippetRemove}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
-	delete(se.h.fail, helper.ActionNginxWriteVhost)
+	delete(se.h.fail, rpc.ActionNginxWriteVhost)
 	if len(se.enabled(t, id)) != 0 {
 		t.Fatal("row not reverted")
 	}
@@ -299,11 +299,11 @@ func TestSnippetChangeVarsRestoresOldOnFailure(t *testing.T) {
 	if code, out := se.req(t, "PUT", "/api/v1/sites/"+id+"/snippets/gzip", map[string]any{"vars": map[string]string{"level": "4"}}); code != 200 {
 		t.Fatalf("%d %v", code, out)
 	}
-	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "boom"}
+	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "boom"}
 	if code, _ := se.req(t, "PUT", "/api/v1/sites/"+id+"/snippets/gzip", map[string]any{"vars": map[string]string{"level": "7"}}); code != 422 {
 		t.Fatal(code)
 	}
-	delete(se.h.fail, helper.ActionNginxWriteVhost)
+	delete(se.h.fail, rpc.ActionNginxWriteVhost)
 	if v := se.enabled(t, id)["gzip"]["level"]; v != "4" {
 		t.Fatalf("row not restored: %v", v)
 	}
@@ -329,7 +329,7 @@ func TestSnippetUserEditedVhostWarns(t *testing.T) {
 		t.Fatalf("enable %d %v", code, out)
 	}
 	for _, c := range se.h.calls {
-		if c == helper.ActionNginxWriteVhost {
+		if c == rpc.ActionNginxWriteVhost {
 			t.Fatal("a user-edited vhost was re-rendered")
 		}
 	}
@@ -386,12 +386,12 @@ func (se *siteEnv) vhostIncludesGzip(t *testing.T) bool {
 func TestSnippetDisableRemoveFailureRestoresRowAndVhost(t *testing.T) {
 	se := newSiteEnv(t)
 	id := se.enableGzip(t)
-	se.h.fail[helper.ActionNginxSnippetRemove] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "x"}
+	se.h.fail[rpc.ActionNginxSnippetRemove] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "x"}
 	if code, _ := se.req(t, "DELETE", "/api/v1/sites/"+id+"/snippets/gzip", nil); code < 400 {
 		t.Fatal(code)
 	}
-	delete(se.h.fail, helper.ActionNginxSnippetRemove)
-	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxWriteVhost, helper.ActionNginxSnippetRemove, helper.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+	delete(se.h.fail, rpc.ActionNginxSnippetRemove)
+	if want := []string{rpc.ActionNginxFileRead, rpc.ActionNginxWriteVhost, rpc.ActionNginxSnippetRemove, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if len(se.enabled(t, id)) != 1 || !se.vhostIncludesGzip(t) {
@@ -411,7 +411,7 @@ func TestSnippetDisableRowFailureRestoresVhost(t *testing.T) {
 	if code, _ := se.req(t, "DELETE", "/api/v1/sites/"+id+"/snippets/gzip", nil); code != 500 {
 		t.Fatal(code)
 	}
-	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxWriteVhost, helper.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionNginxFileRead, rpc.ActionNginxWriteVhost, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if !se.vhostIncludesGzip(t) {
@@ -426,14 +426,14 @@ func TestSnippetDisableRowFailureRestoresVhost(t *testing.T) {
 func TestSnippetDisableRenderFailureTouchesNothing(t *testing.T) {
 	se := newSiteEnv(t)
 	id := se.enableGzip(t)
-	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "x"}
+	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "x"}
 	if code, _ := se.req(t, "DELETE", "/api/v1/sites/"+id+"/snippets/gzip", nil); code != 422 {
 		t.Fatal(code)
 	}
-	if want := []string{helper.ActionNginxFileRead, helper.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionNginxFileRead, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
-	delete(se.h.fail, helper.ActionNginxWriteVhost)
+	delete(se.h.fail, rpc.ActionNginxWriteVhost)
 	if len(se.enabled(t, id)) != 1 {
 		t.Fatal("row removed")
 	}

@@ -14,11 +14,12 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"meow/internal/panel/auth"
-	"meow/internal/panel/certtest"
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
+	"meow/internal/panel/auth"
+	"meow/internal/panel/certtest"
 	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/store"
 )
 
@@ -50,7 +51,7 @@ func (f *fakeHelper) Call(ctx context.Context, action string, args, out any) err
 		return nil
 	}
 	raw, _ := json.Marshal(args)
-	if r := f.srv.Handle(ctx, helper.Request{Action: action, Args: raw}); r.Error != nil {
+	if r := f.srv.Handle(ctx, rpc.Request{Action: action, Args: raw}); r.Error != nil {
 		return r.Error
 	} else if out != nil {
 		return json.Unmarshal(r.Data, out)
@@ -100,8 +101,8 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	os.MkdirAll(se.logDir, 0o755)
 	se.cronDir = filepath.Join(base, "cron.d")
 	os.MkdirAll(se.cronDir, 0o755)
-	srv, err := helper.New(helper.Config{Units: helper.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
-		SitesRoot: se.www, SessionDir: sess, CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []helper.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme})
+	srv, err := helper.New(helper.Config{Units: rpc.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
+		SitesRoot: se.www, SessionDir: sess, CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +180,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("create %d %v", code, out)
 	}
-	if want := []string{helper.ActionPHPWritePool, helper.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	d := out["data"].(map[string]any)
@@ -216,7 +217,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("update %d %v", code, out)
 	}
-	if want := []string{helper.ActionPHPWritePool, helper.ActionNginxWriteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err == nil {
@@ -239,7 +240,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code, _ = se.req(t, "PUT", "/api/v1/sites/"+id, upd); code != 200 {
 		t.Fatalf("disable %d", code)
 	}
-	if want := []string{helper.ActionNginxDeleteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionNginxDeleteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.nginx, "example.com.conf")); err == nil {
@@ -251,7 +252,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code, _ = se.req(t, "DELETE", "/api/v1/sites/"+id, nil); code != 200 {
 		t.Fatalf("delete %d", code)
 	}
-	if want := []string{helper.ActionNginxDeleteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionNginxDeleteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if code, _ = se.req(t, "GET", "/api/v1/sites/"+id, nil); code != 404 {
@@ -326,14 +327,14 @@ func TestSiteValidation(t *testing.T) {
 
 func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 	se := newSiteEnv(t)
-	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "nginx: [emerg] secret /etc/path detail"}
+	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "nginx: [emerg] secret /etc/path detail"}
 	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
 	c, msg, _ := errOf(out)
 	if code != 422 || c != "nginx_test_failed" || strings.Contains(msg, "emerg") || strings.Contains(msg, "/etc") {
 		t.Fatalf("%d %v", code, out)
 	}
 	// stepPlan removed the pool that had already been written
-	if want := []string{helper.ActionPHPWritePool, helper.ActionNginxWriteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err == nil {
@@ -344,12 +345,12 @@ func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 	}
 
 	for err, want := range map[error][2]any{
-		&helper.Error{Code: helper.CodePHPTestFailed, Message: "x"}:   {422, "php_test_failed"},
-		&helper.Error{Code: helper.CodeInvalidArgs, Message: "x"}:     {422, "helper_rejected"},
-		&helper.Error{Code: helper.CodeIO, Message: "/etc/x: denied"}: {502, "helper_failed"},
-		errors.New("dial unix /run/lemp/helper.sock: no such file"):   {502, "helper_unavailable"},
+		&rpc.Error{Code: rpc.CodePHPTestFailed, Message: "x"}:    {422, "php_test_failed"},
+		&rpc.Error{Code: rpc.CodeInvalidArgs, Message: "x"}:      {422, "helper_rejected"},
+		&rpc.Error{Code: rpc.CodeIO, Message: "/etc/x: denied"}:  {502, "helper_failed"},
+		errors.New("dial unix /run/lemp/rpc.sock: no such file"): {502, "helper_unavailable"},
 	} {
-		se.h.fail = map[string]error{helper.ActionPHPWritePool: err}
+		se.h.fail = map[string]error{rpc.ActionPHPWritePool: err}
 		code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
 		c, msg, _ := errOf(out)
 		if code != want[0] || c != want[1] || strings.Contains(msg, "/") {
@@ -360,8 +361,8 @@ func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 
 func TestSiteRollbackFailureSurfacesUnfinishedNote(t *testing.T) {
 	se := newSiteEnv(t)
-	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "nginx: [emerg] bad"}
-	se.h.fail[helper.ActionPHPDeletePool] = &helper.Error{Code: helper.CodeIO, Message: "disk error"}
+	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "nginx: [emerg] bad"}
+	se.h.fail[rpc.ActionPHPDeletePool] = &rpc.Error{Code: rpc.CodeIO, Message: "disk error"}
 
 	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
 	c, msg, _ := errOf(out)
@@ -382,7 +383,7 @@ func TestSiteUpdateFailureRestoresPreviousConfig(t *testing.T) {
 	id := fmt.Sprint(out["data"].(map[string]any)["id"])
 
 	// Fail deleting the old 8.3 pool during a 8.3 -> 8.2 update.
-	se.h.fail[helper.ActionPHPDeletePool] = &helper.Error{Code: helper.CodePHPTestFailed, Message: "fpm failed"}
+	se.h.fail[rpc.ActionPHPDeletePool] = &rpc.Error{Code: rpc.CodePHPTestFailed, Message: "fpm failed"}
 	upd := site("example.com")
 	upd["php_version"] = "8.2"
 	upd["basic_auth"] = map[string]any{"user": "admin"}
@@ -397,11 +398,11 @@ func TestSiteUpdateFailureRestoresPreviousConfig(t *testing.T) {
 		t.Fatalf("expected unfinished rollback note, got %q", msg)
 	}
 	want := []string{
-		helper.ActionPHPWritePool,
-		helper.ActionNginxWriteVhost,
-		helper.ActionPHPDeletePool,
-		helper.ActionNginxWriteVhost,
-		helper.ActionPHPDeletePool,
+		rpc.ActionPHPWritePool,
+		rpc.ActionNginxWriteVhost,
+		rpc.ActionPHPDeletePool,
+		rpc.ActionNginxWriteVhost,
+		rpc.ActionPHPDeletePool,
 	}
 	if !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls = %v, want %v", se.h.calls, want)
@@ -492,7 +493,7 @@ func TestPHPEndpoints(t *testing.T) {
 
 	code, out = se.req(t, "PUT", "/api/v1/php/8.2/ini", map[string]any{"ini": map[string]any{"memory_limit": 512, "max_input_vars": 3000}})
 	if code != 200 || out["data"].(map[string]any)["ini"].(map[string]any)["memory_limit"] != 512.0 ||
-		!reflect.DeepEqual(se.h.calls, []string{helper.ActionPHPWriteIni}) {
+		!reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPWriteIni}) {
 		t.Fatalf("%d %v %v", code, out, se.h.calls)
 	}
 	_, out = se.req(t, "GET", "/api/v1/php", nil)

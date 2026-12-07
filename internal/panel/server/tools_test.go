@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func TestToolsRequireSession(t *testing.T) {
@@ -40,16 +40,16 @@ func TestToolsCatalog(t *testing.T) {
 	for _, r := range rowsOf(out) {
 		seen[r["id"].(string)] = r
 	}
-	for _, id := range helper.ToolIDs() {
+	for _, id := range rpc.ToolIDs() {
 		if seen[id] == nil {
 			t.Errorf("tool %s missing from the catalog", id)
 		}
 	}
-	if len(seen) != len(helper.ToolIDs()) {
-		t.Errorf("catalog has %d tools, helper %d", len(seen), len(helper.ToolIDs()))
+	if len(seen) != len(rpc.ToolIDs()) {
+		t.Errorf("catalog has %d tools, helper %d", len(seen), len(rpc.ToolIDs()))
 	}
-	wp := seen[helper.ToolWPInstall]
-	if wp["site"] != "new" || seen[helper.ToolPMAAttach]["site"] != "existing" || seen[helper.ToolStatus]["site"] != "" {
+	wp := seen[rpc.ToolWPInstall]
+	if wp["site"] != "new" || seen[rpc.ToolPMAAttach]["site"] != "existing" || seen[rpc.ToolStatus]["site"] != "" {
 		t.Fatalf("site kinds: %v", wp)
 	}
 	var php map[string]any
@@ -61,7 +61,7 @@ func TestToolsCatalog(t *testing.T) {
 	if opts := fmt.Sprint(php["options"]); opts != "[8.3 8.2]" {
 		t.Fatalf("php options %s", opts)
 	}
-	if seen[helper.ToolPMARemove]["confirm"] != true {
+	if seen[rpc.ToolPMARemove]["confirm"] != true {
 		t.Fatal("remove needs confirmation")
 	}
 	if len(se.h.calls) != 0 {
@@ -71,11 +71,11 @@ func TestToolsCatalog(t *testing.T) {
 
 func TestToolsRunProxy(t *testing.T) {
 	se := newSiteEnv(t)
-	var got helper.ToolRunArgs
+	var got rpc.ToolRunArgs
 	se.h.on = func(action string, args any) (any, bool) {
-		if action == helper.ActionToolsRun {
-			got = args.(helper.ToolRunArgs)
-			return helper.ToolRunResult{Job: "0123456789abcdef"}, true
+		if action == rpc.ActionToolsRun {
+			got = args.(rpc.ToolRunArgs)
+			return rpc.ToolRunResult{Job: "0123456789abcdef"}, true
 		}
 		return nil, false
 	}
@@ -85,7 +85,7 @@ func TestToolsRunProxy(t *testing.T) {
 	if code != 202 || out["data"].(map[string]any)["job"] != "0123456789abcdef" {
 		t.Fatalf("%d %v", code, out)
 	}
-	if got.Tool != helper.ToolWPInstall || got.Domain != "wp.example.com" || got.PHP != "8.3" || !got.PMA || got.Admin == nil || got.Admin.Password != pw {
+	if got.Tool != rpc.ToolWPInstall || got.Domain != "wp.example.com" || got.PHP != "8.3" || !got.PMA || got.Admin == nil || got.Admin.Password != pw {
 		t.Fatalf("args %+v", got)
 	}
 	// audit: who and which tool, never the body
@@ -105,7 +105,7 @@ func TestToolsRunProxy(t *testing.T) {
 	}
 	// php_set keeps its map
 	se.req(t, "POST", "/api/v1/tools/php_set/run", map[string]any{"settings": map[string]string{"memory_limit": "256M"}})
-	if got.Tool != helper.ToolPHPSet || got.Settings["memory_limit"] != "256M" {
+	if got.Tool != rpc.ToolPHPSet || got.Settings["memory_limit"] != "256M" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -128,21 +128,21 @@ func TestToolsRunErrors(t *testing.T) {
 		status int
 		code   string
 	}{
-		{&helper.Error{Code: helper.CodeBusy, Message: "another tool is still running"}, 409, "busy"},
-		{&helper.Error{Code: helper.CodeConflict, Message: "a vhost for this domain already exists"}, 409, "site_exists"},
-		{&helper.Error{Code: helper.CodeInvalidArgs, Message: "domain has no managed vhost"}, 422, "no_site"},
-		{&helper.Error{Code: helper.CodeInvalidArgs, Field: "php", Message: "version not installed"}, 422, "validation_failed"},
+		{&rpc.Error{Code: rpc.CodeBusy, Message: "another tool is still running"}, 409, "busy"},
+		{&rpc.Error{Code: rpc.CodeConflict, Message: "a vhost for this domain already exists"}, 409, "site_exists"},
+		{&rpc.Error{Code: rpc.CodeInvalidArgs, Message: "domain has no managed vhost"}, 422, "no_site"},
+		{&rpc.Error{Code: rpc.CodeInvalidArgs, Field: "php", Message: "version not installed"}, 422, "validation_failed"},
 		{errors.New("dial unix: no such file"), 502, "helper_unavailable"},
 	}
 	for _, c := range cases {
-		se.h.fail = map[string]error{helper.ActionToolsRun: c.err}
+		se.h.fail = map[string]error{rpc.ActionToolsRun: c.err}
 		code, out := se.req(t, "POST", "/api/v1/tools/wp_install/run", map[string]any{"domain": "wp.example.com"})
 		if code != c.status || out["error"].(map[string]any)["code"] != c.code {
 			t.Errorf("%v: %d %v", c.err, code, out)
 		}
 	}
 	// the field from the helper reaches the form
-	se.h.fail = map[string]error{helper.ActionToolsRun: &helper.Error{Code: helper.CodeInvalidArgs, Field: "settings.memory_limit", Message: "not an allowed setting or value"}}
+	se.h.fail = map[string]error{rpc.ActionToolsRun: &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "settings.memory_limit", Message: "not an allowed setting or value"}}
 	_, out := se.req(t, "POST", "/api/v1/tools/php_set/run", map[string]any{"settings": map[string]string{"memory_limit": "x"}})
 	if _, _, f := errOf(out); f["settings.memory_limit"] == "" {
 		t.Fatalf("%v", out)
@@ -154,12 +154,12 @@ func TestToolsJobsAndStatus(t *testing.T) {
 	now := time.Now().UTC()
 	se.h.on = func(action string, args any) (any, bool) {
 		switch action {
-		case helper.ActionToolsList:
-			return helper.ToolListResult{Jobs: []helper.ToolJob{{ID: "0123456789abcdef", Tool: "status", State: "ok", StartedAt: now}}}, true
-		case helper.ActionToolsStatus:
-			a := args.(helper.ToolStatusArgs)
-			return helper.ToolStatusResult{ToolJob: helper.ToolJob{ID: a.Job, Tool: "pma_install", State: "ok", StartedAt: now},
-				Output: "hi\n", Offset: a.Offset, NextOffset: a.Offset + 3, Secrets: []helper.ToolSecret{{Label: "phpMyAdmin login password", Value: "PMAPASS99"}}}, true
+		case rpc.ActionToolsList:
+			return rpc.ToolListResult{Jobs: []rpc.ToolJob{{ID: "0123456789abcdef", Tool: "status", State: "ok", StartedAt: now}}}, true
+		case rpc.ActionToolsStatus:
+			a := args.(rpc.ToolStatusArgs)
+			return rpc.ToolStatusResult{ToolJob: rpc.ToolJob{ID: a.Job, Tool: "pma_install", State: "ok", StartedAt: now},
+				Output: "hi\n", Offset: a.Offset, NextOffset: a.Offset + 3, Secrets: []rpc.ToolSecret{{Label: "phpMyAdmin login password", Value: "PMAPASS99"}}}, true
 		}
 		return nil, false
 	}
@@ -183,7 +183,7 @@ func TestToolsJobsAndStatus(t *testing.T) {
 		}
 	}
 	se.h.on = nil
-	se.h.fail = map[string]error{helper.ActionToolsStatus: &helper.Error{Code: helper.CodeNotFound, Message: "no such job"}}
+	se.h.fail = map[string]error{rpc.ActionToolsStatus: &rpc.Error{Code: rpc.CodeNotFound, Message: "no such job"}}
 	if code, _ := se.req(t, "GET", "/api/v1/tools/jobs/0123456789abcdef", nil); code != 404 {
 		t.Errorf("gone job: %d", code)
 	}

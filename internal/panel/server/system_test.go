@@ -14,7 +14,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func TestSystemRoutesRequireAuth(t *testing.T) {
@@ -49,8 +49,8 @@ func TestMetrics(t *testing.T) {
 
 func stateFake(se *siteEnv, states map[string]string) {
 	se.h.on = func(action string, args any) (any, bool) {
-		if a, ok := args.(helper.SvcControlArgs); ok && action == helper.ActionSvcControl && a.Op == "status" {
-			return helper.SvcControlResult{State: states[a.Unit]}, true
+		if a, ok := args.(rpc.SvcControlArgs); ok && action == rpc.ActionSvcControl && a.Op == "status" {
+			return rpc.SvcControlResult{State: states[a.Unit]}, true
 		}
 		return nil, false
 	}
@@ -73,7 +73,7 @@ func TestServicesList(t *testing.T) {
 	}
 	// A failing status call degrades that row only.
 	se.h.on = func(string, any) (any, bool) { return nil, false }
-	se.h.fail[helper.ActionSvcControl] = errors.New("down")
+	se.h.fail[rpc.ActionSvcControl] = errors.New("down")
 	code, out = se.req(t, "GET", "/api/v1/services", nil)
 	if code != 200 || rowsOf(out)[0]["status"] != "unknown" {
 		t.Fatalf("%d %v", code, out)
@@ -86,7 +86,7 @@ func TestServiceActions(t *testing.T) {
 	var ops []string
 	prev := se.h.on
 	se.h.on = func(action string, args any) (any, bool) {
-		if a, ok := args.(helper.SvcControlArgs); ok && a.Op != "status" {
+		if a, ok := args.(rpc.SvcControlArgs); ok && a.Op != "status" {
 			ops = append(ops, a.Op+" "+a.Unit)
 		}
 		return prev(action, args)
@@ -110,7 +110,7 @@ func TestServiceActions(t *testing.T) {
 			t.Errorf("%s: %d %v", a, code, out)
 		}
 	}
-	se.h.fail[helper.ActionSvcControl] = errors.New("systemctl: secret detail")
+	se.h.fail[rpc.ActionSvcControl] = errors.New("systemctl: secret detail")
 	code, out := se.req(t, "POST", "/api/v1/services/nginx/restart", nil)
 	if _, msg, _ := errOf(out); code != 502 || strings.Contains(msg, "secret") {
 		t.Fatalf("%d %v", code, out)
@@ -225,7 +225,7 @@ func TestLogStreamEndsOnHelperError(t *testing.T) {
 	writeLog(t, se, "access.log", "x\n")
 	n := 0
 	se.h.on = func(action string, args any) (any, bool) {
-		if action == helper.ActionLogTail {
+		if action == rpc.ActionLogTail {
 			if n++; n > 1 {
 				se.h.fail[action] = errors.New("gone")
 			}

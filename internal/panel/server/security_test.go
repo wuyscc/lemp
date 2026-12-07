@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/totp"
 )
 
@@ -384,10 +384,10 @@ func TestFail2banAndFirewallEndpoints(t *testing.T) {
 	se := newSiteEnv(t)
 	se.h.on = func(action string, args any) (any, bool) {
 		switch action {
-		case helper.ActionSecurityFail2ban:
-			return helper.Fail2banResult{Installed: true, Running: true, Jails: []helper.Jail{{Name: "sshd", CurrentlyBanned: 2, BannedIPs: []string{"1.2.3.4"}}}}, true
-		case helper.ActionSecurityFirewall:
-			return helper.FirewallResult{Backends: []helper.FirewallBackend{{Name: "ufw", Installed: true, Active: true, Ports: []string{"22/tcp"}}}}, true
+		case rpc.ActionSecurityFail2ban:
+			return rpc.Fail2banResult{Installed: true, Running: true, Jails: []rpc.Jail{{Name: "sshd", CurrentlyBanned: 2, BannedIPs: []string{"1.2.3.4"}}}}, true
+		case rpc.ActionSecurityFirewall:
+			return rpc.FirewallResult{Backends: []rpc.FirewallBackend{{Name: "ufw", Installed: true, Active: true, Ports: []string{"22/tcp"}}}}, true
 		}
 		return nil, false
 	}
@@ -400,7 +400,7 @@ func TestFail2banAndFirewallEndpoints(t *testing.T) {
 	if b := out["data"].(map[string]any)["backends"].([]any); len(b) != 1 || b[0].(map[string]any)["name"] != "ufw" {
 		t.Errorf("%v", out)
 	}
-	se.h.fail = map[string]error{helper.ActionSecurityFail2ban: io.ErrUnexpectedEOF}
+	se.h.fail = map[string]error{rpc.ActionSecurityFail2ban: io.ErrUnexpectedEOF}
 	if code, _ := se.req(t, "GET", "/api/v1/security/fail2ban", nil); code != 502 {
 		t.Errorf("helper failure: %d", code)
 	}

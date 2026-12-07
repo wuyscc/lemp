@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"meow/internal/panel/helper/rpc"
 	"net/netip"
 	"os/exec"
 	"regexp"
@@ -12,34 +13,8 @@ import (
 	"strings"
 )
 
-// Caps keep a response small however large the host's ban list or ruleset is.
-const (
-	MaxJails        = 50
-	MaxBannedIPs    = 100
-	MaxFirewallList = 100
-)
-
 // JailRe is the shape of a fail2ban jail name (checked before it reaches argv).
 var JailRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
-
-type Jail struct {
-	Name            string   `json:"name"`
-	CurrentlyFailed int      `json:"currently_failed"`
-	TotalFailed     int      `json:"total_failed"`
-	CurrentlyBanned int      `json:"currently_banned"`
-	TotalBanned     int      `json:"total_banned"`
-	BannedIPs       []string `json:"banned_ips"`
-	IPsTruncated    bool     `json:"ips_truncated"` // BannedIPs holds only the first MaxBannedIPs
-}
-
-// Fail2banResult: Installed false = no fail2ban-client; Running false = installed
-// but the server did not answer.
-type Fail2banResult struct {
-	Installed bool   `json:"installed"`
-	Running   bool   `json:"running"`
-	Jails     []Jail `json:"jails"`
-	Truncated bool   `json:"truncated"` // more than MaxJails jails exist
-}
 
 func notInstalled(err error) bool {
 	return errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
@@ -49,27 +24,27 @@ func (s *Server) fail2ban(ctx context.Context, raw json.RawMessage) (any, error)
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	res := Fail2banResult{Jails: []Jail{}}
+	res := rpc.Fail2banResult{Jails: []rpc.Jail{}}
 	r, err := s.cfg.Runner.Run(ctx, s.cmd("fail2ban-client", "status"))
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, errf(CodeTimeout, "fail2ban-client: "+ctx.Err().Error())
+			return nil, errf(rpc.CodeTimeout, "fail2ban-client: "+ctx.Err().Error())
 		}
 		res.Installed = !notInstalled(err)
 		return res, nil
 	}
 	res.Installed, res.Running = true, true
 	names := parseJailList(string(r.Stdout))
-	if len(names) > MaxJails {
-		names, res.Truncated = names[:MaxJails], true
+	if len(names) > rpc.MaxJails {
+		names, res.Truncated = names[:rpc.MaxJails], true
 	}
 	for _, n := range names {
 		jres, err := s.cfg.Runner.Run(ctx, s.cmd("fail2ban-client", "status", n))
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil, errf(CodeTimeout, "fail2ban-client: "+ctx.Err().Error())
+				return nil, errf(rpc.CodeTimeout, "fail2ban-client: "+ctx.Err().Error())
 			}
-			res.Jails = append(res.Jails, Jail{Name: n, BannedIPs: []string{}})
+			res.Jails = append(res.Jails, rpc.Jail{Name: n, BannedIPs: []string{}})
 			continue
 		}
 		res.Jails = append(res.Jails, parseJail(n, string(jres.Stdout)))
@@ -92,8 +67,8 @@ func parseJailList(out string) []string {
 	return names
 }
 
-func parseJail(name, out string) Jail {
-	j := Jail{Name: name, BannedIPs: []string{}}
+func parseJail(name, out string) rpc.Jail {
+	j := rpc.Jail{Name: name, BannedIPs: []string{}}
 	for _, l := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(l, ":")
 		if !ok {
@@ -114,7 +89,7 @@ func parseJail(name, out string) Jail {
 				if _, err := netip.ParseAddr(f); err != nil {
 					continue
 				}
-				if len(j.BannedIPs) == MaxBannedIPs {
+				if len(j.BannedIPs) == rpc.MaxBannedIPs {
 					j.IPsTruncated = true
 					break
 				}
@@ -125,28 +100,12 @@ func parseJail(name, out string) Jail {
 	return j
 }
 
-// FirewallBackend is one firewall implementation. Ports and Services are
-// rule summaries ("22/tcp", "ssh"), capped at MaxFirewallList.
-type FirewallBackend struct {
-	Name      string   `json:"name"` // ufw | firewalld | nftables
-	Installed bool     `json:"installed"`
-	Active    bool     `json:"active"`
-	Ports     []string `json:"ports"`
-	Services  []string `json:"services"`
-	Rules     int      `json:"rules"` // nftables: number of rule lines
-	Truncated bool     `json:"truncated"`
-}
-
-type FirewallResult struct {
-	Backends []FirewallBackend `json:"backends"`
-}
-
 func (s *Server) firewall(ctx context.Context, raw json.RawMessage) (any, error) {
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	res := FirewallResult{}
-	for _, probe := range []func(context.Context) (FirewallBackend, error){s.probeUFW, s.probeFirewalld, s.probeNft} {
+	res := rpc.FirewallResult{}
+	for _, probe := range []func(context.Context) (rpc.FirewallBackend, error){s.probeUFW, s.probeFirewalld, s.probeNft} {
 		b, err := probe(ctx)
 		if err != nil {
 			return nil, err
@@ -156,8 +115,8 @@ func (s *Server) firewall(ctx context.Context, raw json.RawMessage) (any, error)
 	return res, nil
 }
 
-func newBackend(name string) FirewallBackend {
-	return FirewallBackend{Name: name, Ports: []string{}, Services: []string{}}
+func newBackend(name string) rpc.FirewallBackend {
+	return rpc.FirewallBackend{Name: name, Ports: []string{}, Services: []string{}}
 }
 
 // runProbe returns the command output; present is false when the binary is missing.
@@ -165,7 +124,7 @@ func newBackend(name string) FirewallBackend {
 func (s *Server) runProbe(ctx context.Context, name string, args ...string) (out string, present, ok bool, err error) {
 	res, runErr := s.cfg.Runner.Run(ctx, s.cmd(name, args...))
 	if ctx.Err() != nil {
-		return "", false, false, errf(CodeTimeout, name+": "+ctx.Err().Error())
+		return "", false, false, errf(rpc.CodeTimeout, name+": "+ctx.Err().Error())
 	}
 	if runErr != nil && notInstalled(runErr) {
 		return "", false, false, nil
@@ -173,7 +132,7 @@ func (s *Server) runProbe(ctx context.Context, name string, args ...string) (out
 	return string(combinedOutput(res)), true, runErr == nil, nil
 }
 
-func (s *Server) probeUFW(ctx context.Context) (FirewallBackend, error) {
+func (s *Server) probeUFW(ctx context.Context) (rpc.FirewallBackend, error) {
 	b := newBackend("ufw")
 	out, present, ok, err := s.runProbe(ctx, "ufw", "status")
 	if err != nil {
@@ -208,7 +167,7 @@ func (s *Server) probeUFW(ctx context.Context) (FirewallBackend, error) {
 			continue
 		}
 		seen[t] = true
-		if len(b.Ports) >= MaxFirewallList {
+		if len(b.Ports) >= rpc.MaxFirewallList {
 			b.Truncated = true
 			break
 		}
@@ -217,7 +176,7 @@ func (s *Server) probeUFW(ctx context.Context) (FirewallBackend, error) {
 	return b, nil
 }
 
-func (s *Server) probeFirewalld(ctx context.Context) (FirewallBackend, error) {
+func (s *Server) probeFirewalld(ctx context.Context) (rpc.FirewallBackend, error) {
 	b := newBackend("firewalld")
 	out, present, _, err := s.runProbe(ctx, "firewall-cmd", "--state")
 	if err != nil {
@@ -247,7 +206,7 @@ func (s *Server) probeFirewalld(ctx context.Context) (FirewallBackend, error) {
 			continue
 		}
 		for _, w := range strings.Fields(v) {
-			if len(*dst) >= MaxFirewallList {
+			if len(*dst) >= rpc.MaxFirewallList {
 				b.Truncated = true
 				break
 			}
@@ -259,7 +218,7 @@ func (s *Server) probeFirewalld(ctx context.Context) (FirewallBackend, error) {
 
 var nftRuleRe = regexp.MustCompile(`\b(accept|drop|reject)\b`)
 
-func (s *Server) probeNft(ctx context.Context) (FirewallBackend, error) {
+func (s *Server) probeNft(ctx context.Context) (rpc.FirewallBackend, error) {
 	b := newBackend("nftables")
 	out, present, ok, err := s.runProbe(ctx, "nft", "list", "ruleset")
 	if err != nil {

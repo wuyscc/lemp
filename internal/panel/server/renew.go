@@ -5,25 +5,25 @@ import (
 	"log"
 	"time"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // RenewDue lists the installed certificates and renews every ACME one that
 // expires within window. It returns the domains renewed and those that failed.
 func RenewDue(ctx context.Context, h Helper, now time.Time, window time.Duration) (renewed, failed []string, err error) {
-	var res helper.CertListResult
-	if err := h.Call(ctx, helper.ActionCertList, struct{}{}, &res); err != nil {
+	var res rpc.CertListResult
+	if err := h.Call(ctx, rpc.ActionCertList, struct{}{}, &res); err != nil {
 		return nil, nil, err
 	}
 	for _, c := range res.Certs {
-		if c.Source != helper.SourceACME || c.NotAfter.Sub(now) > window {
+		if c.Source != rpc.SourceACME || c.NotAfter.Sub(now) > window {
 			continue
 		}
 		if ctx.Err() != nil {
 			return renewed, failed, ctx.Err()
 		}
 		rctx, cancel := context.WithTimeout(ctx, helperTimeout)
-		err := h.Call(rctx, helper.ActionCertRenew, helper.DomainArgs{Domain: c.Domain}, nil)
+		err := h.Call(rctx, rpc.ActionCertRenew, rpc.DomainArgs{Domain: c.Domain}, nil)
 		cancel()
 		if err != nil {
 			log.Printf("renew: %s: %v", c.Domain, err)

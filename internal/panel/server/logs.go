@@ -13,7 +13,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 const defaultLogLines = 200
@@ -37,8 +37,8 @@ func newLogs(h Helper) *logs {
 func (l *logs) list(c fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
-	var res helper.LogListResult
-	if err := l.h.Call(ctx, helper.ActionLogList, struct{}{}, &res); err != nil {
+	var res rpc.LogListResult
+	if err := l.h.Call(ctx, rpc.ActionLogList, struct{}{}, &res); err != nil {
 		return logErr(err)
 	}
 	return api.OK(c, res.Logs)
@@ -47,7 +47,7 @@ func (l *logs) list(c fiber.Ctx) error {
 // logID rejects ids the helper could never have issued.
 func logID(c fiber.Ctx) (string, error) {
 	id := c.Params("id")
-	if !helper.LogIDRe.MatchString(id) {
+	if !rpc.LogIDRe.MatchString(id) {
 		return "", api.Err(fiber.StatusNotFound, "not_found", "log not found")
 	}
 	return id, nil
@@ -64,16 +64,16 @@ func (l *logs) tail(c fiber.Ctx) error {
 		if err != nil || n < 1 {
 			return queryErr("lines", "must be a positive integer")
 		}
-		lines = min(n, helper.MaxTailLines)
+		lines = min(n, rpc.MaxTailLines)
 	}
 	q := c.Query("q")
-	if len(q) > helper.MaxQueryLen {
-		return queryErr("q", fmt.Sprintf("must be at most %d characters", helper.MaxQueryLen))
+	if len(q) > rpc.MaxQueryLen {
+		return queryErr("q", fmt.Sprintf("must be at most %d characters", rpc.MaxQueryLen))
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
-	var res helper.LogTailResult
-	if err := l.h.Call(ctx, helper.ActionLogTail, helper.LogTailArgs{ID: id, Lines: lines, Q: q}, &res); err != nil {
+	var res rpc.LogTailResult
+	if err := l.h.Call(ctx, rpc.ActionLogTail, rpc.LogTailArgs{ID: id, Lines: lines, Q: q}, &res); err != nil {
 		return logErr(err)
 	}
 	return api.OK(c, fiber.Map{"lines": res.Lines})
@@ -93,18 +93,18 @@ func (l *logs) stream(c fiber.Ctx) error {
 		return err
 	}
 	q := c.Query("q")
-	if len(q) > helper.MaxQueryLen {
-		return queryErr("q", fmt.Sprintf("must be at most %d characters", helper.MaxQueryLen))
+	if len(q) > rpc.MaxQueryLen {
+		return queryErr("q", fmt.Sprintf("must be at most %d characters", rpc.MaxQueryLen))
 	}
-	call := func(ctx context.Context, a helper.LogTailArgs) (helper.LogTailResult, error) {
-		var res helper.LogTailResult
+	call := func(ctx context.Context, a rpc.LogTailArgs) (rpc.LogTailResult, error) {
+		var res rpc.LogTailResult
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		a.ID, a.Q = id, q
-		return res, l.h.Call(cctx, helper.ActionLogTail, a, &res)
+		return res, l.h.Call(cctx, rpc.ActionLogTail, a, &res)
 	}
 	// Validate before switching to a stream so errors use the normal envelope.
-	first, err := call(c.Context(), helper.LogTailArgs{Lines: 1})
+	first, err := call(c.Context(), rpc.LogTailArgs{Lines: 1})
 	if err != nil {
 		return logErr(err)
 	}
@@ -136,7 +136,7 @@ func (l *logs) stream(c fiber.Ctx) error {
 					return
 				}
 			case <-poll.C:
-				res, err := call(ctx, helper.LogTailArgs{Follow: true, From: offset, Lines: helper.MaxTailLines})
+				res, err := call(ctx, rpc.LogTailArgs{Follow: true, From: offset, Lines: rpc.MaxTailLines})
 				if err != nil {
 					if ctx.Err() == nil {
 						log.Printf("logs: follow %s: %v", id, err)
@@ -154,14 +154,14 @@ func (l *logs) stream(c fiber.Ctx) error {
 }
 
 func logErr(err error) error {
-	var he *helper.Error
+	var he *rpc.Error
 	if errors.As(err, &he) {
 		switch he.Code {
-		case helper.CodeNotFound:
+		case rpc.CodeNotFound:
 			return api.Err(fiber.StatusNotFound, "not_found", "log not found")
-		case helper.CodeInvalidArgs:
+		case rpc.CodeInvalidArgs:
 			return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")
-		case helper.CodePathEscape, helper.CodeIO:
+		case rpc.CodePathEscape, rpc.CodeIO:
 			log.Printf("logs: helper: %v", he)
 			return api.Err(fiber.StatusUnprocessableEntity, "log_unreadable", "the log file cannot be read")
 		}

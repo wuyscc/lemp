@@ -139,3 +139,25 @@ func TestNoCoreForbiddenDeps(t *testing.T) {
 		t.Fatal("go list found no internal/core packages; guard is not exercising anything")
 	}
 }
+
+// TestServerNoHelperDaemonDeps guards the unprivileged panel server: it may
+// import internal/panel/helper/rpc, but must never pull in the privileged
+// helper daemon or its backup/remote-storage dependencies (note: fasthttp
+// already pulls in klauspost/compress/zstd for HTTP compression).
+func TestServerNoHelperDaemonDeps(t *testing.T) {
+	forbidden := []string{
+		"filippo.io/age",
+		"github.com/minio/minio-go",
+		"github.com/pkg/sftp",
+	}
+	for _, d := range listDeps(t, "../../internal/panel/server") {
+		if d == "meow/internal/panel/helper" {
+			t.Errorf("internal/panel/server imports helper daemon package %s", d)
+		}
+		for _, p := range forbidden {
+			if d == p || strings.HasPrefix(d, p+"/") {
+				t.Errorf("internal/panel/server depends on forbidden package %s", d)
+			}
+		}
+	}
+}

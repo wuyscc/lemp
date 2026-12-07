@@ -8,11 +8,11 @@ import (
 
 	"meow/internal/panel/api"
 	"meow/internal/core/stack/nginx/snippets"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func init() {
-	api.Register("nginx_name", helper.ValidNginxName, "must be NAME.conf or snippets/NAME.conf (letters, digits, '.', '_' and '-')")
+	api.Register("nginx_name", rpc.ValidNginxName, "must be NAME.conf or snippets/NAME.conf (letters, digits, '.', '_' and '-')")
 	api.Register("snippet_name", snippets.ValidName, "must be a snippet name from the catalogue")
 }
 
@@ -26,24 +26,24 @@ type nginxCfg struct {
 // returns nginx's own text for a failed test (the editor shows it) and the
 // helper's message for rejected input (validated names and variables only).
 func nginxErr(err error) error {
-	var he *helper.Error
+	var he *rpc.Error
 	if !errors.As(err, &he) {
 		return helperErr(err)
 	}
 	switch he.Code {
-	case helper.CodeNginxTestFailed:
+	case rpc.CodeNginxTestFailed:
 		return api.Err(fiber.StatusUnprocessableEntity, "nginx_test_failed", he.Message)
-	case helper.CodeInvalidArgs:
+	case rpc.CodeInvalidArgs:
 		return api.Err(fiber.StatusUnprocessableEntity, "invalid_config", he.Message)
-	case helper.CodeTooLarge:
+	case rpc.CodeTooLarge:
 		return api.Err(fiber.StatusRequestEntityTooLarge, "too_large", "the file is over 1 MiB")
-	case helper.CodeBinary:
+	case rpc.CodeBinary:
 		return api.Err(fiber.StatusUnprocessableEntity, "not_text", "the file is not valid UTF-8 text")
-	case helper.CodeNotFound:
+	case rpc.CodeNotFound:
 		return api.Err(fiber.StatusNotFound, "not_found", "no such nginx file")
-	case helper.CodeConflict:
+	case rpc.CodeConflict:
 		return api.Err(fiber.StatusConflict, "conflict", he.Message)
-	case helper.CodePathEscape:
+	case rpc.CodePathEscape:
 		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the file is not a regular file inside the nginx config")
 	}
 	return helperErr(err)
@@ -59,8 +59,8 @@ type nginxFileReq struct {
 func (n *nginxCfg) listFiles(c fiber.Ctx) error {
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var out helper.NginxFileListResult
-	if err := n.h.Call(ctx, helper.ActionNginxFileList, struct{}{}, &out); err != nil {
+	var out rpc.NginxFileListResult
+	if err := n.h.Call(ctx, rpc.ActionNginxFileList, struct{}{}, &out); err != nil {
 		return nginxErr(err)
 	}
 	return api.OK(c, out.Files)
@@ -68,13 +68,13 @@ func (n *nginxCfg) listFiles(c fiber.Ctx) error {
 
 func (n *nginxCfg) readFile(c fiber.Ctx) error {
 	name := c.Query("name")
-	if !helper.ValidNginxName(name) {
+	if !rpc.ValidNginxName(name) {
 		return invalid(api.FieldError{Field: "name", Message: "must be NAME.conf or snippets/NAME.conf"})
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var out helper.NginxFileReadResult
-	if err := n.h.Call(ctx, helper.ActionNginxFileRead, helper.NginxFileArgs{Name: name}, &out); err != nil {
+	var out rpc.NginxFileReadResult
+	if err := n.h.Call(ctx, rpc.ActionNginxFileRead, rpc.NginxFileArgs{Name: name}, &out); err != nil {
 		return nginxErr(err)
 	}
 	return api.OK(c, out)
@@ -89,8 +89,8 @@ func (n *nginxCfg) testFile(c fiber.Ctx) error {
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var out helper.NginxFileTestResult
-	if err := n.h.Call(ctx, helper.ActionNginxFileTest, helper.NginxFileSaveArgs{Name: in.Name, Content: in.Content}, &out); err != nil {
+	var out rpc.NginxFileTestResult
+	if err := n.h.Call(ctx, rpc.ActionNginxFileTest, rpc.NginxFileSaveArgs{Name: in.Name, Content: in.Content}, &out); err != nil {
 		return nginxErr(err)
 	}
 	return api.OK(c, fiber.Map{"ok": true, "output": out.Output})
@@ -125,16 +125,16 @@ type siteSnippetReq struct {
 func (n *nginxCfg) catalogue(c fiber.Ctx) error {
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	var out helper.NginxSnippetListResult
-	if err := n.h.Call(ctx, helper.ActionNginxSnippetList, helper.NginxSnippetListArgs{}, &out); err != nil {
+	var out rpc.NginxSnippetListResult
+	if err := n.h.Call(ctx, rpc.ActionNginxSnippetList, rpc.NginxSnippetListArgs{}, &out); err != nil {
 		return nginxErr(err)
 	}
 	return api.OK(c, out.Snippets)
 }
 
-func (n *nginxCfg) preview(ctx context.Context, domain, name string, vars map[string]string) (*helper.NginxSnippetResult, error) {
-	var out helper.NginxSnippetResult
-	if err := n.h.Call(ctx, helper.ActionNginxSnippetPreview, helper.NginxSnippetArgs{Domain: domain, Name: name, Vars: vars}, &out); err != nil {
+func (n *nginxCfg) preview(ctx context.Context, domain, name string, vars map[string]string) (*rpc.NginxSnippetResult, error) {
+	var out rpc.NginxSnippetResult
+	if err := n.h.Call(ctx, rpc.ActionNginxSnippetPreview, rpc.NginxSnippetArgs{Domain: domain, Name: name, Vars: vars}, &out); err != nil {
 		return nil, nginxErr(err)
 	}
 	return &out, nil

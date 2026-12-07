@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"meow/internal/panel/helper/rpc"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,12 +14,12 @@ func TestValidCronSchedule(t *testing.T) {
 		"@reboot", "@annually", "@daily ", "*/0 * * * *", "5/10 * * * *", "5-1 * * * *", "* * * jan *", "* * * * mon", "; rm -rf /",
 		"*  * * * *", " * * * * *", "$(x) * * * *", "1,,2 * * * *", "-1 * * * *", "100 * * * *", "*/100 * * * *", "* * * * *\n* * * * *"}
 	for _, s := range ok {
-		if !ValidCronSchedule(s) {
+		if !rpc.ValidCronSchedule(s) {
 			t.Errorf("%q rejected", s)
 		}
 	}
 	for _, s := range bad {
-		if ValidCronSchedule(s) {
+		if rpc.ValidCronSchedule(s) {
 			t.Errorf("%q accepted", s)
 		}
 	}
@@ -29,12 +30,12 @@ func TestValidCronScript(t *testing.T) {
 	bad := []string{"", "cron", "cron.txt", "/abs/cron.php", "../cron.php", "a/../b.php", ".hidden.php", "a b.php", "a;b.php", "a$b.php",
 		"a`b`.php", "a\nb.php", "a//b.php", "a/b/c/d/e/f/g/h/i.php", ".php"}
 	for _, s := range ok {
-		if !ValidCronScript(s) {
+		if !rpc.ValidCronScript(s) {
 			t.Errorf("%q rejected", s)
 		}
 	}
 	for _, s := range bad {
-		if ValidCronScript(s) {
+		if rpc.ValidCronScript(s) {
 			t.Errorf("%q accepted", s)
 		}
 	}
@@ -42,11 +43,11 @@ func TestValidCronScript(t *testing.T) {
 
 func TestCronGolden(t *testing.T) {
 	s := layoutServer(t, "env.json")
-	out, err := s.renderCron(CronWriteArgs{Domain: "example.com", Entries: []CronEntry{
-		{Schedule: "*/5 * * * *", Kind: CronPHP, Script: "scripts/queue.php", Enabled: true},
-		{Schedule: "0 3 * * 1-5", Kind: CronPHP, Script: "cron.php", Enabled: false},
-		{Schedule: "* * * * *", Kind: CronArtisan, Enabled: true},
-		{Schedule: "@daily", Kind: CronPHP, Script: "daily.php", Enabled: true},
+	out, err := s.renderCron(rpc.CronWriteArgs{Domain: "example.com", Entries: []rpc.CronEntry{
+		{Schedule: "*/5 * * * *", Kind: rpc.CronPHP, Script: "scripts/queue.php", Enabled: true},
+		{Schedule: "0 3 * * 1-5", Kind: rpc.CronPHP, Script: "cron.php", Enabled: false},
+		{Schedule: "* * * * *", Kind: rpc.CronArtisan, Enabled: true},
+		{Schedule: "@daily", Kind: rpc.CronPHP, Script: "daily.php", Enabled: true},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -57,8 +58,8 @@ func TestCronGolden(t *testing.T) {
 func TestCronWrite(t *testing.T) {
 	f := newFileFix(t)
 	file := filepath.Join(f.s.cfg.CronDir, "lemp-example_com")
-	entries := []CronEntry{{Schedule: "*/5 * * * *", Kind: CronPHP, Script: "cron.php", Enabled: true}}
-	wantCode(t, do(f.s, ActionCronWrite, CronWriteArgs{Domain: "example.com", Entries: entries}), "")
+	entries := []rpc.CronEntry{{Schedule: "*/5 * * * *", Kind: rpc.CronPHP, Script: "cron.php", Enabled: true}}
+	wantCode(t, do(f.s, rpc.ActionCronWrite, rpc.CronWriteArgs{Domain: "example.com", Entries: entries}), "")
 	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
@@ -70,33 +71,33 @@ func TestCronWrite(t *testing.T) {
 		t.Fatalf("mode %v", fi.Mode())
 	}
 	// No entries removes the file; again is a no-op.
-	wantCode(t, do(f.s, ActionCronWrite, CronWriteArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionCronWrite, rpc.CronWriteArgs{Domain: "example.com"}), "")
 	if _, err := os.Stat(file); err == nil {
 		t.Fatal("file not removed")
 	}
-	wantCode(t, do(f.s, ActionCronWrite, CronWriteArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionCronWrite, rpc.CronWriteArgs{Domain: "example.com"}), "")
 }
 
 func TestCronWriteValidates(t *testing.T) {
 	f := newFileFix(t)
-	good := CronEntry{Schedule: "* * * * *", Kind: CronPHP, Script: "a.php", Enabled: true}
-	cases := map[string]CronWriteArgs{
-		"domain":   {Domain: "../x", Entries: []CronEntry{good}},
-		"schedule": {Domain: "example.com", Entries: []CronEntry{{Schedule: "* * * * * x", Kind: CronPHP, Script: "a.php"}}},
-		"script":   {Domain: "example.com", Entries: []CronEntry{{Schedule: "* * * * *", Kind: CronPHP, Script: "a.php; reboot"}}},
-		"kind":     {Domain: "example.com", Entries: []CronEntry{{Schedule: "* * * * *", Kind: "sh", Script: "a.php"}}},
-		"artisan":  {Domain: "example.com", Entries: []CronEntry{{Schedule: "* * * * *", Kind: CronArtisan, Script: "x.php"}}},
-		"too many": {Domain: "example.com", Entries: make([]CronEntry, MaxCronEntries+1)},
+	good := rpc.CronEntry{Schedule: "* * * * *", Kind: rpc.CronPHP, Script: "a.php", Enabled: true}
+	cases := map[string]rpc.CronWriteArgs{
+		"domain":   {Domain: "../x", Entries: []rpc.CronEntry{good}},
+		"schedule": {Domain: "example.com", Entries: []rpc.CronEntry{{Schedule: "* * * * * x", Kind: rpc.CronPHP, Script: "a.php"}}},
+		"script":   {Domain: "example.com", Entries: []rpc.CronEntry{{Schedule: "* * * * *", Kind: rpc.CronPHP, Script: "a.php; reboot"}}},
+		"kind":     {Domain: "example.com", Entries: []rpc.CronEntry{{Schedule: "* * * * *", Kind: "sh", Script: "a.php"}}},
+		"artisan":  {Domain: "example.com", Entries: []rpc.CronEntry{{Schedule: "* * * * *", Kind: rpc.CronArtisan, Script: "x.php"}}},
+		"too many": {Domain: "example.com", Entries: make([]rpc.CronEntry, rpc.MaxCronEntries+1)},
 	}
 	for name, a := range cases {
-		wantCode(t, do(f.s, ActionCronWrite, a), CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionCronWrite, a), rpc.CodeInvalidArgs)
 		if ents, _ := os.ReadDir(f.s.cfg.CronDir); len(ents) != 0 {
 			t.Fatalf("%s: wrote %v", name, ents)
 		}
 	}
 	// A failed validation leaves the existing file alone.
-	wantCode(t, do(f.s, ActionCronWrite, CronWriteArgs{Domain: "example.com", Entries: []CronEntry{good}}), "")
-	wantCode(t, do(f.s, ActionCronWrite, cases["script"]), CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionCronWrite, rpc.CronWriteArgs{Domain: "example.com", Entries: []rpc.CronEntry{good}}), "")
+	wantCode(t, do(f.s, rpc.ActionCronWrite, cases["script"]), rpc.CodeInvalidArgs)
 	if ents, _ := os.ReadDir(f.s.cfg.CronDir); len(ents) != 1 {
 		t.Fatal(ents)
 	}

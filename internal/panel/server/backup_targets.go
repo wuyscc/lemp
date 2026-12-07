@@ -12,7 +12,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // BackupTarget is a remote destination for archives. Config carries only
@@ -22,7 +22,7 @@ type BackupTarget struct {
 	ID        int64             `json:"id"`
 	Name      string            `json:"name"`
 	Type      string            `json:"type"`
-	Config    helper.TargetSpec `json:"config"`
+	Config    rpc.TargetSpec `json:"config"`
 	SecretSet bool              `json:"secret_set"`
 	Jobs      int               `json:"jobs"`          // jobs pushing to it
 	Copies    int               `json:"remote_copies"` // runs whose archive lives there
@@ -35,15 +35,15 @@ type BackupTarget struct {
 type targetReq struct {
 	Name    string               `json:"name" validate:"required,max=64"`
 	Type    string               `json:"type" validate:"required,oneof=s3 sftp"`
-	Config  helper.TargetSpec    `json:"config"`
-	Secrets helper.TargetSecrets `json:"secrets"`
+	Config  rpc.TargetSpec    `json:"config"`
+	Secrets rpc.TargetSecrets `json:"secrets"`
 }
 
 type targetTestReq struct {
 	ID      *int64               `json:"id" validate:"omitempty,min=1"` // an existing target supplies the secrets left empty
 	Type    string               `json:"type" validate:"required,oneof=s3 sftp"`
-	Config  helper.TargetSpec    `json:"config"`
-	Secrets helper.TargetSecrets `json:"secrets"`
+	Config  rpc.TargetSpec    `json:"config"`
+	Secrets rpc.TargetSecrets `json:"secrets"`
 }
 
 var (
@@ -76,8 +76,8 @@ func (b *Backups) target(id int64) (*BackupTarget, error) {
 	return t, err
 }
 
-func (b *Backups) openSecrets(t *BackupTarget) (helper.TargetSecrets, error) {
-	var s helper.TargetSecrets
+func (b *Backups) openSecrets(t *BackupTarget) (rpc.TargetSecrets, error) {
+	var s rpc.TargetSecrets
 	if len(t.secret) == 0 {
 		return s, nil
 	}
@@ -90,33 +90,33 @@ func (b *Backups) openSecrets(t *BackupTarget) (helper.TargetSecrets, error) {
 }
 
 // targetSpec is the full spec (with credentials) the helper needs.
-func (b *Backups) targetSpec(id int64) (helper.TargetSpec, error) {
+func (b *Backups) targetSpec(id int64) (rpc.TargetSpec, error) {
 	t, err := b.target(id)
 	if err != nil {
-		return helper.TargetSpec{}, err
+		return rpc.TargetSpec{}, err
 	}
 	s, err := b.openSecrets(t)
 	if err != nil {
-		return helper.TargetSpec{}, err
+		return rpc.TargetSpec{}, err
 	}
 	return t.Config.WithSecrets(s), nil
 }
 
 func asFieldErr(err error) error {
-	var fe *helper.TargetFieldError
+	var fe *rpc.TargetFieldError
 	if errors.As(err, &fe) {
 		return queryErr(fe.Field, fe.Message)
 	}
 	return err
 }
 
-func (b *Backups) loadForMerge(id *int64) (*BackupTarget, helper.TargetSecrets, error) {
+func (b *Backups) loadForMerge(id *int64) (*BackupTarget, rpc.TargetSecrets, error) {
 	if id == nil {
-		return nil, helper.TargetSecrets{}, nil
+		return nil, rpc.TargetSecrets{}, nil
 	}
 	prev, err := b.target(*id)
 	if err != nil {
-		return nil, helper.TargetSecrets{}, err
+		return nil, rpc.TargetSecrets{}, err
 	}
 	s, err := b.openSecrets(prev)
 	return prev, s, err
@@ -154,12 +154,12 @@ func (b *Backups) ListTargets(q api.ListQuery) ([]*BackupTarget, int, error) {
 }
 
 // store validates in (merged with prev) and returns what to persist.
-func (b *Backups) store(in targetReq, prev *BackupTarget, prevSecrets helper.TargetSecrets) (cfg string, secret []byte, err error) {
+func (b *Backups) store(in targetReq, prev *BackupTarget, prevSecrets rpc.TargetSecrets) (cfg string, secret []byte, err error) {
 	prevType := ""
 	if prev != nil {
 		prevType = prev.Type
 	}
-	spec, sec, err := helper.MergeTarget(in.Type, in.Config, in.Secrets, prevType, prevSecrets)
+	spec, sec, err := rpc.MergeTarget(in.Type, in.Config, in.Secrets, prevType, prevSecrets)
 	if err != nil {
 		return "", nil, asFieldErr(err)
 	}
@@ -194,7 +194,7 @@ func (b *Backups) store(in targetReq, prev *BackupTarget, prevSecrets helper.Tar
 func (b *Backups) CreateTarget(in targetReq) (*BackupTarget, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	cfg, secret, err := b.store(in, nil, helper.TargetSecrets{})
+	cfg, secret, err := b.store(in, nil, rpc.TargetSecrets{})
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +267,7 @@ func (b *Backups) TestTarget(ctx context.Context, in targetTestReq) (TargetTest,
 	if prev != nil {
 		prevType = prev.Type
 	}
-	spec, _, err := helper.MergeTarget(in.Type, in.Config, in.Secrets, prevType, prevSecrets)
+	spec, _, err := rpc.MergeTarget(in.Type, in.Config, in.Secrets, prevType, prevSecrets)
 	if err != nil {
 		return TargetTest{}, asFieldErr(err)
 	}
@@ -276,8 +276,8 @@ func (b *Backups) TestTarget(ctx context.Context, in targetTestReq) (TargetTest,
 	}
 	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	var res helper.TargetTestResult
-	if err := b.h.Call(cctx, helper.ActionBackupTargetTest, helper.TargetTestArgs{Target: spec}, &res); err != nil {
+	var res rpc.TargetTestResult
+	if err := b.h.Call(cctx, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}, &res); err != nil {
 		log.Printf("backups: target test: %v", err)
 		return TargetTest{Error: errToken(err)}, nil
 	}

@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"meow/internal/core/sys"
+	"meow/internal/panel/helper/rpc"
 )
 
 var svcOps = map[string]bool{"start": true, "stop": true, "restart": true, "reload": true, "status": true}
@@ -25,7 +26,7 @@ func (s *Server) run(ctx context.Context, failCode string, name string, args ...
 	if err != nil {
 		out := combinedOutput(res)
 		if ctx.Err() != nil {
-			return out, errf(CodeTimeout, name+": "+ctx.Err().Error())
+			return out, errf(rpc.CodeTimeout, name+": "+ctx.Err().Error())
 		}
 		return out, errf(failCode, strings.TrimSpace(name+": "+err.Error()+"\n"+string(out)))
 	}
@@ -33,41 +34,41 @@ func (s *Server) run(ctx context.Context, failCode string, name string, args ...
 }
 
 func (s *Server) svcControl(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[SvcControlArgs](raw)
+	a, err := decodeArgs[rpc.SvcControlArgs](raw)
 	if err != nil {
 		return nil, err
 	}
 	if !s.units[a.Unit] {
-		return nil, errf(CodeInvalidArgs, "unit not allowed")
+		return nil, errf(rpc.CodeInvalidArgs, "unit not allowed")
 	}
 	if !svcOps[a.Op] {
-		return nil, errf(CodeInvalidArgs, "op must be start|stop|restart|reload|status")
+		return nil, errf(rpc.CodeInvalidArgs, "op must be start|stop|restart|reload|status")
 	}
 	if a.Op == "status" {
-		out, err := s.run(ctx, CodeExecFailed, "systemctl", "show", "--property=ActiveState", "--value", "--", a.Unit)
+		out, err := s.run(ctx, rpc.CodeExecFailed, "systemctl", "show", "--property=ActiveState", "--value", "--", a.Unit)
 		if err != nil {
 			return nil, err
 		}
-		return SvcControlResult{State: strings.TrimSpace(string(out))}, nil
+		return rpc.SvcControlResult{State: strings.TrimSpace(string(out))}, nil
 	}
-	if _, err := s.run(ctx, CodeExecFailed, "systemctl", a.Op, "--", a.Unit); err != nil {
+	if _, err := s.run(ctx, rpc.CodeExecFailed, "systemctl", a.Op, "--", a.Unit); err != nil {
 		return nil, err
 	}
-	return SvcControlResult{}, nil
+	return rpc.SvcControlResult{}, nil
 }
 
 func (s *Server) nginxTestReload(ctx context.Context, raw json.RawMessage) (any, error) {
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	out, err := s.run(ctx, CodeNginxTestFailed, "nginx", "-t")
+	out, err := s.run(ctx, rpc.CodeNginxTestFailed, "nginx", "-t")
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.run(ctx, CodeExecFailed, "systemctl", "reload", "--", "nginx"); err != nil {
+	if _, err := s.run(ctx, rpc.CodeExecFailed, "systemctl", "reload", "--", "nginx"); err != nil {
 		return nil, err
 	}
-	return NginxTestReloadResult{Output: string(out)}, nil
+	return rpc.NginxTestReloadResult{Output: string(out)}, nil
 }
 
 var writeModes = map[uint32]bool{0: true, 0o600: true, 0o640: true, 0o644: true}
@@ -78,26 +79,26 @@ var writeModes = map[uint32]bool{0: true, 0o600: true, 0o640: true, 0o644: true}
 // actions write there.
 func (s *Server) jail(p string) (root, dir, base string, err error) {
 	if p == "" || len(p) > 4096 || strings.ContainsRune(p, 0) || !filepath.IsAbs(p) || filepath.Clean(p) != p {
-		return "", "", "", errf(CodeInvalidArgs, "path must be absolute and clean")
+		return "", "", "", errf(rpc.CodeInvalidArgs, "path must be absolute and clean")
 	}
 	for _, r := range s.cfg.Roots {
 		if rel, ok := strings.CutPrefix(p, r+"/"); ok {
 			return r, filepath.Dir(rel), filepath.Base(rel), nil
 		}
 	}
-	return "", "", "", errf(CodePathEscape, "path outside allowed roots")
+	return "", "", "", errf(rpc.CodePathEscape, "path outside allowed roots")
 }
 
 func (s *Server) writeAtomic(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[WriteAtomicArgs](raw)
+	a, err := decodeArgs[rpc.WriteAtomicArgs](raw)
 	if err != nil {
 		return nil, err
 	}
-	if len(a.Content) > MaxContentBytes {
-		return nil, errf(CodeInvalidArgs, "content too large")
+	if len(a.Content) > rpc.MaxContentBytes {
+		return nil, errf(rpc.CodeInvalidArgs, "content too large")
 	}
 	if !writeModes[a.Mode] {
-		return nil, errf(CodeInvalidArgs, "mode must be 0600, 0640 or 0644")
+		return nil, errf(rpc.CodeInvalidArgs, "mode must be 0600, 0640 or 0644")
 	}
 	rootPath, dirRel, base, err := s.jail(a.Path)
 	if err != nil {
@@ -106,17 +107,17 @@ func (s *Server) writeAtomic(ctx context.Context, raw json.RawMessage) (any, err
 
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
 	defer root.Close()
 	// Pin the parent directory: os.Root refuses any resolution (symlinks,
 	// "..") that leaves root, and later operations are relative to this fd.
 	dir, err := root.OpenRoot(dirRel)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errf(CodeInvalidArgs, "parent directory does not exist")
+		return nil, errf(rpc.CodeInvalidArgs, "parent directory does not exist")
 	}
 	if err != nil {
-		return nil, errf(CodePathEscape, err.Error())
+		return nil, errf(rpc.CodePathEscape, err.Error())
 	}
 	defer dir.Close()
 
@@ -126,15 +127,15 @@ func (s *Server) writeAtomic(ctx context.Context, raw json.RawMessage) (any, err
 	switch {
 	case err == nil:
 		if !fi.Mode().IsRegular() {
-			return nil, errf(CodePathEscape, "target exists and is not a regular file")
+			return nil, errf(rpc.CodePathEscape, "target exists and is not a regular file")
 		}
 		owner, perm = fi, fi.Mode().Perm()
 	case errors.Is(err, fs.ErrNotExist):
 		if owner, err = dir.Stat("."); err != nil {
-			return nil, errf(CodeIO, err.Error())
+			return nil, errf(rpc.CodeIO, err.Error())
 		}
 	default:
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
 	if a.Mode != 0 {
 		perm = fs.FileMode(a.Mode)
@@ -142,7 +143,7 @@ func (s *Server) writeAtomic(ctx context.Context, raw json.RawMessage) (any, err
 	st := owner.Sys().(*syscall.Stat_t)
 
 	if err := sys.WriteFileRoot(dir, base, []byte(a.Content), perm, int(st.Uid), int(st.Gid)); err != nil {
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
 	return struct{}{}, nil
 }

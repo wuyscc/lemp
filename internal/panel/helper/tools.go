@@ -29,6 +29,7 @@ import (
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 	coreupdate "meow/internal/core/update"
+	"meow/internal/panel/helper/rpc"
 )
 
 // Tools run a fixed allowlist of core operations as in-process background jobs.
@@ -47,48 +48,18 @@ var (
 	adminUser = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,60}$`)
 )
 
-// toolCatalog is the whole allowlist in display order. wp_install and
-// laravel_new create a new site and refuse an existing vhost, so they require
-// the domain to be free; the panel imports the site afterwards (site.scan).
-var toolCatalog = []ToolSpec{
-	{ID: ToolWPInstall, Domain: "new", PHP: true, PMA: true, Admin: true},
-	{ID: ToolLaravelNew, Domain: "new", PHP: true, DB: true, PMA: true},
-	{ID: ToolPMAInstall},
-	{ID: ToolPMAAttach, Domain: "site"},
-	{ID: ToolPMARemove},
-	{ID: ToolPHPSet, PHP: true, Settings: true},
-	{ID: ToolPHPShow, PHP: true},
-	{ID: ToolComposerInstall},
-	{ID: ToolTuneShow},
-	{ID: ToolStatus},
-	{ID: ToolVerify},
-	{ID: ToolVersions},
-}
-
-var toolSpecs = func() map[string]ToolSpec {
-	m := make(map[string]ToolSpec, len(toolCatalog))
-	for _, sp := range toolCatalog {
+var toolSpecs = func() map[string]rpc.ToolSpec {
+	cat := rpc.ToolSpecs()
+	m := make(map[string]rpc.ToolSpec, len(cat))
+	for _, sp := range cat {
 		m[sp.ID] = sp
 	}
 	return m
 }()
 
-// ToolSpecs returns the allowlisted tool specifications in catalog order.
-func ToolSpecs() []ToolSpec { return slices.Clone(toolCatalog) }
-
-// ToolIDs lists the tool ids tools.run accepts.
-func ToolIDs() []string {
-	ids := make([]string, 0, len(toolSpecs))
-	for id := range toolSpecs {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
-}
-
 // toolErr: Field is the validated field name and Message is a fixed reason; it never echoes a value.
 func toolErr(field, reason string) error {
-	return &Error{Code: CodeInvalidArgs, Field: field, Message: reason}
+	return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: field, Message: reason}
 }
 
 func printable(s string) bool {
@@ -101,7 +72,7 @@ func printable(s string) bool {
 }
 
 // checkTool validates a request against its spec.
-func (s *Server) checkTool(a ToolRunArgs) (ToolSpec, error) {
+func (s *Server) checkTool(a rpc.ToolRunArgs) (rpc.ToolSpec, error) {
 	sp, ok := toolSpecs[a.Tool]
 	if !ok {
 		return sp, toolErr("tool", "unknown tool")
@@ -109,7 +80,7 @@ func (s *Server) checkTool(a ToolRunArgs) (ToolSpec, error) {
 	switch {
 	case sp.Domain == "" && a.Domain != "":
 		return sp, toolErr("domain", "not used by this tool")
-	case sp.Domain != "" && !ValidDomain(a.Domain):
+	case sp.Domain != "" && !rpc.ValidDomain(a.Domain):
 		return sp, toolErr("domain", "must be a valid domain")
 	case !sp.PHP && a.PHP != "":
 		return sp, toolErr("php", "not used by this tool")
@@ -137,7 +108,7 @@ func (s *Server) checkTool(a ToolRunArgs) (ToolSpec, error) {
 		switch {
 		case !adminUser.MatchString(ad.User):
 			return sp, toolErr("admin.user", "1-60 characters: letters, digits and . _ @ -")
-		case ad.Email != "" && !ValidEmail(ad.Email):
+		case ad.Email != "" && !rpc.ValidEmail(ad.Email):
 			return sp, toolErr("admin.email", "must be a valid email address")
 		case ad.Password != "" && (len(ad.Password) < 8 || len(ad.Password) > 128 || !printable(ad.Password)):
 			return sp, toolErr("admin.password", "8-128 printable characters")
@@ -151,7 +122,7 @@ func (s *Server) checkTool(a ToolRunArgs) (ToolSpec, error) {
 // vhostExists: <NginxDir>/<domain>.conf exists (domain is validated).
 func (s *Server) vhostExists(domain string) (bool, error) {
 	if s.cfg.NginxDir == "" {
-		return false, errf(CodeInvalidArgs, "nginx dir not configured")
+		return false, errf(rpc.CodeInvalidArgs, "nginx dir not configured")
 	}
 	_, err := os.Lstat(filepath.Join(s.cfg.NginxDir, domain+".conf"))
 	switch {
@@ -160,18 +131,18 @@ func (s *Server) vhostExists(domain string) (bool, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return false, nil
 	}
-	return false, errf(CodeIO, err.Error())
+	return false, errf(rpc.CodeIO, err.Error())
 }
 
 // ---- job state ----
 
 type toolJob struct {
 	mu        sync.Mutex
-	info      ToolJob
+	info      rpc.ToolJob
 	data      []byte // retained output
 	base      int64  // stream offset of data[0]
 	masks     []string
-	secrets   []ToolSecret // not yet handed out
+	secrets   []rpc.ToolSecret // not yet handed out
 	credKeys  []credWant
 	prevCreds map[string]string
 }
@@ -250,21 +221,21 @@ func credKeyOf(domain string) string {
 
 // wantedCreds are the values this tool may have generated into the encrypted
 // credentials store, and nothing else.
-func wantedCreds(a ToolRunArgs) []credWant {
+func wantedCreds(a rpc.ToolRunArgs) []credWant {
 	n := credKeyOf(a.Domain)
 	db := []credWant{{n + "_db_name", "Database name"}, {n + "_db_user", "Database user"}, {n + "_db_password", "Database password"}}
 	switch a.Tool {
-	case ToolWPInstall:
+	case rpc.ToolWPInstall:
 		w := db
 		if a.Admin != nil && a.Admin.Password == "" {
 			w = append(slices.Clone(db), credWant{"wp_" + n + "_admin_password", "WordPress admin password"})
 		}
 		return w
-	case ToolLaravelNew:
+	case rpc.ToolLaravelNew:
 		if a.DB {
 			return db
 		}
-	case ToolPMAInstall:
+	case rpc.ToolPMAInstall:
 		return []credWant{{"pma_htpasswd_user", "phpMyAdmin login user"}, {"pma_htpasswd_password", "phpMyAdmin login password"}}
 	}
 	return nil
@@ -301,7 +272,7 @@ func (s *Server) harvest(j *toolJob) {
 		if prev, had := j.prevCreds[w.key]; had && prev == v {
 			continue
 		}
-		j.secrets = append(j.secrets, ToolSecret{Label: w.label, Value: v})
+		j.secrets = append(j.secrets, rpc.ToolSecret{Label: w.label, Value: v})
 		j.masks = append(j.masks, v)
 	}
 	// Mask in what was already captured (same length, so offsets hold).
@@ -321,7 +292,7 @@ func newJobID() (string, error) {
 }
 
 func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[ToolRunArgs](raw)
+	a, err := decodeArgs[rpc.ToolRunArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -336,18 +307,18 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 		if sp.Domain == "site" && !exists {
-			return nil, errf(CodeInvalidArgs, "domain has no managed vhost")
+			return nil, errf(rpc.CodeInvalidArgs, "domain has no managed vhost")
 		}
 		if sp.Domain == "new" && exists {
-			return nil, errf(CodeConflict, "a vhost for this domain already exists")
+			return nil, errf(rpc.CodeConflict, "a vhost for this domain already exists")
 		}
 	}
 	id, err := newJobID()
 	if err != nil {
-		return nil, errf(CodeInternal, err.Error())
+		return nil, errf(rpc.CodeInternal, err.Error())
 	}
 	j := &toolJob{
-		info:     ToolJob{ID: id, Tool: a.Tool, Domain: a.Domain, State: ToolRunning, ExitCode: -1, StartedAt: time.Now().UTC()},
+		info:     rpc.ToolJob{ID: id, Tool: a.Tool, Domain: a.Domain, State: rpc.ToolRunning, ExitCode: -1, StartedAt: time.Now().UTC()},
 		credKeys: wantedCreds(a),
 	}
 	s.snapshotCreds(j)
@@ -359,7 +330,7 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 	t.mu.Lock()
 	if t.running || t.ctx.Err() != nil {
 		t.mu.Unlock()
-		return nil, errf(CodeBusy, "another tool is still running")
+		return nil, errf(rpc.CodeBusy, "another tool is still running")
 	}
 	t.running = true
 	t.jobs = append(t.jobs, j)
@@ -379,21 +350,21 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 			fmt.Fprintf(w, "%v\n", err)
 		}
 		w.Flush()
-		state := ToolOK
+		state := rpc.ToolOK
 		code := 0
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
-			state = ToolTimeout
+			state = rpc.ToolTimeout
 			code = -1
 		case err != nil:
-			state = ToolFailed
+			state = rpc.ToolFailed
 			code = 1
 			var ee *sys.ExitError
 			if errors.As(err, &ee) && ee.Code >= 0 {
 				code = ee.Code
 			}
 		}
-		if state == ToolOK {
+		if state == rpc.ToolOK {
 			s.harvest(j)
 		}
 		now := time.Now().UTC()
@@ -404,17 +375,17 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 		t.running = false
 		t.mu.Unlock()
 	}()
-	return ToolRunResult{Job: id}, nil
+	return rpc.ToolRunResult{Job: id}, nil
 }
 
-func (s *Server) runTool(ctx context.Context, a ToolRunArgs, out io.Writer) error {
+func (s *Server) runTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writer) error {
 	if s.cfg.ToolRunner != nil {
 		return s.cfg.ToolRunner(ctx, a, out)
 	}
 	return s.runCoreTool(ctx, a, out)
 }
 
-func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) error {
+func (s *Server) runCoreTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writer) error {
 	runner := s.cfg.Runner
 	if runner == nil {
 		runner = sys.Exec{}
@@ -430,7 +401,7 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	st := state.Store{Root: root}
 
-	if a.Tool == ToolVerify {
+	if a.Tool == rpc.ToolVerify {
 		return coreupdate.VerifyBinary(ctx, coreupdate.VerifyOptions{
 			HTTP:   httpClient,
 			UI:     u,
@@ -449,14 +420,14 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 		OwnedFile: s.cfg.OwnedFile,
 	})
 
-	if a.Tool == ToolVersions {
+	if a.Tool == rpc.ToolVersions {
 		if _, err := stk.EnsureDistro(); err != nil {
 			return err
 		}
 		return stk.VersionsFinder(false).Show(ctx, out)
 	}
 
-	if a.Tool == ToolTuneShow {
+	if a.Tool == rpc.ToolTuneShow {
 		if _, err := stk.LoadEnv(); err != nil {
 			return err
 		}
@@ -470,7 +441,7 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 	}
 
 	switch a.Tool {
-	case ToolPHPShow:
+	case rpc.ToolPHPShow:
 		rows, err := stk.PHPShow(a.PHP)
 		if err != nil {
 			return err
@@ -480,7 +451,7 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 			fmt.Fprintf(tw, "%s\t%s\n", r.Key, r.Value)
 		}
 		return tw.Flush()
-	case ToolPHPSet:
+	case rpc.ToolPHPSet:
 		ver := a.PHP
 		if ver == "" {
 			ver = stk.DefaultPHP()
@@ -489,19 +460,19 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 			return fmt.Errorf("no PHP version installed")
 		}
 		return stk.PHPCfg().Set(ctx, ver, a.Settings)
-	case ToolStatus:
+	case rpc.ToolStatus:
 		return stk.Status(ctx)
-	case ToolComposerInstall:
+	case rpc.ToolComposerInstall:
 		return stk.Composer().Install(ctx, stk.DefaultPHP())
-	case ToolPMAInstall:
+	case rpc.ToolPMAInstall:
 		return stk.PMA().Install(ctx)
-	case ToolPMARemove:
+	case rpc.ToolPMARemove:
 		pmaMgr := stk.PMA()
 		pmaMgr.ConfirmRemove = true
 		return pmaMgr.Remove(ctx)
-	case ToolPMAAttach:
+	case rpc.ToolPMAAttach:
 		return stk.PMA().Attach(ctx, a.Domain)
-	case ToolWPInstall:
+	case rpc.ToolWPInstall:
 		ver := a.PHP
 		if ver == "" {
 			ver = stk.DefaultPHP()
@@ -519,7 +490,7 @@ func (s *Server) runCoreTool(ctx context.Context, a ToolRunArgs, out io.Writer) 
 		}
 		_, err := wpMgr.Install(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, PMA: a.PMA})
 		return err
-	case ToolLaravelNew:
+	case rpc.ToolLaravelNew:
 		ver := a.PHP
 		if ver == "" {
 			ver = stk.DefaultPHP()
@@ -543,20 +514,20 @@ func (t *toolState) find(id string) *toolJob {
 }
 
 func (s *Server) toolsStatus(_ context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[ToolStatusArgs](raw)
+	a, err := decodeArgs[rpc.ToolStatusArgs](raw)
 	if err != nil {
 		return nil, err
 	}
 	if !toolJobRe.MatchString(a.Job) || a.Offset < 0 {
-		return nil, errf(CodeInvalidArgs, "invalid job or offset")
+		return nil, errf(rpc.CodeInvalidArgs, "invalid job or offset")
 	}
 	j := s.tools.find(a.Job)
 	if j == nil {
-		return nil, errf(CodeNotFound, "no such job")
+		return nil, errf(rpc.CodeNotFound, "no such job")
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	res := ToolStatusResult{ToolJob: j.info, NextOffset: j.base + int64(len(j.data))}
+	res := rpc.ToolStatusResult{ToolJob: j.info, NextOffset: j.base + int64(len(j.data))}
 	off := a.Offset
 	if off < j.base {
 		off, res.Truncated = j.base, true
@@ -566,7 +537,7 @@ func (s *Server) toolsStatus(_ context.Context, raw json.RawMessage) (any, error
 	}
 	res.Offset = off
 	res.Output = string(j.data[off-j.base:])
-	if j.info.State != ToolRunning && len(j.secrets) > 0 {
+	if j.info.State != rpc.ToolRunning && len(j.secrets) > 0 {
 		res.Secrets, j.secrets = j.secrets, nil // handed out once
 	}
 	return res, nil
@@ -579,7 +550,7 @@ func (s *Server) toolsList(_ context.Context, raw json.RawMessage) (any, error) 
 	t := s.tools
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	res := ToolListResult{Jobs: make([]ToolJob, 0, len(t.jobs))}
+	res := rpc.ToolListResult{Jobs: make([]rpc.ToolJob, 0, len(t.jobs))}
 	for i := len(t.jobs) - 1; i >= 0; i-- {
 		j := t.jobs[i]
 		j.mu.Lock()

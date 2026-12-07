@@ -9,6 +9,7 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
+	"meow/internal/panel/helper/rpc"
 )
 
 type s3Target struct {
@@ -17,7 +18,7 @@ type s3Target struct {
 	prefix string // "" or "a/b/"
 }
 
-func newS3Target(spec TargetSpec) (Target, error) {
+func newS3Target(spec rpc.TargetSpec) (Target, error) {
 	lookup := minio.BucketLookupDNS
 	if spec.PathStyle {
 		lookup = minio.BucketLookupPath
@@ -29,7 +30,7 @@ func newS3Target(spec TargetSpec) (Target, error) {
 		BucketLookup: lookup,
 	})
 	if err != nil {
-		return nil, tokenErr(CodeRemoteFailed)
+		return nil, tokenErr(rpc.CodeRemoteFailed)
 	}
 	t := &s3Target{c: c, bucket: spec.Bucket}
 	if spec.Prefix != "" {
@@ -42,34 +43,34 @@ func (t *s3Target) Close() error { return nil }
 
 func (t *s3Target) key(name string) (string, error) {
 	if !remoteName.MatchString(name) {
-		return "", errf(CodeInvalidArgs, "invalid remote name")
+		return "", errf(rpc.CodeInvalidArgs, "invalid remote name")
 	}
 	return t.prefix + name, nil
 }
 
 // mapS3Err reduces an S3 failure to a fixed token.
-func mapS3Err(ctx context.Context, err error) *Error {
+func mapS3Err(ctx context.Context, err error) *rpc.Error {
 	var er minio.ErrorResponse
 	if errors.As(err, &er) {
 		switch er.Code {
 		case "AccessDenied", "AllAccessDisabled", "AccountProblem":
-			return tokenErr(CodeNoPermission)
+			return tokenErr(rpc.CodeNoPermission)
 		case "InvalidAccessKeyId", "SignatureDoesNotMatch", "InvalidToken", "ExpiredToken", "AuthorizationHeaderMalformed":
-			return tokenErr(CodeAuthFailed)
+			return tokenErr(rpc.CodeAuthFailed)
 		case "NoSuchBucket":
-			return tokenErr(CodeNoBucket)
+			return tokenErr(rpc.CodeNoBucket)
 		case "NoSuchKey", "NotFound":
-			return tokenErr(CodeNotFound)
+			return tokenErr(rpc.CodeNotFound)
 		}
 		switch er.StatusCode {
 		case 401:
-			return tokenErr(CodeAuthFailed)
+			return tokenErr(rpc.CodeAuthFailed)
 		case 403:
-			return tokenErr(CodeNoPermission)
+			return tokenErr(rpc.CodeNoPermission)
 		case 404:
-			return tokenErr(CodeNotFound)
+			return tokenErr(rpc.CodeNotFound)
 		}
-		return tokenErr(CodeRemoteFailed)
+		return tokenErr(rpc.CodeRemoteFailed)
 	}
 	return mapNetErr(ctx, err)
 }
@@ -87,7 +88,7 @@ func (t *s3Target) Put(ctx context.Context, name string, r io.Reader, size int64
 		return mapS3Err(ctx, err)
 	}
 	if st.Size != size {
-		return tokenErr(CodeChecksum)
+		return tokenErr(rpc.CodeChecksum)
 	}
 	return nil
 }

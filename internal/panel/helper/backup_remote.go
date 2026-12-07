@@ -9,15 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"meow/internal/panel/helper/rpc"
 	"os"
 	"slices"
 	"strings"
 	"time"
 )
 
-// dial opens the target; nothing but *Error leaves it.
-func (s *Server) dial(ctx context.Context, spec TargetSpec) (Target, error) {
-	if err := spec.validateDial(); err != nil {
+// dial opens the target; nothing but *rpc.Error leaves it.
+func (s *Server) dial(ctx context.Context, spec rpc.TargetSpec) (Target, error) {
+	if err := validateTargetDial(spec); err != nil {
 		return nil, err
 	}
 	open := openTarget
@@ -33,21 +34,21 @@ func (s *Server) dial(ctx context.Context, spec TargetSpec) (Target, error) {
 
 func (s *Server) takeBackupSlot() (release func(), err error) {
 	if !s.backupRunning.CompareAndSwap(false, true) {
-		return nil, errf(CodeBusy, "another backup operation is still running")
+		return nil, errf(rpc.CodeBusy, "another backup operation is still running")
 	}
 	return func() { s.backupRunning.Store(false) }, nil
 }
 
 func (s *Server) backupPush(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[BackupPushArgs](raw)
+	a, err := decodeArgs[rpc.BackupPushArgs](raw)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.needBackups(); err != nil {
 		return nil, err
 	}
-	if !ValidBackupID(a.ID) {
-		return nil, errf(CodeInvalidArgs, "invalid backup id")
+	if !rpc.ValidBackupID(a.ID) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid backup id")
 	}
 	dir, err := s.openBackupDir()
 	if err != nil {
@@ -70,7 +71,7 @@ func (s *Server) backupPush(ctx context.Context, raw json.RawMessage) (any, erro
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
-		return nil, errf(CodeIO, "archive is not a regular file")
+		return nil, errf(rpc.CodeIO, "archive is not a regular file")
 	}
 	t, err := s.dial(ctx, a.Target)
 	if err != nil {
@@ -81,22 +82,22 @@ func (s *Server) backupPush(ctx context.Context, raw json.RawMessage) (any, erro
 	if err := t.Put(ctx, name, io.TeeReader(ctxReader{ctx, f}, h), fi.Size()); err != nil {
 		return nil, mapNetErr(ctx, err)
 	}
-	return BackupPushResult{Name: name, Size: fi.Size(), SHA256: hex.EncodeToString(h.Sum(nil))}, nil
+	return rpc.BackupPushResult{Name: name, Size: fi.Size(), SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
 func (s *Server) backupPull(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[BackupPullArgs](raw)
+	a, err := decodeArgs[rpc.BackupPullArgs](raw)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.needBackups(); err != nil {
 		return nil, err
 	}
-	if !ValidBackupID(a.ID) {
-		return nil, errf(CodeInvalidArgs, "invalid backup id")
+	if !rpc.ValidBackupID(a.ID) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid backup id")
 	}
 	if a.SHA256 != "" && (len(a.SHA256) != 64 || strings.Trim(a.SHA256, "0123456789abcdef") != "") {
-		return nil, errf(CodeInvalidArgs, "invalid sha256")
+		return nil, errf(rpc.CodeInvalidArgs, "invalid sha256")
 	}
 	dir, err := s.openBackupDir()
 	if err != nil {
@@ -108,7 +109,7 @@ func (s *Server) backupPull(ctx context.Context, raw json.RawMessage) (any, erro
 		if err != nil {
 			return nil, mapFSErr(err)
 		}
-		return BackupPullResult{Size: fi.Size(), Encrypted: enc}, nil
+		return rpc.BackupPullResult{Size: fi.Size(), Encrypted: enc}, nil
 	}
 	release, err := s.takeBackupSlot()
 	if err != nil {
@@ -133,7 +134,7 @@ func (s *Server) backupPull(ctx context.Context, raw json.RawMessage) (any, erro
 		}
 	}
 	if name == "" {
-		return nil, tokenErr(CodeNotFound)
+		return nil, tokenErr(rpc.CodeNotFound)
 	}
 	if err := s.checkSpace(s.cfg.BackupDir, size+restoreMargin); err != nil {
 		return nil, err
@@ -148,7 +149,7 @@ func (s *Server) backupPull(ctx context.Context, raw json.RawMessage) (any, erro
 	part := "." + name + ".pull-" + hex.EncodeToString(rnd)
 	out, err := dir.OpenFile(part, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
 	ok := false
 	defer func() {
@@ -163,23 +164,23 @@ func (s *Server) backupPull(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, mapNetErr(ctx, err)
 	}
 	if sum.n != size || (a.SHA256 != "" && hex.EncodeToString(sum.h.Sum(nil)) != a.SHA256) {
-		return nil, tokenErr(CodeChecksum)
+		return nil, tokenErr(rpc.CodeChecksum)
 	}
 	if err := out.Sync(); err != nil {
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
 	if err := out.Close(); err != nil {
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
 	if err := dir.Rename(part, name); err != nil {
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
 	ok = true
-	return BackupPullResult{Size: size, Encrypted: strings.HasSuffix(name, encryptedExt)}, nil
+	return rpc.BackupPullResult{Size: size, Encrypted: strings.HasSuffix(name, encryptedExt)}, nil
 }
 
 func (s *Server) backupRemoteList(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[BackupRemoteListArgs](raw)
+	a, err := decodeArgs[rpc.BackupRemoteListArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -192,28 +193,28 @@ func (s *Server) backupRemoteList(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, mapNetErr(ctx, err)
 	}
-	res := BackupListResult{Backups: []BackupInfo{}}
+	res := rpc.BackupListResult{Backups: []rpc.BackupInfo{}}
 	for _, o := range objs {
 		id, ok := idOfArchive(o.Name)
 		if !ok {
 			continue
 		}
-		m := backupIDRe.FindStringSubmatch(id)
+		m := rpc.BackupIDRe.FindStringSubmatch(id)
 		created, _ := time.Parse("20060102T150405Z", m[2])
-		res.Backups = append(res.Backups, BackupInfo{ID: id, Domain: m[1], Created: created, Size: o.Size, Encrypted: strings.HasSuffix(o.Name, encryptedExt)})
+		res.Backups = append(res.Backups, rpc.BackupInfo{ID: id, Domain: m[1], Created: created, Size: o.Size, Encrypted: strings.HasSuffix(o.Name, encryptedExt)})
 	}
-	slices.SortFunc(res.Backups, func(x, y BackupInfo) int { return strings.Compare(y.ID, x.ID) })
+	slices.SortFunc(res.Backups, func(x, y rpc.BackupInfo) int { return strings.Compare(y.ID, x.ID) })
 	return res, nil
 }
 
 // backupRemoteDelete removes both possible names of the archive; absent is fine.
 func (s *Server) backupRemoteDelete(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[BackupRemoteDeleteArgs](raw)
+	a, err := decodeArgs[rpc.BackupRemoteDeleteArgs](raw)
 	if err != nil {
 		return nil, err
 	}
-	if !ValidBackupID(a.ID) {
-		return nil, errf(CodeInvalidArgs, "invalid backup id")
+	if !rpc.ValidBackupID(a.ID) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid backup id")
 	}
 	t, err := s.dial(ctx, a.Target)
 	if err != nil {
@@ -222,8 +223,8 @@ func (s *Server) backupRemoteDelete(ctx context.Context, raw json.RawMessage) (a
 	defer t.Close()
 	for _, n := range archiveNames(a.ID) {
 		if err := t.Delete(ctx, n); err != nil {
-			var he *Error
-			if e := mapNetErr(ctx, err); !(errors.As(e, &he) && he.Code == CodeNotFound) {
+			var he *rpc.Error
+			if e := mapNetErr(ctx, err); !(errors.As(e, &he) && he.Code == rpc.CodeNotFound) {
 				return nil, e
 			}
 		}
@@ -232,14 +233,14 @@ func (s *Server) backupRemoteDelete(ctx context.Context, raw json.RawMessage) (a
 }
 
 func (s *Server) backupTargetTest(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[TargetTestArgs](raw)
+	a, err := decodeArgs[rpc.TargetTestArgs](raw)
 	if err != nil {
 		return nil, err
 	}
 	if f, _ := a.Target.Check(false); f != "" {
-		return nil, errf(CodeInvalidArgs, "invalid target: "+f)
+		return nil, errf(rpc.CodeInvalidArgs, "invalid target: "+f)
 	}
-	if a.Target.Type == TargetSFTP && a.Target.HostKey == "" {
+	if a.Target.Type == rpc.TargetSFTP && a.Target.HostKey == "" {
 		probe := probeHostKey
 		if s.cfg.ProbeHostKey != nil {
 			probe = s.cfg.ProbeHostKey
@@ -248,7 +249,7 @@ func (s *Server) backupTargetTest(ctx context.Context, raw json.RawMessage) (any
 		if err != nil {
 			return nil, mapNetErr(ctx, err)
 		}
-		return TargetTestResult{Fingerprint: fp}, nil
+		return rpc.TargetTestResult{Fingerprint: fp}, nil
 	}
 	t, err := s.dial(ctx, a.Target)
 	if err != nil {
@@ -265,5 +266,5 @@ func (s *Server) backupTargetTest(ctx context.Context, raw json.RawMessage) (any
 	if err := t.Delete(ctx, name); err != nil {
 		return nil, mapNetErr(ctx, err)
 	}
-	return TargetTestResult{Fingerprint: a.Target.HostKey, Pinned: a.Target.Type == TargetSFTP, Writable: true}, nil
+	return rpc.TargetTestResult{Fingerprint: a.Target.HostKey, Pinned: a.Target.Type == rpc.TargetSFTP, Writable: true}, nil
 }

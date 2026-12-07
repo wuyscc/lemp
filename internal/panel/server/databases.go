@@ -18,7 +18,7 @@ import (
 	"meow/internal/panel/api"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func init() {
@@ -123,8 +123,8 @@ func conflict(field, msg string) error {
 // dbHelperErr maps "already exists on the server" to 409 on field; the
 // rest as helperErr.
 func dbHelperErr(err error, field string) error {
-	var he *helper.Error
-	if errors.As(err, &he) && helper.DBConflictCode(he.Code) {
+	var he *rpc.Error
+	if errors.As(err, &he) && rpc.DBConflictCode(he.Code) {
 		log.Printf("helper call failed: %v", err)
 		return conflict(field, "already exists on the database server")
 	}
@@ -296,8 +296,8 @@ func (d *dbs) createDatabase(in dbReq) (*Database, error) {
 		plan := newStepPlan(ctx, d.h, helperErr)
 		plan.callWithErr("create database "+in.Name,
 			func(err error) error { return dbHelperErr(err, "name") },
-			helper.ActionDBCreate, helper.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation},
-			helper.ActionDBDrop, helper.DBNameArgs{Name: in.Name})
+			rpc.ActionDBCreate, rpc.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation},
+			rpc.ActionDBDrop, rpc.DBNameArgs{Name: in.Name})
 		plan.do("insert database row", func() error {
 			res, err := d.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`,
 				in.Name, in.Charset, in.Collation, time.Now().Unix())
@@ -340,10 +340,10 @@ func (d *dbs) deleteDatabase(id, confirm string) error {
 		plan := newStepPlan(ctx, d.h, helperErr)
 		for _, g := range x.Grants {
 			plan.callReversible("revoke "+x.Name+" from "+g.User+"@"+g.Host,
-				helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: x.Name, User: g.User, Host: g.Host},
-				helper.ActionDBGrantSet, helper.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})
+				rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: x.Name, User: g.User, Host: g.Host},
+				rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})
 		}
-		plan.call("drop database "+x.Name, helper.ActionDBDrop, helper.DBNameArgs{Name: x.Name}, "", nil)
+		plan.call("drop database "+x.Name, rpc.ActionDBDrop, rpc.DBNameArgs{Name: x.Name}, "", nil)
 		if err := plan.run(); err != nil {
 			return err
 		}
@@ -549,11 +549,11 @@ func (d *dbs) createDBUser(in dbUserReq, pw string) (*DBUser, error) {
 		plan := newStepPlan(ctx, d.h, helperErr)
 		plan.callWithErr("create user "+in.Name+"@"+in.Host,
 			func(err error) error { return dbHelperErr(err, "name") },
-			helper.ActionDBUserCreate, helper.DBUserArgs{User: in.Name, Host: in.Host, Password: pw},
-			helper.ActionDBUserDrop, helper.DBUserRef{User: in.Name, Host: in.Host})
+			rpc.ActionDBUserCreate, rpc.DBUserArgs{User: in.Name, Host: in.Host, Password: pw},
+			rpc.ActionDBUserDrop, rpc.DBUserRef{User: in.Name, Host: in.Host})
 		for _, g := range in.Grants {
 			plan.call("grant "+names[g.DatabaseID]+" to "+in.Name+"@"+in.Host,
-				helper.ActionDBGrantSet, helper.DBGrantArgs{DB: names[g.DatabaseID], User: in.Name, Host: in.Host, Privileges: g.Privileges},
+				rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: names[g.DatabaseID], User: in.Name, Host: in.Host, Privileges: g.Privileges},
 				"", nil)
 		}
 		var id int64
@@ -613,7 +613,7 @@ func (d *dbs) setDBUserPassword(id, pw string) (*DBUser, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := d.h.Call(ctx, helper.ActionDBUserSetPassword, helper.DBUserArgs{User: u.Name, Host: u.Host, Password: pw}, nil); err != nil {
+		if err := d.h.Call(ctx, rpc.ActionDBUserSetPassword, rpc.DBUserArgs{User: u.Name, Host: u.Host, Password: pw}, nil); err != nil {
 			return nil, helperErr(err)
 		}
 		if _, err := d.db.Exec(`UPDATE db_users SET updated_at = ? WHERE id = ?`, time.Now().Unix(), u.ID); err != nil {
@@ -662,9 +662,9 @@ func (d *dbs) setDBUserGrants(id string, grants []grantReq) (*DBUser, error) {
 		// fails part-way is restored too.
 		restore := func(dbID int64, name string) (string, any) {
 			if g, ok := old[dbID]; ok {
-				return helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges}
+				return rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges}
 			}
-			return helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: name, User: u.Name, Host: u.Host}
+			return rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: name, User: u.Name, Host: u.Host}
 		}
 		plan := newStepPlan(ctx, d.h, helperErr)
 		for _, g := range grants {
@@ -674,7 +674,7 @@ func (d *dbs) setDBUserGrants(id string, grants []grantReq) (*DBUser, error) {
 			name := names[g.DatabaseID]
 			undoAction, undoArgs := restore(g.DatabaseID, name)
 			plan.callReversible("set grant on "+name+" for "+u.Name+"@"+u.Host,
-				helper.ActionDBGrantSet, helper.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges},
+				rpc.ActionDBGrantSet, rpc.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges},
 				undoAction, undoArgs)
 		}
 		for _, g := range u.Grants {
@@ -683,7 +683,7 @@ func (d *dbs) setDBUserGrants(id string, grants []grantReq) (*DBUser, error) {
 			}
 			undoAction, undoArgs := restore(g.DatabaseID, g.Database)
 			plan.callReversible("revoke grant on "+g.Database+" for "+u.Name+"@"+u.Host,
-				helper.ActionDBGrantRevoke, helper.DBGrantRef{DB: g.Database, User: u.Name, Host: u.Host},
+				rpc.ActionDBGrantRevoke, rpc.DBGrantRef{DB: g.Database, User: u.Name, Host: u.Host},
 				undoAction, undoArgs)
 		}
 		plan.do("replace grant rows", func() error { return d.replaceGrants(u.ID, grants) }, nil)
@@ -731,7 +731,7 @@ func (d *dbs) deleteDBUser(id string) error {
 		if err != nil {
 			return err
 		}
-		if err := d.h.Call(ctx, helper.ActionDBUserDrop, helper.DBUserRef{User: u.Name, Host: u.Host}, nil); err != nil {
+		if err := d.h.Call(ctx, rpc.ActionDBUserDrop, rpc.DBUserRef{User: u.Name, Host: u.Host}, nil); err != nil {
 			return helperErr(err)
 		}
 		if _, err := d.db.Exec(`DELETE FROM db_users WHERE id = ?`, u.ID); err != nil {

@@ -3,6 +3,7 @@ package helper
 import (
 	"encoding/json"
 	"fmt"
+	"meow/internal/panel/helper/rpc"
 	"os/exec"
 	"strings"
 	"testing"
@@ -20,9 +21,9 @@ func TestFail2banParsesJails(t *testing.T) {
 	fx.out["fail2ban-client status"] = []byte(f2bStatus)
 	fx.out["fail2ban-client status sshd"] = []byte(f2bJail("1.2.3.4 2001:db8::1 not-an-ip"))
 	fx.out["fail2ban-client status nginx-http-auth"] = []byte(f2bJail(""))
-	r := do(s, ActionSecurityFail2ban, struct{}{})
+	r := do(s, rpc.ActionSecurityFail2ban, struct{}{})
 	wantCode(t, r, "")
-	var res Fail2banResult
+	var res rpc.Fail2banResult
 	json.Unmarshal(r.Data, &res)
 	if !res.Installed || !res.Running || len(res.Jails) != 2 {
 		t.Fatalf("%+v", res)
@@ -43,13 +44,13 @@ func TestFail2banCapsIPs(t *testing.T) {
 	s, fx := newTestServer(t)
 	fx.out["fail2ban-client status"] = []byte("`- Jail list:\tsshd\n")
 	var ips []string
-	for i := 0; i < MaxBannedIPs+50; i++ {
+	for i := 0; i < rpc.MaxBannedIPs+50; i++ {
 		ips = append(ips, fmt.Sprintf("10.0.%d.%d", i/200, i%200+1))
 	}
 	fx.out["fail2ban-client status sshd"] = []byte(f2bJail(strings.Join(ips, " ")))
-	var res Fail2banResult
-	json.Unmarshal(do(s, ActionSecurityFail2ban, struct{}{}).Data, &res)
-	if j := res.Jails[0]; len(j.BannedIPs) != MaxBannedIPs || !j.IPsTruncated {
+	var res rpc.Fail2banResult
+	json.Unmarshal(do(s, rpc.ActionSecurityFail2ban, struct{}{}).Data, &res)
+	if j := res.Jails[0]; len(j.BannedIPs) != rpc.MaxBannedIPs || !j.IPsTruncated {
 		t.Errorf("%d %v", len(j.BannedIPs), j.IPsTruncated)
 	}
 }
@@ -57,28 +58,28 @@ func TestFail2banCapsIPs(t *testing.T) {
 func TestFail2banStates(t *testing.T) {
 	s, fx := newTestServer(t)
 	fx.fail["fail2ban-client status"] = &exec.Error{Name: "fail2ban-client", Err: exec.ErrNotFound}
-	var res Fail2banResult
-	r := do(s, ActionSecurityFail2ban, struct{}{})
+	var res rpc.Fail2banResult
+	r := do(s, rpc.ActionSecurityFail2ban, struct{}{})
 	wantCode(t, r, "")
 	json.Unmarshal(r.Data, &res)
 	if res.Installed || res.Running || res.Jails == nil {
 		t.Errorf("not installed: %+v", res)
 	}
 	fx.fail["fail2ban-client status"] = fmt.Errorf("exit status 255")
-	res = Fail2banResult{}
-	json.Unmarshal(do(s, ActionSecurityFail2ban, struct{}{}).Data, &res)
+	res = rpc.Fail2banResult{}
+	json.Unmarshal(do(s, rpc.ActionSecurityFail2ban, struct{}{}).Data, &res)
 	if !res.Installed || res.Running {
 		t.Errorf("not running: %+v", res)
 	}
 }
 
-func fw(t *testing.T, s *Server) map[string]FirewallBackend {
+func fw(t *testing.T, s *Server) map[string]rpc.FirewallBackend {
 	t.Helper()
-	r := do(s, ActionSecurityFirewall, struct{}{})
+	r := do(s, rpc.ActionSecurityFirewall, struct{}{})
 	wantCode(t, r, "")
-	var res FirewallResult
+	var res rpc.FirewallResult
 	json.Unmarshal(r.Data, &res)
-	m := map[string]FirewallBackend{}
+	m := map[string]rpc.FirewallBackend{}
 	for _, b := range res.Backends {
 		m[b.Name] = b
 	}

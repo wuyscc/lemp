@@ -12,7 +12,7 @@ import (
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
 	"meow/internal/core/secrets"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/totp"
 )
 
@@ -194,13 +194,13 @@ func (s *security) revokeSession(c fiber.Ctx) error {
 // ---- read-only host status ----
 
 func (s *security) fail2ban(c fiber.Ctx) error {
-	var res helper.Fail2banResult
-	return s.hostStatus(c, helper.ActionSecurityFail2ban, &res, &res)
+	var res rpc.Fail2banResult
+	return s.hostStatus(c, rpc.ActionSecurityFail2ban, &res, &res)
 }
 
 func (s *security) firewall(c fiber.Ctx) error {
-	var res helper.FirewallResult
-	return s.hostStatus(c, helper.ActionSecurityFirewall, &res, &res)
+	var res rpc.FirewallResult
+	return s.hostStatus(c, rpc.ActionSecurityFirewall, &res, &res)
 }
 
 func (s *security) hostStatus(c fiber.Ctx, action string, out, data any) error {

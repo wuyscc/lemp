@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func TestSystemRulesEndpoint(t *testing.T) {
@@ -36,7 +36,7 @@ func TestSystemRulesEndpoint(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 
-	hr := helper.GetRules()
+	hr := rpc.GetRules()
 	if data.Site.MaxDomainLen != hr.Site.MaxDomainLen || data.Site.DomainPattern != hr.Site.DomainPattern {
 		t.Errorf("site rules mismatch: got %+v, want %+v", data.Site.SiteRules, hr.Site)
 	}
@@ -53,7 +53,7 @@ func TestSystemRulesEndpoint(t *testing.T) {
 	if data.Cron.MaxEntries != hr.Cron.MaxEntries {
 		t.Errorf("cron.max_entries = %d, want %d", data.Cron.MaxEntries, hr.Cron.MaxEntries)
 	}
-	for _, k := range []string{"interrupted", "no_key", "helper_unavailable", helper.CodeNoSpace, helper.CodeAuthFailed} {
+	for _, k := range []string{"interrupted", "no_key", "helper_unavailable", rpc.CodeNoSpace, rpc.CodeAuthFailed} {
 		if data.Backup.ErrorLabels[k] == "" {
 			t.Errorf("backup.error_labels missing %q", k)
 		}

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // newFileEnv creates a site through the API (so its directory exists) and
@@ -53,7 +53,7 @@ func TestFilesFlow(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("write %d %v", code, out)
 	}
-	if want := []string{helper.ActionFSWrite}; fmt.Sprint(se.h.calls) != fmt.Sprint(want) {
+	if want := []string{rpc.ActionFSWrite}; fmt.Sprint(se.h.calls) != fmt.Sprint(want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	code, out = se.req(t, "GET", base+"/content?path=src/a.php", nil)
@@ -147,7 +147,7 @@ func TestFilesReadErrors(t *testing.T) {
 	se, id := newFileEnv(t)
 	site := filepath.Join(se.www, "example.com")
 	os.WriteFile(filepath.Join(site, "bin"), []byte("a\x00b"), 0o640)
-	os.WriteFile(filepath.Join(site, "big"), bytes.Repeat([]byte("a"), helper.MaxEditBytes+1), 0o640)
+	os.WriteFile(filepath.Join(site, "big"), bytes.Repeat([]byte("a"), rpc.MaxEditBytes+1), 0o640)
 	base := "/api/v1/sites/" + id + "/files/content"
 	if code, out := se.req(t, "GET", base+"?path=bin", nil); code != 415 || out["error"].(map[string]any)["code"] != "binary" {
 		t.Fatalf("binary %d %v", code, out)
@@ -158,7 +158,7 @@ func TestFilesReadErrors(t *testing.T) {
 	if code, _ := se.req(t, "GET", base+"?path=nope", nil); code != 404 {
 		t.Fatalf("missing %d", code)
 	}
-	if code, _ := se.req(t, "PUT", base, map[string]any{"path": "x", "content": strings.Repeat("a", helper.MaxEditBytes+1)}); code != 413 {
+	if code, _ := se.req(t, "PUT", base, map[string]any{"path": "x", "content": strings.Repeat("a", rpc.MaxEditBytes+1)}); code != 413 {
 		t.Fatalf("big write %d", code)
 	}
 }
@@ -214,10 +214,10 @@ func TestFilesUpload(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(site, "root.txt")); err != nil {
 		t.Fatal("root upload missing")
 	}
-	if code, _ = upload(t, se, id, map[string]string{"path": "up"}, "big.bin", make([]byte, helper.MaxUploadBytes+1)); code != 413 {
+	if code, _ = upload(t, se, id, map[string]string{"path": "up"}, "big.bin", make([]byte, rpc.MaxUploadBytes+1)); code != 413 {
 		t.Fatalf("big %d", code)
 	}
-	if code, _ = upload(t, se, id, map[string]string{"path": "up"}, "max.bin", make([]byte, helper.MaxUploadBytes)); code != 201 {
+	if code, _ = upload(t, se, id, map[string]string{"path": "up"}, "max.bin", make([]byte, rpc.MaxUploadBytes)); code != 201 {
 		t.Fatalf("max %d", code)
 	}
 	for _, bad := range []struct{ path, name string }{{"../x", "a"}, {"/abs", "a"}, {"up", ".."}, {"up", ""}} {

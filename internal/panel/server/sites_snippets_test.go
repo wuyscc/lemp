@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/store"
 )
 
@@ -23,7 +23,7 @@ func TestSiteSnippetsSurviveSave(t *testing.T) {
 	if s := out["data"].(map[string]any)["snippets"]; len(s.([]any)) != 0 {
 		t.Fatalf("new site has snippets: %v", s)
 	}
-	if r := se.h.srv.Handle(context.Background(), helper.Request{Action: helper.ActionNginxSnippetApply,
+	if r := se.h.srv.Handle(context.Background(), rpc.Request{Action: rpc.ActionNginxSnippetApply,
 		Args: json.RawMessage(`{"domain":"example.com","name":"gzip"}`)}); r.Error != nil {
 		t.Fatal(r.Error)
 	}

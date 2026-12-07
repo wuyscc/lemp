@@ -1,12 +1,8 @@
 package helper
 
 import (
-	"bytes"
 	"context"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -18,13 +14,12 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
-	"meow/internal/core/stack/site"
 	"meow/internal/core/txn"
+	"meow/internal/panel/helper/rpc"
 )
 
 // Cert file names inside a certificate directory (certbot's live/<domain> or
@@ -34,177 +29,13 @@ const (
 	certKeyFile    = "privkey.pem"
 	certSourceFile = "source"
 
-	// SourceACME certificates are certbot's: issued and renewed by certbot in
-	// /etc/letsencrypt (the installer's ACME client), read-only for the panel.
-	SourceACME   = "acme"
-	SourceCustom = "custom"
-
 	certbotBin = "certbot"
 	// reloadHook is the installer's certbot deploy hook (modules/certbot.sh).
 	reloadHook = "renewal-hooks/deploy/meow-lemp-nginx.sh"
 )
 
-// Upload limits.
-const (
-	MaxCertPEM    = 32 << 10 // whole chain
-	MaxKeyPEM     = 16 << 10
-	MaxChainCerts = 8
-	MinRSABits    = 2048
-	MaxRSABits    = 8192
-	MaxEmailLen   = 254
-)
-
-// ACME failure reasons (CodeACMEFailed message): a fixed token, never CA text.
-const (
-	ACMEReasonRateLimited = "rate_limited"
-	ACMEReasonChallenge   = "challenge"     // HTTP-01 validation failed (DNS/port 80/firewall)
-	ACMEReasonDNS         = "dns"           // CA could not resolve the name, or CAA forbids it
-	ACMEReasonMissing     = "not_installed" // certbot is not on this host
-	ACMEReasonOther       = "other"
-)
-
-var (
-	emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+-]{1,64}@` + site.DomainPattern + `$`)
-)
-
-// ValidEmail: ACME contact address (lowercase domain part).
-func ValidEmail(e string) bool { return len(e) <= MaxEmailLen && emailRe.MatchString(e) }
-
-// UploadError says which field ("cert" or "key") is wrong; Reason is a fixed
-// message that never quotes the input.
-type UploadError struct {
-	Field, Reason string
-}
-
-func (e *UploadError) Error() string { return e.Field + ": " + e.Reason }
-
-// pemBlocks decodes s as nothing but PEM blocks separated by whitespace: no
-// leading, trailing or in-between text.
-func pemBlocks(s string) ([]*pem.Block, bool) {
-	var out []*pem.Block
-	rest := []byte(s)
-	for {
-		rest = bytes.TrimLeft(rest, " \t\r\n")
-		if len(rest) == 0 {
-			return out, true
-		}
-		if !bytes.HasPrefix(rest, []byte("-----BEGIN ")) {
-			return nil, false
-		}
-		var b *pem.Block
-		b, rest = pem.Decode(rest)
-		if b == nil {
-			return nil, false
-		}
-		out = append(out, b)
-	}
-}
-
-// CheckUpload validates a PEM chain and key for domain at time now: only PEM,
-// leaf first, chain in order, leaf currently valid and covering domain
-// (SANs, single-label wildcards; CN-only certs are refused as browsers do),
-// key unencrypted RSA 2048-8192 or ECDSA P-256/P-384 matching the leaf.
-func CheckUpload(domain, certPEM, keyPEM string, now time.Time) ([]*x509.Certificate, crypto.Signer, *UploadError) {
-	cerr := func(r string) *UploadError { return &UploadError{"cert", r} }
-	kerr := func(r string) *UploadError { return &UploadError{"key", r} }
-	if len(certPEM) > MaxCertPEM {
-		return nil, nil, cerr("is too large")
-	}
-	if len(keyPEM) > MaxKeyPEM {
-		return nil, nil, kerr("is too large")
-	}
-	blocks, ok := pemBlocks(certPEM)
-	if !ok {
-		return nil, nil, cerr("must contain only PEM certificates")
-	}
-	if len(blocks) == 0 {
-		return nil, nil, cerr("must contain at least one certificate")
-	}
-	if len(blocks) > MaxChainCerts {
-		return nil, nil, cerr("has too many certificates")
-	}
-	var chain []*x509.Certificate
-	for _, b := range blocks {
-		if b.Type != "CERTIFICATE" || len(b.Headers) > 0 {
-			return nil, nil, cerr("must contain only PEM certificates")
-		}
-		c, err := x509.ParseCertificate(b.Bytes)
-		if err != nil {
-			return nil, nil, cerr("could not be parsed")
-		}
-		chain = append(chain, c)
-	}
-	for i := 0; i+1 < len(chain); i++ {
-		if chain[i].CheckSignatureFrom(chain[i+1]) != nil {
-			return nil, nil, cerr("chain is out of order or incomplete (leaf first, then its issuers)")
-		}
-	}
-	leaf := chain[0]
-	switch {
-	case now.Before(leaf.NotBefore):
-		return nil, nil, cerr("is not yet valid")
-	case now.After(leaf.NotAfter):
-		return nil, nil, cerr("has expired")
-	case leaf.VerifyHostname(domain) != nil:
-		return nil, nil, cerr("does not cover the site's domain")
-	}
-
-	kb, ok := pemBlocks(keyPEM)
-	if !ok || len(kb) == 0 {
-		return nil, nil, kerr("must be a single PEM private key")
-	}
-	if len(kb) == 2 && kb[0].Type == "EC PARAMETERS" { // openssl ecparam -genkey output
-		kb = kb[1:]
-	}
-	if len(kb) != 1 {
-		return nil, nil, kerr("must be a single PEM private key")
-	}
-	b := kb[0]
-	if b.Type == "ENCRYPTED PRIVATE KEY" || strings.Contains(b.Headers["Proc-Type"], "ENCRYPTED") {
-		return nil, nil, kerr("is encrypted; upload an unencrypted key")
-	}
-	if len(b.Headers) > 0 {
-		return nil, nil, kerr("must be a single PEM private key")
-	}
-	var parsed any
-	var err error
-	switch b.Type {
-	case "PRIVATE KEY":
-		parsed, err = x509.ParsePKCS8PrivateKey(b.Bytes)
-	case "RSA PRIVATE KEY":
-		parsed, err = x509.ParsePKCS1PrivateKey(b.Bytes)
-	case "EC PRIVATE KEY":
-		parsed, err = x509.ParseECPrivateKey(b.Bytes)
-	default:
-		return nil, nil, kerr("must be a single PEM private key")
-	}
-	if err != nil {
-		return nil, nil, kerr("could not be parsed")
-	}
-	var key crypto.Signer
-	switch k := parsed.(type) {
-	case *rsa.PrivateKey:
-		if n := k.N.BitLen(); n < MinRSABits || n > MaxRSABits {
-			return nil, nil, kerr("must be RSA 2048-8192 bits or ECDSA P-256/P-384")
-		}
-		key = k
-	case *ecdsa.PrivateKey:
-		if k.Curve != elliptic.P256() && k.Curve != elliptic.P384() {
-			return nil, nil, kerr("must be RSA 2048-8192 bits or ECDSA P-256/P-384")
-		}
-		key = k
-	default:
-		return nil, nil, kerr("must be RSA 2048-8192 bits or ECDSA P-256/P-384")
-	}
-	pub, ok := leaf.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
-	if !ok || !pub.Equal(key.Public()) {
-		return nil, nil, kerr("does not match the certificate")
-	}
-	return chain, key, nil
-}
-
 // certInfo is the public metadata of a chain's leaf.
-func certInfo(domain, source string, leaf *x509.Certificate) CertInfo {
+func certInfo(domain, source string, leaf *x509.Certificate) rpc.CertInfo {
 	sum := sha256.Sum256(leaf.Raw)
 	issuer := leaf.Issuer.CommonName
 	if issuer == "" {
@@ -214,7 +45,7 @@ func certInfo(domain, source string, leaf *x509.Certificate) CertInfo {
 	if names == nil {
 		names = []string{}
 	}
-	return CertInfo{Domain: domain, Source: source, Names: names, Issuer: issuer, Serial: leaf.SerialNumber.Text(16),
+	return rpc.CertInfo{Domain: domain, Source: source, Names: names, Issuer: issuer, Serial: leaf.SerialNumber.Text(16),
 		Fingerprint: hex.EncodeToString(sum[:]), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}
 }
 
@@ -223,10 +54,10 @@ func (s *Server) certDir(domain string) string { return s.cfg.CertDir + "/" + do
 // needCerts refuses cert actions when the helper has no cert dir configured.
 func (s *Server) needCerts(domain string) error {
 	if s.cfg.CertDir == "" {
-		return errf(CodeInvalidArgs, "certificates not configured")
+		return errf(rpc.CodeInvalidArgs, "certificates not configured")
 	}
-	if !ValidDomain(domain) {
-		return errf(CodeInvalidArgs, "invalid domain")
+	if !rpc.ValidDomain(domain) {
+		return errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
 	return nil
 }
@@ -237,12 +68,12 @@ func (s *Server) needCerts(domain string) error {
 func (s *Server) hasVhost(domain string) error {
 	r, err := os.OpenRoot(s.cfg.NginxDir)
 	if err != nil {
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	defer r.Close()
 	fi, err := r.Lstat(domain + ".conf")
 	if err != nil || !fi.Mode().IsRegular() {
-		return errf(CodeInvalidArgs, "domain has no managed vhost")
+		return errf(rpc.CodeInvalidArgs, "domain has no managed vhost")
 	}
 	return nil
 }
@@ -252,37 +83,37 @@ func (s *Server) hasVhost(domain string) error {
 func (s *Server) ensureCertDir(domain string) error {
 	r, err := os.OpenRoot(s.cfg.CertDir)
 	if err != nil {
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	defer r.Close()
 	err = r.Mkdir(domain, 0o700)
 	if errors.Is(err, fs.ErrExist) {
 		fi, err := r.Lstat(domain)
 		if err != nil || !fi.IsDir() {
-			return errf(CodePathEscape, "cert dir exists and is not a directory")
+			return errf(rpc.CodePathEscape, "cert dir exists and is not a directory")
 		}
 		return nil
 	}
 	if err != nil {
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	return nil
 }
 
 // readCert parses the installed chain and source of domain. ok=false if
 // there is no cert dir.
-func (s *Server) readCert(domain string) (CertInfo, bool, error) {
+func (s *Server) readCert(domain string) (rpc.CertInfo, bool, error) {
 	r, err := os.OpenRoot(s.cfg.CertDir)
 	if err != nil {
-		return CertInfo{}, false, errf(CodeIO, err.Error())
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, err.Error())
 	}
 	defer r.Close()
 	fi, err := r.Lstat(domain)
 	if errors.Is(err, fs.ErrNotExist) {
-		return CertInfo{}, false, nil
+		return rpc.CertInfo{}, false, nil
 	}
 	if err != nil || !fi.IsDir() {
-		return CertInfo{}, false, errf(CodePathEscape, "cert dir is not a directory")
+		return rpc.CertInfo{}, false, errf(rpc.CodePathEscape, "cert dir is not a directory")
 	}
 	read := func(name string) ([]byte, error) {
 		fi, err := r.Lstat(domain + "/" + name)
@@ -296,33 +127,33 @@ func (s *Server) readCert(domain string) (CertInfo, bool, error) {
 	}
 	chain, err := read(certChainFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return CertInfo{}, false, nil
+		return rpc.CertInfo{}, false, nil
 	}
 	if err != nil {
-		return CertInfo{}, false, errf(CodeIO, "cannot read certificate")
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "cannot read certificate")
 	}
 	src, err := read(certSourceFile)
 	source := strings.TrimSpace(string(src))
-	if err != nil || (source != SourceACME && source != SourceCustom) {
-		source = SourceCustom // unknown origin: never auto-renewed
+	if err != nil || (source != rpc.SourceACME && source != rpc.SourceCustom) {
+		source = rpc.SourceCustom // unknown origin: never auto-renewed
 	}
 	b, _ := pem.Decode(chain)
 	if b == nil {
-		return CertInfo{}, false, errf(CodeIO, "installed certificate is not PEM")
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate is not PEM")
 	}
 	leaf, err := x509.ParseCertificate(b.Bytes)
 	if err != nil {
-		return CertInfo{}, false, errf(CodeIO, "installed certificate does not parse")
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate does not parse")
 	}
 	return certInfo(domain, source, leaf), true, nil
 }
 
 // install atomically replaces the domain's cert files, then tests and
 // reloads nginx; any failure restores the previous files.
-func (s *Server) install(ctx context.Context, domain, source string, chain []*x509.Certificate, key crypto.Signer) (CertInfo, error) {
+func (s *Server) install(ctx context.Context, domain, source string, chain []*x509.Certificate, key crypto.Signer) (rpc.CertInfo, error) {
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return CertInfo{}, errf(CodeInternal, "cannot encode key")
+		return rpc.CertInfo{}, errf(rpc.CodeInternal, "cannot encode key")
 	}
 	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 	var cb strings.Builder
@@ -330,7 +161,7 @@ func (s *Server) install(ctx context.Context, domain, source string, chain []*x5
 		pem.Encode(&cb, &pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})
 	}
 	if err := s.ensureCertDir(domain); err != nil {
-		return CertInfo{}, err
+		return rpc.CertInfo{}, err
 	}
 	dir := s.certDir(domain)
 	steps := []txn.Step{
@@ -339,13 +170,13 @@ func (s *Server) install(ctx context.Context, domain, source string, chain []*x5
 		s.put(dir, certSourceFile, source+"\n", 0o644, -1),
 	}
 	if err := s.transact(ctx, steps, "nginx"); err != nil {
-		return CertInfo{}, err
+		return rpc.CertInfo{}, err
 	}
 	return certInfo(domain, source, chain[0]), nil
 }
 
 func (s *Server) certUpload(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[CertUploadArgs](raw)
+	a, err := decodeArgs[rpc.CertUploadArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -358,28 +189,28 @@ func (s *Server) certUpload(ctx context.Context, raw json.RawMessage) (any, erro
 	if _, ok, err := s.readLive(a.Domain); err != nil {
 		return nil, err
 	} else if ok {
-		return nil, errf(CodeInvalidArgs, "a Let's Encrypt certificate exists for this domain")
+		return nil, errf(rpc.CodeInvalidArgs, "a Let's Encrypt certificate exists for this domain")
 	}
-	chain, key, uerr := CheckUpload(a.Domain, a.Cert, a.Key, time.Now())
+	chain, key, uerr := rpc.CheckUpload(a.Domain, a.Cert, a.Key, time.Now())
 	if uerr != nil {
-		return nil, errf(CodeCertInvalid, uerr.Error())
+		return nil, errf(rpc.CodeCertInvalid, uerr.Error())
 	}
-	return s.install(ctx, a.Domain, SourceCustom, chain, key)
+	return s.install(ctx, a.Domain, rpc.SourceCustom, chain, key)
 }
 
 func (s *Server) certIssue(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[CertIssueArgs](raw)
+	a, err := decodeArgs[rpc.CertIssueArgs](raw)
 	if err != nil {
 		return nil, err
 	}
-	if a.Email != "" && !ValidEmail(a.Email) {
-		return nil, errf(CodeInvalidArgs, "invalid email")
+	if a.Email != "" && !rpc.ValidEmail(a.Email) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid email")
 	}
 	return s.acmeIssue(ctx, a.Domain, a.Email, false)
 }
 
 func (s *Server) certRenew(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[DomainArgs](raw)
+	a, err := decodeArgs[rpc.DomainArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +226,7 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 		return nil, err
 	}
 	if s.cfg.LEDir == "" {
-		return nil, errf(CodeInvalidArgs, "acme not configured")
+		return nil, errf(rpc.CodeInvalidArgs, "acme not configured")
 	}
 	if err := s.hasVhost(domain); err != nil {
 		return nil, err
@@ -407,15 +238,15 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 	var args []string
 	if renew {
 		if !ok {
-			return nil, errf(CodeNotFound, "no certificate installed")
+			return nil, errf(rpc.CodeNotFound, "no certificate installed")
 		}
-		if info.Source != SourceACME {
-			return nil, errf(CodeInvalidArgs, "certificate is not managed by acme")
+		if info.Source != rpc.SourceACME {
+			return nil, errf(rpc.CodeInvalidArgs, "certificate is not managed by acme")
 		}
 		args = []string{"renew", "--cert-name", domain, "--non-interactive", "--config-dir", s.cfg.LEDir}
 	} else {
-		if ok && info.Source == SourceCustom {
-			return nil, errf(CodeInvalidArgs, "a custom certificate exists for this domain")
+		if ok && info.Source == rpc.SourceCustom {
+			return nil, errf(rpc.CodeInvalidArgs, "a custom certificate exists for this domain")
 		}
 		webroot, err := s.docRootOf(domain)
 		if err != nil {
@@ -443,7 +274,7 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 		return nil, err
 	}
 	if !ok {
-		return nil, errf(CodeIO, "certbot did not produce a certificate")
+		return nil, errf(rpc.CodeIO, "certbot did not produce a certificate")
 	}
 	return info, nil
 }
@@ -458,11 +289,11 @@ func (s *Server) certbot(ctx context.Context, args []string) error {
 	case err == nil:
 		return nil
 	case cctx.Err() != nil:
-		return errf(CodeTimeout, "acme operation timed out")
+		return errf(rpc.CodeTimeout, "acme operation timed out")
 	case errors.Is(err, exec.ErrNotFound):
-		return errf(CodeACMEFailed, ACMEReasonMissing)
+		return errf(rpc.CodeACMEFailed, rpc.ACMEReasonMissing)
 	}
-	return errf(CodeACMEFailed, certbotReason(string(combinedOutput(res))))
+	return errf(rpc.CodeACMEFailed, certbotReason(string(combinedOutput(res))))
 }
 
 // certbotReason maps certbot's output to a fixed token.
@@ -478,13 +309,13 @@ func certbotReason(out string) string {
 	}
 	switch {
 	case has("ratelimited", "too many certificates", "too many failed", "rate limit"):
-		return ACMEReasonRateLimited
+		return rpc.ACMEReasonRateLimited
 	case has("dns problem", "nxdomain", "caa record", "no valid ip addresses"):
-		return ACMEReasonDNS
+		return rpc.ACMEReasonDNS
 	case has("challenge failed", "challenges have failed", "unauthorized", "timeout during connect", "connection refused", "invalid response"):
-		return ACMEReasonChallenge
+		return rpc.ACMEReasonChallenge
 	}
-	return ACMEReasonOther
+	return rpc.ACMEReasonOther
 }
 
 // stateEmail is the installer's acme_email (/etc/meow-lemp/state), "" if unset or invalid.
@@ -502,7 +333,7 @@ func (s *Server) stateEmail() string {
 			email = strings.TrimSpace(v)
 		}
 	}
-	if !ValidEmail(email) {
+	if !rpc.ValidEmail(email) {
 		return ""
 	}
 	return email
@@ -535,59 +366,59 @@ func (s *Server) ensureReloadHook() {
 
 // readLive parses certbot's certificate for domain (live/<domain>/fullchain.pem,
 // a symlink into archive/, both inside LEDir). ok=false if there is none.
-func (s *Server) readLive(domain string) (CertInfo, bool, error) {
+func (s *Server) readLive(domain string) (rpc.CertInfo, bool, error) {
 	if s.cfg.LEDir == "" {
-		return CertInfo{}, false, nil
+		return rpc.CertInfo{}, false, nil
 	}
 	r, err := os.OpenRoot(s.cfg.LEDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return CertInfo{}, false, nil
+		return rpc.CertInfo{}, false, nil
 	}
 	if err != nil {
-		return CertInfo{}, false, errf(CodeIO, err.Error())
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, err.Error())
 	}
 	defer r.Close()
 	dir := "live/" + domain
 	fi, err := r.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return CertInfo{}, false, nil
+		return rpc.CertInfo{}, false, nil
 	}
 	if err != nil || !fi.IsDir() {
-		return CertInfo{}, false, errf(CodePathEscape, "certbot live entry is not a directory")
+		return rpc.CertInfo{}, false, errf(rpc.CodePathEscape, "certbot live entry is not a directory")
 	}
 	chain, err := r.ReadFile(dir + "/" + certChainFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return CertInfo{}, false, nil
+		return rpc.CertInfo{}, false, nil
 	}
 	if err != nil {
-		return CertInfo{}, false, errf(CodeIO, "cannot read certificate")
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "cannot read certificate")
 	}
 	b, _ := pem.Decode(chain)
 	if b == nil {
-		return CertInfo{}, false, errf(CodeIO, "installed certificate is not PEM")
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate is not PEM")
 	}
 	leaf, err := x509.ParseCertificate(b.Bytes)
 	if err != nil {
-		return CertInfo{}, false, errf(CodeIO, "installed certificate does not parse")
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate does not parse")
 	}
-	return certInfo(domain, SourceACME, leaf), true, nil
+	return certInfo(domain, rpc.SourceACME, leaf), true, nil
 }
 
 // lookupCert finds domain's certificate: certbot's, else the uploaded one.
 // dir is the directory nginx must reference (fullchain.pem, privkey.pem).
-func (s *Server) lookupCert(domain string) (info CertInfo, dir string, ok bool, err error) {
+func (s *Server) lookupCert(domain string) (info rpc.CertInfo, dir string, ok bool, err error) {
 	if info, ok, err = s.readLive(domain); err != nil || ok {
 		return info, s.cfg.LEDir + "/live/" + domain, ok, err
 	}
 	if s.cfg.CertDir == "" {
-		return CertInfo{}, "", false, nil
+		return rpc.CertInfo{}, "", false, nil
 	}
 	info, ok, err = s.readCert(domain)
 	return info, s.certDir(domain), ok, err
 }
 
 func (s *Server) certRemove(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[DomainArgs](raw)
+	a, err := decodeArgs[rpc.DomainArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -608,10 +439,10 @@ func (s *Server) certRemove(ctx context.Context, raw json.RawMessage) (any, erro
 		return struct{}{}, nil
 	}
 	if strings.Contains(conf, dir+"/") {
-		return nil, errf(CodeInvalidArgs, "ssl is enabled for this domain")
+		return nil, errf(rpc.CodeInvalidArgs, "ssl is enabled for this domain")
 	}
-	if info.Source == SourceACME {
-		_, err := s.run(ctx, CodeExecFailed, certbotBin, "delete", "--cert-name", a.Domain, "--non-interactive", "--config-dir", s.cfg.LEDir)
+	if info.Source == rpc.SourceACME {
+		_, err := s.run(ctx, rpc.CodeExecFailed, certbotBin, "delete", "--cert-name", a.Domain, "--non-interactive", "--config-dir", s.cfg.LEDir)
 		return struct{}{}, err
 	}
 	var steps []txn.Step
@@ -650,7 +481,7 @@ func certNames(root, dir string) []string {
 	}
 	var out []string
 	for _, e := range ents {
-		if e.IsDir() && ValidDomain(e.Name()) {
+		if e.IsDir() && rpc.ValidDomain(e.Name()) {
 			out = append(out, e.Name())
 		}
 	}
@@ -661,7 +492,7 @@ func (s *Server) certList(ctx context.Context, raw json.RawMessage) (any, error)
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	out := CertListResult{Certs: []CertInfo{}}
+	out := rpc.CertListResult{Certs: []rpc.CertInfo{}}
 	if s.cfg.CertDir == "" {
 		return out, nil
 	}

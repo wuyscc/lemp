@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"meow/internal/core/stack/site"
+	"meow/internal/panel/helper/rpc"
 )
 
 func (s *Server) vhosts() site.Vhosts { return site.Vhosts{Dir: s.cfg.NginxDir} }
@@ -18,9 +19,9 @@ func (s *Server) readVhost(domain string) (string, error) {
 	conf, err := s.vhosts().Read(domain)
 	switch {
 	case errors.Is(err, site.ErrNotRegular):
-		return "", errf(CodePathEscape, "managed vhost is not a regular file")
+		return "", errf(rpc.CodePathEscape, "managed vhost is not a regular file")
 	case err != nil:
-		return "", errf(CodeIO, err.Error())
+		return "", errf(rpc.CodeIO, err.Error())
 	}
 	return conf, nil
 }
@@ -45,11 +46,11 @@ func mayReplace(v site.Vhost, exists, adopt, reset bool) error {
 		if reset {
 			return nil
 		}
-		return errf(CodeConflict, "vhost was edited by hand; reset it to the template to let the panel manage it again")
+		return errf(rpc.CodeConflict, "vhost was edited by hand; reset it to the template to let the panel manage it again")
 	case v.Managed || (adopt && v.Meow):
 		return nil
 	}
-	return errf(CodeConflict, "vhost exists and is not managed by the panel")
+	return errf(rpc.CodeConflict, "vhost exists and is not managed by the panel")
 }
 
 // mayDelete is mayReplace for removing a site: a hand-edited vhost of a site
@@ -66,11 +67,11 @@ func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error)
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	found, err := s.vhosts().Scan(ValidDomain)
+	found, err := s.vhosts().Scan(rpc.ValidDomain)
 	if err != nil {
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
-	out := SiteScanResult{Sites: []ScannedSite{}}
+	out := rpc.SiteScanResult{Sites: []rpc.ScannedSite{}}
 	for _, f := range found {
 		out.Sites = append(out.Sites, s.scanned(f.Domain, f.Vhost))
 	}
@@ -80,8 +81,8 @@ func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error)
 // scanned turns a parsed installer vhost into an import candidate. The panel
 // supports sites whose base dir is <sites_root>/<domain> (files, cron, pools
 // and backups are jailed there) and whose doc root is inside it.
-func (s *Server) scanned(domain string, v site.Vhost) ScannedSite {
-	sc := ScannedSite{Domain: domain, Type: v.Type, PHP: v.PHP, SSL: v.SSL}
+func (s *Server) scanned(domain string, v site.Vhost) rpc.ScannedSite {
+	sc := rpc.ScannedSite{Domain: domain, Type: v.Type, PHP: v.PHP, SSL: v.SSL}
 	base := path.Join(s.cfg.SitesRoot, domain)
 	if v.Base != "" {
 		base = v.Base
@@ -98,7 +99,7 @@ func (s *Server) scanned(domain string, v site.Vhost) ScannedSite {
 		sc.Reason = "site directory is outside sites_root"
 	case !inside || !site.ValidDocRoot(doc):
 		sc.Reason = "document root is outside the site directory"
-	case !ValidRoot(rel):
+	case !rpc.ValidRoot(rel):
 		sc.Reason = "unsupported document root"
 	case v.PHP != "" && s.php[v.PHP] == nil:
 		sc.Reason = "PHP " + v.PHP + " is not installed"
@@ -118,10 +119,10 @@ func (s *Server) docRootOf(domain string) (string, error) {
 		return "", err
 	}
 	if !ok || !site.ValidDocRoot(v.DocRoot) {
-		return "", errf(CodeInvalidArgs, "vhost has no usable document root")
+		return "", errf(rpc.CodeInvalidArgs, "vhost has no usable document root")
 	}
 	if fi, err := os.Stat(v.DocRoot); err != nil || !fi.IsDir() {
-		return "", errf(CodeInvalidArgs, "document root does not exist")
+		return "", errf(rpc.CodeInvalidArgs, "document root does not exist")
 	}
 	return v.DocRoot, nil
 }

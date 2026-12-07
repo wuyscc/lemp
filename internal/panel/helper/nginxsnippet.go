@@ -11,6 +11,7 @@ import (
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/txn"
+	"meow/internal/panel/helper/rpc"
 )
 
 // snippetTestFile is the throwaway vhost that stages a snippet that no live
@@ -33,19 +34,19 @@ func (s *Server) snippetIncludes(domain string, names []string) (server, http []
 }
 
 func (s *Server) nginxSnippetList(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[NginxSnippetListArgs](raw)
+	a, err := decodeArgs[rpc.NginxSnippetListArgs](raw)
 	if err != nil {
 		return nil, err
 	}
-	if a.Domain != "" && !ValidDomain(a.Domain) {
-		return nil, errf(CodeInvalidArgs, "invalid domain")
+	if a.Domain != "" && !rpc.ValidDomain(a.Domain) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
-	out := NginxSnippetListResult{Snippets: []NginxSnippetInfo{}}
+	out := rpc.NginxSnippetListResult{Snippets: []rpc.NginxSnippetInfo{}}
 	for _, sn := range snippets.Catalogue() {
 		if sn.Vars == nil {
 			sn.Vars = []snippets.Var{} // "vars": [] on the wire, never null
 		}
-		info := NginxSnippetInfo{Snippet: sn}
+		info := rpc.NginxSnippetInfo{Snippet: sn}
 		if a.Domain != "" {
 			conf, err := s.vhosts().ReadRel(snippets.ServerFile(a.Domain, sn.Name))
 			info.Applied = err == nil && snippets.Owned(conf)
@@ -58,23 +59,23 @@ func (s *Server) nginxSnippetList(ctx context.Context, raw json.RawMessage) (any
 // snippetPlan is a validated, rendered request.
 type snippetPlan struct {
 	r     snippets.Rendered
-	files []NginxSnippetFile
+	files []rpc.NginxSnippetFile
 }
 
-func (s *Server) planSnippet(a NginxSnippetArgs) (*snippetPlan, error) {
-	if !ValidDomain(a.Domain) {
-		return nil, errf(CodeInvalidArgs, "invalid domain")
+func (s *Server) planSnippet(a rpc.NginxSnippetArgs) (*snippetPlan, error) {
+	if !rpc.ValidDomain(a.Domain) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
 	if _, ok := snippets.Lookup(a.Name); !ok {
-		return nil, errf(CodeInvalidArgs, "unknown snippet")
+		return nil, errf(rpc.CodeInvalidArgs, "unknown snippet")
 	}
 	r, err := snippets.Render(a.Name, a.Domain, a.Vars)
 	if err != nil {
-		return nil, errf(CodeInvalidArgs, err.Error())
+		return nil, errf(rpc.CodeInvalidArgs, err.Error())
 	}
-	p := &snippetPlan{r: r, files: []NginxSnippetFile{{Name: snippets.ServerFile(a.Domain, a.Name), Content: r.Server}}}
+	p := &snippetPlan{r: r, files: []rpc.NginxSnippetFile{{Name: snippets.ServerFile(a.Domain, a.Name), Content: r.Server}}}
 	if r.HTTP != "" {
-		p.files = append(p.files, NginxSnippetFile{Name: snippets.HTTPFile(a.Domain, a.Name), Content: r.HTTP})
+		p.files = append(p.files, rpc.NginxSnippetFile{Name: snippets.HTTPFile(a.Domain, a.Name), Content: r.HTTP})
 	}
 	return p, nil
 }
@@ -86,11 +87,11 @@ func (s *Server) checkOwned(names []string, reset bool) error {
 		conf, err := s.vhosts().ReadRel(n)
 		switch {
 		case errors.Is(err, site.ErrNotRegular):
-			return errf(CodePathEscape, "not a regular file")
+			return errf(rpc.CodePathEscape, "not a regular file")
 		case err != nil:
-			return errf(CodeIO, err.Error())
+			return errf(rpc.CodeIO, err.Error())
 		case conf != "" && !snippets.Owned(conf) && !reset:
-			return errf(CodeConflict, n+" was changed by hand; reset it to let the panel manage it again")
+			return errf(rpc.CodeConflict, n+" was changed by hand; reset it to let the panel manage it again")
 		}
 	}
 	return nil
@@ -98,7 +99,7 @@ func (s *Server) checkOwned(names []string, reset bool) error {
 
 // stageSnippet runs nginx -t with the plan's files in place. When no live
 // vhost includes the snippet yet, a throwaway server block does.
-func (s *Server) stageSnippet(ctx context.Context, a NginxSnippetArgs, p *snippetPlan) (string, error) {
+func (s *Server) stageSnippet(ctx context.Context, a rpc.NginxSnippetArgs, p *snippetPlan) (string, error) {
 	files := map[string]string{}
 	for _, f := range p.files {
 		files[f.Name] = f.Content
@@ -119,7 +120,7 @@ func (s *Server) stageSnippet(ctx context.Context, a NginxSnippetArgs, p *snippe
 }
 
 func (s *Server) nginxSnippetPreview(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[NginxSnippetArgs](raw)
+	a, err := decodeArgs[rpc.NginxSnippetArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -131,11 +132,11 @@ func (s *Server) nginxSnippetPreview(ctx context.Context, raw json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
-	return NginxSnippetResult{Files: p.files, Vars: p.r.Vars, Output: out}, nil
+	return rpc.NginxSnippetResult{Files: p.files, Vars: p.r.Vars, Output: out}, nil
 }
 
 func (s *Server) nginxSnippetApply(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[NginxSnippetArgs](raw)
+	a, err := decodeArgs[rpc.NginxSnippetArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -165,20 +166,20 @@ func (s *Server) nginxSnippetApply(ctx context.Context, raw json.RawMessage) (an
 	if err := s.transact(ctx, steps, "nginx"); err != nil {
 		return nil, err
 	}
-	return NginxSnippetResult{Files: p.files, Vars: p.r.Vars, Output: out}, nil
+	return rpc.NginxSnippetResult{Files: p.files, Vars: p.r.Vars, Output: out}, nil
 }
 
 func (s *Server) nginxSnippetRemove(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[NginxSnippetArgs](raw)
+	a, err := decodeArgs[rpc.NginxSnippetArgs](raw)
 	if err != nil {
 		return nil, err
 	}
-	if !ValidDomain(a.Domain) {
-		return nil, errf(CodeInvalidArgs, "invalid domain")
+	if !rpc.ValidDomain(a.Domain) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
 	sn, ok := snippets.Lookup(a.Name)
 	if !ok {
-		return nil, errf(CodeInvalidArgs, "unknown snippet")
+		return nil, errf(rpc.CodeInvalidArgs, "unknown snippet")
 	}
 	names := []string{snippets.ServerFile(a.Domain, a.Name)}
 	if sn.HTTP {

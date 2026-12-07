@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -18,6 +17,7 @@ import (
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/txn"
+	"meow/internal/panel/helper/rpc"
 )
 
 const (
@@ -28,21 +28,9 @@ const (
 	headBytes = 4096
 )
 
-// nginxNameRe is the allowlist of editable files, relative to conf.d: a plain
-// *.conf name, optionally inside snippets/. No other directory, no dot-files.
-var nginxNameRe = regexp.MustCompile(`^(snippets/)?[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.conf$`)
-
-// validNginxName reports whether name may be read or written by nginx.file.*.
-func validNginxName(name string) bool {
-	return nginxNameRe.MatchString(name) && name != tuneName
-}
-
-// ValidNginxName is validNginxName for other packages (the REST layer).
-func ValidNginxName(name string) bool { return validNginxName(name) }
-
 func (s *Server) nginxName(name string) error {
-	if !validNginxName(name) {
-		return errf(CodeInvalidArgs, "name must be NAME.conf or snippets/NAME.conf (not "+tuneName+")")
+	if !rpc.ValidNginxName(name) {
+		return errf(rpc.CodeInvalidArgs, "name must be NAME.conf or snippets/NAME.conf (not "+tuneName+")")
 	}
 	return nil
 }
@@ -71,15 +59,15 @@ func (s *Server) readNginxFile(name string) (string, error) {
 	conf, err := s.vhosts().ReadRel(name)
 	switch {
 	case errors.Is(err, site.ErrNotRegular):
-		return "", errf(CodePathEscape, "not a regular file")
+		return "", errf(rpc.CodePathEscape, "not a regular file")
 	case err != nil:
-		return "", errf(CodeIO, err.Error())
+		return "", errf(rpc.CodeIO, err.Error())
 	}
-	if len(conf) > MaxContentBytes {
-		return "", errf(CodeTooLarge, "file is over 1 MiB")
+	if len(conf) > rpc.MaxContentBytes {
+		return "", errf(rpc.CodeTooLarge, "file is over 1 MiB")
 	}
 	if isPanelVhost(conf) {
-		return "", errf(CodeConflict, "the panel's own vhost is not editable here")
+		return "", errf(rpc.CodeConflict, "the panel's own vhost is not editable here")
 	}
 	return conf, nil
 }
@@ -90,24 +78,24 @@ func (s *Server) nginxFileList(ctx context.Context, raw json.RawMessage) (any, e
 	}
 	r, err := os.OpenRoot(s.cfg.NginxDir)
 	if err != nil {
-		return nil, errf(CodeIO, err.Error())
+		return nil, errf(rpc.CodeIO, err.Error())
 	}
 	defer r.Close()
-	out := NginxFileListResult{Files: []NginxFile{}}
+	out := rpc.NginxFileListResult{Files: []rpc.NginxFile{}}
 	for _, dir := range []string{".", snippetsDir} {
 		ents, err := fs.ReadDir(r.FS(), dir)
 		if errors.Is(err, fs.ErrNotExist) || (dir == snippetsDir && err != nil) {
 			continue // no snippets dir, or one that is a symlink out of conf.d
 		}
 		if err != nil {
-			return nil, errf(CodeIO, err.Error())
+			return nil, errf(rpc.CodeIO, err.Error())
 		}
 		for _, e := range ents {
 			name := path.Join(dir, e.Name())
 			if dir == "." {
 				name = e.Name()
 			}
-			if !e.Type().IsRegular() || !validNginxName(name) {
+			if !e.Type().IsRegular() || !rpc.ValidNginxName(name) {
 				continue
 			}
 			fi, err := e.Info()
@@ -118,7 +106,7 @@ func (s *Server) nginxFileList(ctx context.Context, raw json.RawMessage) (any, e
 			if err != nil || isPanelVhost(head) {
 				continue
 			}
-			out.Files = append(out.Files, NginxFile{Name: name, Size: fi.Size(), State: stateOf(head)})
+			out.Files = append(out.Files, rpc.NginxFile{Name: name, Size: fi.Size(), State: stateOf(head)})
 		}
 	}
 	sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Name < out.Files[j].Name })
@@ -136,7 +124,7 @@ func readHead(r *os.Root, name string) (string, error) {
 }
 
 func (s *Server) nginxFileRead(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[NginxFileArgs](raw)
+	a, err := decodeArgs[rpc.NginxFileArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -153,9 +141,9 @@ func (s *Server) nginxFileRead(ctx context.Context, raw json.RawMessage) (any, e
 		}
 	}
 	if !utf8.ValidString(conf) {
-		return nil, errf(CodeBinary, "file is not valid UTF-8 text")
+		return nil, errf(rpc.CodeBinary, "file is not valid UTF-8 text")
 	}
-	return NginxFileReadResult{Name: a.Name, Content: conf, State: stateOf(conf)}, nil
+	return rpc.NginxFileReadResult{Name: a.Name, Content: conf, State: stateOf(conf)}, nil
 }
 
 // mustExist is CodeNotFound unless name is there (ReadRel reads "" for both an
@@ -163,17 +151,17 @@ func (s *Server) nginxFileRead(ctx context.Context, raw json.RawMessage) (any, e
 func (s *Server) mustExist(name string) error {
 	r, err := os.OpenRoot(s.cfg.NginxDir)
 	if err != nil {
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	defer r.Close()
 	if _, err := r.Lstat(name); err != nil {
-		return errf(CodeNotFound, "no such file")
+		return errf(rpc.CodeNotFound, "no such file")
 	}
 	return nil
 }
 
 func (s *Server) nginxFileTest(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[NginxFileSaveArgs](raw)
+	a, err := decodeArgs[rpc.NginxFileSaveArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -181,11 +169,11 @@ func (s *Server) nginxFileTest(ctx context.Context, raw json.RawMessage) (any, e
 	if err != nil {
 		return nil, err
 	}
-	return NginxFileTestResult{Output: out}, nil
+	return rpc.NginxFileTestResult{Output: out}, nil
 }
 
 func (s *Server) nginxFileSave(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[NginxFileSaveArgs](raw)
+	a, err := decodeArgs[rpc.NginxFileSaveArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +182,7 @@ func (s *Server) nginxFileSave(ctx context.Context, raw json.RawMessage) (any, e
 
 // saveNginx is the one write path of the editor: validate, stage-test, then
 // the usual transaction (atomic replace, nginx -t, reload, restore on failure).
-func (s *Server) saveNginx(ctx context.Context, a NginxFileSaveArgs) error {
+func (s *Server) saveNginx(ctx context.Context, a rpc.NginxFileSaveArgs) error {
 	conf, _, err := s.prepareNginx(ctx, a)
 	if err != nil {
 		return err
@@ -211,15 +199,15 @@ func (s *Server) saveNginx(ctx context.Context, a NginxFileSaveArgs) error {
 
 // prepareNginx validates a request, applies the ownership policy and stages the
 // result. It returns the content to write and nginx's output.
-func (s *Server) prepareNginx(ctx context.Context, a NginxFileSaveArgs) (string, string, error) {
+func (s *Server) prepareNginx(ctx context.Context, a rpc.NginxFileSaveArgs) (string, string, error) {
 	if err := s.nginxName(a.Name); err != nil {
 		return "", "", err
 	}
-	if len(a.Content) > MaxContentBytes {
-		return "", "", errf(CodeTooLarge, "content is over 1 MiB")
+	if len(a.Content) > rpc.MaxContentBytes {
+		return "", "", errf(rpc.CodeTooLarge, "content is over 1 MiB")
 	}
 	if !utf8.ValidString(a.Content) || strings.ContainsRune(a.Content, 0) {
-		return "", "", errf(CodeInvalidArgs, "content must be UTF-8 text")
+		return "", "", errf(rpc.CodeInvalidArgs, "content must be UTF-8 text")
 	}
 	prev, err := s.readNginxFile(a.Name)
 	if err != nil {
@@ -227,13 +215,13 @@ func (s *Server) prepareNginx(ctx context.Context, a NginxFileSaveArgs) (string,
 	}
 	conf := a.Content
 	if isPanelVhost(conf) {
-		return "", "", errf(CodeConflict, "the panel's own vhost is not editable here")
+		return "", "", errf(rpc.CodeConflict, "the panel's own vhost is not editable here")
 	}
 	// A file the panel renders becomes the user's once they edit it: mark it so
 	// a later site save does not overwrite the edits.
 	if pv := site.Parse(prev); pv.Managed {
 		if !site.Parse(conf).Meow {
-			return "", "", errf(CodeInvalidArgs, "keep the '# meow-lemp:' header on the first line: the panel still manages this site")
+			return "", "", errf(rpc.CodeInvalidArgs, "keep the '# meow-lemp:' header on the first line: the panel still manages this site")
 		}
 		conf = site.MarkUserEdited(conf)
 	}
@@ -257,11 +245,11 @@ func (s *Server) stage(ctx context.Context, files map[string]string) (string, er
 		var te *nginx.TestError
 		switch {
 		case ctx.Err() != nil:
-			return "", errf(CodeTimeout, ctx.Err().Error())
+			return "", errf(rpc.CodeTimeout, ctx.Err().Error())
 		case errors.As(err, &te):
-			return "", errf(CodeNginxTestFailed, te.Output)
+			return "", errf(rpc.CodeNginxTestFailed, te.Output)
 		}
-		return "", errf(CodeIO, err.Error())
+		return "", errf(rpc.CodeIO, err.Error())
 	}
 	return out, nil
 }
@@ -273,12 +261,12 @@ func (s *Server) ensureSnippetsDir(dir string) error {
 	case err == nil && fi.IsDir():
 		return nil
 	case err == nil:
-		return errf(CodePathEscape, "snippets is not a directory")
+		return errf(rpc.CodePathEscape, "snippets is not a directory")
 	case !errors.Is(err, fs.ErrNotExist):
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
-		return errf(CodeIO, err.Error())
+		return errf(rpc.CodeIO, err.Error())
 	}
 	return nil
 }

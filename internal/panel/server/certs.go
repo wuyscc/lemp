@@ -12,7 +12,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // ExpiringDays is the "expiring" threshold shown in the UI; RenewWindow is
@@ -24,12 +24,12 @@ const (
 )
 
 func init() {
-	api.Register("acme_email", helper.ValidEmail, "must be a valid email address")
+	api.Register("acme_email", rpc.ValidEmail, "must be a valid email address")
 }
 
 // Cert is a certificate's public metadata plus its expiry state.
 type Cert struct {
-	helper.CertInfo
+	rpc.CertInfo
 	DaysLeft int    `json:"days_left"` // negative once expired
 	Status   string `json:"status"`    // valid | expiring | expired
 }
@@ -56,7 +56,7 @@ var (
 	certFilter = []string{"source", "status"}
 )
 
-func (s *certs) decorate(i helper.CertInfo) Cert {
+func (s *certs) decorate(i rpc.CertInfo) Cert {
 	left := i.NotAfter.Sub(s.now())
 	days := int(left.Hours() / 24)
 	if left < 0 {
@@ -72,9 +72,9 @@ func (s *certs) decorate(i helper.CertInfo) Cert {
 	return Cert{CertInfo: i, DaysLeft: days, Status: st}
 }
 
-func (s *certs) fetch(ctx context.Context) ([]helper.CertInfo, error) {
-	var res helper.CertListResult
-	if err := s.h.Call(ctx, helper.ActionCertList, struct{}{}, &res); err != nil {
+func (s *certs) fetch(ctx context.Context) ([]rpc.CertInfo, error) {
+	var res rpc.CertListResult
+	if err := s.h.Call(ctx, rpc.ActionCertList, struct{}{}, &res); err != nil {
 		return nil, certErr(err)
 	}
 	return res.Certs, nil
@@ -143,8 +143,8 @@ func (s *certs) issue(c fiber.Ctx) error {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	var info helper.CertInfo
-	if err := s.h.Call(ctx, helper.ActionCertIssue, helper.CertIssueArgs{Domain: in.Domain, Email: in.Email}, &info); err != nil {
+	var info rpc.CertInfo
+	if err := s.h.Call(ctx, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: in.Domain, Email: in.Email}, &info); err != nil {
 		return certErr(err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: s.decorate(info)})
@@ -155,24 +155,24 @@ func (s *certs) upload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if _, _, uerr := helper.CheckUpload(in.Domain, in.Cert, in.Key, s.now()); uerr != nil {
+	if _, _, uerr := rpc.CheckUpload(in.Domain, in.Cert, in.Key, s.now()); uerr != nil {
 		return uploadErr(uerr.Field, uerr.Reason)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	var info helper.CertInfo
-	if err := s.h.Call(ctx, helper.ActionCertUpload, helper.CertUploadArgs{Domain: in.Domain, Cert: in.Cert, Key: in.Key}, &info); err != nil {
+	var info rpc.CertInfo
+	if err := s.h.Call(ctx, rpc.ActionCertUpload, rpc.CertUploadArgs{Domain: in.Domain, Cert: in.Cert, Key: in.Key}, &info); err != nil {
 		return certErr(err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: s.decorate(info)})
 }
 
-// domainParam rejects malformed :domain values before they reach the helper.
+// domainParam rejects malformed :domain values before they reach the rpc.
 func domainParam(c fiber.Ctx) (string, error) {
 	d := c.Params("domain")
-	if !helper.ValidDomain(d) {
+	if !rpc.ValidDomain(d) {
 		return "", api.Err(fiber.StatusNotFound, "not_found", "certificate not found")
 	}
 	return d, nil
@@ -187,8 +187,8 @@ func (s *certs) renew(c fiber.Ctx) error {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	var info helper.CertInfo
-	if err := s.h.Call(ctx, helper.ActionCertRenew, helper.DomainArgs{Domain: d}, &info); err != nil {
+	var info rpc.CertInfo
+	if err := s.h.Call(ctx, rpc.ActionCertRenew, rpc.DomainArgs{Domain: d}, &info); err != nil {
 		return certErr(err)
 	}
 	return api.OK(c, s.decorate(info))
@@ -203,7 +203,7 @@ func (s *certs) remove(c fiber.Ctx) error {
 	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	if err := s.h.Call(ctx, helper.ActionCertRemove, helper.DomainArgs{Domain: d}, nil); err != nil {
+	if err := s.h.Call(ctx, rpc.ActionCertRemove, rpc.DomainArgs{Domain: d}, nil); err != nil {
 		return certErr(err)
 	}
 	return api.OK(c, fiber.Map{})
@@ -218,35 +218,35 @@ func uploadErr(field, reason string) error {
 // fixed tokens (cert/key reasons, ACME reasons) are mapped; everything else
 // is logged and replaced by a generic message.
 func certErr(err error) error {
-	var he *helper.Error
+	var he *rpc.Error
 	if !errors.As(err, &he) {
 		return helperErr(err)
 	}
 	switch he.Code {
-	case helper.CodeCertInvalid:
+	case rpc.CodeCertInvalid:
 		if f, r, ok := strings.Cut(he.Message, ": "); ok && (f == "cert" || f == "key") {
 			return uploadErr(f, r)
 		}
 		return api.Err(fiber.StatusUnprocessableEntity, "cert_invalid", "the certificate was rejected")
-	case helper.CodeACMEFailed:
+	case rpc.CodeACMEFailed:
 		switch he.Message {
-		case helper.ACMEReasonRateLimited:
+		case rpc.ACMEReasonRateLimited:
 			return api.Err(fiber.StatusTooManyRequests, "acme_failed", "the certificate authority rate limit was hit; try again later")
-		case helper.ACMEReasonChallenge:
+		case rpc.ACMEReasonChallenge:
 			return api.Err(fiber.StatusUnprocessableEntity, "acme_failed", "domain validation failed; check that DNS points here and port 80 is reachable")
-		case helper.ACMEReasonMissing:
+		case rpc.ACMEReasonMissing:
 			return api.Err(fiber.StatusUnprocessableEntity, "certbot_missing", "certbot is not installed on this server; run 'meow ssl DOMAIN' once to install it")
-		case helper.ACMEReasonDNS:
+		case rpc.ACMEReasonDNS:
 			return api.Err(fiber.StatusUnprocessableEntity, "acme_failed", "the certificate authority could not resolve the domain or a CAA record forbids issuance")
 		}
 		return api.Err(fiber.StatusBadGateway, "acme_failed", "the certificate authority could not issue the certificate")
-	case helper.CodeBusy:
+	case rpc.CodeBusy:
 		return api.Err(fiber.StatusConflict, "busy", "another certificate operation is still running; try again shortly")
-	case helper.CodeTimeout:
+	case rpc.CodeTimeout:
 		return api.Err(fiber.StatusGatewayTimeout, "timeout", "the certificate operation timed out")
-	case helper.CodeNotFound:
+	case rpc.CodeNotFound:
 		return api.Err(fiber.StatusNotFound, "not_found", "certificate not found")
-	case helper.CodeInvalidArgs:
+	case rpc.CodeInvalidArgs:
 		log.Printf("certs: helper rejected: %s", he.Message)
 		switch he.Message {
 		case "domain has no managed vhost":

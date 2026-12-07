@@ -10,7 +10,7 @@ import (
 
 	"meow/internal/panel/api"
 	"meow/internal/core/state"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 // Service is one allowlisted systemd unit with its current state.
@@ -28,7 +28,7 @@ type services struct {
 	h   Helper
 }
 
-// catalogue mirrors helper.Units(e), which is the allowlist the helper enforces.
+// catalogue mirrors rpc.Units(e), which is the allowlist the helper enforces.
 func (s *services) catalogue() []Service {
 	out := []Service{{Unit: "nginx", Name: "nginx", Kind: "nginx"}}
 	for _, p := range s.env.PHP {
@@ -47,8 +47,8 @@ func (s *services) catalogue() []Service {
 }
 
 func (s *services) status(ctx context.Context, unit string) string {
-	var res helper.SvcControlResult
-	if err := s.h.Call(ctx, helper.ActionSvcControl, helper.SvcControlArgs{Unit: unit, Op: "status"}, &res); err != nil {
+	var res rpc.SvcControlResult
+	if err := s.h.Call(ctx, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: unit, Op: "status"}, &res); err != nil {
 		log.Printf("services: status %s: %v", unit, err)
 		return "unknown"
 	}
@@ -83,7 +83,7 @@ func (s *services) act(c fiber.Ctx) error {
 	svc := s.catalogue()[i]
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	if err := s.h.Call(ctx, helper.ActionSvcControl, helper.SvcControlArgs{Unit: unit, Op: action}, nil); err != nil {
+	if err := s.h.Call(ctx, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: unit, Op: action}, nil); err != nil {
 		log.Printf("services: %s %s: %v", action, unit, err)
 		return api.Err(fiber.StatusBadGateway, "service_failed", "the service did not "+action)
 	}

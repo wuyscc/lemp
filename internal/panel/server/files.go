@@ -13,11 +13,11 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 func init() {
-	api.Register("file_path", helper.ValidFilePath, "must be a relative path without '..', control characters or backslashes")
+	api.Register("file_path", rpc.ValidFilePath, "must be a relative path without '..', control characters or backslashes")
 }
 
 // fileMgr is the jailed file manager. Every route addresses one site by id
@@ -61,7 +61,7 @@ func (f *fileMgr) call(action string, args, out any) error {
 // queryPath reads ?path=, which may be empty only if allowEmpty (the site root).
 func queryPath(c fiber.Ctx, allowEmpty bool) (string, error) {
 	p := c.Query("path")
-	if !helper.ValidFilePath(p) || (p == "" && !allowEmpty) {
+	if !rpc.ValidFilePath(p) || (p == "" && !allowEmpty) {
 		return "", queryErr("path", "must be a relative path inside the site")
 	}
 	return p, nil
@@ -76,8 +76,8 @@ func (f *fileMgr) list(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	var res helper.FSListResult
-	if err := f.call(helper.ActionFSList, helper.FileArgs{Domain: st.Domain, Path: p}, &res); err != nil {
+	var res rpc.FSListResult
+	if err := f.call(rpc.ActionFSList, rpc.FileArgs{Domain: st.Domain, Path: p}, &res); err != nil {
 		return err
 	}
 	out := make([]fileEntry, 0, len(res.Entries))
@@ -96,8 +96,8 @@ func (f *fileMgr) read(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	var res helper.FSReadResult
-	if err := f.call(helper.ActionFSRead, helper.FileArgs{Domain: st.Domain, Path: p}, &res); err != nil {
+	var res rpc.FSReadResult
+	if err := f.call(rpc.ActionFSRead, rpc.FileArgs{Domain: st.Domain, Path: p}, &res); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{"path": p, "content": res.Content, "size": res.Size, "mode": res.Mode, "modified": time.Unix(res.MTime, 0).UTC()})
@@ -112,10 +112,10 @@ func (f *fileMgr) write(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if len(in.Content) > helper.MaxEditBytes {
+	if len(in.Content) > rpc.MaxEditBytes {
 		return errTooLarge
 	}
-	if err := f.call(helper.ActionFSWrite, helper.FSWriteArgs{Domain: st.Domain, Path: in.Path, Content: in.Content}, nil); err != nil {
+	if err := f.call(rpc.ActionFSWrite, rpc.FSWriteArgs{Domain: st.Domain, Path: in.Path, Content: in.Content}, nil); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{})
@@ -130,7 +130,7 @@ func (f *fileMgr) mkdir(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := f.call(helper.ActionFSMkdir, helper.FileArgs{Domain: st.Domain, Path: in.Path}, nil); err != nil {
+	if err := f.call(rpc.ActionFSMkdir, rpc.FileArgs{Domain: st.Domain, Path: in.Path}, nil); err != nil {
 		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: fiber.Map{}})
@@ -147,7 +147,7 @@ func (f *fileMgr) remove(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := f.call(helper.ActionFSDelete, helper.FSDeleteArgs{Domain: st.Domain, Path: p, Recursive: c.Query("recursive") == "true"}, nil); err != nil {
+	if err := f.call(rpc.ActionFSDelete, rpc.FSDeleteArgs{Domain: st.Domain, Path: p, Recursive: c.Query("recursive") == "true"}, nil); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{})
@@ -162,7 +162,7 @@ func (f *fileMgr) rename(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := f.call(helper.ActionFSRename, helper.FSRenameArgs{Domain: st.Domain, From: in.From, To: in.To}, nil); err != nil {
+	if err := f.call(rpc.ActionFSRename, rpc.FSRenameArgs{Domain: st.Domain, From: in.From, To: in.To}, nil); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{})
@@ -170,25 +170,25 @@ func (f *fileMgr) rename(c fiber.Ctx) error {
 
 // upload takes multipart/form-data: file (one file), path (target folder,
 // "" = site root) and overwrite ("true" to replace). The file is capped at
-// helper.MaxUploadBytes and sent to the helper base64-encoded.
+// rpc.MaxUploadBytes and sent to the helper base64-encoded.
 func (f *fileMgr) upload(c fiber.Ctx) error {
 	st, err := f.sites.get(c.Params("id"))
 	if err != nil {
 		return err
 	}
 	dir := c.FormValue("path")
-	if !helper.ValidFilePath(dir) {
+	if !rpc.ValidFilePath(dir) {
 		return queryErr("path", "must be a relative path inside the site")
 	}
 	fh, err := c.FormFile("file")
 	if err != nil {
 		return queryErr("file", "is required")
 	}
-	if fh.Size > helper.MaxUploadBytes {
+	if fh.Size > rpc.MaxUploadBytes {
 		return errTooLarge
 	}
 	name := fh.Filename
-	if name == "" || strings.Contains(name, "/") || !helper.ValidFilePath(name) {
+	if name == "" || strings.Contains(name, "/") || !rpc.ValidFilePath(name) {
 		return queryErr("file", "has an invalid file name")
 	}
 	rd, err := fh.Open()
@@ -196,16 +196,16 @@ func (f *fileMgr) upload(c fiber.Ctx) error {
 		return queryErr("file", "cannot be read")
 	}
 	defer rd.Close()
-	data, err := io.ReadAll(io.LimitReader(rd, helper.MaxUploadBytes+1))
+	data, err := io.ReadAll(io.LimitReader(rd, rpc.MaxUploadBytes+1))
 	if err != nil {
 		return queryErr("file", "cannot be read")
 	}
-	if len(data) > helper.MaxUploadBytes {
+	if len(data) > rpc.MaxUploadBytes {
 		return errTooLarge
 	}
-	args := helper.FSUploadArgs{Domain: st.Domain, Path: path.Join(dir, name), Data: base64.StdEncoding.EncodeToString(data),
+	args := rpc.FSUploadArgs{Domain: st.Domain, Path: path.Join(dir, name), Data: base64.StdEncoding.EncodeToString(data),
 		Overwrite: c.FormValue("overwrite") == "true"}
-	if err := f.call(helper.ActionFSUpload, args, nil); err != nil {
+	if err := f.call(rpc.ActionFSUpload, args, nil); err != nil {
 		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: fiber.Map{"path": args.Path, "size": len(data)}})
@@ -215,25 +215,25 @@ var errTooLarge = api.Err(fiber.StatusRequestEntityTooLarge, "too_large", "the f
 
 // fileErr maps helper failures to fixed API errors; messages are logged only.
 func fileErr(err error) error {
-	var he *helper.Error
+	var he *rpc.Error
 	if !errors.As(err, &he) {
 		return helperErr(err)
 	}
 	log.Printf("files: helper: %v", he)
 	switch he.Code {
-	case helper.CodeNotFound:
+	case rpc.CodeNotFound:
 		return api.Err(fiber.StatusNotFound, "not_found", "file or folder not found")
-	case helper.CodeExists:
+	case rpc.CodeExists:
 		return api.Err(fiber.StatusConflict, "exists", "a file or folder with that name already exists")
-	case helper.CodeNotEmpty:
+	case rpc.CodeNotEmpty:
 		return api.Err(fiber.StatusConflict, "not_empty", "the folder is not empty")
-	case helper.CodeTooLarge, helper.CodeBadRequest:
+	case rpc.CodeTooLarge, rpc.CodeBadRequest:
 		return errTooLarge
-	case helper.CodeBinary:
+	case rpc.CodeBinary:
 		return api.Err(fiber.StatusUnsupportedMediaType, "binary", "this is not a text file")
-	case helper.CodePathEscape:
+	case rpc.CodePathEscape:
 		return api.Err(fiber.StatusUnprocessableEntity, "path_escape", "the path leaves the site directory")
-	case helper.CodeInvalidArgs:
+	case rpc.CodeInvalidArgs:
 		return api.Err(fiber.StatusUnprocessableEntity, "invalid_target", "that is not possible for this path")
 	}
 	return helperErr(err)

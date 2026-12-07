@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/panel/helper"
+	"meow/internal/panel/helper/rpc"
 )
 
 const (
@@ -19,10 +19,10 @@ const (
 // tgEnv adds scripted remote actions to a backup env; no network involved.
 type tgEnv struct {
 	*bkEnv
-	pushed  []helper.BackupPushArgs
-	pulled  []helper.BackupPullArgs
-	rdel    []helper.BackupRemoteDeleteArgs
-	tested  []helper.TargetTestArgs
+	pushed  []rpc.BackupPushArgs
+	pulled  []rpc.BackupPullArgs
+	rdel    []rpc.BackupRemoteDeleteArgs
+	tested  []rpc.TargetTestArgs
 	order   []string
 	pushSum string // "" = echo the archive's checksum
 }
@@ -34,27 +34,27 @@ func newTgEnv(t *testing.T) *tgEnv {
 	be.h.on = func(action string, args any) (any, bool) {
 		te.order = append(te.order, action)
 		switch action {
-		case helper.ActionBackupPush:
-			a := args.(helper.BackupPushArgs)
+		case rpc.ActionBackupPush:
+			a := args.(rpc.BackupPushArgs)
 			te.pushed = append(te.pushed, a)
 			sum := "abc"
 			if te.pushSum != "" {
 				sum = te.pushSum
 			}
-			return helper.BackupPushResult{Name: a.ID + ".tar.zst.age", Size: 1000 + int64(be.n), SHA256: sum}, true
-		case helper.ActionBackupPull:
-			te.pulled = append(te.pulled, args.(helper.BackupPullArgs))
-			return helper.BackupPullResult{}, true
-		case helper.ActionBackupRemoteDelete:
-			te.rdel = append(te.rdel, args.(helper.BackupRemoteDeleteArgs))
+			return rpc.BackupPushResult{Name: a.ID + ".tar.zst.age", Size: 1000 + int64(be.n), SHA256: sum}, true
+		case rpc.ActionBackupPull:
+			te.pulled = append(te.pulled, args.(rpc.BackupPullArgs))
+			return rpc.BackupPullResult{}, true
+		case rpc.ActionBackupRemoteDelete:
+			te.rdel = append(te.rdel, args.(rpc.BackupRemoteDeleteArgs))
 			return struct{}{}, true
-		case helper.ActionBackupTargetTest:
-			a := args.(helper.TargetTestArgs)
+		case rpc.ActionBackupTargetTest:
+			a := args.(rpc.TargetTestArgs)
 			te.tested = append(te.tested, a)
-			if a.Target.Type == helper.TargetSFTP && a.Target.HostKey == "" {
-				return helper.TargetTestResult{Fingerprint: tgPrint}, true
+			if a.Target.Type == rpc.TargetSFTP && a.Target.HostKey == "" {
+				return rpc.TargetTestResult{Fingerprint: tgPrint}, true
 			}
-			return helper.TargetTestResult{Fingerprint: a.Target.HostKey, Pinned: a.Target.Type == helper.TargetSFTP, Writable: true}, true
+			return rpc.TargetTestResult{Fingerprint: a.Target.HostKey, Pinned: a.Target.Type == rpc.TargetSFTP, Writable: true}, true
 		}
 		return prev(action, args)
 	}
@@ -224,12 +224,12 @@ func TestBackupTargetTest(t *testing.T) {
 		t.Fatalf("%v", d)
 	}
 	// helper failure surfaces as a token only
-	te.h.fail[helper.ActionBackupTargetTest] = &helper.Error{Code: helper.CodeAuthFailed, Message: "AKID rejected by 10.0.0.1"}
+	te.h.fail[rpc.ActionBackupTargetTest] = &rpc.Error{Code: rpc.CodeAuthFailed, Message: "AKID rejected by 10.0.0.1"}
 	d = post(s3Body(nil))
 	if d["ok"] != false || d["error"] != "auth_failed" || strings.Contains(fmt.Sprint(d), "10.0.0.1") {
 		t.Fatalf("%v", d)
 	}
-	te.h.fail[helper.ActionBackupTargetTest] = errors.New("socket gone")
+	te.h.fail[rpc.ActionBackupTargetTest] = errors.New("socket gone")
 	if d = post(s3Body(nil)); d["error"] != "helper_unavailable" {
 		t.Fatalf("%v", d)
 	}
@@ -285,7 +285,7 @@ func TestBackupPushKeepLocalFalseAndRetention(t *testing.T) {
 		t.Fatalf("local delete after verified push: %v", te.deleted)
 	}
 	// push comes after the local run and before the local delete
-	if i := indexOf(te.order, helper.ActionBackupPush); i < indexOf(te.order, helper.ActionBackupRun) || i > indexOf(te.order, helper.ActionBackupDelete) {
+	if i := indexOf(te.order, rpc.ActionBackupPush); i < indexOf(te.order, rpc.ActionBackupRun) || i > indexOf(te.order, rpc.ActionBackupDelete) {
 		t.Fatalf("order %v", te.order)
 	}
 	if strings.Contains(fmt.Sprint(r1), tgSecret) {
@@ -323,7 +323,7 @@ func TestBackupPushFailureKeepsLocal(t *testing.T) {
 	tg := te.target(t, s3Body(nil))
 	j := te.job(t, map[string]any{"encrypted": true, "passphrase": tgPass, "target_id": tg["id"], "keep_local": false})
 
-	te.h.fail[helper.ActionBackupPush] = &helper.Error{Code: helper.CodeAuthFailed, Message: "AKID bad at 10.0.0.1"}
+	te.h.fail[rpc.ActionBackupPush] = &rpc.Error{Code: rpc.CodeAuthFailed, Message: "AKID bad at 10.0.0.1"}
 	r := te.run(t, j["id"])
 	if r["status"] != "ok" || r["remote_status"] != "failed" || r["remote_error"] != "auth_failed" || r["local_present"] != true {
 		t.Fatalf("run %v", r)
@@ -336,7 +336,7 @@ func TestBackupPushFailureKeepsLocal(t *testing.T) {
 	}
 
 	// A checksum mismatch counts as a failed push too.
-	delete(te.h.fail, helper.ActionBackupPush)
+	delete(te.h.fail, rpc.ActionBackupPush)
 	te.pushSum = "different"
 	r = te.run(t, j["id"])
 	if r["remote_status"] != "failed" || r["remote_error"] != "checksum" || len(te.deleted) != 0 {
@@ -379,7 +379,7 @@ func TestBackupRestorePullsMissingArchive(t *testing.T) {
 	}
 
 	// pull failure is a token on the run, restore never starts
-	te.h.fail[helper.ActionBackupPull] = &helper.Error{Code: helper.CodeUnreachable, Message: "dial 10.0.0.1"}
+	te.h.fail[rpc.ActionBackupPull] = &rpc.Error{Code: rpc.CodeUnreachable, Message: "dial 10.0.0.1"}
 	te.req(t, "POST", "/api/v1/backups/runs/"+rid+"/restore", map[string]any{"files": true})
 	te.bk.Wait()
 	_, out = te.req(t, "GET", "/api/v1/backups/runs", nil)
@@ -403,11 +403,11 @@ func TestBackupRestoreFallsBackToPullWhenLocalVanished(t *testing.T) {
 		t.Fatalf("run %v", r)
 	}
 	te.order = nil
-	te.h.fail[helper.ActionBackupRestore] = &helper.Error{Code: helper.CodeNotFound, Message: "backup not found"}
+	te.h.fail[rpc.ActionBackupRestore] = &rpc.Error{Code: rpc.CodeNotFound, Message: "backup not found"}
 	prev := te.h.on
 	te.h.on = func(action string, args any) (any, bool) {
-		if action == helper.ActionBackupPull {
-			delete(te.h.fail, helper.ActionBackupRestore) // the pull brings the file back
+		if action == rpc.ActionBackupPull {
+			delete(te.h.fail, rpc.ActionBackupRestore) // the pull brings the file back
 		}
 		return prev(action, args)
 	}
@@ -436,7 +436,7 @@ func TestBackupDeleteRunDeletesRemoteCopy(t *testing.T) {
 	}
 	// A failing remote delete keeps the run so it can be retried.
 	r = te.run(t, j["id"])
-	te.h.fail[helper.ActionBackupRemoteDelete] = &helper.Error{Code: helper.CodeUnreachable}
+	te.h.fail[rpc.ActionBackupRemoteDelete] = &rpc.Error{Code: rpc.CodeUnreachable}
 	if code, _ := te.req(t, "DELETE", fmt.Sprintf("/api/v1/backups/runs/%v", r["id"]), nil); code != 502 {
 		t.Fatalf("%d", code)
 	}

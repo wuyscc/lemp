@@ -119,5 +119,14 @@ chmod +x "$T/stubc/curl"
 SEED=1; run PATH="$T/stubc:$T/stub:$PATH" MEOW_EDITION=full "$SH" "$ROOT/install.sh" v
 check "m SIGTERM exits 143, cleans up, old meow untouched" '[ $RC = 143 ] && ! contains "checksum mismatch" && sentinel && [ "$(ls -A "$T/bin")" = meow ] && [ -z "$(ls -A "$T/tmp")" ]'
 
+# piped install (stdin not a tty) reattaches $TTY for meow
+mkdir "$T/ttyin"
+printf '#!/bin/sh\nread -r line && echo "stdin:$line"\n' >"$T/ttyin/meow"
+chmod +x "$T/ttyin/meow"
+swap_rel meowlemp-cli-linux-amd64 "$T/ttyin"
+printf 'yes\n' >"$T/tty"
+run MEOW_EDITION=cli MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" </dev/null
+check "n piped stdin reattaches TTY for meow" '[ $RC = 0 ] && contains "stdin:yes"'
+
 [ $fails = 0 ] || { echo "$fails failed"; exit 1; }
 echo "all passed"

@@ -80,4 +80,7 @@ for b in $files; do
 done
 echo "installed ${ed:-cli} edition to $BIN" >&2
 cleanup; trap - EXIT
+if [ ! -t 0 ] && ( : <"$TTY" ) 2>/dev/null; then
+  exec "$BIN/meow" "$@" <"$TTY"
+fi
 exec "$BIN/meow" "$@"

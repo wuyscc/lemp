@@ -100,6 +100,19 @@ func (s *Server) ensureCertDir(domain string) error {
 	return nil
 }
 
+// parseInstalledCert decodes the leaf certificate from an installed PEM chain.
+func parseInstalledCert(domain, source string, chain []byte) (rpc.CertInfo, bool, error) {
+	b, _ := pem.Decode(chain)
+	if b == nil {
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate is not PEM")
+	}
+	leaf, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate does not parse")
+	}
+	return certInfo(domain, source, leaf), true, nil
+}
+
 // readCert parses the installed chain and source of domain. ok=false if
 // there is no cert dir.
 func (s *Server) readCert(domain string) (rpc.CertInfo, bool, error) {
@@ -137,15 +150,7 @@ func (s *Server) readCert(domain string) (rpc.CertInfo, bool, error) {
 	if err != nil || (source != rpc.SourceACME && source != rpc.SourceCustom) {
 		source = rpc.SourceCustom // unknown origin: never auto-renewed
 	}
-	b, _ := pem.Decode(chain)
-	if b == nil {
-		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate is not PEM")
-	}
-	leaf, err := x509.ParseCertificate(b.Bytes)
-	if err != nil {
-		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate does not parse")
-	}
-	return certInfo(domain, source, leaf), true, nil
+	return parseInstalledCert(domain, source, chain)
 }
 
 // install atomically replaces the domain's cert files, then tests and
@@ -393,15 +398,7 @@ func (s *Server) readLive(domain string) (rpc.CertInfo, bool, error) {
 	if err != nil {
 		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "cannot read certificate")
 	}
-	b, _ := pem.Decode(chain)
-	if b == nil {
-		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate is not PEM")
-	}
-	leaf, err := x509.ParseCertificate(b.Bytes)
-	if err != nil {
-		return rpc.CertInfo{}, false, errf(rpc.CodeIO, "installed certificate does not parse")
-	}
-	return certInfo(domain, rpc.SourceACME, leaf), true, nil
+	return parseInstalledCert(domain, rpc.SourceACME, chain)
 }
 
 // lookupCert finds domain's certificate: certbot's, else the uploaded one.

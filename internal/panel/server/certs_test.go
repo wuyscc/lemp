@@ -164,8 +164,8 @@ func TestCertUpload(t *testing.T) {
 		if _, _, f := errOf(out); code != 422 || f[c.field] == "" {
 			t.Errorf("%s: %d %v", c.field, code, out)
 		}
-		if len(se.h.calls) != 0 {
-			t.Errorf("helper called for invalid upload: %v", se.h.calls)
+		if !reflect.DeepEqual(se.h.calls, []string{rpc.ActionCertUpload}) {
+			t.Errorf("unexpected helper calls for invalid upload: %v", se.h.calls)
 		}
 	}
 	// Missing fields.

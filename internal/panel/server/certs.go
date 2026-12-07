@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -40,10 +39,18 @@ type uploadReq struct {
 	Key    string `json:"key" validate:"required,max=16384"`
 }
 
+// CertStore is the subset of *rpc.Client used for certificate operations.
+type CertStore interface {
+	CertList(ctx context.Context) (rpc.CertListResult, error)
+	CertIssue(ctx context.Context, args rpc.CertIssueArgs) (rpc.CertInfo, error)
+	CertUpload(ctx context.Context, args rpc.CertUploadArgs) (rpc.CertInfo, error)
+	CertRenew(ctx context.Context, domain string) (rpc.CertInfo, error)
+	CertRemove(ctx context.Context, domain string) error
+}
+
 type certs struct {
-	h   *rpc.Client
+	h   CertStore
 	now func() time.Time
-	mu  sync.Mutex // serialises mutations
 }
 
 var (
@@ -125,8 +132,6 @@ func (s *certs) issue(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	info, err := callHelper(helperTimeout, certErr, func(ctx context.Context) (rpc.CertInfo, error) {
 		return s.h.CertIssue(ctx, rpc.CertIssueArgs{Domain: in.Domain, Email: in.Email})
 	})
@@ -141,11 +146,6 @@ func (s *certs) upload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if _, _, uerr := rpc.CheckUpload(in.Domain, in.Cert, in.Key, s.now()); uerr != nil {
-		return uploadErr(uerr.Field, uerr.Reason)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	info, err := callHelper(helperTimeout, certErr, func(ctx context.Context) (rpc.CertInfo, error) {
 		return s.h.CertUpload(ctx, rpc.CertUploadArgs{Domain: in.Domain, Cert: in.Cert, Key: in.Key})
 	})
@@ -169,8 +169,6 @@ func (s *certs) renew(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	info, err := callHelper(helperTimeout, certErr, func(ctx context.Context) (rpc.CertInfo, error) {
 		return s.h.CertRenew(ctx, d)
 	})
@@ -185,8 +183,6 @@ func (s *certs) remove(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := callHelperVoid(helperTimeout, certErr, func(ctx context.Context) error {
 		return s.h.CertRemove(ctx, d)
 	}); err != nil {

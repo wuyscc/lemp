@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -470,12 +471,36 @@ func (m *Manager) Remove(ctx context.Context) error {
 		return err
 	}
 
-	if err := os.RemoveAll(m.dir()); err != nil {
+	if err := clearInstallDir(m.dir()); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(m.varDir()); err != nil {
+	if err := clearInstallDir(m.varDir()); err != nil {
 		return err
 	}
 	u.OK("phpMyAdmin removed")
+	return nil
+}
+
+func clearInstallDir(dir string) error {
+	if _, err := os.Lstat(dir); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := root.RemoveAll(entry.Name()); err != nil {
+			return err
+		}
+	}
 	return nil
 }

@@ -69,7 +69,7 @@ func (m *Manager) ui() *ui.UI {
 
 func (m *Manager) run(ctx context.Context, desc string, c sys.Cmd) error {
 	if m.UI != nil {
-		return m.UI.Run(ctx, desc, c)
+		return m.UI.RunWithDiagnostics(ctx, desc, c)
 	}
 	_, err := m.Runner.Run(ctx, c)
 	return err
@@ -138,11 +138,10 @@ func (m *Manager) Install(ctx context.Context, phpVer string) error {
 		Name: phpCLI,
 		Args: []string{
 			setupPath,
-			"--quiet",
 			"--install-dir=" + filepath.Dir(bin),
 			"--filename=" + filepath.Base(bin),
 		},
-		Env: []string{"COMPOSER_ALLOW_SUPERUSER=1"},
+		Env: append(os.Environ(), "COMPOSER_ALLOW_SUPERUSER=1", "COMPOSER_HOME="+tmp),
 	}); err != nil {
 		return err
 	}

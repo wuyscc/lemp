@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,6 +101,12 @@ func TestInstallAndRun(t *testing.T) {
 	}
 	if len(d.pkgInstalled) != 1 || d.pkgInstalled[0] != "unzip" {
 		t.Fatalf("expected unzip installed, got %v", d.pkgInstalled)
+	}
+
+	installer := runner.cmds[len(runner.cmds)-1]
+	home := "COMPOSER_HOME=" + filepath.Dir(installer.Args[0])
+	if !slices.Contains(installer.Env, home) || slices.Contains(installer.Args, "--quiet") {
+		t.Fatal("installer must have a private Composer home and visible diagnostics")
 	}
 
 	// Already installed -> keeps it without re-running

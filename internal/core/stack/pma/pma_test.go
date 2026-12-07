@@ -323,7 +323,12 @@ func TestAttachAndRemoveWithRollback(t *testing.T) {
 		t.Fatal("expected htpasswd-pma removed")
 	}
 	if m.Installed() {
-		t.Fatal("expected pma directory removed")
+		t.Fatal("expected phpMyAdmin files removed")
+	}
+	for _, dir := range []string{m.dir(), m.varDir()} {
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatalf("expected empty install directory %s: %v", dir, err)
+		}
 	}
 }
 
@@ -342,6 +347,11 @@ func TestRemoveConfirmWithoutPrompter(t *testing.T) {
 		t.Fatalf("Remove with ConfirmRemove: %v", err)
 	}
 	if m.Installed() {
-		t.Fatal("expected pma directory removed")
+		t.Fatal("expected phpMyAdmin files removed")
+	}
+	for _, dir := range []string{m.dir(), m.varDir()} {
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatalf("expected empty install directory %s: %v", dir, err)
+		}
 	}
 }

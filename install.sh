@@ -3,6 +3,7 @@
 # Env: MEOW_EDITION=cli|full  skip the edition prompt (no TTY => cli)
 #      MEOW_REF=<tag>         release to install (default: latest)
 #      MEOW_BASE_URL=<url>    download base (default: GitLab release assets)
+#      MEOW_NO_EXEC=1         install without running meow
 #      MEOW_BIN_DIR, MEOW_TTY test-only: install dir, prompt device
 set -eu
 
@@ -21,7 +22,22 @@ REL=https://gitlab.com/meow-lemp/meow/-/releases
 [ "$REF" = latest ] && REL=$REL/permalink/latest/downloads || REL=$REL/$REF/downloads
 BASE=${MEOW_BASE_URL:-$REL}
 
-die() { echo "install.sh: $*" >&2; exit 1; }
+c_cyan="" c_green="" c_red="" c_bold="" c_dim="" c_reset=""
+sym_info='*' sym_ok='+' sym_err='x'
+if [ -t 2 ]; then
+  if [ -z "${NO_COLOR:-}" ]; then
+    esc=$(printf '\033')
+    c_cyan="${esc}[36m" c_green="${esc}[32m" c_red="${esc}[31m"
+    c_bold="${esc}[1m" c_dim="${esc}[2m" c_reset="${esc}[0m"
+  fi
+  case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
+    *UTF-8*|*utf-8*|*utf8*|*UTF8*) sym_info='›' sym_ok='✓' sym_err='✗' ;;
+  esac
+fi
+
+info() { printf '%s%s%s %s\n' "$c_cyan" "$sym_info" "$c_reset" "$*" >&2; }
+ok()   { printf '%s%s%s %s\n' "$c_green" "$sym_ok" "$c_reset" "$*" >&2; }
+die()  { printf '%s%s%s %sinstall.sh:%s %s\n' "$c_red" "$sym_err" "$c_reset" "$c_bold" "$c_reset" "$*" >&2; exit 1; }
 [ -n "${MEOW_BIN_DIR:-}" ] || [ "$(id -u)" = 0 ] || die "run as root (use sudo)"
 command -v curl >/dev/null 2>&1 || die "curl is required"
 
@@ -61,10 +77,16 @@ cleanup() { rm -rf "$tmp"; for b in ${files:-}; do rm -f "$BIN/.$b.new.$$"; done
 trap cleanup EXIT
 trap "exit 130" INT
 trap "exit 143" TERM
-curl -fsSL "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
+info "Downloading meow ${ed:-cli} ${c_dim}(linux/$arch)${c_reset}..."
+if [ -t 2 ]; then
+  curl -fL --progress-bar "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
+else
+  curl -fsSL "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
+fi
 curl -fsSL "$BASE/$name.tar.gz.sha256" -o "$tmp/sum" || die "checksum download failed"
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp/$name.tar.gz"); else got=$(shasum -a 256 "$tmp/$name.tar.gz"); fi
 [ "${got%% *}" = "$(cut -d' ' -f1 "$tmp/sum")" ] || die "checksum mismatch"
+ok "Checksum verified"
 mkdir "$tmp/x" && tar -xzf "$tmp/$name.tar.gz" -C "$tmp/x"
 
 for b in $files; do
@@ -78,8 +100,11 @@ for b in $files; do
   [ -L "$BIN/$b" ] && rm -f "$BIN/$b"
   mv -f "$BIN/.$b.new.$$" "$BIN/$b"
 done
-echo "installed ${ed:-cli} edition to $BIN" >&2
+ok "Installed ${c_bold}${ed:-cli}${c_reset} edition to $BIN"
 cleanup; trap - EXIT
+if [ "${MEOW_NO_EXEC:-}" = "1" ]; then
+  exit 0
+fi
 if [ ! -t 0 ] && ( : <"$TTY" ) 2>/dev/null; then
   exec "$BIN/meow" "$@" <"$TTY"
 fi

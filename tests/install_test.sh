@@ -128,5 +128,13 @@ printf 'yes\n' >"$T/tty"
 run MEOW_EDITION=cli MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" </dev/null
 check "n piped stdin reattaches TTY for meow" '[ $RC = 0 ] && contains "stdin:yes"'
 
+# MEOW_NO_EXEC=1 installs binary without execing meow
+mkdir "$T/noexec"
+printf '#!/bin/sh\necho "should-not-exec"\nexit 42\n' >"$T/noexec/meow"
+chmod +x "$T/noexec/meow"
+swap_rel meowlemp-cli-linux-amd64 "$T/noexec"
+run MEOW_EDITION=cli MEOW_NO_EXEC=1 "$SH" "$ROOT/install.sh" site add x.com
+check "o MEOW_NO_EXEC=1 installs without execing" '[ $RC = 0 ] && has meow && ! contains "should-not-exec" && contains "Downloading meow cli (linux/amd64)..." && contains "Checksum verified" && contains "Installed cli edition"'
+
 [ $fails = 0 ] || { echo "$fails failed"; exit 1; }
 echo "all passed"

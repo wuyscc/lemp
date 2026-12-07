@@ -262,16 +262,19 @@ func (u *UI) Run(ctx context.Context, desc string, c sys.Cmd) error {
 		close(stop)
 		<-done
 		fmt.Fprint(u.o.Out, "\r\033[K")
-		col, sym := u.grn, u.symOK
-		if err != nil {
-			col, sym = u.red, u.symErr
-		}
-		fmt.Fprintf(u.o.Out, "  %s%s%s %s %s(%ds)%s\n", col, sym, u.rst, desc, u.dim, int(time.Since(t0).Seconds()), u.rst)
 	}
+	col, sym := u.grn, u.symOK
+	if err != nil {
+		col, sym = u.red, u.symErr
+	}
+	fmt.Fprintf(u.o.Out, "  %s%s%s %s %s(%ds)%s\n", col, sym, u.rst, desc, u.dim, int(time.Since(t0).Seconds()), u.rst)
 	if err == nil {
 		return nil
 	}
-	fmt.Fprint(u.o.Err, u.TailLog(15))
+	if tail := u.TailLog(15); tail != "" {
+		fmt.Fprintf(u.o.Err, "%s  --- last 15 log lines ---%s\n", u.dim, u.rst)
+		fmt.Fprint(u.o.Err, tail)
+	}
 	code := "?"
 	var ee *sys.ExitError
 	if errors.As(err, &ee) {

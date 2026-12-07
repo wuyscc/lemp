@@ -125,7 +125,7 @@ func TestRunOK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eq(t, "out", e.out.String(), "  * say hello\n")
+	eq(t, "out", e.out.String(), "  * say hello\n  + say hello (0s)\n")
 	if !strings.Contains(e.logText(t), "RUN echo hello") {
 		t.Errorf("log: %q", e.logText(t))
 	}
@@ -151,6 +151,12 @@ func TestRunFailure(t *testing.T) {
 	err := e.u.Run(context.Background(), "break it", c)
 	if err == nil || err.Error() != "Failed: break it (full log: "+e.log+")" {
 		t.Fatalf("err: %v", err)
+	}
+	if !strings.Contains(e.out.String(), "  x break it (0s)\n") {
+		t.Errorf("non-TTY failure completion missing from Out: %q", e.out.String())
+	}
+	if !strings.Contains(e.err.String(), "  --- last 15 log lines ---\n") {
+		t.Errorf("log tail header missing from Err: %q", e.err.String())
 	}
 	if !strings.Contains(e.err.String(), "oops") {
 		t.Errorf("log tail missing from Err: %q", e.err.String())
@@ -182,6 +188,15 @@ func TestRunNonExitError(t *testing.T) {
 	err := e.u.Run(context.Background(), "d", sys.Cmd{Name: "x"})
 	if err == nil || !strings.HasPrefix(err.Error(), "Failed: d") {
 		t.Fatalf("err: %v", err)
+	}
+}
+
+func TestRunFailureWithoutLogSkipsTailHeader(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.LogPath = "" })
+	e.fake.On("x", sys.Result{}, errors.New("boom"))
+	_ = e.u.Run(context.Background(), "d", sys.Cmd{Name: "x"})
+	if strings.Contains(e.err.String(), "last 15 log lines") {
+		t.Errorf("unexpected tail header without log: %q", e.err.String())
 	}
 }
 

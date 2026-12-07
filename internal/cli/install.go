@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -19,13 +20,13 @@ import (
 	"meow/internal/core/sys"
 )
 
-func newInstallCmd() *cobra.Command {
+func newInstallCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "install",
 		Short:   "install nginx, a database (MariaDB or MySQL) and PHP-FPM",
 		GroupID: groupSetup,
 		Args:    cobra.NoArgs,
-		RunE:    cliRun(func(e *cliEnv, _ []string) error { return e.runInstall() }),
+		RunE:    cliRun(h, func(e *cliEnv, _ []string) error { return e.runInstall() }),
 	}
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")
 	return cmd
@@ -56,18 +57,8 @@ func (e *cliEnv) runInstall() error {
 	if err := e.freshChecker(d).Check(e.ctx); err != nil {
 		return err
 	}
+	start := time.Now()
 	e.ui.Title(fmt.Sprintf("meow install on %s %s", e.stack.Info.ID, e.stack.Info.Version))
-	e.ui.StepsTotal(6)
-
-	e.ui.Step("Preparing the system")
-	if err := d.Base(e.ctx); err != nil {
-		return err
-	}
-	if _, err := e.lookPath("jq"); err != nil {
-		if err := d.PkgInstall(e.ctx, "Installing jq", "jq"); err != nil {
-			return err
-		}
-	}
 
 	dbEngine, err := e.prompter.Choose("DB_ENGINE", "Database engine", "mariadb", []prompt.Option{
 		{Value: "mariadb", Label: "MariaDB"},
@@ -94,6 +85,25 @@ func (e *cliEnv) runInstall() error {
 	phpVer, err := finder.Pick(e.ctx, e.prompter, "PHP_VERSION", "php", "PHP version", allowEOL)
 	if err != nil {
 		return err
+	}
+
+	dbLabel := ""
+	if dbEngine != "none" {
+		dbLabel = dbEngine + " " + dbVer
+		e.ui.Info("Plan: nginx + %s + PHP %s", dbLabel, phpVer)
+	} else {
+		e.ui.Info("Plan: nginx + PHP %s", phpVer)
+	}
+	e.ui.StepsTotal(6)
+
+	e.ui.Step("Preparing the system")
+	if err := d.Base(e.ctx); err != nil {
+		return err
+	}
+	if _, err := e.lookPath("jq"); err != nil {
+		if err := d.PkgInstall(e.ctx, "Installing jq", "jq"); err != nil {
+			return err
+		}
 	}
 
 	e.ui.Step("Installing nginx")
@@ -180,18 +190,18 @@ func (e *cliEnv) runInstall() error {
 	if err != nil {
 		return err
 	}
+	if len(selected) == 0 {
+		e.ui.Info("No extras selected")
+	}
 	if err := extras.Run(e.ctx, selected, e.extrasHooks(phpVer)); err != nil {
 		return err
 	}
 
-	dbLabel := ""
-	if dbEngine != "" {
-		dbLabel = dbEngine + " " + dbVer
-	}
 	e.ui.Summary("meow install finished",
 		"nginx", e.nginxVersion(),
 		"Database", dbLabel,
 		"PHP", phpVer,
+		"Duration", time.Since(start).Round(time.Second).String(),
 		"Next", "meow site add example.com --db",
 		"Status", "meow status",
 		"Log", e.ui.LogPath(),

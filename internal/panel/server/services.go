@@ -28,21 +28,13 @@ type services struct {
 	h   *rpc.Client
 }
 
-// catalogue mirrors rpc.Units(e), which is the allowlist the helper enforces.
+// catalogue builds the managed service list from live PHP inventory and DB config.
 func (s *services) catalogue(ctx context.Context) []Service {
-	out := []Service{{Unit: "nginx", Name: "nginx", Kind: "nginx"}}
 	phps, _ := livePHPs(ctx, s.env, s.h)
-	for _, p := range phps {
-		if p.FPMService != "" {
-			out = append(out, Service{Unit: p.FPMService, Name: "PHP " + p.Version + " FPM", Kind: "php-fpm"})
-		}
-	}
-	if s.env.DB.Service != "" {
-		name := s.env.DB.Engine
-		if name == "" {
-			name = s.env.DB.Service
-		}
-		out = append(out, Service{Unit: s.env.DB.Service, Name: name, Kind: "database"})
+	units := rpc.Services(phps, s.env.DB)
+	out := make([]Service, 0, len(units))
+	for _, u := range units {
+		out = append(out, Service{Unit: u.Unit, Name: u.Name, Kind: u.Kind})
 	}
 	return out
 }

@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
-	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/stack"
-	"meow/internal/core/state"
 )
 
 func newServiceCmd(h Host) *cobra.Command {
@@ -30,9 +28,9 @@ func newServiceCmd(h Host) *cobra.Command {
 			}
 			var units []string
 			if len(args) == 0 {
-				units = stackServiceUnits(e, env)
+				units = stack.ServiceUnits(env, e.stack.Distro)
 			} else {
-				units, err = resolveServiceUnits(e, env, args[0])
+				units, err = stack.ResolveServiceUnits(env, e.stack.Distro, args[0])
 				if err != nil {
 					return err
 				}
@@ -64,7 +62,7 @@ func newServiceCmd(h Host) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				units, err := resolveServiceUnits(e, env, args[0])
+				units, err := stack.ResolveServiceUnits(env, e.stack.Distro, args[0])
 				if err != nil {
 					return err
 				}
@@ -94,37 +92,4 @@ func newServiceCmd(h Host) *cobra.Command {
 		}),
 	)
 	return root
-}
-
-func stackServiceUnits(e *cliEnv, env *state.Env) []string {
-	units := []string{"nginx"}
-	if db := stack.DBServiceUnit(env); db != "" {
-		units = append(units, db)
-	}
-	units = append(units, stack.PHPServiceUnits(env, e.stack.Distro)...)
-	return units
-}
-
-func resolveServiceUnits(e *cliEnv, env *state.Env, target string) ([]string, error) {
-	t := strings.TrimSpace(target)
-	if t == "" || strings.ContainsAny(t, " \t\n\r") {
-		return nil, fmt.Errorf("invalid service unit %q", target)
-	}
-	switch t {
-	case "nginx":
-		return []string{"nginx"}, nil
-	case "db":
-		if u := stack.DBServiceUnit(env); u != "" {
-			return []string{u}, nil
-		}
-		return nil, fmt.Errorf("no database service is installed")
-	case "php":
-		units := stack.PHPServiceUnits(env, e.stack.Distro)
-		if len(units) == 0 {
-			return nil, fmt.Errorf("no PHP-FPM service is installed")
-		}
-		return units, nil
-	default:
-		return []string{t}, nil
-	}
 }

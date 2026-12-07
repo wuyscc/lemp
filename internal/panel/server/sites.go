@@ -260,11 +260,6 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 }
 
 func (s *sites) hasPHP(v string) bool {
-	for _, p := range s.env.PHP {
-		if p.Ver == v {
-			return true
-		}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
 	vers, _ := s.currentPHPs(ctx)

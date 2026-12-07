@@ -188,7 +188,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("create %d %v", code, out)
 	}
-	if want := []string{rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	d := out["data"].(map[string]any)
@@ -225,7 +225,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("update %d %v", code, out)
 	}
-	if want := []string{rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err == nil {
@@ -248,7 +248,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code, _ = se.req(t, "PUT", "/api/v1/sites/"+id, upd); code != 200 {
 		t.Fatalf("disable %d", code)
 	}
-	if want := []string{rpc.ActionNginxDeleteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionNginxDeleteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.nginx, "example.com.conf")); err == nil {
@@ -330,7 +330,7 @@ func TestSiteValidation(t *testing.T) {
 		t.Fatal(code)
 	}
 	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
-	if c, _, f := errOf(out); code != 409 || c != "conflict" || f["domain"] == "" || len(se.h.calls) != 0 {
+	if c, _, f := errOf(out); code != 409 || c != "conflict" || f["domain"] == "" || !reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPList}) {
 		t.Fatalf("duplicate: %d %v %v", code, out, se.h.calls)
 	}
 }
@@ -344,7 +344,7 @@ func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	// stepPlan removed the pool that had already been written
-	if want := []string{rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err == nil {
@@ -408,6 +408,7 @@ func TestSiteUpdateFailureRestoresPreviousConfig(t *testing.T) {
 		t.Fatalf("expected unfinished rollback note, got %q", msg)
 	}
 	want := []string{
+		rpc.ActionPHPList,
 		rpc.ActionPHPWritePool,
 		rpc.ActionNginxWriteVhost,
 		rpc.ActionPHPDeletePool,
@@ -503,7 +504,7 @@ func TestPHPEndpoints(t *testing.T) {
 
 	code, out = se.req(t, "PUT", "/api/v1/php/8.2/ini", map[string]any{"ini": map[string]any{"memory_limit": 512, "max_input_vars": 3000}})
 	if code != 200 || out["data"].(map[string]any)["ini"].(map[string]any)["memory_limit"] != 512.0 ||
-		!reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPWriteIni}) {
+		!reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPList, rpc.ActionPHPWriteIni, rpc.ActionPHPList}) {
 		t.Fatalf("%d %v %v", code, out, se.h.calls)
 	}
 	_, out = se.req(t, "GET", "/api/v1/php", nil)
@@ -552,14 +553,14 @@ func TestPHPExtEndpoints(t *testing.T) {
 	// Add extensions (202 async job).
 	se.h.calls = nil
 	code, out = se.req(t, "POST", "/api/v1/php/8.3/extensions", map[string]any{"extensions": []string{"redis", "imagick"}})
-	if code != 202 || !reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPExtAdd}) {
+	if code != 202 || !reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPList, rpc.ActionPHPExtAdd}) {
 		t.Fatalf("POST extensions: %d %v calls=%v", code, out, se.h.calls)
 	}
 
 	// Delete extension (202 async job).
 	se.h.calls = nil
 	code, out = se.req(t, "DELETE", "/api/v1/php/8.3/extensions/redis", nil)
-	if code != 202 || !reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPExtRemove}) {
+	if code != 202 || !reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPList, rpc.ActionPHPExtRemove}) {
 		t.Fatalf("DELETE extension: %d %v calls=%v", code, out, se.h.calls)
 	}
 
@@ -586,5 +587,58 @@ func TestPHPExtEndpoints(t *testing.T) {
 	}
 	if c, _ := se.req(t, "DELETE", "/api/v1/php/8.3/extensions/BadExt", nil); c != 422 {
 		t.Errorf("DELETE BadExt: got %d, want 422", c)
+	}
+}
+
+func TestPHPRemovedAtRuntime(t *testing.T) {
+	se := newSiteEnv(t)
+	// Startup se.env.PHP has both 8.3 and 8.2, but live helper reports only 8.3 (active).
+	live := []rpc.PHPVersionInfo{
+		{Version: "8.3", FPMService: "php8.3-fpm", Active: true, Default: true},
+	}
+	se.h.on = func(action string, args any) (any, bool) {
+		if action == rpc.ActionPHPList {
+			return rpc.PHPListResult{Versions: live, Available: []string{"8.2"}}, true
+		}
+		return nil, false
+	}
+
+	// hasPHP must reject 8.2 even though it is in startup s.env.PHP.
+	s82 := site("removed.example.com")
+	s82["php_version"] = "8.2"
+	code, out := se.req(t, "POST", "/api/v1/sites", s82)
+	if _, _, f := errOf(out); code != 422 || f["php_version"] == "" {
+		t.Fatalf("expected 422 for removed PHP 8.2, got %d %v", code, out)
+	}
+
+	// phpVersion must return 404 for removed 8.2.
+	if code, out := se.req(t, "PUT", "/api/v1/php/8.2/ini", map[string]any{"ini": map[string]any{}}); code != 404 {
+		t.Fatalf("expected 404 for removed PHP 8.2 ini, got %d %v", code, out)
+	}
+
+	// phpVersion must return live Active: true for 8.3 rather than stale Active: false.
+	code, out = se.req(t, "PUT", "/api/v1/php/8.3/ini", map[string]any{"ini": map[string]any{"memory_limit": 256}})
+	if code != 200 || out["data"].(map[string]any)["active"] != true {
+		t.Fatalf("expected 200 with active=true for 8.3, got %d %v", code, out)
+	}
+
+	// Services catalogue must not include removed php8.2-fpm.
+	code, out = se.req(t, "GET", "/api/v1/services", nil)
+	if code != 200 {
+		t.Fatalf("services: %d %v", code, out)
+	}
+	for _, r := range rowsOf(out) {
+		if r["unit"] == "php8.2-fpm" {
+			t.Fatalf("removed php8.2-fpm still in services: %v", out)
+		}
+	}
+
+	// Even when all PHPs are removed at runtime, livePHPs must not fall back to stale s.env.PHP.
+	live = []rpc.PHPVersionInfo{}
+	if code, out := se.req(t, "POST", "/api/v1/sites", site("allgone.example.com")); code != 422 {
+		t.Fatalf("expected 422 when all PHPs removed, got %d %v", code, out)
+	}
+	if code, out := se.req(t, "PUT", "/api/v1/php/8.3/ini", map[string]any{"ini": map[string]any{}}); code != 404 {
+		t.Fatalf("expected 404 when all PHPs removed, got %d %v", code, out)
 	}
 }

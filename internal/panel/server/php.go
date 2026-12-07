@@ -11,7 +11,6 @@ import (
 
 	"meow/internal/core/stack/php"
 	"meow/internal/core/state"
-	"meow/internal/core/versions"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
@@ -30,31 +29,19 @@ type iniReq struct {
 
 func livePHPs(ctx context.Context, env *state.Env, h *rpc.Client) ([]rpc.PHPVersionInfo, []string) {
 	if h != nil {
-		if res, err := h.PHPList(ctx); err == nil && len(res.Versions) > 0 {
+		if res, err := h.PHPList(ctx); err == nil && (res.Versions != nil || res.Available != nil) {
 			return res.Versions, res.Available
 		}
 	}
-	installed := make(map[string]bool, len(env.PHP))
 	vers := make([]rpc.PHPVersionInfo, 0, len(env.PHP))
 	for i, p := range env.PHP {
-		installed[p.Ver] = true
 		vers = append(vers, rpc.PHPVersionInfo{
 			Version:    p.Ver,
 			FPMService: p.FPMService,
 			Default:    i == 0,
 		})
 	}
-	now := time.Now()
-	var avail []string
-	for _, r := range versions.FallbackRows("php") {
-		if !installed[r.Version] && versions.Status(r.EOL, now) != "EOL" {
-			avail = append(avail, r.Version)
-		}
-	}
-	if avail == nil {
-		avail = []string{}
-	}
-	return vers, avail
+	return vers, []string{}
 }
 
 func (s *sites) currentPHPs(ctx context.Context) ([]rpc.PHPVersionInfo, []string) {
@@ -98,11 +85,6 @@ func (s *sites) phpVersionWith(ver, fpmService string, active, def bool) (*phpVe
 }
 
 func (s *sites) phpVersion(ver string) (*phpVersion, error) {
-	for i, p := range s.env.PHP {
-		if p.Ver == ver {
-			return s.phpVersionWith(p.Ver, p.FPMService, false, i == 0)
-		}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
 	list, _ := s.currentPHPs(ctx)

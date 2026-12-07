@@ -241,6 +241,37 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// assertVhostMatchesBashWithIsolatedPool verifies Go's per-vhost PHP-FPM pool
+// isolation (an intentional improvement over bash's shared pool) and checks that
+// the rest of the rendered nginx vhost matches bash verbatim.
+func assertVhostMatchesBashWithIsolatedPool(t *testing.T, bashRoot, goRoot, domain string) {
+	t.Helper()
+	relPath := filepath.Join("etc/nginx/conf.d", domain+".conf")
+	bBytes, err := os.ReadFile(filepath.Join(bashRoot, relPath))
+	if err != nil {
+		t.Fatalf("read bash %s: %v", relPath, err)
+	}
+	gBytes, err := os.ReadFile(filepath.Join(goRoot, relPath))
+	if err != nil {
+		t.Fatalf("read go %s: %v", relPath, err)
+	}
+	wantSock := "unix:/run/php/php8.3-fpm-" + domain + ".sock"
+	gStr := string(gBytes)
+	if !strings.Contains(gStr, wantSock) {
+		t.Fatalf("go vhost %s missing isolated socket %q:\n%s", relPath, wantSock, gStr)
+	}
+	poolPath := filepath.Join(goRoot, "etc/php/8.3/fpm/pool.d", domain+".conf")
+	if _, err := os.Stat(poolPath); err != nil {
+		t.Fatalf("go missing isolated PHP-FPM pool %s: %v", poolPath, err)
+	}
+
+	bNorm := normalizeRoot(string(bBytes), bashRoot)
+	gNorm := normalizeRoot(strings.ReplaceAll(gStr, wantSock, "unix:/run/php/php8.3-fpm.sock"), goRoot)
+	if bNorm != gNorm {
+		t.Fatalf("file %s differs beyond isolated socket:\n--- bash ---\n%s\n--- go ---\n%s", relPath, bNorm, gNorm)
+	}
+}
+
 func TestParitySiteAddTypes(t *testing.T) {
 	e := newParityEnv(t)
 	cases := []struct {
@@ -257,7 +288,11 @@ func TestParitySiteAddTypes(t *testing.T) {
 			fmt.Sprintf("site_add %s --type %s", tc.domain, tc.typ),
 			"site", "add", tc.domain, "--type", tc.typ,
 		)
-		assertFilesIdentical(t, e.bashRoot, e.goRoot, filepath.Join("etc/nginx/conf.d", tc.domain+".conf"))
+		if tc.typ == "static" {
+			assertFilesIdentical(t, e.bashRoot, e.goRoot, filepath.Join("etc/nginx/conf.d", tc.domain+".conf"))
+		} else {
+			assertVhostMatchesBashWithIsolatedPool(t, e.bashRoot, e.goRoot, tc.domain)
+		}
 	}
 	assertFilesIdentical(t, e.bashRoot, e.goRoot, "etc/nginx/conf.d/snippets/meow-php.conf")
 }
@@ -285,7 +320,7 @@ func TestParityPMAAttach(t *testing.T) {
 	e.runBoth("site_add pma.example.com --type php", "site", "add", "pma.example.com", "--type", "php")
 	e.runBoth("pma_attach pma.example.com", "pma", "attach", "pma.example.com")
 
-	assertFilesIdentical(t, e.bashRoot, e.goRoot, "etc/nginx/conf.d/pma.example.com.conf")
+	assertVhostMatchesBashWithIsolatedPool(t, e.bashRoot, e.goRoot, "pma.example.com")
 	assertFilesIdentical(t, e.bashRoot, e.goRoot, "etc/nginx/conf.d/snippets/pma.conf")
 }
 

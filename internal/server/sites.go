@@ -314,17 +314,21 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 			return nil, &api.Error{Status: fiber.StatusConflict, Code: "conflict", Message: "a site with this domain already exists",
 				Fields: []api.FieldError{{Field: "domain", Message: "already exists"}}}
 		}
-		if err := s.apply(ctx, nil, st); err != nil {
-			return nil, err
-		}
-		now := time.Now().Unix()
-		res, err := s.db.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
+		var id int64
+		plan := newStepPlan(ctx, s.h, helperErr)
+		s.planTransition(plan, nil, st)
+		plan.do("insert site row", func() error {
+			now := time.Now().Unix()
+			res, err := s.db.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
-		if err != nil {
-			s.revert(ctx, st, nil)
+			if err == nil {
+				id, _ = res.LastInsertId()
+			}
+			return err
+		}, nil)
+		if err := plan.run(); err != nil {
 			return nil, err
 		}
-		id, _ := res.LastInsertId()
 		return s.get(strconv.FormatInt(id, 10))
 	})
 }
@@ -351,13 +355,14 @@ func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := s.apply(ctx, prev, st); err != nil {
-			return nil, err
-		}
-		_, err = s.db.Exec(`UPDATE sites SET domain = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
+		plan := newStepPlan(ctx, s.h, helperErr)
+		s.planTransition(plan, prev, st)
+		plan.do("update site row", func() error {
+			_, err := s.db.Exec(`UPDATE sites SET domain = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
 		pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, updated_at = ? WHERE id = ?`, append(s.values(st), time.Now().Unix(), prev.ID)...)
-		if err != nil {
-			s.revert(ctx, st, prev)
+			return err
+		}, nil)
+		if err := plan.run(); err != nil {
 			return nil, err
 		}
 		return s.get(id)
@@ -407,7 +412,7 @@ type importReq struct {
 }
 
 // importSites adopts installer vhosts: it records the parsed settings and
-// leaves the vhost alone until the site is saved (see applyOnce).
+// leaves the vhost alone until the site is saved (see planTransition).
 func (s *sites) importSites(c fiber.Ctx) error {
 	in, err := api.Bind[importReq](c)
 	if err != nil {
@@ -485,12 +490,14 @@ func (s *sites) deleteSite(id string) error {
 		if err != nil {
 			return err
 		}
-		if err := s.apply(ctx, prev, nil); err != nil {
-			return err
-		}
 		hadCron := cronCount(s.db, prev.ID) > 0
-		if _, err := s.db.Exec(`DELETE FROM sites WHERE id = ?`, prev.ID); err != nil {
-			s.revert(ctx, nil, prev)
+		plan := newStepPlan(ctx, s.h, helperErr)
+		s.planTransition(plan, prev, nil)
+		plan.do("delete site row", func() error {
+			_, err := s.db.Exec(`DELETE FROM sites WHERE id = ?`, prev.ID)
+			return err
+		}, nil)
+		if err := plan.run(); err != nil {
 			return err
 		}
 		if hadCron {
@@ -511,23 +518,6 @@ func (s *sites) values(st *Site) []any {
 	return []any{st.Domain, st.Status, st.PHPVersion, st.Root, string(r), user, st.authHash, st.Pool.PM, st.Pool.MaxChildren, string(i), st.SSL, st.Imported, st.Monitor, st.MonitorPath, string(sn)}
 }
 
-// apply moves the helper-managed config from site old to site new (either
-// may be nil). On failure it tries to restore old's config.
-func (s *sites) apply(ctx context.Context, old, new *Site) error {
-	err := s.applyOnce(ctx, old, new)
-	if err != nil {
-		s.revert(ctx, new, old)
-		return helperErr(err)
-	}
-	return nil
-}
-
-func (s *sites) revert(ctx context.Context, from, to *Site) {
-	if err := s.applyOnce(ctx, from, to); err != nil {
-		log.Printf("sites: revert failed: %v", err)
-	}
-}
-
 // files reports what an active site needs: a vhost and maybe a pool. An
 // imported site's vhost is the installer's, and it runs on the installer's
 // shared pool: the panel manages neither until the site is saved.
@@ -538,41 +528,52 @@ func files(st *Site) (vhost bool, php string) {
 	return true, st.PHPVersion
 }
 
-func (s *sites) applyOnce(ctx context.Context, old, new *Site) error {
+// planTransition appends the helper steps (and their inverses) needed to move
+// the host config from old to new (either may be nil). An imported site's
+// vhost is left without an inverse: the panel cannot recreate the installer's
+// unmanaged file once overwritten or removed.
+func (s *sites) planTransition(plan *stepPlan, old, new *Site) {
 	ov, op := files(old)
 	nv, np := files(new)
 	adopt := old != nil && old.Imported
 	if adopt {
 		op = "" // no panel pool exists for it
 	}
-	if new != nil && new.Imported {
-		// Back to the adopted state (a revert): the installer's vhost was never
-		// replaced; only the pool of the failed save is dropped.
-		if op != "" {
-			return s.h.Call(ctx, helper.ActionPHPDeletePool, helper.DeletePoolArgs{Domain: old.Domain, PHP: op}, nil)
-		}
-		return nil
-	}
 	if np != "" {
-		if err := s.h.Call(ctx, helper.ActionPHPWritePool, helper.PoolArgs{Domain: new.Domain, PHP: np,
-			PM: new.Pool.PM, MaxChildren: new.Pool.MaxChildren, Ini: new.Ini}, nil); err != nil {
-			return err
+		undoAction, undoArgs := helper.ActionPHPDeletePool, any(helper.DeletePoolArgs{Domain: new.Domain, PHP: np})
+		if op == np {
+			undoAction, undoArgs = helper.ActionPHPWritePool, poolArgs(old, op)
 		}
+		plan.call("write php pool "+new.Domain, helper.ActionPHPWritePool, poolArgs(new, np), undoAction, undoArgs)
 	}
 	if nv {
-		a := vhostArgs(new, np, adopt)
-		if err := s.h.Call(ctx, helper.ActionNginxWriteVhost, a, nil); err != nil {
-			return err
+		var undoAction string
+		var undoArgs any
+		switch {
+		case adopt:
+			// installer's vhost cannot be restored once replaced
+		case ov:
+			undoAction, undoArgs = helper.ActionNginxWriteVhost, vhostArgs(old, op, false)
+		default:
+			undoAction, undoArgs = helper.ActionNginxDeleteVhost, helper.DeleteVhostArgs{Domain: new.Domain}
 		}
+		plan.call("write nginx vhost "+new.Domain, helper.ActionNginxWriteVhost, vhostArgs(new, np, adopt), undoAction, undoArgs)
 	} else if ov {
-		if err := s.h.Call(ctx, helper.ActionNginxDeleteVhost, helper.DeleteVhostArgs{Domain: old.Domain, Adopt: adopt}, nil); err != nil {
-			return err
+		var undoAction string
+		var undoArgs any
+		if !adopt {
+			undoAction, undoArgs = helper.ActionNginxWriteVhost, vhostArgs(old, op, false)
 		}
+		plan.call("delete nginx vhost "+old.Domain, helper.ActionNginxDeleteVhost, helper.DeleteVhostArgs{Domain: old.Domain, Adopt: adopt}, undoAction, undoArgs)
 	}
 	if op != "" && op != np {
-		return s.h.Call(ctx, helper.ActionPHPDeletePool, helper.DeletePoolArgs{Domain: old.Domain, PHP: op}, nil)
+		plan.call("delete php pool "+old.Domain, helper.ActionPHPDeletePool, helper.DeletePoolArgs{Domain: old.Domain, PHP: op},
+			helper.ActionPHPWritePool, poolArgs(old, op))
 	}
-	return nil
+}
+
+func poolArgs(st *Site, php string) helper.PoolArgs {
+	return helper.PoolArgs{Domain: st.Domain, PHP: php, PM: st.Pool.PM, MaxChildren: st.Pool.MaxChildren, Ini: st.Ini}
 }
 
 // vhostArgs is what the helper needs to render a site's vhost.

@@ -35,16 +35,11 @@ var tmplFS embed.FS
 
 var tmpl = template.Must(template.New("").Option("missingkey=error").ParseFS(tmplFS, "templates/*.tmpl"))
 
-type kv struct {
-	Key   string
-	Value string
-}
-
 // iniPairs renders an allowlisted ini map in stable key order.
-func iniPairs(m map[string]int) []kv {
-	out := make([]kv, 0, len(m))
+func iniPairs(m map[string]int) []site.PoolIni {
+	out := make([]site.PoolIni, 0, len(m))
 	for k, v := range m {
-		out = append(out, kv{k, strconv.Itoa(v) + IniLimits[k].Unit})
+		out = append(out, site.PoolIni{Key: k, Value: strconv.Itoa(v) + IniLimits[k].Unit})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
@@ -61,7 +56,7 @@ func render(name string, data any) (string, error) {
 // sockPath names the socket per version so two pools of one domain (during a
 // version switch) never share a socket.
 func sockPath(p *state.PHP, domain string) string {
-	return p.SockDir + "/lemp-" + domain + "-php" + strings.ReplaceAll(p.Ver, ".", "") + ".sock"
+	return site.PanelPoolSpec.SockPath(p.SockDir, p.Ver, domain)
 }
 
 func (s *Server) sock(ver, domain string) string { return sockPath(s.php[ver], domain) }
@@ -69,7 +64,7 @@ func (s *Server) sock(ver, domain string) string { return sockPath(s.php[ver], d
 // sessionDir is the per-site PHP session dir: helper-fixed, outside the doc root.
 func (s *Server) sessionDir(domain string) string { return s.cfg.SessionDir + "/" + domain }
 
-func poolFile(domain string) string { return "lemp-" + domain + ".conf" }
+func poolFile(domain string) string { return site.PanelPoolSpec.ConfFile(domain) }
 
 // renderVhost renders conf.d/<domain>.conf. prev is the vhost being replaced
 // (zero if none): its installer type and www alias are kept. certDir is the
@@ -94,14 +89,17 @@ func (s *Server) renderVhost(a VhostArgs, prev site.Vhost, certDir string) (stri
 }
 
 func (s *Server) renderPool(a PoolArgs) (string, error) {
-	return render("pool.conf.tmpl", struct {
-		PoolArgs
-		User, Sock, SiteDir, SessionDir string
-		Start, MaxSpare                 int
-		Ini                             []kv
-	}{PoolArgs: a, User: s.cfg.WebUser, Sock: s.sock(a.PHP, a.Domain), SiteDir: path.Join(s.cfg.SitesRoot, a.Domain),
-		SessionDir: s.sessionDir(a.Domain),
-		Start:      max(1, a.MaxChildren/4), MaxSpare: max(1, a.MaxChildren/2), Ini: iniPairs(a.Ini)})
+	return site.RenderPool(site.PoolConfig{
+		Header:      site.PanelPoolSpec.Header,
+		Domain:      a.Domain,
+		User:        s.cfg.WebUser,
+		Sock:        s.sock(a.PHP, a.Domain),
+		PM:          a.PM,
+		MaxChildren: a.MaxChildren,
+		SiteDir:     path.Join(s.cfg.SitesRoot, a.Domain),
+		SessionDir:  s.sessionDir(a.Domain),
+		Ini:         iniPairs(a.Ini),
+	}), nil
 }
 
 func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, error) {

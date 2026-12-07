@@ -332,8 +332,8 @@ func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 	if code != 422 || c != "nginx_test_failed" || strings.Contains(msg, "emerg") || strings.Contains(msg, "/etc") {
 		t.Fatalf("%d %v", code, out)
 	}
-	// revert removed the pool that had already been written
-	if want := []string{helper.ActionPHPWritePool, helper.ActionNginxWriteVhost, helper.ActionNginxDeleteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	// stepPlan removed the pool that had already been written
+	if want := []string{helper.ActionPHPWritePool, helper.ActionNginxWriteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err == nil {
@@ -355,6 +355,61 @@ func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 		if code != want[0] || c != want[1] || strings.Contains(msg, "/") {
 			t.Errorf("%v: %d %v", err, code, out)
 		}
+	}
+}
+
+func TestSiteRollbackFailureSurfacesUnfinishedNote(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "nginx: [emerg] bad"}
+	se.h.fail[helper.ActionPHPDeletePool] = &helper.Error{Code: helper.CodeIO, Message: "disk error"}
+
+	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
+	c, msg, _ := errOf(out)
+	if code != 422 || c != "nginx_test_failed" {
+		t.Fatalf("want 422 nginx_test_failed, got %d %v", code, out)
+	}
+	if !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "write php pool example.com") {
+		t.Fatalf("expected unfinished rollback note, got %q", msg)
+	}
+}
+
+func TestSiteUpdateFailureRestoresPreviousConfig(t *testing.T) {
+	se := newSiteEnv(t)
+	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	id := fmt.Sprint(out["data"].(map[string]any)["id"])
+
+	// Fail deleting the old 8.3 pool during a 8.3 -> 8.2 update.
+	se.h.fail[helper.ActionPHPDeletePool] = &helper.Error{Code: helper.CodePHPTestFailed, Message: "fpm failed"}
+	upd := site("example.com")
+	upd["php_version"] = "8.2"
+	upd["basic_auth"] = map[string]any{"user": "admin"}
+	code, out = se.req(t, "PUT", "/api/v1/sites/"+id, upd)
+	c, msg, _ := errOf(out)
+	if code != 422 || c != "php_test_failed" {
+		t.Fatalf("want 422 php_test_failed, got %d %v", code, out)
+	}
+	// Delete of 8.2 pool was also blocked by se.h.fail[ActionPHPDeletePool], so rollback note must appear,
+	// while nginx vhost for 8.3 was still restored.
+	if !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "write php pool example.com") {
+		t.Fatalf("expected unfinished rollback note, got %q", msg)
+	}
+	want := []string{
+		helper.ActionPHPWritePool,
+		helper.ActionNginxWriteVhost,
+		helper.ActionPHPDeletePool,
+		helper.ActionNginxWriteVhost,
+		helper.ActionPHPDeletePool,
+	}
+	if !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls = %v, want %v", se.h.calls, want)
+	}
+	// DB row still has php_version 8.3
+	_, out = se.req(t, "GET", "/api/v1/sites/"+id, nil)
+	if out["data"].(map[string]any)["php_version"] != "8.3" {
+		t.Fatalf("php_version changed despite failure: %v", out)
 	}
 }
 

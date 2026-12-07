@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"meow/internal/core/fsx"
 	"meow/internal/core/prompt"
 	"meow/internal/core/render"
 	"meow/internal/core/secrets"
@@ -75,9 +76,92 @@ func trimRoot(p string) string {
 	return t
 }
 
+// SiteUser returns a deterministic, <= 32-character system username for
+// domain. If "site_" + sanitized domain exceeds 32 characters, it truncates
+// and appends a 6-character SHA-256 hex suffix so long domains never collide.
+func SiteUser(domain string) string {
+	d := strings.ToLower(strings.TrimSpace(domain))
+	sanitized := nonAlnumRe.ReplaceAllString(d, "_")
+	name := "site_" + sanitized
+	if len(name) <= 32 {
+		return name
+	}
+	sum := sha256.Sum256([]byte(d))
+	suffix := hex.EncodeToString(sum[:3])
+	const prefixLen = 32 - 5 - 1 - 6 // "site_" + prefix + "_" + 6 hex = 32
+	return "site_" + sanitized[:prefixLen] + "_" + suffix
+}
+
+func (m *Manager) sockDir(ver string) string {
+	if m.Distro != nil {
+		return filepath.Dir(m.Distro.PHPSock(ver))
+	}
+	for _, p := range m.Env.PHP {
+		if p.Ver == ver && p.SockDir != "" {
+			return p.SockDir
+		}
+	}
+	return "/run/php"
+}
+
+func (m *Manager) poolDir(ver string) string {
+	var dir string
+	if m.Distro != nil {
+		dir = filepath.Dir(m.Distro.PHPPoolFile(ver))
+	} else {
+		for _, p := range m.Env.PHP {
+			if p.Ver == ver && p.PoolDir != "" {
+				dir = p.PoolDir
+				break
+			}
+		}
+	}
+	if dir == "" {
+		if m.Env.Family == "rhel" {
+			vv := strings.ReplaceAll(ver, ".", "")
+			dir = "/etc/opt/remi/php" + vv + "/php-fpm.d"
+		} else {
+			dir = "/etc/php/" + ver + "/fpm/pool.d"
+		}
+	}
+	return filepath.Join(m.State.Root, dir)
+}
+
+func (m *Manager) sitePHPSock(ver, domain string) string {
+	return PoolSockPath(m.sockDir(ver), ver, domain)
+}
+
+func (m *Manager) sitePoolFile(ver, domain string) string {
+	return PoolConfPath(m.poolDir(ver), domain)
+}
+
+func (m *Manager) ensureSiteUser(ctx context.Context, siteUser string) error {
+	if m.Runner != nil {
+		if m.drySkip("Creating system user " + siteUser) {
+			return nil
+		}
+		return sys.EnsureSystemUser(ctx, m.Runner, siteUser, "")
+	}
+	return m.run(ctx, "Creating system user "+siteUser, sys.Cmd{
+		Name: "useradd",
+		Args: []string{"--system", "--user-group", "--no-create-home", "--shell", "/usr/sbin/nologin", siteUser},
+	})
+}
+
+func (m *Manager) removeSiteUser(ctx context.Context, siteUser string) error {
+	if m.Runner == nil {
+		return nil
+	}
+	if m.drySkip("Removing system user " + siteUser) {
+		return nil
+	}
+	return sys.RemoveSystemUser(ctx, m.Runner, siteUser)
+}
+
 // Distro is what site management needs from the distro adapter.
 type Distro interface {
 	PHPSock(ver string) string
+	PHPPoolFile(ver string) string
 	SELinuxPath(ctx context.Context, dir, typ string) error
 }
 
@@ -218,6 +302,12 @@ func (m *Manager) run(ctx context.Context, desc string, c sys.Cmd) error {
 	return errors.New("runner is not configured")
 }
 
+func (m *Manager) cmdRunner(desc string) sys.Runner {
+	return sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+		return sys.Result{}, m.run(ctx, desc, c)
+	})
+}
+
 func (m *Manager) mkdirAll(dir string, mode os.FileMode) error {
 	if m.UI != nil {
 		return m.UI.MkdirAll(dir, mode)
@@ -311,19 +401,7 @@ func writableDirs(siteType string) []string {
 // contexts to base for siteType.
 func (m *Manager) FixPermissions(ctx context.Context, base, siteType string) error {
 	webUser := m.webUser()
-	if err := m.run(ctx, "Setting ownership on "+base, sys.Cmd{
-		Name: "chown", Args: []string{"-R", "root:" + webUser, base},
-	}); err != nil {
-		return err
-	}
-	if err := m.run(ctx, "Setting directory permissions on "+base, sys.Cmd{
-		Name: "find", Args: []string{base, "-type", "d", "-exec", "chmod", "750", "{}", "+"},
-	}); err != nil {
-		return err
-	}
-	if err := m.run(ctx, "Setting file permissions on "+base, sys.Cmd{
-		Name: "find", Args: []string{base, "-type", "f", "-exec", "chmod", "640", "{}", "+"},
-	}); err != nil {
+	if err := sys.SetWebTreePerms(ctx, m.cmdRunner("Setting permissions on "+base), base, "root", webUser, "750", "640"); err != nil {
 		return err
 	}
 	writable := writableDirs(siteType)
@@ -332,9 +410,7 @@ func (m *Manager) FixPermissions(ctx context.Context, base, siteType string) err
 		if err := m.mkdirAll(dir, 0o750); err != nil {
 			return err
 		}
-		if err := m.run(ctx, "Setting writable ownership on "+dir, sys.Cmd{
-			Name: "chown", Args: []string{"-R", webUser + ":" + webUser, dir},
-		}); err != nil {
+		if err := sys.ChownR(ctx, m.cmdRunner("Setting writable ownership on "+dir), dir, webUser, webUser); err != nil {
 			return err
 		}
 		if err := m.run(ctx, "Setting writable permissions on "+dir, sys.Cmd{
@@ -429,7 +505,7 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 		s.DBName, s.DBUser, s.DBPass = prov.Name, prov.User, prov.Pass
 	}
 
-	if err := os.MkdirAll(docroot, 0o755); err != nil {
+	if err := os.MkdirAll(docroot, 0o750); err != nil {
 		return AddResult{}, err
 	}
 	if opts.AppHook != nil {
@@ -448,7 +524,19 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 		}
 	}
 
+	siteUser := SiteUser(domain)
+	if err := m.ensureSiteUser(ctx, siteUser); err != nil {
+		return AddResult{}, err
+	}
 	if err := m.FixPermissions(ctx, base, siteType); err != nil {
+		return AddResult{}, err
+	}
+	if err := sys.ChownR(ctx, m.cmdRunner("Setting isolated ownership on "+base), base, siteUser, m.webUser()); err != nil {
+		return AddResult{}, err
+	}
+	if err := m.run(ctx, "Setting docroot permissions on "+docroot, sys.Cmd{
+		Name: "chmod", Args: []string{"0750", docroot},
+	}); err != nil {
 		return AddResult{}, err
 	}
 	if err := m.PHPCfg.EnsureSnippet(m.defaultPHP()); err != nil {
@@ -468,7 +556,11 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 		pmaLine = "    include " + snip + ";"
 	}
 	sock := ""
-	if m.Distro != nil {
+	var poolFile string
+	if siteType != "static" {
+		sock = m.sitePHPSock(phpv, domain)
+		poolFile = m.sitePoolFile(phpv, domain)
+	} else if m.Distro != nil {
 		sock = m.Distro.PHPSock(phpv)
 	}
 	body, err := render.FS(templates.FS, "vhost-"+siteType+".conf", map[string]string{
@@ -486,15 +578,46 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	if m.Txn == nil {
 		return AddResult{}, errors.New("transaction manager is required")
 	}
-	if err := m.Txn.Begin(conf); err != nil {
+	var txnFiles []string
+	var commitTargets []string
+	if poolFile != "" {
+		if err := os.MkdirAll(filepath.Dir(poolFile), 0o755); err != nil {
+			return AddResult{}, err
+		}
+		txnFiles = []string{poolFile, conf}
+		commitTargets = []string{"php-fpm:" + phpv, "nginx"}
+	} else {
+		txnFiles = []string{conf}
+		commitTargets = []string{"nginx"}
+	}
+	if err := m.Txn.Begin(txnFiles...); err != nil {
 		return AddResult{}, err
+	}
+	if poolFile != "" {
+		poolBody := RenderPool(PoolConfig{
+			Domain:          domain,
+			User:            siteUser,
+			ListenUser:      m.webUser(),
+			Sock:            sock,
+			PM:              "dynamic",
+			MaxChildren:     5,
+			StartServers:    2,
+			MinSpareServers: 1,
+			MaxSpareServers: 3,
+			MaxRequests:     500,
+		})
+		if err := fsx.WriteFile(poolFile, []byte(poolBody), 0o644); err != nil {
+			_ = m.Txn.Rollback()
+			return AddResult{}, err
+		}
+		m.ok("Wrote " + poolFile)
 	}
 	if err := m.vhosts().Write(domain, siteType, phpv, base, body); err != nil {
 		_ = m.Txn.Rollback()
 		return AddResult{}, err
 	}
 	m.ok("Wrote " + conf)
-	if err := m.Txn.Commit(ctx, false, "nginx"); err != nil {
+	if err := m.Txn.Commit(ctx, false, commitTargets...); err != nil {
 		return AddResult{}, err
 	}
 
@@ -580,17 +703,41 @@ func (m *Manager) Remove(ctx context.Context, domain string) error {
 		return nil
 	}
 	base, _ := vh.Get(d, "root")
+	siteType, _ := vh.Get(d, "type")
+	phpv, _ := vh.Get(d, "php")
+	var poolFile string
+	if siteType != "static" && phpv != "" {
+		cand := m.sitePoolFile(phpv, d)
+		if _, err := os.Stat(cand); err == nil {
+			poolFile = cand
+		}
+	}
 	if m.Txn == nil {
 		return errors.New("transaction manager is required")
 	}
-	if err := m.Txn.Begin(conf); err != nil {
+	txnFiles := []string{conf}
+	commitTargets := []string{"nginx"}
+	if poolFile != "" {
+		txnFiles = []string{poolFile, conf}
+		commitTargets = []string{"php-fpm:" + phpv, "nginx"}
+	}
+	if err := m.Txn.Begin(txnFiles...); err != nil {
 		return err
+	}
+	if poolFile != "" {
+		if err := os.Remove(poolFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = m.Txn.Rollback()
+			return err
+		}
 	}
 	if err := os.Remove(conf); err != nil && !errors.Is(err, os.ErrNotExist) {
 		_ = m.Txn.Rollback()
 		return err
 	}
-	if err := m.Txn.Commit(ctx, false, "nginx"); err != nil {
+	if err := m.Txn.Commit(ctx, false, commitTargets...); err != nil {
+		return err
+	}
+	if err := m.removeSiteUser(ctx, SiteUser(d)); err != nil {
 		return err
 	}
 	m.ok(fmt.Sprintf("Removed %s. Files remain in %s", d, base))

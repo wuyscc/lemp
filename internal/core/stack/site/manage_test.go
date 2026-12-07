@@ -39,6 +39,7 @@ func (d *fakeDistro) SELinuxPath(_ context.Context, dir, typ string) error {
 func (d *fakeDistro) NginxFixLabels(_ context.Context) error { return nil }
 func (d *fakeDistro) PHPFPMBin(ver string) string            { return "php-fpm" + ver }
 func (d *fakeDistro) PHPFPMService(ver string) string        { return "php" + ver + "-fpm" }
+func (d *fakeDistro) PHPPoolFile(ver string) string          { return "/etc/php/" + ver + "/fpm/pool.d/www.conf" }
 func (d *fakeDistro) PHPIniDir(ver string) string            { return "/etc/php/" + ver + "/fpm/conf.d" }
 
 type fakeSvc struct {
@@ -236,8 +237,12 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	if !strings.HasPrefix(sraw, "# meow-lemp: type=php php=8.3\n") {
 		t.Errorf("unexpected vhost header:\n%s", sraw)
 	}
-	if !strings.Contains(sraw, "unix:/run/php/php8.3-fpm.sock") {
-		t.Errorf("missing default php socket in vhost:\n%s", sraw)
+	if !strings.Contains(sraw, "unix:/run/php/php8.3-fpm-a.example.com.sock") {
+		t.Errorf("missing per-site php socket in vhost:\n%s", sraw)
+	}
+	poolPath := filepath.Join(te.tmp, "etc/php/8.3/fpm/pool.d/a.example.com.conf")
+	if _, err := os.Stat(poolPath); err != nil {
+		t.Errorf("per-site php-fpm pool missing: %v", err)
 	}
 	if !strings.Contains(sraw, "include "+te.mgr.Layout.PHPSnippet()+";") {
 		t.Errorf("missing php snippet include in vhost:\n%s", sraw)
@@ -248,8 +253,9 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(te.tmp, "www/a.example.com/public/index.php")); err != nil {
 		t.Errorf("placeholder index.php missing: %v", err)
 	}
-	if len(te.svc.reloads) != 1 || te.svc.reloads[0] != "reload nginx" {
-		t.Errorf("expected 1 nginx reload, got %v", te.svc.reloads)
+	wantReloads := []string{"reload php8.3-fpm", "reload nginx"}
+	if !slices.Equal(te.svc.reloads, wantReloads) {
+		t.Errorf("reloads = %v, want %v", te.svc.reloads, wantReloads)
 	}
 
 	// Duplicate add rejected
@@ -358,6 +364,9 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(conf); !os.IsNotExist(err) {
 		t.Errorf("vhost should be gone after accepted Remove")
+	}
+	if _, err := os.Stat(poolPath); !os.IsNotExist(err) {
+		t.Errorf("php-fpm pool should be gone after accepted Remove")
 	}
 	if _, err := os.Stat(filepath.Join(te.tmp, "www/a.example.com/public")); err != nil {
 		t.Errorf("files should remain after Remove: %v", err)
@@ -651,4 +660,112 @@ func TestFixPermissionsCustomRootWritable(t *testing.T) {
 			t.Errorf("selinux = %v, want %v", te.distro.selinux, wantSE)
 		}
 	})
+}
+
+func TestSiteUser(t *testing.T) {
+	if got := SiteUser("Example.COM"); got != "site_example_com" {
+		t.Errorf("SiteUser(Example.COM) = %q, want site_example_com", got)
+	}
+	if got := SiteUser("a-b.example.com"); got != "site_a_b_example_com" {
+		t.Errorf("SiteUser(a-b.example.com) = %q, want site_a_b_example_com", got)
+	}
+
+	d1 := "very-long-domain-prefix-one.example.com"
+	d2 := "very-long-domain-prefix-two.example.com"
+	u1 := SiteUser(d1)
+	u2 := SiteUser(d2)
+	if len(u1) > 32 || len(u2) > 32 {
+		t.Fatalf("SiteUser exceeded 32 chars: %q (%d), %q (%d)", u1, len(u1), u2, len(u2))
+	}
+	if u1 == u2 {
+		t.Errorf("long domains collided: both produced %q", u1)
+	}
+	if u1 != SiteUser(d1) {
+		t.Errorf("SiteUser is not deterministic: %q != %q", u1, SiteUser(d1))
+	}
+}
+
+func TestPoolIsolationAndOwnership(t *testing.T) {
+	te := newTestEnv(t, false)
+	ctx := context.Background()
+	domain := "iso.example.com"
+	user := SiteUser(domain)
+
+	// Simulate missing system user so useradd is invoked.
+	te.runner.On("id "+user, sys.Result{}, errors.New("no such user"))
+
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: domain, Type: "wordpress"}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+
+	lines := strings.Join(te.runner.Lines(), "\n")
+	wantUseradd := "useradd --system --user-group --no-create-home --shell /usr/sbin/nologin " + user
+	if !strings.Contains(lines, wantUseradd) {
+		t.Errorf("missing useradd in:\n%s", lines)
+	}
+	base := filepath.Join(te.tmp, "www", domain)
+	docroot := filepath.Join(base, "public")
+	if !strings.Contains(lines, "chown -R "+user+":nginx "+base) {
+		t.Errorf("missing isolated chown in:\n%s", lines)
+	}
+	if !strings.Contains(lines, "chmod 0750 "+docroot) {
+		t.Errorf("missing docroot chmod 0750 in:\n%s", lines)
+	}
+	if !strings.Contains(lines, "php-fpm8.3 -t") {
+		t.Errorf("missing php-fpm8.3 -t in:\n%s", lines)
+	}
+
+	poolPath := filepath.Join(te.tmp, "etc/php/8.3/fpm/pool.d", domain+".conf")
+	poolBytes, err := os.ReadFile(poolPath)
+	if err != nil {
+		t.Fatalf("read pool config: %v", err)
+	}
+	pool := string(poolBytes)
+	for _, want := range []string{
+		"[" + domain + "]",
+		"user = " + user,
+		"group = " + user,
+		"listen = /run/php/php8.3-fpm-" + domain + ".sock",
+		"listen.owner = nginx",
+		"listen.group = nginx",
+		"listen.mode = 0660",
+		"pm = dynamic",
+	} {
+		if !strings.Contains(pool, want) {
+			t.Errorf("pool config missing %q:\n%s", want, pool)
+		}
+	}
+
+	// php-fpm -t failure rolls back both pool file and vhost.
+	failDomain := "failfpm.example.com"
+	te.runner.On("php-fpm8.3 -t", sys.Result{Stderr: []byte("bad pool")}, errors.New("exit 1"))
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: failDomain}); err == nil {
+		t.Fatalf("expected Add to fail when php-fpm8.3 -t fails")
+	}
+	if _, err := os.Stat(filepath.Join(te.tmp, "etc/php/8.3/fpm/pool.d", failDomain+".conf")); !os.IsNotExist(err) {
+		t.Errorf("expected failed pool file rolled back")
+	}
+	if _, err := os.Stat(te.mgr.Layout.Vhost(failDomain)); !os.IsNotExist(err) {
+		t.Errorf("expected failed vhost rolled back")
+	}
+	te.runner.On("php-fpm8.3 -t", sys.Result{}, nil)
+
+	// Remove deletes pool file, reloads php8.3-fpm + nginx, and deletes user.
+	te.runner.On("id "+user, sys.Result{Stdout: []byte("uid=999\n")}, nil)
+	before := len(te.runner.Calls())
+	te.svc.reloads = nil
+	if err := te.mgr.Remove(ctx, domain); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := os.Stat(poolPath); !os.IsNotExist(err) {
+		t.Errorf("pool file still exists after Remove")
+	}
+	wantReloads := []string{"reload php8.3-fpm", "reload nginx"}
+	if !slices.Equal(te.svc.reloads, wantReloads) {
+		t.Errorf("Remove reloads = %v, want %v", te.svc.reloads, wantReloads)
+	}
+	remLines := strings.Join(te.runner.Lines()[before:], "\n")
+	if !strings.Contains(remLines, "userdel "+user) {
+		t.Errorf("missing userdel in Remove:\n%s", remLines)
+	}
 }

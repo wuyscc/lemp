@@ -1,0 +1,245 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"meow/internal/panel/helper"
+)
+
+func TestSystemRoutesRequireAuth(t *testing.T) {
+	se := newSiteEnv(t)
+	for _, r := range [][2]string{{"GET", "/api/v1/system/metrics"}, {"GET", "/api/v1/services"}, {"POST", "/api/v1/services/nginx/restart"},
+		{"GET", "/api/v1/logs"}, {"GET", "/api/v1/logs/nginx-access"}, {"GET", "/api/v1/logs/nginx-access/stream"}} {
+		if res, _ := do(t, se.app, r[0], r[1], "", "", true); res.StatusCode != 401 {
+			t.Errorf("%v: %d", r, res.StatusCode)
+		}
+	}
+	if len(se.h.calls) != 0 {
+		t.Fatal(se.h.calls)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	se := newSiteEnv(t)
+	code, out := se.req(t, "GET", "/api/v1/system/metrics", nil)
+	d, _ := out["data"].(map[string]any)
+	if code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	for _, k := range []string{"cpu_percent", "cores", "mem", "swap", "disk", "load", "uptime_seconds"} {
+		if _, ok := d[k]; !ok {
+			t.Errorf("missing %s in %v", k, d)
+		}
+	}
+	if len(se.h.calls) != 0 {
+		t.Fatal("metrics must not use the helper")
+	}
+}
+
+func stateFake(se *siteEnv, states map[string]string) {
+	se.h.on = func(action string, args any) (any, bool) {
+		if a, ok := args.(helper.SvcControlArgs); ok && action == helper.ActionSvcControl && a.Op == "status" {
+			return helper.SvcControlResult{State: states[a.Unit]}, true
+		}
+		return nil, false
+	}
+}
+
+func TestServicesList(t *testing.T) {
+	se := newSiteEnv(t)
+	stateFake(se, map[string]string{"nginx": "active", "php8.3-fpm": "failed", "php8.2-fpm": "inactive", "mariadb": "reloading"})
+	code, out := se.req(t, "GET", "/api/v1/services", nil)
+	if code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	got := map[string]string{}
+	for _, r := range rowsOf(out) {
+		got[r["unit"].(string)] = r["status"].(string) + "/" + r["kind"].(string)
+	}
+	want := map[string]string{"nginx": "active/nginx", "php8.3-fpm": "failed/php-fpm", "php8.2-fpm": "inactive/php-fpm", "mariadb": "active/database"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v", got)
+	}
+	// A failing status call degrades that row only.
+	se.h.on = func(string, any) (any, bool) { return nil, false }
+	se.h.fail[helper.ActionSvcControl] = errors.New("down")
+	code, out = se.req(t, "GET", "/api/v1/services", nil)
+	if code != 200 || rowsOf(out)[0]["status"] != "unknown" {
+		t.Fatalf("%d %v", code, out)
+	}
+}
+
+func TestServiceActions(t *testing.T) {
+	se := newSiteEnv(t)
+	stateFake(se, map[string]string{"nginx": "active"})
+	var ops []string
+	prev := se.h.on
+	se.h.on = func(action string, args any) (any, bool) {
+		if a, ok := args.(helper.SvcControlArgs); ok && a.Op != "status" {
+			ops = append(ops, a.Op+" "+a.Unit)
+		}
+		return prev(action, args)
+	}
+	for _, a := range []string{"start", "stop", "restart", "reload"} {
+		code, out := se.req(t, "POST", "/api/v1/services/nginx/"+a, nil)
+		if d, _ := out["data"].(map[string]any); code != 200 || d["unit"] != "nginx" || d["status"] != "active" {
+			t.Fatalf("%s: %d %v", a, code, out)
+		}
+	}
+	if !reflect.DeepEqual(ops, []string{"start nginx", "stop nginx", "restart nginx", "reload nginx"}) {
+		t.Fatal(ops)
+	}
+	for _, u := range []string{"sshd", "php8.4-fpm", "nginx.service", "..%2Fetc"} {
+		if code, out := se.req(t, "POST", "/api/v1/services/"+u+"/restart", nil); code != 404 {
+			t.Errorf("%s: %d %v", u, code, out)
+		}
+	}
+	for _, a := range []string{"status", "kill", "enable", "RESTART"} {
+		if code, out := se.req(t, "POST", "/api/v1/services/nginx/"+a, nil); code != 422 {
+			t.Errorf("%s: %d %v", a, code, out)
+		}
+	}
+	se.h.fail[helper.ActionSvcControl] = errors.New("systemctl: secret detail")
+	code, out := se.req(t, "POST", "/api/v1/services/nginx/restart", nil)
+	if _, msg, _ := errOf(out); code != 502 || strings.Contains(msg, "secret") {
+		t.Fatalf("%d %v", code, out)
+	}
+	// CSRF guard still applies.
+	if res, _ := do(t, se.app, "POST", "/api/v1/services/nginx/stop", "", se.tok, false); res.StatusCode != 403 {
+		t.Fatalf("csrf: %d", res.StatusCode)
+	}
+}
+
+func writeLog(t *testing.T, se *siteEnv, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(se.logDir, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLogsListAndTail(t *testing.T) {
+	se := newSiteEnv(t)
+	writeLog(t, se, "access.log", "one\nTWO\nthree\n")
+	writeLog(t, se, "example.com.error.log", "site err\n")
+	code, out := se.req(t, "GET", "/api/v1/logs", nil)
+	if code != 200 || len(rowsOf(out)) != 2 || strings.Contains(fmt.Sprint(out), se.logDir) {
+		t.Fatalf("%d %v", code, out)
+	}
+	lines := func(url string) (int, []any) {
+		code, out := se.req(t, "GET", url, nil)
+		d, _ := out["data"].(map[string]any)
+		l, _ := d["lines"].([]any)
+		return code, l
+	}
+	if code, l := lines("/api/v1/logs/nginx-access"); code != 200 || len(l) != 3 {
+		t.Fatalf("%d %v", code, l)
+	}
+	if code, l := lines("/api/v1/logs/nginx-access?lines=1"); code != 200 || len(l) != 1 || l[0] != "three" {
+		t.Fatalf("%d %v", code, l)
+	}
+	if code, l := lines("/api/v1/logs/nginx-access?q=two"); code != 200 || len(l) != 1 || l[0] != "TWO" {
+		t.Fatalf("%d %v", code, l)
+	}
+	if code, l := lines("/api/v1/logs/nginx-access?lines=99999"); code != 200 || len(l) != 3 {
+		t.Fatalf("cap: %d %v", code, l)
+	}
+	if code, _ := lines("/api/v1/logs/site:example.com:error"); code != 200 {
+		t.Fatalf("site log %d", code)
+	}
+	for _, u := range []string{"/api/v1/logs/nginx-access?lines=abc", "/api/v1/logs/nginx-access?lines=0", "/api/v1/logs/nginx-access?q=" + strings.Repeat("a", 101)} {
+		if code, _ := lines(u); code != 422 {
+			t.Errorf("%s: %d", u, code)
+		}
+	}
+	for _, u := range []string{"/api/v1/logs/nope", "/api/v1/logs/UPPER", "/api/v1/logs/%2Fetc%2Fpasswd", "/api/v1/logs/..%2F..%2Fetc%2Fpasswd", "/api/v1/logs/site:..:access"} {
+		if code, _ := lines(u); code != 404 {
+			t.Errorf("%s: %d", u, code)
+		}
+	}
+}
+
+func TestLogsSymlinkEscape(t *testing.T) {
+	se := newSiteEnv(t)
+	secret := filepath.Join(t.TempDir(), "secret")
+	os.WriteFile(secret, []byte("root:x\n"), 0o600)
+	os.Symlink(secret, filepath.Join(se.logDir, "access.log"))
+	code, out := se.req(t, "GET", "/api/v1/logs/nginx-access", nil)
+	if code != 422 || strings.Contains(fmt.Sprint(out), "root:x") {
+		t.Fatalf("%d %v", code, out)
+	}
+}
+
+func TestLogStream(t *testing.T) {
+	oldP, oldH, oldM := logPoll, logHeartbeat, logMaxStream
+	logPoll, logHeartbeat, logMaxStream = 20*time.Millisecond, 30*time.Millisecond, 400*time.Millisecond
+	defer func() { logPoll, logHeartbeat, logMaxStream = oldP, oldH, oldM }()
+	se := newSiteEnv(t)
+	writeLog(t, se, "access.log", "old\n")
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		f, _ := os.OpenFile(filepath.Join(se.logDir, "access.log"), os.O_APPEND|os.O_WRONLY, 0)
+		f.WriteString("fresh\n")
+		f.Close()
+	}()
+	req := httptest.NewRequest("GET", "/api/v1/logs/nginx-access/stream", nil)
+	req.Header.Set("Cookie", "lemp_session="+se.tok)
+	res, err := se.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	body := string(b)
+	if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("content-type %q", ct)
+	}
+	for _, want := range []string{"event: ready", `event: lines` + "\n" + `data: ["fresh"]`, ": ping", "event: end"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in %q", want, body)
+		}
+	}
+	if strings.Contains(body, "old") {
+		t.Errorf("stream replayed existing lines: %q", body)
+	}
+	// Unknown log: normal 404 envelope, no stream.
+	if res, _ := do(t, se.app, "GET", "/api/v1/logs/nope/stream", "", se.tok, true); res.StatusCode != 404 {
+		t.Fatalf("%d", res.StatusCode)
+	}
+}
+
+func TestLogStreamEndsOnHelperError(t *testing.T) {
+	oldP := logPoll
+	logPoll = 10 * time.Millisecond
+	defer func() { logPoll = oldP }()
+	se := newSiteEnv(t)
+	writeLog(t, se, "access.log", "x\n")
+	n := 0
+	se.h.on = func(action string, args any) (any, bool) {
+		if action == helper.ActionLogTail {
+			if n++; n > 1 {
+				se.h.fail[action] = errors.New("gone")
+			}
+		}
+		return nil, false
+	}
+	req := httptest.NewRequest("GET", "/api/v1/logs/nginx-access/stream", nil)
+	req.Header.Set("Cookie", "lemp_session="+se.tok)
+	res, err := se.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	if !strings.Contains(string(b), "event: fail") || strings.Contains(string(b), "gone") {
+		t.Fatalf("%q", b)
+	}
+}

@@ -1,0 +1,174 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"meow/internal/panel/helper"
+)
+
+func cronFile(se *siteEnv) string { return filepath.Join(se.cronDir, "lemp-example_com") }
+
+func TestCronCRUD(t *testing.T) {
+	se, id := newFileEnv(t)
+	base := "/api/v1/sites/" + id + "/cron"
+
+	code, out := se.req(t, "GET", base, nil)
+	if code != 200 || len(out["data"].([]any)) != 0 {
+		t.Fatalf("empty list %d %v", code, out)
+	}
+
+	code, out = se.req(t, "POST", base, map[string]any{"schedule": "*/5 * * * *", "kind": "php", "script": "scripts/job.php"})
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	e := out["data"].(map[string]any)
+	cid := fmt.Sprint(e["id"])
+	if e["enabled"] != true || e["command"] != "php "+se.www+"/example.com/scripts/job.php" || e["kind"] != "php" {
+		t.Fatalf("entry %v", e)
+	}
+	if want := []string{helper.ActionCronWrite}; fmt.Sprint(se.h.calls) != fmt.Sprint(want) {
+		t.Fatalf("calls %v", se.h.calls)
+	}
+	b, err := os.ReadFile(cronFile(se))
+	if err != nil || !strings.Contains(string(b), "*/5 * * * * nginx php "+se.www+"/example.com/scripts/job.php >/dev/null 2>&1\n") {
+		t.Fatalf("file %v:\n%s", err, b)
+	}
+
+	code, out = se.req(t, "POST", base, map[string]any{"schedule": "@daily", "kind": "artisan"})
+	if code != 201 || out["data"].(map[string]any)["command"] != "php "+se.www+"/example.com/artisan schedule:run" {
+		t.Fatalf("artisan %d %v", code, out)
+	}
+
+	// Disable the first: it is rendered commented out.
+	code, out = se.req(t, "PUT", base+"/"+cid, map[string]any{"schedule": "0 3 * * *", "kind": "php", "script": "scripts/job.php", "enabled": false})
+	if code != 200 || out["data"].(map[string]any)["enabled"] != false || out["data"].(map[string]any)["schedule"] != "0 3 * * *" {
+		t.Fatalf("update %d %v", code, out)
+	}
+	b, _ = os.ReadFile(cronFile(se))
+	if !strings.Contains(string(b), "\n#0 3 * * * nginx php ") || !strings.Contains(string(b), "\n@daily nginx php ") {
+		t.Fatalf("file:\n%s", b)
+	}
+
+	code, out = se.req(t, "GET", base, nil)
+	if code != 200 || len(out["data"].([]any)) != 2 {
+		t.Fatalf("list %d %v", code, out)
+	}
+
+	if code, _ = se.req(t, "DELETE", base+"/"+cid, nil); code != 200 {
+		t.Fatalf("delete %d", code)
+	}
+	if code, _ = se.req(t, "DELETE", base+"/"+cid, nil); code != 404 {
+		t.Fatalf("delete again %d", code)
+	}
+	if code, _ = se.req(t, "PUT", base+"/"+cid, map[string]any{"schedule": "@daily", "kind": "artisan"}); code != 404 {
+		t.Fatalf("update missing %d", code)
+	}
+	// Deleting the last entry removes the file.
+	_, out = se.req(t, "GET", base, nil)
+	last := fmt.Sprint(out["data"].([]any)[0].(map[string]any)["id"])
+	if code, _ = se.req(t, "DELETE", base+"/"+last, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(cronFile(se)); err == nil {
+		t.Fatal("cron file not removed")
+	}
+}
+
+func TestCronValidation(t *testing.T) {
+	se, id := newFileEnv(t)
+	base := "/api/v1/sites/" + id + "/cron"
+	bad := []map[string]any{
+		{"schedule": "* * * *", "kind": "php", "script": "a.php"},
+		{"schedule": "*/5 * * * *; reboot", "kind": "php", "script": "a.php"},
+		{"schedule": "@reboot", "kind": "php", "script": "a.php"},
+		{"schedule": "* * * * *", "kind": "php", "script": "../a.php"},
+		{"schedule": "* * * * *", "kind": "php", "script": "a.php; rm -rf /"},
+		{"schedule": "* * * * *", "kind": "php", "script": "$(id).php"},
+		{"schedule": "* * * * *", "kind": "php", "script": "/etc/x.php"},
+		{"schedule": "* * * * *", "kind": "php"},
+		{"schedule": "* * * * *", "kind": "artisan", "script": "a.php"},
+		{"schedule": "* * * * *", "kind": "sh", "script": "a.php"},
+		{"schedule": "", "kind": "php", "script": "a.php"},
+	}
+	for _, b := range bad {
+		if code, _ := se.req(t, "POST", base, b); code != 422 {
+			t.Errorf("%v: %d", b, code)
+		}
+	}
+	if code, _ := se.req(t, "POST", "/api/v1/sites/999/cron", map[string]any{"schedule": "@daily", "kind": "artisan"}); code != 404 {
+		t.Errorf("unknown site %d", code)
+	}
+	if len(se.h.calls) != 0 {
+		t.Fatalf("helper called: %v", se.h.calls)
+	}
+	if _, err := os.Stat(cronFile(se)); err == nil {
+		t.Fatal("file written")
+	}
+	ok := map[string]any{"schedule": "0 * * * *", "kind": "php", "script": "a.php"}
+	for i := 0; i < helper.MaxCronEntries; i++ {
+		if code, out := se.req(t, "POST", base, ok); code != 201 {
+			t.Fatalf("%d: %d %v", i, code, out)
+		}
+	}
+	if code, out := se.req(t, "POST", base, ok); code != 422 || out["error"].(map[string]any)["code"] != "too_many" {
+		t.Fatalf("limit %d %v", code, out)
+	}
+}
+
+func TestCronHelperFailureRollsBackDB(t *testing.T) {
+	se, id := newFileEnv(t)
+	base := "/api/v1/sites/" + id + "/cron"
+	se.h.fail[helper.ActionCronWrite] = errors.New("boom")
+	if code, _ := se.req(t, "POST", base, map[string]any{"schedule": "@daily", "kind": "artisan"}); code != 502 {
+		t.Fatalf("create %d", code)
+	}
+	delete(se.h.fail, helper.ActionCronWrite)
+	if _, out := se.req(t, "GET", base, nil); len(out["data"].([]any)) != 0 {
+		t.Fatalf("row kept after helper failure: %v", out)
+	}
+	_, out := se.req(t, "POST", base, map[string]any{"schedule": "@daily", "kind": "artisan"})
+	cid := fmt.Sprint(out["data"].(map[string]any)["id"])
+	se.h.fail[helper.ActionCronWrite] = errors.New("boom")
+	if code, _ := se.req(t, "DELETE", base+"/"+cid, nil); code != 502 {
+		t.Fatalf("delete %d", code)
+	}
+	if code, _ := se.req(t, "PUT", base+"/"+cid, map[string]any{"schedule": "@hourly", "kind": "artisan"}); code != 502 {
+		t.Fatalf("update %d", code)
+	}
+	delete(se.h.fail, helper.ActionCronWrite)
+	_, out = se.req(t, "GET", base, nil)
+	rows := out["data"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["schedule"] != "@daily" {
+		t.Fatalf("rows %v", rows)
+	}
+}
+
+func TestCronRemovedWithSite(t *testing.T) {
+	se, id := newFileEnv(t)
+	se.req(t, "POST", "/api/v1/sites/"+id+"/cron", map[string]any{"schedule": "@daily", "kind": "artisan"})
+	if _, err := os.Stat(cronFile(se)); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := se.req(t, "DELETE", "/api/v1/sites/"+id, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(cronFile(se)); err == nil {
+		t.Fatal("cron file left behind after site deletion")
+	}
+	var n int
+	db, err := sql.Open("sqlite", se.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.QueryRow(`SELECT COUNT(*) FROM cron_entries`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d rows left", n)
+	}
+}

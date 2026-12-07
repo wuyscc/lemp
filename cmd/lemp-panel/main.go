@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"meow/internal/auth"
+	"meow/internal/panel/auth"
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
-	"meow/internal/helper"
-	"meow/internal/server"
-	"meow/internal/store"
+	"meow/internal/panel/helper"
+	"meow/internal/panel/server"
+	"meow/internal/panel/store"
 )
 
 func main() {

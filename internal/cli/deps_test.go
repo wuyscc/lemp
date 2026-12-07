@@ -89,12 +89,8 @@ func TestNoPanelDeps(t *testing.T) {
 }
 
 // panelPackages are the panel-only packages core must never import. Matched on
-// the path element boundary (meow/internal/api must not match meow/internal/apix).
-var panelPackages = []string{
-	"meow/internal/panel", "meow/internal/api", "meow/internal/auth", "meow/internal/helper",
-	"meow/internal/server", "meow/internal/store", "meow/internal/sysinfo", "meow/internal/totp",
-	"meow/internal/certtest",
-}
+// the path element boundary (meow/internal/panel must not match meow/internal/panelx).
+var panelPackages = []string{"meow/internal/panel"}
 
 func isPanelPackage(d string) bool {
 	for _, p := range panelPackages {
@@ -107,8 +103,8 @@ func isPanelPackage(d string) bool {
 
 func TestIsPanelPackageBoundary(t *testing.T) {
 	for d, want := range map[string]bool{
-		"meow/internal/api": true, "meow/internal/api/x": true, "meow/internal/apix": false,
-		"meow/internal/helper": true, "meow/internal/core/stack": false, "meow/internal/panel/x": true,
+		"meow/internal/panel": true, "meow/internal/panel/api": true, "meow/internal/panelx": false,
+		"meow/internal/core/stack": false,
 	} {
 		if isPanelPackage(d) != want {
 			t.Errorf("%s: want %v", d, want)

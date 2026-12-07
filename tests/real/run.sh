@@ -81,11 +81,11 @@ for w in $WHAT; do
   case $w in
   nginx)
     build nginx ./internal/core/stack/nginx
-    build helper ./internal/helper
+    build helper ./internal/panel/helper
     start nginx "$NGINX_IMAGE"
     docker exec "$P-nginx" nginx -v
     t nginx nginx internal/core/stack/nginx MEOW_REAL_NGINX=1
-    t nginx helper internal/helper MEOW_REAL_NGINX=1
+    t nginx helper internal/panel/helper MEOW_REAL_NGINX=1
     ;;
   mariadb | mysql)
     build db ./internal/core/stack/db

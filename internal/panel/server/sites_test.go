@@ -1,0 +1,517 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"meow/internal/panel/auth"
+	"meow/internal/panel/certtest"
+	"meow/internal/core/secrets"
+	"meow/internal/core/state"
+	"meow/internal/panel/helper"
+	"meow/internal/panel/store"
+)
+
+// fakeHelper records calls and, if srv is set, runs them through a real
+// helper.Server (temp dirs, no-op executor) so the helper's own validation
+// checks every argument the panel sends.
+type fakeHelper struct {
+	srv   *helper.Server
+	calls []string
+	fail  map[string]error                          // by action
+	on    func(action string, args any) (any, bool) // if set and ok, its result replaces the call's
+}
+
+func (f *fakeHelper) Call(ctx context.Context, action string, args, out any) error {
+	f.calls = append(f.calls, action)
+	if err := f.fail[action]; err != nil {
+		return err
+	}
+	if f.on != nil {
+		if v, ok := f.on(action, args); ok {
+			raw, _ := json.Marshal(v)
+			if out == nil {
+				return nil
+			}
+			return json.Unmarshal(raw, out)
+		}
+	}
+	if f.srv == nil {
+		return nil
+	}
+	raw, _ := json.Marshal(args)
+	if r := f.srv.Handle(ctx, helper.Request{Action: action, Args: raw}); r.Error != nil {
+		return r.Error
+	} else if out != nil {
+		return json.Unmarshal(r.Data, out)
+	}
+	return nil
+}
+
+type siteEnv struct {
+	app            *fiber.App
+	h              *fakeHelper
+	tok            string
+	nginx, www     string
+	pool83, pool82 string
+	env            *state.Env
+	dbPath         string
+	acme           *certtest.FakeCertbot
+	logDir         string
+	cronDir        string
+	bk             *Backups
+	mon            *Monitor
+	ntf            *Notifier
+	clock          time.Time // the fake clock behind bk
+}
+
+func newSiteEnv(t *testing.T) *siteEnv {
+	t.Helper()
+	base := t.TempDir()
+	se := &siteEnv{nginx: filepath.Join(base, "conf.d"), www: filepath.Join(base, "www"),
+		pool83: filepath.Join(base, "83", "pool.d"), pool82: filepath.Join(base, "82", "pool.d")}
+	ht := filepath.Join(base, "lemp-htpasswd")
+	sess := filepath.Join(base, "sessions")
+	for _, d := range []string{se.nginx, ht, sess, filepath.Join(base, "certs"), filepath.Join(base, "letsencrypt"), se.www, se.pool83, se.pool82, filepath.Join(base, "83", "conf.d"), filepath.Join(base, "82", "conf.d")} {
+		os.MkdirAll(d, 0o755)
+	}
+	e, err := state.Load("../../../testdata/env.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.SitesRoot = se.www
+	e.PHP = []state.PHP{
+		{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/x", PoolDir: se.pool83, IniDir: filepath.Join(base, "83", "conf.d"), SockDir: "/run/php"},
+		{Ver: "8.2", FPMService: "php8.2-fpm", FPMBin: "/x", PoolDir: se.pool82, IniDir: filepath.Join(base, "82", "conf.d"), SockDir: "/run/php"},
+	}
+	acme := &certtest.FakeCertbot{LEDir: filepath.Join(base, "letsencrypt")}
+	se.acme = acme
+	se.logDir = filepath.Join(base, "log")
+	os.MkdirAll(se.logDir, 0o755)
+	se.cronDir = filepath.Join(base, "cron.d")
+	os.MkdirAll(se.cronDir, 0o755)
+	srv, err := helper.New(helper.Config{Units: helper.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
+		SitesRoot: se.www, SessionDir: sess, CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []helper.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme})
+	if err != nil {
+		t.Fatal(err)
+	}
+	se.dbPath = filepath.Join(base, "t.db")
+	db, err := store.Open(se.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	a := auth.New(db)
+	h, _ := auth.HashPassword("secret-password")
+	db.Exec(`INSERT INTO users (username, hash, must_change, created_at) VALUES ('bob', ?, 0, 0)`, h)
+	se.h = &fakeHelper{srv: srv, fail: map[string]error{}}
+	se.clock = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	sealer := &secrets.Sealer{Path: filepath.Join(base, "backup.key")}
+	se.bk = NewBackups(db, se.h, sealer, func() time.Time { return se.clock })
+	se.ntf = NewNotifier(db, sealer, func() time.Time { return se.clock })
+	se.mon = NewMonitor(db, se.h, e, se.ntf, func() time.Time { return se.clock })
+	se.app = New(a, e, db, se.h, WithSealer(sealer), WithBackups(se.bk), WithMonitor(se.mon), WithNotifier(se.ntf))
+	se.env = e
+	se.tok = loginTok(t, se.app)
+	return se
+}
+
+func (se *siteEnv) req(t *testing.T, method, url string, body any) (int, map[string]any) {
+	t.Helper()
+	b := ""
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		b = string(raw)
+	}
+	se.h.calls = nil
+	res, out := do(t, se.app, method, url, b, se.tok, true)
+	return res.StatusCode, out
+}
+
+func errOf(out map[string]any) (code, msg string, fields map[string]string) {
+	e, _ := out["error"].(map[string]any)
+	if e == nil {
+		return "", "", nil
+	}
+	fields = map[string]string{}
+	fs, _ := e["fields"].([]any)
+	for _, f := range fs {
+		m := f.(map[string]any)
+		fields[m["field"].(string)] = m["message"].(string)
+	}
+	return e["code"].(string), e["message"].(string), fields
+}
+
+func site(domain string) map[string]any {
+	return map[string]any{"domain": domain, "php_version": "8.3", "root": "public",
+		"redirects":  []map[string]any{{"from": "/old", "to": "https://example.org/new", "code": 301}},
+		"basic_auth": map[string]any{"user": "admin", "password": "hunter2hunter2"},
+		"pool":       map[string]any{"pm": "dynamic", "max_children": 8},
+		"ini":        map[string]any{"memory_limit": 256}}
+}
+
+func TestSitesRequireAuth(t *testing.T) {
+	se := newSiteEnv(t)
+	for _, r := range [][2]string{{"GET", "/api/v1/sites"}, {"POST", "/api/v1/sites"}, {"GET", "/api/v1/sites/1"},
+		{"PUT", "/api/v1/sites/1"}, {"DELETE", "/api/v1/sites/1"}, {"GET", "/api/v1/php"}, {"PUT", "/api/v1/php/8.3/ini"}} {
+		if res, _ := do(t, se.app, r[0], r[1], "{}", "", true); res.StatusCode != 401 {
+			t.Errorf("%v: %d", r, res.StatusCode)
+		}
+	}
+	if len(se.h.calls) != 0 {
+		t.Fatal(se.h.calls)
+	}
+}
+
+func TestSiteCreateShowUpdateDelete(t *testing.T) {
+	se := newSiteEnv(t)
+	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	if want := []string{helper.ActionPHPWritePool, helper.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls %v", se.h.calls)
+	}
+	d := out["data"].(map[string]any)
+	id := fmt.Sprint(d["id"])
+	if d["domain"] != "example.com" || d["status"] != "active" || d["php_version"] != "8.3" || d["root"] != "public" ||
+		d["doc_root"] != se.www+"/example.com/public" || d["basic_auth"].(map[string]any)["user"] != "admin" ||
+		d["pool"].(map[string]any)["pm"] != "dynamic" || d["ini"].(map[string]any)["memory_limit"] != 256.0 ||
+		len(d["redirects"].([]any)) != 1 || d["created_at"] == "" {
+		t.Fatalf("site %v", d)
+	}
+	raw, _ := json.Marshal(out)
+	if strings.Contains(string(raw), "$2a$") || strings.Contains(string(raw), "hunter2") {
+		t.Fatal("credential leaked in response")
+	}
+	if _, err := os.Stat(filepath.Join(se.nginx, "example.com.conf")); err != nil {
+		t.Fatal("vhost not written")
+	}
+	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err != nil {
+		t.Fatal("pool not written")
+	}
+	htp := filepath.Join(filepath.Dir(se.nginx), "lemp-htpasswd", "example.com")
+	hash, _ := os.ReadFile(htp)
+
+	code, out = se.req(t, "GET", "/api/v1/sites/"+id, nil)
+	if code != 200 || out["data"].(map[string]any)["domain"] != "example.com" {
+		t.Fatalf("show %d %v", code, out)
+	}
+
+	// Switch PHP 8.3 -> 8.2, keep the password (omitted).
+	upd := site("example.com")
+	upd["php_version"] = "8.2"
+	upd["basic_auth"] = map[string]any{"user": "admin"}
+	code, out = se.req(t, "PUT", "/api/v1/sites/"+id, upd)
+	if code != 200 {
+		t.Fatalf("update %d %v", code, out)
+	}
+	if want := []string{helper.ActionPHPWritePool, helper.ActionNginxWriteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls %v", se.h.calls)
+	}
+	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err == nil {
+		t.Fatal("old pool left behind")
+	}
+	if now, _ := os.ReadFile(htp); string(now) != string(hash) {
+		t.Fatal("password hash not kept")
+	}
+
+	upd["domain"] = "other.com"
+	if code, out = se.req(t, "PUT", "/api/v1/sites/"+id, upd); code != 422 {
+		t.Fatalf("domain change %d", code)
+	}
+	if _, _, f := errOf(out); f["domain"] != "cannot be changed" {
+		t.Fatalf("%v", out)
+	}
+
+	// Disable: vhost and pool go away, row stays.
+	upd["domain"], upd["status"] = "example.com", "disabled"
+	if code, _ = se.req(t, "PUT", "/api/v1/sites/"+id, upd); code != 200 {
+		t.Fatalf("disable %d", code)
+	}
+	if want := []string{helper.ActionNginxDeleteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls %v", se.h.calls)
+	}
+	if _, err := os.Stat(filepath.Join(se.nginx, "example.com.conf")); err == nil {
+		t.Fatal("vhost left after disable")
+	}
+
+	upd["status"] = "active"
+	se.req(t, "PUT", "/api/v1/sites/"+id, upd)
+	if code, _ = se.req(t, "DELETE", "/api/v1/sites/"+id, nil); code != 200 {
+		t.Fatalf("delete %d", code)
+	}
+	if want := []string{helper.ActionNginxDeleteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls %v", se.h.calls)
+	}
+	if code, _ = se.req(t, "GET", "/api/v1/sites/"+id, nil); code != 404 {
+		t.Fatalf("after delete %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(se.www, "example.com", "public")); err != nil {
+		t.Fatal("site files must survive delete")
+	}
+	for _, u := range []string{"/api/v1/sites/999", "/api/v1/sites/abc"} {
+		if code, _ := se.req(t, "GET", u, nil); code != 404 {
+			t.Errorf("%s: %d", u, code)
+		}
+	}
+}
+
+func TestSiteValidation(t *testing.T) {
+	se := newSiteEnv(t)
+	cases := []struct {
+		mod   func(map[string]any)
+		field string
+	}{
+		{func(s map[string]any) { s["domain"] = "Example.com" }, "domain"},
+		{func(s map[string]any) { s["domain"] = "example.com;\ninclude /etc/passwd" }, "domain"},
+		{func(s map[string]any) { s["domain"] = "../etc" }, "domain"},
+		{func(s map[string]any) { s["domain"] = "exämple.com" }, "domain"},
+		{func(s map[string]any) { s["domain"] = "" }, "domain"},
+		{func(s map[string]any) { s["root"] = "../../etc" }, "root"},
+		{func(s map[string]any) { s["root"] = "/abs" }, "root"},
+		{func(s map[string]any) { s["root"] = "a b" }, "root"},
+		{func(s map[string]any) { s["php_version"] = "7.4" }, "php_version"},
+		{func(s map[string]any) { s["status"] = "paused" }, "status"},
+		{func(s map[string]any) {
+			s["redirects"] = []map[string]any{{"from": "/a", "to": "https://x.com/$host", "code": 301}}
+		}, "redirects[0].to"},
+		{func(s map[string]any) {
+			s["redirects"] = []map[string]any{{"from": "/a;\n", "to": "/b", "code": 301}}
+		}, "redirects[0].from"},
+		{func(s map[string]any) {
+			s["redirects"] = []map[string]any{{"from": "/a", "to": "/b", "code": 200}}
+		}, "redirects[0].code"},
+		{func(s map[string]any) {
+			s["redirects"] = []map[string]any{{"from": "/a", "to": "/b", "code": 301}, {"from": "/a", "to": "/c", "code": 301}}
+		}, "redirects[1].from"},
+		{func(s map[string]any) { s["basic_auth"] = map[string]any{"user": "admin"} }, "basic_auth.password"},
+		{func(s map[string]any) { s["basic_auth"] = map[string]any{"user": "a:b", "password": "longenough"} }, "basic_auth.user"},
+		{func(s map[string]any) { s["basic_auth"] = map[string]any{"user": "a", "password": "short"} }, "basic_auth.password"},
+		{func(s map[string]any) { s["pool"] = map[string]any{"pm": "static\nuser=root", "max_children": 5} }, "pool.pm"},
+		{func(s map[string]any) { s["pool"] = map[string]any{"pm": "static", "max_children": 0} }, "pool.max_children"},
+		{func(s map[string]any) { s["ini"] = map[string]any{"open_basedir": 1} }, "ini.open_basedir"},
+		{func(s map[string]any) { s["ini"] = map[string]any{"memory_limit": 99999} }, "ini.memory_limit"},
+	}
+	for _, c := range cases {
+		s := site("example.com")
+		c.mod(s)
+		code, out := se.req(t, "POST", "/api/v1/sites", s)
+		if _, _, f := errOf(out); code != 422 || f[c.field] == "" {
+			t.Errorf("%s: %d %v", c.field, code, out["error"])
+		}
+	}
+	if len(se.h.calls) != 0 {
+		t.Fatalf("helper called for invalid input: %v", se.h.calls)
+	}
+
+	if code, _ := se.req(t, "POST", "/api/v1/sites", site("example.com")); code != 201 {
+		t.Fatal(code)
+	}
+	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
+	if c, _, f := errOf(out); code != 409 || c != "conflict" || f["domain"] == "" || len(se.h.calls) != 0 {
+		t.Fatalf("duplicate: %d %v %v", code, out, se.h.calls)
+	}
+}
+
+func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "nginx: [emerg] secret /etc/path detail"}
+	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
+	c, msg, _ := errOf(out)
+	if code != 422 || c != "nginx_test_failed" || strings.Contains(msg, "emerg") || strings.Contains(msg, "/etc") {
+		t.Fatalf("%d %v", code, out)
+	}
+	// stepPlan removed the pool that had already been written
+	if want := []string{helper.ActionPHPWritePool, helper.ActionNginxWriteVhost, helper.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls %v", se.h.calls)
+	}
+	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err == nil {
+		t.Fatal("pool left after failed create")
+	}
+	if _, out := se.req(t, "GET", "/api/v1/sites", nil); out["meta"].(map[string]any)["total"] != 0.0 {
+		t.Fatal("site stored despite helper failure")
+	}
+
+	for err, want := range map[error][2]any{
+		&helper.Error{Code: helper.CodePHPTestFailed, Message: "x"}:   {422, "php_test_failed"},
+		&helper.Error{Code: helper.CodeInvalidArgs, Message: "x"}:     {422, "helper_rejected"},
+		&helper.Error{Code: helper.CodeIO, Message: "/etc/x: denied"}: {502, "helper_failed"},
+		errors.New("dial unix /run/lemp/helper.sock: no such file"):   {502, "helper_unavailable"},
+	} {
+		se.h.fail = map[string]error{helper.ActionPHPWritePool: err}
+		code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
+		c, msg, _ := errOf(out)
+		if code != want[0] || c != want[1] || strings.Contains(msg, "/") {
+			t.Errorf("%v: %d %v", err, code, out)
+		}
+	}
+}
+
+func TestSiteRollbackFailureSurfacesUnfinishedNote(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.fail[helper.ActionNginxWriteVhost] = &helper.Error{Code: helper.CodeNginxTestFailed, Message: "nginx: [emerg] bad"}
+	se.h.fail[helper.ActionPHPDeletePool] = &helper.Error{Code: helper.CodeIO, Message: "disk error"}
+
+	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
+	c, msg, _ := errOf(out)
+	if code != 422 || c != "nginx_test_failed" {
+		t.Fatalf("want 422 nginx_test_failed, got %d %v", code, out)
+	}
+	if !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "write php pool example.com") {
+		t.Fatalf("expected unfinished rollback note, got %q", msg)
+	}
+}
+
+func TestSiteUpdateFailureRestoresPreviousConfig(t *testing.T) {
+	se := newSiteEnv(t)
+	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	id := fmt.Sprint(out["data"].(map[string]any)["id"])
+
+	// Fail deleting the old 8.3 pool during a 8.3 -> 8.2 update.
+	se.h.fail[helper.ActionPHPDeletePool] = &helper.Error{Code: helper.CodePHPTestFailed, Message: "fpm failed"}
+	upd := site("example.com")
+	upd["php_version"] = "8.2"
+	upd["basic_auth"] = map[string]any{"user": "admin"}
+	code, out = se.req(t, "PUT", "/api/v1/sites/"+id, upd)
+	c, msg, _ := errOf(out)
+	if code != 422 || c != "php_test_failed" {
+		t.Fatalf("want 422 php_test_failed, got %d %v", code, out)
+	}
+	// Delete of 8.2 pool was also blocked by se.h.fail[ActionPHPDeletePool], so rollback note must appear,
+	// while nginx vhost for 8.3 was still restored.
+	if !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "write php pool example.com") {
+		t.Fatalf("expected unfinished rollback note, got %q", msg)
+	}
+	want := []string{
+		helper.ActionPHPWritePool,
+		helper.ActionNginxWriteVhost,
+		helper.ActionPHPDeletePool,
+		helper.ActionNginxWriteVhost,
+		helper.ActionPHPDeletePool,
+	}
+	if !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls = %v, want %v", se.h.calls, want)
+	}
+	// DB row still has php_version 8.3
+	_, out = se.req(t, "GET", "/api/v1/sites/"+id, nil)
+	if out["data"].(map[string]any)["php_version"] != "8.3" {
+		t.Fatalf("php_version changed despite failure: %v", out)
+	}
+}
+
+func TestSiteListQuery(t *testing.T) {
+	se := newSiteEnv(t)
+	for i := 0; i < 25; i++ {
+		s := map[string]any{"domain": fmt.Sprintf("s%02d.example.com", i), "php_version": "8.3"}
+		if i%5 == 0 {
+			s["php_version"], s["status"] = "", "disabled"
+		}
+		if code, out := se.req(t, "POST", "/api/v1/sites", s); code != 201 {
+			t.Fatalf("%d %v", code, out)
+		}
+	}
+	se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "a-b.test.org"})
+	se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "axb.test.org"})
+
+	domains := func(out map[string]any) []string {
+		var ds []string
+		for _, s := range out["data"].([]any) {
+			ds = append(ds, s.(map[string]any)["domain"].(string))
+		}
+		return ds
+	}
+	meta := func(out map[string]any) [4]float64 {
+		m := out["meta"].(map[string]any)
+		return [4]float64{m["page"].(float64), m["per_page"].(float64), m["total"].(float64), m["total_pages"].(float64)}
+	}
+
+	_, out := se.req(t, "GET", "/api/v1/sites?page=2&per_page=10&q=example", nil)
+	if ds := domains(out); meta(out) != [4]float64{2, 10, 25, 3} || len(ds) != 10 || ds[0] != "s10.example.com" {
+		t.Fatalf("%v %v", meta(out), ds)
+	}
+	_, out = se.req(t, "GET", "/api/v1/sites?sort=-domain&per_page=1", nil)
+	if ds := domains(out); ds[0] != "s24.example.com" {
+		t.Fatalf("%v", ds)
+	}
+	_, out = se.req(t, "GET", "/api/v1/sites?filter[status]=disabled", nil)
+	if meta(out)[2] != 5 {
+		t.Fatalf("status filter %v", meta(out))
+	}
+	_, out = se.req(t, "GET", "/api/v1/sites?filter[php]=none&q=example", nil)
+	if meta(out)[2] != 5 {
+		t.Fatalf("php filter %v", meta(out))
+	}
+	_, out = se.req(t, "GET", "/api/v1/sites?filter[php]=8.3", nil)
+	if meta(out)[2] != 20 {
+		t.Fatalf("php filter %v", meta(out))
+	}
+	// LIKE wildcards in q are literal
+	_, out = se.req(t, "GET", "/api/v1/sites?q=a-b", nil)
+	if ds := domains(out); len(ds) != 1 || ds[0] != "a-b.test.org" {
+		t.Fatalf("%v", ds)
+	}
+	_, out = se.req(t, "GET", "/api/v1/sites?q=a_b", nil)
+	if len(out["data"].([]any)) != 0 {
+		t.Fatalf("_ treated as wildcard: %v", domains(out))
+	}
+	_, out = se.req(t, "GET", "/api/v1/sites?q=%25", nil)
+	if len(out["data"].([]any)) != 0 {
+		t.Fatalf("%% treated as wildcard")
+	}
+	for _, u := range []string{"?sort=auth_hash", "?sort=domain;drop", "?per_page=0", "?page=-1"} {
+		if code, _ := se.req(t, "GET", "/api/v1/sites"+u, nil); code != 422 {
+			t.Errorf("%s: %d", u, code)
+		}
+	}
+}
+
+func TestPHPEndpoints(t *testing.T) {
+	se := newSiteEnv(t)
+	code, out := se.req(t, "GET", "/api/v1/php", nil)
+	d := out["data"].(map[string]any)
+	vers := d["versions"].([]any)
+	if code != 200 || len(vers) != 2 || vers[0].(map[string]any)["version"] != "8.3" ||
+		d["ini_limits"].(map[string]any)["memory_limit"].(map[string]any)["max"] != 4096.0 ||
+		d["pool_limits"].(map[string]any)["max_children"].(map[string]any)["max"] != 200.0 {
+		t.Fatalf("%d %v", code, out)
+	}
+
+	code, out = se.req(t, "PUT", "/api/v1/php/8.2/ini", map[string]any{"ini": map[string]any{"memory_limit": 512, "max_input_vars": 3000}})
+	if code != 200 || out["data"].(map[string]any)["ini"].(map[string]any)["memory_limit"] != 512.0 ||
+		!reflect.DeepEqual(se.h.calls, []string{helper.ActionPHPWriteIni}) {
+		t.Fatalf("%d %v %v", code, out, se.h.calls)
+	}
+	_, out = se.req(t, "GET", "/api/v1/php", nil)
+	if v := out["data"].(map[string]any)["versions"].([]any)[1].(map[string]any); v["ini"].(map[string]any)["max_input_vars"] != 3000.0 {
+		t.Fatalf("%v", v)
+	}
+
+	for body, field := range map[string]string{
+		`{"ini":{"auto_prepend_file":1}}`: "ini.auto_prepend_file",
+		`{"ini":{"post_max_size":0}}`:     "ini.post_max_size",
+	} {
+		res, out := do(t, se.app, "PUT", "/api/v1/php/8.3/ini", body, se.tok, true)
+		if _, _, f := errOf(out); res.StatusCode != 422 || f[field] == "" {
+			t.Errorf("%s: %d %v", body, res.StatusCode, out)
+		}
+	}
+	for _, v := range []string{"7.4", "..", "8.3;x"} {
+		if code, _ := se.req(t, "PUT", "/api/v1/php/"+v+"/ini", map[string]any{"ini": map[string]any{}}); code != 404 {
+			t.Errorf("%s: %d", v, code)
+		}
+	}
+}

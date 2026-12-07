@@ -24,9 +24,46 @@ import (
 	"time"
 
 	"meow/internal/core/secrets"
-	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
+
+// ErrorKind classifies domain errors from Notifier without HTTP status codes.
+type ErrorKind int
+
+const (
+	KindNotFound ErrorKind = iota + 1
+	KindValidation
+	KindUnavailable
+)
+
+// FieldError describes a validation error on a specific input field.
+type FieldError struct {
+	Field   string
+	Message string
+}
+
+// Error is a domain error returned by Notifier methods.
+type Error struct {
+	Kind    ErrorKind
+	Code    string
+	Message string
+	Fields  []FieldError
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func newError(kind ErrorKind, code, msg string) *Error {
+	return &Error{Kind: kind, Code: code, Message: msg}
+}
+
+func fieldErr(field, message string) *Error {
+	return &Error{
+		Kind:    KindValidation,
+		Code:    "validation_failed",
+		Message: "validation failed",
+		Fields:  []FieldError{{Field: field, Message: message}},
+	}
+}
 
 const (
 	channelEmail    = "email"
@@ -201,7 +238,7 @@ func (n *Notifier) channels(onlyEnabled bool) ([]*Channel, error) {
 func (n *Notifier) GetChannel(id int64) (*Channel, error) {
 	ch, err := scanChannel(n.db.QueryRow(`SELECT `+channelCols+` FROM notification_channels WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, api.Err(http.StatusNotFound, "not_found", "channel not found")
+		return nil, newError(KindNotFound, "not_found", "channel not found")
 	}
 	return ch, err
 }
@@ -263,25 +300,25 @@ func (n *Notifier) build(in ChannelInput, prev *Channel) (ChannelConfig, Channel
 	switch in.Type {
 	case channelEmail:
 		if !hostRe.MatchString(cfg.Host) && net.ParseIP(cfg.Host) == nil {
-			return cfg, sec, api.FieldErr("config.host", "must be a host name or IP address")
+			return cfg, sec, fieldErr("config.host", "must be a host name or IP address")
 		}
 		if cfg.Port < 1 {
-			return cfg, sec, api.FieldErr("config.port", "must be between 1 and 65535")
+			return cfg, sec, fieldErr("config.port", "must be between 1 and 65535")
 		}
 		if cfg.Security == "" {
-			return cfg, sec, api.FieldErr("config.security", "must be starttls or tls")
+			return cfg, sec, fieldErr("config.security", "must be starttls or tls")
 		}
 		if !rpc.ValidEmail(cfg.From) {
-			return cfg, sec, api.FieldErr("config.from", "must be a valid email address")
+			return cfg, sec, fieldErr("config.from", "must be a valid email address")
 		}
 		if !rpc.ValidEmail(cfg.To) {
-			return cfg, sec, api.FieldErr("config.to", "must be a valid email address")
+			return cfg, sec, fieldErr("config.to", "must be a valid email address")
 		}
 		if strings.ContainsAny(cfg.Username, "\r\n\x00") {
-			return cfg, sec, api.FieldErr("config.username", "is invalid")
+			return cfg, sec, fieldErr("config.username", "is invalid")
 		}
 		if cfg.Username != "" && sec.Password == "" {
-			return cfg, sec, api.FieldErr("secrets.password", "is required with a username")
+			return cfg, sec, fieldErr("secrets.password", "is required with a username")
 		}
 		keepCfg = ChannelConfig{Host: cfg.Host, Port: cfg.Port, Security: cfg.Security, Username: cfg.Username, From: cfg.From, To: cfg.To}
 		if cfg.Username != "" {
@@ -289,15 +326,15 @@ func (n *Notifier) build(in ChannelInput, prev *Channel) (ChannelConfig, Channel
 		}
 	case channelTelegram:
 		if !chatIDRe.MatchString(cfg.ChatID) {
-			return cfg, sec, api.FieldErr("config.chat_id", "must be a numeric chat id or @channelname")
+			return cfg, sec, fieldErr("config.chat_id", "must be a numeric chat id or @channelname")
 		}
 		if !botTokenRe.MatchString(sec.BotToken) {
-			return cfg, sec, api.FieldErr("secrets.bot_token", "must be a bot token like 123456:ABC...")
+			return cfg, sec, fieldErr("secrets.bot_token", "must be a bot token like 123456:ABC...")
 		}
 		keepCfg, keepSec = ChannelConfig{ChatID: cfg.ChatID}, ChannelSecrets{BotToken: sec.BotToken}
 	case channelWebhook:
 		if !validWebhookURL(sec.URL, cfg.AllowInsecure) {
-			return cfg, sec, api.FieldErr("secrets.url", "must be an https URL (http only for localhost with allow_insecure)")
+			return cfg, sec, fieldErr("secrets.url", "must be an https URL (http only for localhost with allow_insecure)")
 		}
 		keepCfg, keepSec = ChannelConfig{AllowInsecure: cfg.AllowInsecure}, ChannelSecrets{URL: sec.URL, SigningSecret: sec.SigningSecret}
 	}
@@ -307,7 +344,7 @@ func (n *Notifier) build(in ChannelInput, prev *Channel) (ChannelConfig, Channel
 func (n *Notifier) store(in ChannelInput, prev *Channel) (cfg string, secret []byte, err error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		return "", nil, api.FieldErr("name", "is required")
+		return "", nil, fieldErr("name", "is required")
 	}
 	c, s, err := n.build(in, prev)
 	if err != nil {
@@ -319,12 +356,12 @@ func (n *Notifier) store(in ChannelInput, prev *Channel) (cfg string, secret []b
 	}
 	var one int
 	if n.db.QueryRow(`SELECT 1 FROM notification_channels WHERE name = ? AND id != ?`, in.Name, id).Scan(&one) == nil {
-		return "", nil, api.FieldErr("name", "is already used by another channel")
+		return "", nil, fieldErr("name", "is already used by another channel")
 	}
 	raw, _ := json.Marshal(s)
 	if secret, err = n.sealer.SealCtx("notify", raw); err != nil {
 		if errors.Is(err, secrets.ErrNoKey) {
-			return "", nil, api.Err(http.StatusServiceUnavailable, "no_key", "storing secrets is not available: no key file is configured")
+			return "", nil, newError(KindUnavailable, "no_key", "storing secrets is not available: no key file is configured")
 		}
 		log.Printf("monitor: seal: %v", err)
 		return "", nil, err

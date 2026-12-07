@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"net/http"
 	"strings"
 	"time"
 
-	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -68,7 +66,7 @@ func scanTarget(r scanner) (*BackupTarget, error) {
 func (b *Backups) target(id int64) (*BackupTarget, error) {
 	t, err := scanTarget(b.db.QueryRow(`SELECT `+targetCols+` FROM backup_targets WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, api.Err(http.StatusNotFound, "not_found", "backup target not found")
+		return nil, newError(KindNotFound, "not_found", "backup target not found")
 	}
 	return t, err
 }
@@ -102,7 +100,7 @@ func (b *Backups) targetSpec(id int64) (rpc.TargetSpec, error) {
 func asFieldErr(err error) error {
 	var fe *rpc.TargetFieldError
 	if errors.As(err, &fe) {
-		return api.FieldErr(fe.Field, fe.Message)
+		return fieldErr(fe.Field, fe.Message)
 	}
 	return err
 }
@@ -120,7 +118,7 @@ func (b *Backups) loadForMerge(id *int64) (*BackupTarget, rpc.TargetSecrets, err
 }
 
 // ListTargets returns a paginated, filtered list of backup targets and the total count.
-func (b *Backups) ListTargets(q api.ListQuery) ([]*BackupTarget, int, error) {
+func (b *Backups) ListTargets(q ListQuery) ([]*BackupTarget, int, error) {
 	where, args := "1=1", []any{}
 	if q.Q != "" {
 		where, args = `name LIKE ? ESCAPE '\'`, append(args, likeEscape(q.Q))
@@ -129,12 +127,19 @@ func (b *Backups) ListTargets(q api.ListQuery) ([]*BackupTarget, int, error) {
 	if err := b.db.QueryRow(`SELECT COUNT(*) FROM backup_targets WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := q.Sort.Field // allowlisted by ParseList
-	if q.Sort.Desc {
+	order := q.SortField // allowlisted by ParseList
+	if order == "" {
+		order = "name"
+	}
+	if q.SortDesc {
 		order += " DESC"
 	}
+	perPage := q.PerPage
+	if perPage <= 0 {
+		perPage = 20
+	}
 	rows, err := b.db.Query(`SELECT `+targetCols+` FROM backup_targets WHERE `+where+` ORDER BY `+order+`, id LIMIT ? OFFSET ?`,
-		append(args, q.PerPage, q.Offset())...)
+		append(args, perPage, q.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -162,10 +167,10 @@ func (b *Backups) store(in TargetInput, prev *BackupTarget, prevSecrets rpc.Targ
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		return "", nil, api.FieldErr("name", "is required")
+		return "", nil, fieldErr("name", "is required")
 	}
 	if f, m := spec.CheckInput(true); f != "" {
-		return "", nil, api.FieldErr(f, m)
+		return "", nil, fieldErr(f, m)
 	}
 	var id int64 = -1
 	if prev != nil {
@@ -173,12 +178,12 @@ func (b *Backups) store(in TargetInput, prev *BackupTarget, prevSecrets rpc.Targ
 	}
 	var one int
 	if b.db.QueryRow(`SELECT 1 FROM backup_targets WHERE name = ? AND id != ?`, in.Name, id).Scan(&one) == nil {
-		return "", nil, api.FieldErr("name", "is already used by another target")
+		return "", nil, fieldErr("name", "is already used by another target")
 	}
 	raw, _ := json.Marshal(sec)
 	if secret, err = b.seal(string(raw)); err != nil {
 		if errors.Is(err, errNoKey) {
-			return "", nil, api.Err(http.StatusServiceUnavailable, "no_key", "storing credentials is not available: no key file is configured")
+			return "", nil, newError(KindUnavailable, "no_key", "storing credentials is not available: no key file is configured")
 		}
 		log.Printf("backups: seal: %v", err)
 		return "", nil, err
@@ -214,7 +219,7 @@ func (b *Backups) UpdateTarget(id int64, in TargetInput) (*BackupTarget, error) 
 		return nil, err
 	}
 	if in.Type != prev.Type && (prev.Jobs > 0 || prev.Copies > 0) {
-		return nil, api.FieldErr("type", "cannot be changed while jobs or remote copies use this target")
+		return nil, fieldErr("type", "cannot be changed while jobs or remote copies use this target")
 	}
 	cfg, secret, err := b.store(in, prev, prevSecrets)
 	if err != nil {
@@ -236,7 +241,7 @@ func (b *Backups) DeleteTarget(id int64) error {
 		return err
 	}
 	if t.Jobs > 0 || t.Copies > 0 {
-		return api.Err(http.StatusConflict, "in_use", "this target is used by backup jobs or holds remote copies; remove those first")
+		return newError(KindConflict, "in_use", "this target is used by backup jobs or holds remote copies; remove those first")
 	}
 	if _, err := b.db.Exec(`DELETE FROM backup_targets WHERE id = ?`, id); err != nil {
 		return err
@@ -269,7 +274,7 @@ func (b *Backups) TestTarget(ctx context.Context, in TargetTestInput) (TargetTes
 		return TargetTest{}, asFieldErr(err)
 	}
 	if f, m := spec.CheckInput(false); f != "" {
-		return TargetTest{}, api.FieldErr(f, m)
+		return TargetTest{}, fieldErr(f, m)
 	}
 	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()

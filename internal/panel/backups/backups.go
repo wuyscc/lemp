@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,9 +16,58 @@ import (
 	"time"
 
 	"meow/internal/core/secrets"
-	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
+
+// ErrorKind classifies domain errors from Backups without HTTP status codes.
+type ErrorKind int
+
+const (
+	KindNotFound ErrorKind = iota + 1
+	KindConflict
+	KindValidation
+	KindUnavailable
+	KindBadGateway
+)
+
+// FieldError describes a validation error on a specific input field.
+type FieldError struct {
+	Field   string
+	Message string
+}
+
+// Error is a domain error returned by Backups methods.
+type Error struct {
+	Kind    ErrorKind
+	Code    string
+	Message string
+	Fields  []FieldError
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func newError(kind ErrorKind, code, msg string) *Error {
+	return &Error{Kind: kind, Code: code, Message: msg}
+}
+
+func fieldErr(field, message string) *Error {
+	return &Error{
+		Kind:    KindValidation,
+		Code:    "validation_failed",
+		Message: "validation failed",
+		Fields:  []FieldError{{Field: field, Message: message}},
+	}
+}
+
+// ListQuery describes pagination, sorting, and filtering for list methods.
+type ListQuery struct {
+	Q         string
+	Filter    map[string]string
+	SortField string
+	SortDesc  bool
+	PerPage   int
+	Offset    int
+}
 
 // helperTimeout bounds short helper calls (deletes, target test).
 const helperTimeout = 3 * time.Minute
@@ -203,7 +251,7 @@ func scanRun(r scanner) (*BackupRun, error) {
 func (b *Backups) run(id int64) (*BackupRun, error) {
 	x, err := scanRun(b.db.QueryRow(`SELECT `+runCols+` FROM backup_runs WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, api.Err(http.StatusNotFound, "not_found", "backup run not found")
+		return nil, newError(KindNotFound, "not_found", "backup run not found")
 	}
 	return x, err
 }
@@ -251,7 +299,7 @@ func (b *Backups) withLastRun(j *BackupJob) *BackupJob {
 func (b *Backups) job(id int64) (*BackupJob, error) {
 	j, err := b.scanJob(b.db.QueryRow(`SELECT `+jobCols+` FROM backup_jobs j JOIN sites s ON s.id = j.site_id WHERE j.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, api.Err(http.StatusNotFound, "not_found", "backup job not found")
+		return nil, newError(KindNotFound, "not_found", "backup job not found")
 	}
 	if err != nil {
 		return nil, err
@@ -262,7 +310,7 @@ func (b *Backups) job(id int64) (*BackupJob, error) {
 // ---- execution ----
 
 // ErrBusy is returned when another backup or restore is already running.
-var ErrBusy = api.Err(http.StatusConflict, "busy", "another backup operation is still running; try again shortly")
+var ErrBusy = newError(KindConflict, "busy", "another backup operation is still running; try again shortly")
 
 // errToken reduces a helper failure to a fixed token for the run history.
 func errToken(err error) string {
@@ -278,13 +326,13 @@ func backupHelperErr(err error) error {
 	log.Printf("helper call failed: %v", err)
 	var he *rpc.Error
 	if !errors.As(err, &he) {
-		return api.Err(http.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
+		return newError(KindBadGateway, "helper_unavailable", "the privileged helper is unavailable")
 	}
 	switch he.Code {
 	case rpc.CodeInvalidArgs, rpc.CodePathEscape:
-		return api.Err(http.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")
+		return newError(KindValidation, "helper_rejected", "the helper rejected the request")
 	}
-	return api.Err(http.StatusBadGateway, "helper_failed", "the privileged helper failed to apply the change")
+	return newError(KindBadGateway, "helper_failed", "the privileged helper failed to apply the change")
 }
 
 // begin records a running run for job and takes the single-flight slot; the
@@ -532,7 +580,7 @@ func likeEscape(q string) string {
 }
 
 // ListJobs returns a paginated, filtered list of backup jobs and the total count.
-func (b *Backups) ListJobs(q api.ListQuery) ([]*BackupJob, int, error) {
+func (b *Backups) ListJobs(q ListQuery) ([]*BackupJob, int, error) {
 	where, args := []string{"1=1"}, []any{}
 	if q.Q != "" {
 		where, args = append(where, `s.domain LIKE ? ESCAPE '\'`), append(args, likeEscape(q.Q))
@@ -548,12 +596,20 @@ func (b *Backups) ListJobs(q api.ListQuery) ([]*BackupJob, int, error) {
 	if err := b.db.QueryRow(`SELECT COUNT(*) FROM backup_jobs j JOIN sites s ON s.id = j.site_id WHERE `+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	col := map[string]string{"domain": "s.domain", "schedule": "j.schedule", "enabled": "j.enabled", "created_at": "j.created_at"}[q.Sort.Field]
-	if q.Sort.Desc {
+	sortField := q.SortField
+	if sortField == "" {
+		sortField = "domain"
+	}
+	col := map[string]string{"domain": "s.domain", "schedule": "j.schedule", "enabled": "j.enabled", "created_at": "j.created_at"}[sortField]
+	if q.SortDesc {
 		col += " DESC"
 	}
+	perPage := q.PerPage
+	if perPage <= 0 {
+		perPage = 20
+	}
 	rows, err := b.db.Query(`SELECT `+jobCols+` FROM backup_jobs j JOIN sites s ON s.id = j.site_id WHERE `+w+
-		` ORDER BY `+col+`, j.id LIMIT ? OFFSET ?`, append(args, q.PerPage, q.Offset())...)
+		` ORDER BY `+col+`, j.id LIMIT ? OFFSET ?`, append(args, perPage, q.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -578,66 +634,66 @@ func (b *Backups) ListJobs(q api.ListQuery) ([]*BackupJob, int, error) {
 
 // build validates what tags cannot. prev is the stored job on update.
 func (b *Backups) build(in JobInput, prev *BackupJob) (secret []byte, dbs string, err error) {
-	var bad []api.FieldError
+	var bad []FieldError
 	var n int
 	if err := b.db.QueryRow(`SELECT COUNT(*) FROM sites WHERE id = ?`, in.SiteID).Scan(&n); err != nil {
 		return nil, "", err
 	}
 	if n == 0 {
-		bad = append(bad, api.FieldError{Field: "site_id", Message: "does not exist"})
+		bad = append(bad, FieldError{Field: "site_id", Message: "does not exist"})
 	}
 	if prev != nil && prev.SiteID != in.SiteID {
-		bad = append(bad, api.FieldError{Field: "site_id", Message: "cannot be changed"})
+		bad = append(bad, FieldError{Field: "site_id", Message: "cannot be changed"})
 	}
 	if !KeepLastBounds.Contains(in.KeepLast) {
-		bad = append(bad, api.FieldError{Field: "keep_last", Message: fmt.Sprintf("must be between %d and %d", KeepLastBounds.Min, KeepLastBounds.Max)})
+		bad = append(bad, FieldError{Field: "keep_last", Message: fmt.Sprintf("must be between %d and %d", KeepLastBounds.Min, KeepLastBounds.Max)})
 	}
 	if !KeepDaysBounds.Contains(in.KeepDays) {
-		bad = append(bad, api.FieldError{Field: "keep_days", Message: fmt.Sprintf("must be between %d and %d", KeepDaysBounds.Min, KeepDaysBounds.Max)})
+		bad = append(bad, FieldError{Field: "keep_days", Message: fmt.Sprintf("must be between %d and %d", KeepDaysBounds.Min, KeepDaysBounds.Max)})
 	}
 	if in.KeepLast == 0 && in.KeepDays == 0 {
-		bad = append(bad, api.FieldError{Field: "keep_last", Message: "set keep_last or keep_days so old archives are pruned"})
+		bad = append(bad, FieldError{Field: "keep_last", Message: "set keep_last or keep_days so old archives are pruned"})
 	}
 	if len(in.Databases) > MaxDatabases {
-		bad = append(bad, api.FieldError{Field: "databases", Message: fmt.Sprintf("must have at most %d databases", MaxDatabases)})
+		bad = append(bad, FieldError{Field: "databases", Message: fmt.Sprintf("must have at most %d databases", MaxDatabases)})
 	}
 	for i, d := range in.Databases {
 		var one int
 		if slices.Contains(in.Databases[:i], d) {
-			bad = append(bad, api.FieldError{Field: fmt.Sprintf("databases[%d]", i), Message: "is duplicated"})
+			bad = append(bad, FieldError{Field: fmt.Sprintf("databases[%d]", i), Message: "is duplicated"})
 		} else if err := b.db.QueryRow(`SELECT 1 FROM databases WHERE name = ?`, d).Scan(&one); err != nil {
-			bad = append(bad, api.FieldError{Field: fmt.Sprintf("databases[%d]", i), Message: "is not a registered database"})
+			bad = append(bad, FieldError{Field: fmt.Sprintf("databases[%d]", i), Message: "is not a registered database"})
 		}
 	}
 	if in.TargetID != nil {
 		var one int
 		if err := b.db.QueryRow(`SELECT 1 FROM backup_targets WHERE id = ?`, *in.TargetID).Scan(&one); err != nil {
-			bad = append(bad, api.FieldError{Field: "target_id", Message: "does not exist"})
+			bad = append(bad, FieldError{Field: "target_id", Message: "does not exist"})
 		}
 		if !in.Encrypted {
-			bad = append(bad, api.FieldError{Field: "encrypted", Message: "is required when archives go to a remote target"})
+			bad = append(bad, FieldError{Field: "encrypted", Message: "is required when archives go to a remote target"})
 		}
 	} else if in.KeepLocal != nil && !*in.KeepLocal {
-		bad = append(bad, api.FieldError{Field: "keep_local", Message: "can only be turned off when a target is set"})
+		bad = append(bad, FieldError{Field: "keep_local", Message: "can only be turned off when a target is set"})
 	}
 	switch {
 	case !in.Encrypted && in.Passphrase != "":
-		bad = append(bad, api.FieldError{Field: "passphrase", Message: "is only used when encryption is on"})
+		bad = append(bad, FieldError{Field: "passphrase", Message: "is only used when encryption is on"})
 	case in.Encrypted && in.Passphrase != "":
 		if secret, err = b.seal(in.Passphrase); err != nil {
 			if errors.Is(err, errNoKey) {
-				return nil, "", api.Err(http.StatusServiceUnavailable, "no_key", "backup encryption is not available: no key file is configured")
+				return nil, "", newError(KindUnavailable, "no_key", "backup encryption is not available: no key file is configured")
 			}
 			log.Printf("backups: seal: %v", err)
 			return nil, "", err
 		}
 	case in.Encrypted && (prev == nil || len(prev.secret) == 0):
-		bad = append(bad, api.FieldError{Field: "passphrase", Message: "is required when encryption is on"})
+		bad = append(bad, FieldError{Field: "passphrase", Message: "is required when encryption is on"})
 	case in.Encrypted:
 		secret = prev.secret
 	}
 	if len(bad) > 0 {
-		return nil, "", &api.Error{Status: http.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed", Fields: bad}
+		return nil, "", &Error{Kind: KindValidation, Code: "validation_failed", Message: "validation failed", Fields: bad}
 	}
 	raw, _ := json.Marshal(append([]string{}, in.Databases...))
 	return secret, string(raw), nil
@@ -691,7 +747,7 @@ func (b *Backups) DeleteJob(id int64) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return api.Err(http.StatusNotFound, "not_found", "backup job not found")
+		return newError(KindNotFound, "not_found", "backup job not found")
 	}
 	return nil
 }
@@ -711,7 +767,7 @@ func (b *Backups) RunJob(id int64) (*BackupRun, error) {
 }
 
 // ListRuns returns a paginated, filtered list of backup runs and the total count.
-func (b *Backups) ListRuns(q api.ListQuery) ([]*BackupRun, int, error) {
+func (b *Backups) ListRuns(q ListQuery) ([]*BackupRun, int, error) {
 	where, args := []string{"1=1"}, []any{}
 	if q.Q != "" {
 		where, args = append(where, `domain LIKE ? ESCAPE '\'`), append(args, likeEscape(q.Q))
@@ -720,14 +776,14 @@ func (b *Backups) ListRuns(q api.ListQuery) ([]*BackupRun, int, error) {
 		if v, ok := q.Filter[k]; ok {
 			n, err := strconv.ParseInt(v, 10, 64)
 			if err != nil {
-				return nil, 0, api.FieldErr("filter["+k+"]", "must be a number")
+				return nil, 0, fieldErr("filter["+k+"]", "must be a number")
 			}
 			where, args = append(where, col+" = ?"), append(args, n)
 		}
 	}
 	if v, ok := q.Filter["status"]; ok {
 		if !slices.Contains(runStatus, v) {
-			return nil, 0, api.FieldErr("filter[status]", "must be running, ok or failed")
+			return nil, 0, fieldErr("filter[status]", "must be running, ok or failed")
 		}
 		where, args = append(where, "status = ?"), append(args, v)
 	}
@@ -739,12 +795,19 @@ func (b *Backups) ListRuns(q api.ListQuery) ([]*BackupRun, int, error) {
 	if err := b.db.QueryRow(`SELECT COUNT(*) FROM backup_runs WHERE `+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	order := q.Sort.Field // allowlisted by ParseList
-	if q.Sort.Desc {
+	order := q.SortField // allowlisted by ParseList
+	if order == "" {
+		order = "started_at"
+	}
+	if q.SortDesc {
 		order += " DESC"
 	}
+	perPage := q.PerPage
+	if perPage <= 0 {
+		perPage = 20
+	}
 	rows, err := b.db.Query(`SELECT `+runCols+` FROM backup_runs WHERE `+w+` ORDER BY `+order+`, id DESC LIMIT ? OFFSET ?`,
-		append(args, q.PerPage, q.Offset())...)
+		append(args, perPage, q.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -771,11 +834,11 @@ func (b *Backups) RestoreRun(id int64, in RestoreInput) (*BackupRun, error) {
 	}
 	switch {
 	case !in.Files && !in.DB:
-		return nil, api.FieldErr("files", "choose files, the database or both")
+		return nil, fieldErr("files", "choose files, the database or both")
 	case r.Status != "ok" || r.ArchiveID == "" || (!r.LocalPresent && (r.RemoteStatus != "ok" || r.TargetID == nil)):
-		return nil, api.Err(http.StatusUnprocessableEntity, "no_archive", "this run has no archive to restore")
+		return nil, newError(KindValidation, "no_archive", "this run has no archive to restore")
 	case in.DB && len(r.Databases) == 0:
-		return nil, api.FieldErr("db", "the archive contains no database dump")
+		return nil, fieldErr("db", "the archive contains no database dump")
 	case r.RestoreStatus == "running" || r.RemoteStatus == "running":
 		return nil, ErrBusy
 	}
@@ -788,7 +851,7 @@ func (b *Backups) RestoreRun(id int64, in RestoreInput) (*BackupRun, error) {
 		}
 	}
 	if r.Encrypted && pass == "" {
-		return nil, api.FieldErr("passphrase", "is required to restore an encrypted backup")
+		return nil, fieldErr("passphrase", "is required to restore an encrypted backup")
 	}
 	if !b.busy.CompareAndSwap(false, true) {
 		return nil, ErrBusy

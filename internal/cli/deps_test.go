@@ -161,3 +161,21 @@ func TestServerNoHelperDaemonDeps(t *testing.T) {
 		}
 	}
 }
+
+// TestNoPanelDepsServices guards the panel domain packages: backups and
+// monitoring must remain decoupled from the HTTP layer (api and fiber).
+func TestNoPanelDepsServices(t *testing.T) {
+	forbidden := []string{
+		"meow/internal/panel/api",
+		"github.com/gofiber/fiber/v3",
+	}
+	for _, pkg := range []string{"../../internal/panel/backups", "../../internal/panel/monitoring"} {
+		for _, d := range listDeps(t, pkg) {
+			for _, f := range forbidden {
+				if d == f || strings.HasPrefix(d, f+"/") {
+					t.Errorf("%s depends on forbidden package %s", pkg, d)
+				}
+			}
+		}
+	}
+}

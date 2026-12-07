@@ -161,8 +161,11 @@ func TestDoctorInstalled(t *testing.T) {
 	withFakeStatfs(t, func(string) (uint64, error) { return 10 * 1024 * 1024 * 1024, nil })
 
 	r := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
-		if c.Name == "uname" {
+		switch c.Name {
+		case "uname":
 			return sys.Result{Stdout: []byte("x86_64\n")}, nil
+		case "ufw":
+			return sys.Result{Stdout: []byte("Status: active\n")}, nil
 		}
 		return sys.Result{}, nil
 	}}
@@ -203,5 +206,114 @@ func TestDoctorInstalled(t *testing.T) {
 	}
 	if !strings.Contains(errb, "nginx -t failed") || !strings.Contains(errb, "php8.3-fpm service is not active") {
 		t.Errorf("unexpected err: %q", errb)
+	}
+}
+
+func TestDoctorSecurityWarnings(t *testing.T) {
+	root := t.TempDir()
+	setupInstalledRoot(t, root)
+	withFakeStatfs(t, func(string) (uint64, error) { return 10 * 1024 * 1024 * 1024, nil })
+
+	r := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+		switch c.Name {
+		case "uname":
+			return sys.Result{Stdout: []byte("x86_64\n")}, nil
+		case "ufw":
+			return sys.Result{Stdout: []byte("Status: inactive\n")}, nil
+		case "systemctl":
+			if len(c.Args) >= 3 && c.Args[2] == "fail2ban" {
+				return sys.Result{}, errors.New("inactive")
+			}
+		}
+		return sys.Result{}, nil
+	}}
+	h := testHost(root, nil, false, r)
+
+	code, out, errb := runWith(h, "doctor", "--json")
+	if code != 0 || errb != "" {
+		t.Fatalf("doctor --json: code=%d out=%q err=%q", code, out, errb)
+	}
+	var doc doctorJSON
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, out)
+	}
+	if !doc.OK {
+		t.Fatalf("expected ok=true for warnings, got false")
+	}
+	got := map[string]string{}
+	for _, c := range doc.Checks {
+		got[c.Name] = c.Status
+	}
+	if got["fail2ban"] != "warn" || got["firewall"] != "warn" {
+		t.Errorf("expected warn for fail2ban and firewall, got %v", got)
+	}
+}
+
+func TestDoctorSecurityRHELFirewall(t *testing.T) {
+	root := t.TempDir()
+	setupInstalledRoot(t, root)
+	osRel := filepath.Join(root, "etc/os-release")
+	if err := os.WriteFile(osRel, []byte("ID=rocky\nVERSION_ID=\"9.4\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	envFile := filepath.Join(root, "etc/lemp/env.json")
+	envJSON, _ := json.Marshal(map[string]any{
+		"family":         "rhel",
+		"os":             "rocky 9.4",
+		"nginx_conf_dir": filepath.Join(root, "etc/nginx"),
+		"sites_root":     filepath.Join(root, "var/www"),
+		"web_user":       "nginx",
+	})
+	if err := os.WriteFile(envFile, envJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withFakeStatfs(t, func(string) (uint64, error) { return 10 * 1024 * 1024 * 1024, nil })
+
+	// firewalld active
+	r := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+		if c.Name == "uname" {
+			return sys.Result{Stdout: []byte("x86_64\n")}, nil
+		}
+		return sys.Result{}, nil
+	}}
+	h := testHost(root, nil, false, r)
+	code, out, errb := runWith(h, "doctor", "--json")
+	if code != 0 || errb != "" {
+		t.Fatalf("doctor rhel ok: code=%d out=%q err=%q", code, out, errb)
+	}
+	var doc doctorJSON
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := map[string]doctorCheckJSON{}
+	for _, c := range doc.Checks {
+		got[c.Name] = c
+	}
+	if got["firewall"].Status != "ok" || got["firewall"].Message != "firewalld is active" {
+		t.Errorf("expected ok firewalld, got %+v", got["firewall"])
+	}
+
+	// firewalld inactive
+	r.fn = func(c sys.Cmd) (sys.Result, error) {
+		if c.Name == "uname" {
+			return sys.Result{Stdout: []byte("x86_64\n")}, nil
+		}
+		if c.Name == "systemctl" && len(c.Args) >= 3 && c.Args[2] == "firewalld" {
+			return sys.Result{}, errors.New("inactive")
+		}
+		return sys.Result{}, nil
+	}
+	code, out, errb = runWith(h, "doctor", "--json")
+	if code != 0 || errb != "" {
+		t.Fatalf("doctor rhel warn: code=%d out=%q err=%q", code, out, errb)
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	for _, c := range doc.Checks {
+		got[c.Name] = c
+	}
+	if got["firewall"].Status != "warn" || !strings.Contains(got["firewall"].Message, "firewalld is not active") {
+		t.Errorf("expected warn firewalld, got %+v", got["firewall"])
 	}
 }

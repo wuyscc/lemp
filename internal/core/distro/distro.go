@@ -60,6 +60,9 @@ type Distro interface {
 	SELinuxPath(ctx context.Context, dir, typ string) error // typ "" = httpd_sys_rw_content_t
 	SELinuxProxy(ctx context.Context) error
 	FirewallOpen(ctx context.Context) error
+	FirewallHarden(ctx context.Context, sshPort int) error
+	FirewallStatus(ctx context.Context) (active bool, detail string, err error)
+	Fail2banConfig() (banaction, backend string)
 	CertbotInstall(ctx context.Context) error
 	CertbotTimer() string
 

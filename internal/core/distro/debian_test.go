@@ -502,6 +502,79 @@ func TestFirewall(t *testing.T) {
 	eqLines(t, e.f.Lines(), []string{"ufw status"})
 }
 
+func TestDebianFirewallStatus(t *testing.T) {
+	ctx := context.Background()
+
+	e := newEnv(t, "debian", "bookworm")
+	e.f.On("ufw status", sys.Result{Stdout: []byte("Status: active\nTo Action From\n")}, nil)
+	active, detail, err := e.d.FirewallStatus(ctx)
+	if err != nil || !active || detail != "ufw firewall is active" {
+		t.Fatalf("active: (%v, %q, %v)", active, detail, err)
+	}
+
+	e = newEnv(t, "debian", "bookworm")
+	e.f.On("ufw status", sys.Result{Stdout: []byte("Status: inactive\n")}, nil)
+	active, detail, err = e.d.FirewallStatus(ctx)
+	if err != nil || active || detail != "ufw firewall is not active" {
+		t.Fatalf("inactive: (%v, %q, %v)", active, detail, err)
+	}
+
+	e = newEnv(t, "debian", "bookworm")
+	e.f.On("ufw status", sys.Result{}, errors.New("not found"))
+	active, detail, err = e.d.FirewallStatus(ctx)
+	if err != nil || active || detail != "ufw firewall is not active" {
+		t.Fatalf("missing: (%v, %q, %v)", active, detail, err)
+	}
+
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	e = newEnv(t, "debian", "bookworm")
+	if _, _, err := e.d.FirewallStatus(cctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled: err=%v, want context.Canceled", err)
+	}
+}
+
+func TestFirewallHardenAndFail2banConfig(t *testing.T) {
+	ctx := context.Background()
+	q := `dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n ufw`
+
+	// ufw missing -> installs ufw then configures rules for custom SSH port
+	e := newEnv(t, "debian", "bookworm")
+	e.f.On(q, sys.Result{}, errors.New("not installed"))
+	if err := e.d.FirewallHarden(ctx, 2222); err != nil {
+		t.Fatal(err)
+	}
+	eqLines(t, e.f.Lines(), []string{
+		q,
+		install + "ufw",
+		"ufw default deny incoming",
+		"ufw default allow outgoing",
+		"ufw allow 2222/tcp",
+		"ufw allow 80,443/tcp",
+		"ufw --force enable",
+	})
+
+	// ufw already installed -> skips PkgInstall
+	e = newEnv(t, "debian", "bookworm")
+	e.f.On(q, sys.Result{Stdout: []byte("ii  ufw\n")}, nil)
+	if err := e.d.FirewallHarden(ctx, 22); err != nil {
+		t.Fatal(err)
+	}
+	eqLines(t, e.f.Lines(), []string{
+		q,
+		"ufw default deny incoming",
+		"ufw default allow outgoing",
+		"ufw allow 22/tcp",
+		"ufw allow 80,443/tcp",
+		"ufw --force enable",
+	})
+
+	ban, backend := e.d.Fail2banConfig()
+	if ban != "ufw" || backend != "systemd" {
+		t.Fatalf("Fail2banConfig = (%q, %q), want (ufw, systemd)", ban, backend)
+	}
+}
+
 func TestCertbot(t *testing.T) {
 	e := newEnv(t, "debian", "bookworm")
 	if err := e.d.CertbotInstall(context.Background()); err != nil {

@@ -152,6 +152,7 @@ func (e *cliEnv) runDoctor(jsonOut bool) error {
 					rep.ok("helper_socket", "helper socket %s is listening", filepath.Clean("/run/lemp/helper.sock"))
 				}
 			}
+			e.checkSecurity(rep)
 		}
 	}
 
@@ -219,6 +220,28 @@ func (e *cliEnv) checkConfigTest(rep *doctorReporter, bin string) {
 		return
 	}
 	rep.ok(name, "%s -t passed", bin)
+}
+
+func (e *cliEnv) checkSecurity(rep *doctorReporter) {
+	if e.stack.Svc.Active(e.ctx, "fail2ban") {
+		rep.ok("fail2ban", "fail2ban service is active")
+	} else {
+		rep.warn("fail2ban", "fail2ban is not active; run 'meow security harden' to enable it")
+	}
+
+	if e.stack.Distro == nil {
+		return
+	}
+	active, detail, err := e.stack.Distro.FirewallStatus(e.ctx)
+	if err != nil {
+		rep.warn("firewall", "Could not check firewall status: %v", err)
+		return
+	}
+	if active {
+		rep.ok("firewall", "%s", detail)
+		return
+	}
+	rep.warn("firewall", "%s; run 'meow security harden' to enable it", detail)
 }
 
 func portListening(ssOut string, port int) bool {

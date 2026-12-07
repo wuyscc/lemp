@@ -245,20 +245,64 @@ func (d *debian) SELinux(context.Context, string) error             { return nil
 func (d *debian) SELinuxPath(context.Context, string, string) error { return nil }
 func (d *debian) SELinuxProxy(context.Context) error                { return nil }
 
-func (d *debian) FirewallOpen(ctx context.Context) error {
+func (d *debian) FirewallStatus(ctx context.Context) (active bool, detail string, err error) {
 	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "ufw", Args: []string{"status"}})
 	if cerr := ctx.Err(); cerr != nil {
-		return fmt.Errorf("checking ufw: %w", cerr)
+		return false, "", fmt.Errorf("checking ufw: %w", cerr)
 	}
+	if err == nil {
+		for _, l := range strings.Split(string(res.Stdout), "\n") {
+			if strings.HasPrefix(l, "Status: active") {
+				return true, "ufw firewall is active", nil
+			}
+		}
+	}
+	return false, "ufw firewall is not active", nil
+}
+
+func (d *debian) FirewallOpen(ctx context.Context) error {
+	active, _, err := d.FirewallStatus(ctx)
 	if err != nil {
-		return nil // ufw missing or unusable
+		return err
 	}
-	for _, l := range strings.Split(string(res.Stdout), "\n") {
-		if strings.HasPrefix(l, "Status: active") {
-			return d.o.UI.Run(ctx, "Opening HTTP and HTTPS in ufw", sys.Cmd{Name: "ufw", Args: []string{"allow", "80,443/tcp"}})
+	if active {
+		return d.o.UI.Run(ctx, "Opening HTTP and HTTPS in ufw", sys.Cmd{Name: "ufw", Args: []string{"allow", "80,443/tcp"}})
+	}
+	return nil
+}
+
+func (d *debian) FirewallHarden(ctx context.Context, sshPort int) error {
+	if sshPort <= 0 {
+		sshPort = 22
+	}
+	if !d.PkgInstalled(ctx, "ufw") {
+		if cerr := ctx.Err(); cerr != nil {
+			return fmt.Errorf("checking ufw: %w", cerr)
+		}
+		if err := d.PkgInstall(ctx, "Installing ufw", "ufw"); err != nil {
+			return err
+		}
+	}
+	steps := []struct {
+		desc string
+		args []string
+	}{
+		{"Setting default incoming firewall policy to deny", []string{"default", "deny", "incoming"}},
+		{"Setting default outgoing firewall policy to allow", []string{"default", "allow", "outgoing"}},
+		{fmt.Sprintf("Allowing SSH port %d in ufw", sshPort), []string{"allow", fmt.Sprintf("%d/tcp", sshPort)}},
+		{"Opening HTTP and HTTPS in ufw", []string{"allow", "80,443/tcp"}},
+		{"Enabling ufw", []string{"--force", "enable"}},
+	}
+	for _, st := range steps {
+		if err := d.o.UI.Run(ctx, st.desc, sys.Cmd{Name: "ufw", Args: st.args}); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func (d *debian) Fail2banConfig() (banaction, backend string) {
+	return "ufw", "systemd"
 }
 
 func (d *debian) CertbotInstall(ctx context.Context) error {

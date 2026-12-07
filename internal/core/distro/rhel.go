@@ -463,18 +463,58 @@ func (d *rhel) SELinuxProxy(ctx context.Context) error {
 	return d.o.UI.Run(ctx, "Allowing nginx to proxy to the panel", sys.Cmd{Name: "setsebool", Args: []string{"-P", "httpd_can_network_connect", "1"}})
 }
 
-func (d *rhel) FirewallOpen(ctx context.Context) error {
-	_, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"is-active", "--quiet", "firewalld"}})
+func (d *rhel) FirewallStatus(ctx context.Context) (active bool, detail string, err error) {
+	_, err = d.o.Runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"is-active", "--quiet", "firewalld"}})
 	if cerr := ctx.Err(); cerr != nil {
-		return fmt.Errorf("checking firewalld: %w", cerr)
+		return false, "", fmt.Errorf("checking firewalld: %w", cerr)
 	}
+	if err == nil {
+		return true, "firewalld is active", nil
+	}
+	return false, "firewalld is not active", nil
+}
+
+func (d *rhel) FirewallOpen(ctx context.Context) error {
+	active, _, err := d.FirewallStatus(ctx)
 	if err != nil {
+		return err
+	}
+	if !active {
 		return nil // not running
 	}
 	if err := d.o.UI.Run(ctx, "Opening HTTP and HTTPS in firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--permanent", "--add-service=http", "--add-service=https"}}); err != nil {
 		return err
 	}
 	return d.o.UI.Run(ctx, "Reloading firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--reload"}})
+}
+
+func (d *rhel) FirewallHarden(ctx context.Context, sshPort int) error {
+	if sshPort <= 0 {
+		sshPort = 22
+	}
+	if !d.PkgInstalled(ctx, "firewalld") {
+		if cerr := ctx.Err(); cerr != nil {
+			return fmt.Errorf("checking firewalld: %w", cerr)
+		}
+		if err := d.PkgInstall(ctx, "Installing firewalld", "firewalld"); err != nil {
+			return err
+		}
+	}
+	if err := d.o.UI.Run(ctx, "Enabling firewalld", sys.Cmd{Name: "systemctl", Args: []string{"enable", "--now", "firewalld"}}); err != nil {
+		return err
+	}
+	args := []string{"--permanent", "--add-service=ssh", "--add-service=http", "--add-service=https"}
+	if sshPort != 22 {
+		args = append(args, fmt.Sprintf("--add-port=%d/tcp", sshPort))
+	}
+	if err := d.o.UI.Run(ctx, "Configuring firewalld rules", sys.Cmd{Name: "firewall-cmd", Args: args}); err != nil {
+		return err
+	}
+	return d.o.UI.Run(ctx, "Reloading firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--reload"}})
+}
+
+func (d *rhel) Fail2banConfig() (banaction, backend string) {
+	return "firewallcmd-rich-rules", "systemd"
 }
 
 func (d *rhel) CertbotInstall(ctx context.Context) error {

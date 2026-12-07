@@ -205,3 +205,29 @@ func TestUnterminatedFinalLine(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestAskSecret(t *testing.T) {
+	p, out, _ := newP("typed\n", map[string]string{"MEOW_PASS": "s3cr3t"})
+	got, err := p.AskSecret("PASS", "Password")
+	if err != nil || got != "s3cr3t" {
+		t.Fatalf("preset: got %q, %v", got, err)
+	}
+	if strings.Contains(out.String(), "s3cr3t") || out.String() != "  ? Password (hidden)\n" {
+		t.Fatalf("preset output leaked or unexpected: %q", out.String())
+	}
+
+	p, out, _ = newP("my-secret\n", nil)
+	got, err = p.AskSecret("PASS", "Password")
+	if err != nil || got != "my-secret" {
+		t.Fatalf("read: got %q, %v", got, err)
+	}
+	if out.String() != "  ? Password: " {
+		t.Fatalf("read output: %q", out.String())
+	}
+
+	p, out, _ = newP("ignored\n", map[string]string{"MEOW_YES": "1"})
+	got, err = p.AskSecret("PASS", "Password")
+	if err != nil || got != "" || out.String() != "" {
+		t.Fatalf("MEOW_YES: got %q, %v, out %q", got, err, out.String())
+	}
+}

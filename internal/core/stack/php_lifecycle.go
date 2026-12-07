@@ -60,6 +60,18 @@ func (s *Stack) ListPHP(ctx context.Context) ([]PHPStatus, error) {
 	return out, nil
 }
 
+func (s *Stack) savePHPList(phps []state.PHP) error {
+	if err := s.opts.State.UpdatePHP(s.Env, phps); err != nil {
+		return err
+	}
+	loaded, err := s.opts.State.LoadEnv()
+	if err != nil {
+		return err
+	}
+	s.Env = loaded
+	return nil
+}
+
 // InstallPHP installs an additional PHP version, updates env.json, and re-tunes PHP-FPM.
 func (s *Stack) InstallPHP(ctx context.Context, ver, tuneRole string, dry bool) error {
 	if _, err := s.EnsureDistro(); err != nil {
@@ -81,14 +93,9 @@ func (s *Stack) InstallPHP(ctx context.Context, ver, tuneRole string, dry bool) 
 		return nil
 	}
 	phps := append(append([]state.PHP{}, s.Env.PHP...), s.phpEntry(ver))
-	if err := s.opts.State.UpdatePHP(s.Env, phps); err != nil {
+	if err := s.savePHPList(phps); err != nil {
 		return err
 	}
-	loaded, err := s.opts.State.LoadEnv()
-	if err != nil {
-		return err
-	}
-	s.Env = loaded
 	if tuneRole == "" {
 		tuneRole = "shared"
 	}
@@ -133,15 +140,7 @@ func (s *Stack) RemovePHP(ctx context.Context, ver string, force, dry bool) erro
 			remaining = append(remaining, p)
 		}
 	}
-	if err := s.opts.State.UpdatePHP(s.Env, remaining); err != nil {
-		return err
-	}
-	loaded, err := s.opts.State.LoadEnv()
-	if err != nil {
-		return err
-	}
-	s.Env = loaded
-	return nil
+	return s.savePHPList(remaining)
 }
 
 // SetDefaultPHP promotes ver to index 0 in env.json.
@@ -156,15 +155,7 @@ func (s *Stack) SetDefaultPHP(ver string) error {
 			reordered = append(reordered, p)
 		}
 	}
-	if err := s.opts.State.UpdatePHP(s.Env, reordered); err != nil {
-		return err
-	}
-	loaded, err := s.opts.State.LoadEnv()
-	if err != nil {
-		return err
-	}
-	s.Env = loaded
-	return nil
+	return s.savePHPList(reordered)
 }
 
 // SetPHPConfig updates PHP settings for ver (or the default PHP version if ver is empty).

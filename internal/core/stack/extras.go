@@ -13,6 +13,15 @@ import (
 	"meow/internal/core/ui"
 )
 
+// extraPrompts maps each optional extra to its interactive confirmation prompt.
+var extraPrompts = map[string]string{
+	"pma":      "Install phpMyAdmin (web database manager)?",
+	"composer": "Install Composer (PHP package manager)?",
+	"wp":       "Install a WordPress site?",
+	"laravel":  "Install a Laravel site?",
+	"certbot":  "Install Certbot (Let's Encrypt SSL)?",
+	"panel":    "Install lemp-panel (web control panel)?",
+}
 // AllExtras lists every supported optional extra in prompt order.
 var AllExtras = []string{"pma", "composer", "wp", "laravel", "certbot", "panel"}
 
@@ -69,7 +78,11 @@ func SelectExtras(p *ui.Prompter, getenv func(string) string) ([]string, error) 
 			out = append(out, x)
 			continue
 		}
-		ok, err := p.AskYN("EXTRA_"+strings.ToUpper(x), "Install extra: "+x+"?", false)
+		prompt := extraPrompts[x]
+		if prompt == "" {
+			prompt = "Install extra: " + x + "?"
+		}
+		ok, err := p.AskYN("EXTRA_"+strings.ToUpper(x), prompt, false)
 		if err != nil {
 			return nil, err
 		}

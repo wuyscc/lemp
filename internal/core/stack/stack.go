@@ -301,26 +301,29 @@ func (s *Stack) Site() *site.Manager {
 	}
 	var dbProv site.DBProvisioner
 	var dbOwned db.Ownership
+	creds := s.opts.Creds
 	if s.DB != nil {
 		dbProv = s.DB
 		if s.DB.Ledger != nil {
 			dbOwned = s.DB.Ledger
 		}
+		if creds == nil && s.DB.Creds != nil {
+			creds = s.DB.Creds
+		}
 	}
 	return &site.Manager{
-		Runner:   s.opts.Runner,
-		UI:       s.opts.UI,
-		Prompter: s.opts.Prompter,
-		Distro:   s.Distro,
-		Layout:   s.Layout,
-		State:    s.opts.State,
-		Txn:      s.Txn(),
-		Env:      envVal,
-		PHPCfg:   s.PHPCfg(),
-		DB:       dbProv,
-		DBOwned:  dbOwned,
-		Creds:    s.opts.Creds,
-		PMA:      s.PMA(),
+		Runner:  s.opts.Runner,
+		UI:      s.opts.UI,
+		Distro:  s.Distro,
+		Layout:  s.Layout,
+		State:   s.opts.State,
+		Txn:     s.Txn(),
+		Env:     envVal,
+		PHPCfg:  s.PHPCfg(),
+		DB:      dbProv,
+		DBOwned: dbOwned,
+		Creds:   creds,
+		PMA:     s.PMA(),
 	}
 }
 
@@ -415,13 +418,12 @@ func (s *Stack) TuneApplier() tune.Applier {
 	}
 }
 
-// Status prints the system, service, site, and extras status report.
-func (s *Stack) Status(ctx context.Context) error {
+func (s *Stack) statusDeps() StatusDeps {
 	var env state.Env
 	if s.Env != nil {
 		env = *s.Env
 	}
-	return ShowStatus(ctx, StatusDeps{
+	return StatusDeps{
 		UI:     s.opts.UI,
 		Runner: s.opts.Runner,
 		Info:   s.Info,
@@ -438,7 +440,17 @@ func (s *Stack) Status(ctx context.Context) error {
 			_, err := s.opts.LookPath("certbot")
 			return err == nil
 		},
-	})
+	}
+}
+
+// CollectStatus gathers the system, service, site, and extras status report.
+func (s *Stack) CollectStatus(ctx context.Context) (*StatusReport, error) {
+	return CollectStatus(ctx, s.statusDeps())
+}
+
+// Status prints the system, service, site, and extras status report.
+func (s *Stack) Status(ctx context.Context) error {
+	return ShowStatus(ctx, s.statusDeps())
 }
 
 // TuneOptions configures RAM/CPU detection and overrides for TunePlan.

@@ -10,6 +10,13 @@ import (
 	"meow/internal/core/stack/php"
 )
 
+type phpListRowJSON struct {
+	Version string `json:"version"`
+	Service string `json:"service"`
+	Active  bool   `json:"active"`
+	Default bool   `json:"default"`
+}
+
 func newPHPCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "php",
@@ -73,34 +80,48 @@ func newPHPCmd(h Host) *cobra.Command {
 }
 
 func newPHPListCmd(h Host) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "list installed PHP versions",
 		Args:  cobra.NoArgs,
-		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
-			if _, err := e.loadInstalled(); err != nil {
-				return err
-			}
-			rows, err := e.stack.ListPHP(e.ctx)
-			if err != nil {
-				return err
-			}
-			w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "VERSION\tSERVICE\tSTATUS\tDEFAULT")
-			for _, p := range rows {
-				status := "inactive"
-				if p.Active {
-					status = "active"
-				}
-				mark := ""
-				if p.Default {
-					mark = "*"
-				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Ver, p.FPMService, status, mark)
-			}
-			return w.Flush()
-		}),
 	}
+	jsonOut := cmd.Flags().Bool("json", false, "output as JSON")
+	cmd.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
+		if _, err := e.loadInstalled(); err != nil {
+			return err
+		}
+		rows, err := e.stack.ListPHP(e.ctx)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			out := make([]phpListRowJSON, 0, len(rows))
+			for _, p := range rows {
+				out = append(out, phpListRowJSON{
+					Version: p.Ver,
+					Service: p.FPMService,
+					Active:  p.Active,
+					Default: p.Default,
+				})
+			}
+			return writeJSON(e.out, out)
+		}
+		w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "VERSION\tSERVICE\tSTATUS\tDEFAULT")
+		for _, p := range rows {
+			status := "inactive"
+			if p.Active {
+				status = "active"
+			}
+			mark := ""
+			if p.Default {
+				mark = "*"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", p.Ver, p.FPMService, status, mark)
+		}
+		return w.Flush()
+	})
+	return cmd
 }
 
 func newPHPInstallCmd(h Host) *cobra.Command {

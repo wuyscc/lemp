@@ -4,12 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/stack"
+	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
 )
 
@@ -29,127 +32,193 @@ var statfs = func(path string) (uint64, error) {
 }
 
 func newDoctorCmd(h Host) *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:     "doctor",
 		Short:   "check OS, ports, disk space, and stack health",
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
-		RunE: cliRunOptionalRoot(h, func(e *cliEnv, _ []string) error {
-			return e.runDoctor()
-		}),
 	}
+	jsonOut := cmd.Flags().Bool("json", false, "output as JSON")
+	cmd.RunE = cliRunOptionalRoot(h, func(e *cliEnv, _ []string) error {
+		return e.runDoctor(*jsonOut)
+	})
+	return cmd
 }
 
-func (e *cliEnv) runDoctor() error {
-	failed := false
+type doctorCheckJSON struct {
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	Message string `json:"message"`
+}
+
+type doctorJSON struct {
+	OK     bool              `json:"ok"`
+	Checks []doctorCheckJSON `json:"checks"`
+}
+
+type doctorReporter struct {
+	e       *cliEnv
+	jsonOut bool
+	checks  []doctorCheckJSON
+	failed  bool
+}
+
+func (r *doctorReporter) ok(name, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if r.jsonOut {
+		r.checks = append(r.checks, doctorCheckJSON{Name: name, Status: "ok", Message: msg})
+		return
+	}
+	r.e.ui.OK("%s", msg)
+}
+
+func (r *doctorReporter) warn(name, format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if r.jsonOut {
+		r.checks = append(r.checks, doctorCheckJSON{Name: name, Status: "warn", Message: msg})
+		return
+	}
+	r.e.ui.Warn("%s", msg)
+}
+
+func (r *doctorReporter) fail(name string, err error) {
+	r.failed = true
+	if r.jsonOut {
+		r.checks = append(r.checks, doctorCheckJSON{Name: name, Status: "fail", Message: err.Error()})
+		return
+	}
+	r.e.ui.Fail(err)
+}
+
+func (e *cliEnv) runDoctor(jsonOut bool) error {
+	rep := &doctorReporter{
+		e:       e,
+		jsonOut: jsonOut,
+		checks:  []doctorCheckJSON{},
+	}
 
 	if _, err := e.stack.EnsureDistro(); err != nil {
-		e.ui.Fail(err)
-		failed = true
+		rep.fail("os", err)
 	} else {
-		e.ui.OK("OS: %s %s (%s, %s), systemd ok", e.stack.Info.ID, e.stack.Info.Version, e.stack.Info.Family, e.stack.Info.Arch)
+		rep.ok("os", "OS: %s %s (%s, %s), systemd ok", e.stack.Info.ID, e.stack.Info.Version, e.stack.Info.Family, e.stack.Info.Arch)
 	}
 
 	root := sys.NewRoot(e.root)
-	if !e.checkDisk(root.String(), "/") {
-		failed = true
-	}
+	e.checkDisk(rep, root.String(), "/")
 	wwwPath := root.Path("var/www")
 	if _, err := os.Stat(wwwPath); err == nil {
-		if !e.checkDisk(wwwPath, "/var/www") {
-			failed = true
-		}
+		e.checkDisk(rep, wwwPath, "/var/www")
 	}
 
 	if _, err := os.Stat(e.state.File()); err != nil {
-		e.checkPreInstallPorts()
+		e.checkPreInstallPorts(rep)
 	} else {
 		env, err := e.state.LoadEnv()
 		if err != nil {
-			e.ui.Fail(err)
-			failed = true
+			rep.fail("state", err)
 		} else {
-			if !e.checkServiceActive("nginx") {
-				failed = true
-			}
-			if !e.checkConfigTest("nginx") {
-				failed = true
-			}
-			if env.DB.Service != "" {
-				if !e.checkServiceActive(env.DB.Service) {
-					failed = true
-				}
+			e.checkServiceActive(rep, "nginx")
+			e.checkConfigTest(rep, "nginx")
+			if dbSvc := stack.DBServiceUnit(env); dbSvc != "" {
+				e.checkServiceActive(rep, dbSvc)
 			}
 			for _, p := range env.PHP {
-				if p.FPMService != "" && !e.checkServiceActive(p.FPMService) {
-					failed = true
+				if fpmSvc := stack.PHPServiceUnit(e.stack.Distro, p); fpmSvc != "" {
+					e.checkServiceActive(rep, fpmSvc)
 				}
-				if p.FPMBin != "" && !e.checkConfigTest(p.FPMBin) {
-					failed = true
+				if p.FPMBin != "" {
+					e.checkConfigTest(rep, p.FPMBin)
+				}
+			}
+			ngxLayout := nginx.Layout{Dir: env.NginxConfDir}
+			if env.NginxConfDir == "" {
+				ngxLayout = nginx.At(e.root)
+			}
+			if _, err := os.Stat(ngxLayout.VhostDir()); err == nil {
+				if _, err := os.Stat(ngxLayout.Vhost("default")); err == nil {
+					rep.warn("nginx_default_vhost", "stock %s is still present; run 'meow update' or remove it", ngxLayout.Vhost("default"))
+				}
+				if _, err := os.Stat(ngxLayout.DefaultVhost()); errors.Is(err, os.ErrNotExist) {
+					rep.warn("nginx_fallback_vhost", "%s fallback vhost is missing; run 'meow update' to create it", ngxLayout.DefaultVhost())
+				}
+			}
+			if _, err := os.Stat(root.Path("etc/systemd/system/lemp-panel.service")); err == nil {
+				e.checkServiceActive(rep, "lemp-panel-helper")
+				e.checkServiceActive(rep, "lemp-panel")
+				sockPath := root.Path("run/lemp/helper.sock")
+				if fi, err := os.Stat(sockPath); err != nil || fi.Mode()&os.ModeSocket == 0 {
+					rep.fail("helper_socket", fmt.Errorf("helper socket %s is not available", sockPath))
+				} else {
+					rep.ok("helper_socket", "helper socket %s is listening", filepath.Clean("/run/lemp/helper.sock"))
 				}
 			}
 		}
 	}
 
-	if failed {
+	if jsonOut {
+		if err := writeJSON(e.out, doctorJSON{OK: !rep.failed, Checks: rep.checks}); err != nil {
+			return err
+		}
+	}
+	if rep.failed {
 		return errors.New("doctor found one or more issues")
 	}
 	return nil
 }
 
-func (e *cliEnv) checkDisk(path, label string) bool {
+func (e *cliEnv) checkDisk(rep *doctorReporter, path, label string) {
+	name := "disk:" + label
 	free, err := statfs(path)
 	if err != nil {
-		e.ui.Warn("Disk %s: %v", label, err)
-		return true
+		rep.warn(name, "Disk %s: %v", label, err)
+		return
 	}
 	if free < diskFailBytes {
-		e.ui.Fail(fmt.Errorf("disk %s has only %s free (need >= 200 MB)", label, formatBytes(free)))
-		return false
+		rep.fail(name, fmt.Errorf("disk %s has only %s free (need >= 200 MB)", label, formatBytes(free)))
+		return
 	}
 	if free < diskWarnBytes {
-		e.ui.Warn("Disk %s has %s free (< 1 GB recommended)", label, formatBytes(free))
-		return true
+		rep.warn(name, "Disk %s has %s free (< 1 GB recommended)", label, formatBytes(free))
+		return
 	}
-	e.ui.OK("Disk %s: %s free", label, formatBytes(free))
-	return true
+	rep.ok(name, "Disk %s: %s free", label, formatBytes(free))
 }
 
-func (e *cliEnv) checkPreInstallPorts() {
+func (e *cliEnv) checkPreInstallPorts(rep *doctorReporter) {
 	res, err := e.runner.Run(e.ctx, sys.Cmd{Name: "ss", Args: []string{"-tlnp"}})
 	if err != nil {
-		e.ui.Warn("Could not check ports 80/443: %v", err)
+		rep.warn("ports", "Could not check ports 80/443: %v", err)
 		return
 	}
 	out := string(res.Stdout)
 	busy := false
 	for _, port := range []int{80, 443} {
 		if portListening(out, port) {
-			e.ui.Warn("Port %d is already in use", port)
+			rep.warn("ports", "Port %d is already in use", port)
 			busy = true
 		}
 	}
 	if !busy {
-		e.ui.OK("Ports 80 and 443 are free")
+		rep.ok("ports", "Ports 80 and 443 are free")
 	}
 }
 
-func (e *cliEnv) checkServiceActive(unit string) bool {
+func (e *cliEnv) checkServiceActive(rep *doctorReporter, unit string) {
+	name := "service:" + unit
 	if e.stack.Svc.Active(e.ctx, unit) {
-		e.ui.OK("%s service is active", unit)
-		return true
+		rep.ok(name, "%s service is active", unit)
+		return
 	}
-	e.ui.Fail(fmt.Errorf("%s service is not active", unit))
-	return false
+	rep.fail(name, fmt.Errorf("%s service is not active", unit))
 }
 
-func (e *cliEnv) checkConfigTest(bin string) bool {
+func (e *cliEnv) checkConfigTest(rep *doctorReporter, bin string) {
+	name := "config:" + filepath.Base(bin)
 	if _, err := e.runner.Run(e.ctx, sys.Cmd{Name: bin, Args: []string{"-t"}}); err != nil {
-		e.ui.Fail(fmt.Errorf("%s -t failed: %w", bin, err))
-		return false
+		rep.fail(name, fmt.Errorf("%s -t failed: %w", bin, err))
+		return
 	}
-	e.ui.OK("%s -t passed", bin)
-	return true
+	rep.ok(name, "%s -t passed", bin)
 }
 
 func portListening(ssOut string, port int) bool {

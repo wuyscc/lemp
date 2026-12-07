@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 // ErrNoInput is returned when an interactive read is needed but impossible.
@@ -40,15 +43,8 @@ func (p *Prompter) echo(q, v string) {
 	fmt.Fprintf(p.UI.Stdout(), "  %s?%s %s %s%s%s\n", cyn, rst, q, dim, v, rst)
 }
 
-// read prints prompt and returns one line; "" under MEOW_YES.
-func (p *Prompter) read(prompt string) (string, error) {
-	if p.yes() {
-		return "", nil
-	}
-	if p.In == nil {
-		return "", ErrNoInput
-	}
-	fmt.Fprint(p.UI.Stdout(), prompt)
+// readLine reads one trimmed line from p.In without printing a prompt.
+func (p *Prompter) readLine() (string, error) {
 	if p.br == nil {
 		p.br = bufio.NewReader(p.In)
 	}
@@ -58,6 +54,50 @@ func (p *Prompter) read(prompt string) (string, error) {
 	}
 	// like bash `read -r`: strip the newline and surrounding blanks
 	return strings.Trim(strings.TrimRight(line, "\r\n"), " \t"), nil
+}
+
+// read prints prompt and returns one line; "" under MEOW_YES.
+func (p *Prompter) read(prompt string) (string, error) {
+	if p.yes() {
+		return "", nil
+	}
+	if p.In == nil {
+		return "", ErrNoInput
+	}
+	fmt.Fprint(p.UI.Stdout(), prompt)
+	return p.readLine()
+}
+
+// AskSecret returns the preset (without echoing its value) or reads a line with
+// terminal echo disabled when input is a TTY. Returns "" under MEOW_YES.
+func (p *Prompter) AskSecret(name, question string) (string, error) {
+	if v := p.preset(name); v != "" {
+		p.echo(question, "(hidden)")
+		return v, nil
+	}
+	if p.yes() {
+		return "", nil
+	}
+	if p.In == nil {
+		return "", ErrNoInput
+	}
+	_, _, cyn, rst := p.UI.Styles()
+	fmt.Fprintf(p.UI.Stdout(), "  %s?%s %s: ", cyn, rst, question)
+	if f, ok := p.In.(*os.File); ok {
+		if old, err := unix.IoctlGetTermios(int(f.Fd()), ioctlReadTermios); err == nil {
+			noEcho := *old
+			noEcho.Lflag &^= unix.ECHO
+			noEcho.Lflag |= unix.ICANON | unix.ISIG
+			noEcho.Iflag |= unix.ICRNL
+			if err := unix.IoctlSetTermios(int(f.Fd()), ioctlWriteTermios, &noEcho); err == nil {
+				defer func() {
+					_ = unix.IoctlSetTermios(int(f.Fd()), ioctlWriteTermios, old)
+					fmt.Fprintln(p.UI.Stdout())
+				}()
+			}
+		}
+	}
+	return p.readLine()
 }
 
 // Ask returns the preset, or the typed line, or def when empty.

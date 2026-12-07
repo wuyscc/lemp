@@ -123,12 +123,14 @@ func TestBase(t *testing.T) {
 }
 
 func TestNginxRepo(t *testing.T) {
-	for _, tc := range []struct{ id, cn, list string }{
-		{"debian", "bookworm", "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://nginx.org/packages/debian bookworm nginx\n"},
-		{"ubuntu", "noble", "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://nginx.org/packages/ubuntu noble nginx\n"},
+	for _, tc := range []struct{ id, cn, track, list string }{
+		{"debian", "bookworm", "", "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://nginx.org/packages/debian bookworm nginx\n"},
+		{"ubuntu", "noble", "stable", "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://nginx.org/packages/ubuntu noble nginx\n"},
+		{"debian", "bookworm", "mainline", "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://nginx.org/packages/mainline/debian bookworm nginx\n"},
+		{"ubuntu", "noble", "mainline", "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] https://nginx.org/packages/mainline/ubuntu noble nginx\n"},
 	} {
 		e := newEnv(t, tc.id, tc.cn)
-		if err := e.d.NginxRepo(context.Background()); err != nil {
+		if err := e.d.NginxRepo(context.Background(), tc.track); err != nil {
 			t.Fatal(err)
 		}
 		l := e.f.Lines()
@@ -194,7 +196,7 @@ func fileMode(t *testing.T, root, p string) os.FileMode {
 func TestNginxRepoGPGInput(t *testing.T) {
 	d, f, root := envWith(t, func(f *sys.Fake) sys.Runner { return curlWriter{f, "ARMORED-KEY"} }, "debian", "bookworm")
 	f.On("gpg --dearmor", sys.Result{Stdout: []byte("BINKEY")}, nil)
-	if err := d.NginxRepo(context.Background()); err != nil {
+	if err := d.NginxRepo(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	var stdin []byte
@@ -254,7 +256,7 @@ func TestDryRunWritesNothing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, e := range []error{d.NginxRepo(ctx), d.PHPRepo(ctx), d.MariaDBRepo(ctx, "11.4"), d.MySQLRepo(ctx, "8.4"), d.Base(ctx), d.CertbotInstall(ctx)} {
+		for _, e := range []error{d.NginxRepo(ctx, ""), d.PHPRepo(ctx), d.MariaDBRepo(ctx, "11.4"), d.MySQLRepo(ctx, "8.4"), d.Base(ctx), d.CertbotInstall(ctx)} {
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -297,7 +299,7 @@ func TestNginxRepoCurlFails(t *testing.T) {
 	fr := failCurl{f}
 	u := ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, DebugDir: "/nonexistent-meow-test", Runner: fr})
 	d, _ := New(Options{Info: sys.OSInfo{ID: "debian", Codename: "bookworm", Family: "debian"}, Root: e.root, Runner: fr, UI: u})
-	err := d.NginxRepo(context.Background())
+	err := d.NginxRepo(context.Background(), "")
 	if err == nil || !strings.Contains(err.Error(), "Fetching the nginx.org signing key") {
 		t.Fatalf("err=%v", err)
 	}

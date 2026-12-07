@@ -108,8 +108,12 @@ func (d *rhel) epel(ctx context.Context) error {
 
 // --- nginx ---
 
-func (d *rhel) NginxRepo(context.Context) error {
-	repo := "[nginx-stable]\nname=nginx stable repo\nbaseurl=https://nginx.org/packages/centos/$releasever/$basearch/\ngpgcheck=1\nenabled=1\ngpgkey=https://nginx.org/keys/nginx_signing.key\nmodule_hotfixes=true\n"
+func (d *rhel) NginxRepo(_ context.Context, track string) error {
+	section, name, base := "nginx-stable", "nginx stable repo", "https://nginx.org/packages/centos/$releasever/$basearch/"
+	if track == "mainline" {
+		section, name, base = "nginx-mainline", "nginx mainline repo", "https://nginx.org/packages/mainline/centos/$releasever/$basearch/"
+	}
+	repo := fmt.Sprintf("[%s]\nname=%s\nbaseurl=%s\ngpgcheck=1\nenabled=1\ngpgkey=https://nginx.org/keys/nginx_signing.key\nmodule_hotfixes=true\n", section, name, base)
 	if err := d.o.writeFile("/etc/yum.repos.d/nginx.repo", []byte(repo), 0o644); err != nil {
 		return fmt.Errorf("writing nginx.repo: %w", err)
 	}

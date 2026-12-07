@@ -11,6 +11,9 @@ import (
 //go:embed versions.fallback
 var fallbackData string
 
+// FallbackRows returns the built-in offline version list for product.
+func FallbackRows(product string) []Row { return fallbackRows(product) }
+
 func fallbackRows(product string) []Row {
 	var rows []Row
 	for _, line := range strings.Split(fallbackData, "\n") {

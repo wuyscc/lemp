@@ -288,6 +288,27 @@ func TestRunCheckOnlyDryRunDecline(t *testing.T) {
 		}
 	})
 
+	t.Run("checkOnly shows version diff", func(t *testing.T) {
+		binDir := makeBin(t)
+		u, out, _ := newTestUI()
+		up := &Updater{
+			HTTP:           srv.Client(),
+			UI:             u,
+			BaseURL:        srv.URL,
+			Ref:            "v1.2.0",
+			Arch:           "amd64",
+			Edition:        "cli",
+			BinDir:         binDir,
+			CurrentVersion: "v1.0.0",
+		}
+		if err := up.Run(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "v1.0.0 -> v1.2.0") {
+			t.Fatalf("expected version diff 'v1.0.0 -> v1.2.0', got: %q", out.String())
+		}
+	})
+
 	t.Run("dry run skips download and install", func(t *testing.T) {
 		binDir := makeBin(t)
 		u, out, _ := newTestUI()

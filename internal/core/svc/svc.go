@@ -23,6 +23,16 @@ func (m Manager) Enable(ctx context.Context, unit string) error {
 	return m.run(ctx, "Enabling and starting "+unit, "enable", "--now", unit)
 }
 
+// Start starts unit.
+func (m Manager) Start(ctx context.Context, unit string) error {
+	return m.run(ctx, "Starting "+unit, "start", unit)
+}
+
+// Stop stops unit.
+func (m Manager) Stop(ctx context.Context, unit string) error {
+	return m.run(ctx, "Stopping "+unit, "stop", unit)
+}
+
 // Restart restarts unit.
 func (m Manager) Restart(ctx context.Context, unit string) error {
 	return m.run(ctx, "Restarting "+unit, "restart", unit)

@@ -272,9 +272,14 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		return nil
 	}
 
-	if res.RemoteVersion != "" {
+	switch {
+	case res.RemoteVersion != "" && res.CurrentVersion != "":
+		uOut.Info("Update available: %s (%s -> %s)", res.Asset, res.CurrentVersion, res.RemoteVersion)
+	case res.RemoteVersion != "":
 		uOut.Info("Update available: %s (%s)", res.Asset, res.RemoteVersion)
-	} else {
+	case res.CurrentVersion != "":
+		uOut.Info("Update available: %s (current: %s)", res.Asset, res.CurrentVersion)
+	default:
 		uOut.Info("Update available: %s", res.Asset)
 	}
 

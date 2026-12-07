@@ -107,16 +107,21 @@ func TestELBase(t *testing.T) {
 }
 
 func TestELNginxRepo(t *testing.T) {
-	e := newEL(t, "rocky", 9)
-	if err := e.d.NginxRepo(bg); err != nil {
-		t.Fatal(err)
-	}
-	want := "[nginx-stable]\nname=nginx stable repo\nbaseurl=https://nginx.org/packages/centos/$releasever/$basearch/\ngpgcheck=1\nenabled=1\ngpgkey=https://nginx.org/keys/nginx_signing.key\nmodule_hotfixes=true\n"
-	if got := e.read(t, "/etc/yum.repos.d/nginx.repo"); got != want {
-		t.Fatalf("got %q", got)
-	}
-	if len(e.f.Lines()) != 0 {
-		t.Fatal(e.f.Lines())
+	for _, tc := range []struct{ track, want string }{
+		{"", "[nginx-stable]\nname=nginx stable repo\nbaseurl=https://nginx.org/packages/centos/$releasever/$basearch/\ngpgcheck=1\nenabled=1\ngpgkey=https://nginx.org/keys/nginx_signing.key\nmodule_hotfixes=true\n"},
+		{"stable", "[nginx-stable]\nname=nginx stable repo\nbaseurl=https://nginx.org/packages/centos/$releasever/$basearch/\ngpgcheck=1\nenabled=1\ngpgkey=https://nginx.org/keys/nginx_signing.key\nmodule_hotfixes=true\n"},
+		{"mainline", "[nginx-mainline]\nname=nginx mainline repo\nbaseurl=https://nginx.org/packages/mainline/centos/$releasever/$basearch/\ngpgcheck=1\nenabled=1\ngpgkey=https://nginx.org/keys/nginx_signing.key\nmodule_hotfixes=true\n"},
+	} {
+		e := newEL(t, "rocky", 9)
+		if err := e.d.NginxRepo(bg, tc.track); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.read(t, "/etc/yum.repos.d/nginx.repo"); got != tc.want {
+			t.Fatalf("track=%q got %q", tc.track, got)
+		}
+		if len(e.f.Lines()) != 0 {
+			t.Fatal(e.f.Lines())
+		}
 	}
 }
 

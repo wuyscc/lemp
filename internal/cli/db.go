@@ -108,10 +108,12 @@ func newDBCmd(h Host) *cobra.Command {
 	}
 	root.PersistentFlags().Bool("dry-run", false, "show what would run without changing anything")
 
-	root.AddCommand(&cobra.Command{
+	list := &cobra.Command{
 		Use: "list", Short: "list the databases, users and grants on the server", Args: cobra.NoArgs,
-		RunE: dbRun(h, func(e *cliEnv, srv *db.Server, _ []string) error { return dbList(e, srv) }),
-	})
+	}
+	listJSON := list.Flags().Bool("json", false, "output as JSON")
+	list.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, _ []string) error { return dbList(e, srv, *listJSON) })
+	root.AddCommand(list)
 
 	create := &cobra.Command{
 		Use: "create NAME", Short: "create a database", Args: cobra.ExactArgs(1),
@@ -236,10 +238,71 @@ func newDBCmd(h Host) *cobra.Command {
 	return root
 }
 
-func dbList(e *cliEnv, srv *db.Server) error {
+type dbInfoJSON struct {
+	Name      string `json:"name"`
+	Charset   string `json:"charset"`
+	Collation string `json:"collation"`
+	Managed   bool   `json:"managed"`
+}
+
+type dbUserJSON struct {
+	User    string `json:"user"`
+	Host    string `json:"host"`
+	Managed bool   `json:"managed"`
+}
+
+type dbGrantJSON struct {
+	DB         string   `json:"db"`
+	User       string   `json:"user"`
+	Host       string   `json:"host"`
+	Privileges []string `json:"privileges"`
+}
+
+type dbListJSON struct {
+	Databases []dbInfoJSON  `json:"databases"`
+	Users     []dbUserJSON  `json:"users"`
+	Grants    []dbGrantJSON `json:"grants"`
+}
+
+func dbList(e *cliEnv, srv *db.Server, jsonOut bool) error {
 	l, err := srv.List(e.ctx)
 	if err != nil {
 		return err
+	}
+	if jsonOut {
+		out := dbListJSON{
+			Databases: make([]dbInfoJSON, 0, len(l.Databases)),
+			Users:     make([]dbUserJSON, 0, len(l.Users)),
+			Grants:    make([]dbGrantJSON, 0, len(l.Grants)),
+		}
+		for _, d := range l.Databases {
+			out.Databases = append(out.Databases, dbInfoJSON{
+				Name:      d.Name,
+				Charset:   d.Charset,
+				Collation: d.Collation,
+				Managed:   d.Managed,
+			})
+		}
+		for _, u := range l.Users {
+			out.Users = append(out.Users, dbUserJSON{
+				User:    u.User,
+				Host:    u.Host,
+				Managed: u.Managed,
+			})
+		}
+		for _, g := range l.Grants {
+			privs := g.Privileges
+			if privs == nil {
+				privs = []string{}
+			}
+			out.Grants = append(out.Grants, dbGrantJSON{
+				DB:         g.DB,
+				User:       g.User,
+				Host:       g.Host,
+				Privileges: privs,
+			})
+		}
+		return writeJSON(e.out, out)
 	}
 	managed := func(b bool) string {
 		if b {

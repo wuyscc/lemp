@@ -11,6 +11,7 @@ package versions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -313,13 +314,26 @@ func Status(eol string, today time.Time) string {
 	return "supported"
 }
 
+// ErrNoChoices is returned by PickExcluding when all known versions are
+// excluded or end-of-life.
+var ErrNoChoices = errors.New("no remaining versions available")
+
 // Pick asks which version of product to install. Databases offer only LTS,
 // non-EOL rows; a preset outside that list is an error. PHP offers any
 // non-EOL row; an EOL preset needs allowEOL.
 func (f *Finder) Pick(ctx context.Context, p *ui.Prompter, name, product, question string, allowEOL bool) (string, error) {
+	return f.PickExcluding(ctx, p, name, product, question, allowEOL, nil)
+}
+
+// PickExcluding behaves like Pick but omits any version in exclude from the menu.
+func (f *Finder) PickExcluding(ctx context.Context, p *ui.Prompter, name, product, question string, allowEOL bool, exclude []string) (string, error) {
 	res, err := f.Load(ctx, product)
 	if err != nil {
 		return "", err
+	}
+	excluded := make(map[string]bool, len(exclude))
+	for _, v := range exclude {
+		excluded[v] = true
 	}
 	today := f.now()
 	cutoff := today.AddDate(0, -6, 0).Format("2006-01-02")
@@ -327,6 +341,9 @@ func (f *Finder) Pick(ctx context.Context, p *ui.Prompter, name, product, questi
 	var offered []string
 	def := ""
 	for _, r := range res.Rows {
+		if excluded[r.Version] {
+			continue
+		}
 		status := Status(r.EOL, today)
 		if status == "EOL" || (product != "php" && !r.LTS) {
 			continue
@@ -346,6 +363,9 @@ func (f *Finder) Pick(ctx context.Context, p *ui.Prompter, name, product, questi
 		offered = append(offered, r.Version)
 	}
 	if len(opts) == 0 {
+		if len(excluded) > 0 {
+			return "", ErrNoChoices
+		}
 		return "", fmt.Errorf("Every known %s version is end-of-life.", product)
 	}
 	if def == "" {

@@ -13,11 +13,13 @@ import (
 
 // InstallPlan describes the non-interactive selections for a fresh stack install.
 type InstallPlan struct {
-	DBEngine   string
-	DBVersion  string
-	PHPVersion string
-	TuneRole   string
-	Dry        bool
+	NginxTrack  string
+	DBEngine    string
+	DBVersion   string
+	PHPVersion  string
+	PHPVersions []string
+	TuneRole    string
+	Dry         bool
 }
 
 // InstallResult summarizes the installed stack components.
@@ -27,6 +29,7 @@ type InstallResult struct {
 	DBVersion    string
 	DBService    string
 	PHPVersion   string
+	PHPVersions  []string
 }
 
 func (s *Stack) step(msg string) {
@@ -92,7 +95,7 @@ func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, e
 	}
 
 	s.step("Installing nginx")
-	if err := (nginx.Installer{D: d, S: s.Svc, UI: s.opts.UI, State: s.opts.State}).Install(ctx); err != nil {
+	if err := (nginx.Installer{D: d, S: s.Svc, UI: s.opts.UI, State: s.opts.State, Track: plan.NginxTrack}).Install(ctx); err != nil {
 		return InstallResult{}, err
 	}
 
@@ -119,9 +122,22 @@ func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, e
 		s.info("No database selected")
 	}
 
-	s.step("Installing PHP " + plan.PHPVersion)
-	if err := s.PHPInstaller().Install(ctx, plan.PHPVersion); err != nil {
-		return InstallResult{}, err
+	phpVers := dedupStrings(plan.PHPVersions)
+	if len(phpVers) == 0 && plan.PHPVersion != "" {
+		phpVers = []string{plan.PHPVersion}
+	}
+	primaryPHP := plan.PHPVersion
+	if primaryPHP == "" && len(phpVers) > 0 {
+		primaryPHP = phpVers[0]
+	}
+
+	s.step("Installing PHP " + strings.Join(phpVers, ", "))
+	phpEntries := make([]state.PHP, 0, len(phpVers))
+	for _, ver := range phpVers {
+		if err := s.PHPInstaller().Install(ctx, ver); err != nil {
+			return InstallResult{}, err
+		}
+		phpEntries = append(phpEntries, s.phpEntry(ver))
 	}
 	if err := d.SELinux(ctx, s.opts.State.SitesRoot()); err != nil {
 		return InstallResult{}, err
@@ -135,7 +151,7 @@ func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, e
 		WebUser:   nginx.WebUser,
 		DBEngine:  dbEngine,
 		DBService: dbService,
-		PHP:       []state.PHP{s.phpEntry(plan.PHPVersion)},
+		PHP:       phpEntries,
 	}
 	if !plan.Dry {
 		if err := s.opts.State.WriteEnv(envIn); err != nil {
@@ -170,25 +186,28 @@ func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, e
 	}
 
 	return InstallResult{
-		NginxVersion: s.nginxVersion(ctx),
+		NginxVersion: NginxVersion(ctx, s.opts.Runner),
 		DBEngine:     dbEngine,
 		DBVersion:    plan.DBVersion,
 		DBService:    dbService,
-		PHPVersion:   plan.PHPVersion,
+		PHPVersion:   primaryPHP,
+		PHPVersions:  phpVers,
 	}, nil
 }
 
-func (s *Stack) nginxVersion(ctx context.Context) string {
-	res, err := s.opts.Runner.Run(ctx, sys.Cmd{Name: "nginx", Args: []string{"-v"}})
-	if err != nil {
-		return ""
+func dedupStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
 	}
-	out := strings.TrimSpace(string(res.Stderr))
-	if out == "" {
-		out = strings.TrimSpace(string(res.Stdout))
-	}
-	if _, ver, ok := strings.Cut(out, "nginx/"); ok {
-		return strings.TrimSpace(ver)
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
 	}
 	return out
 }
+

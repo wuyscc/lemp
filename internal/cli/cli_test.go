@@ -642,3 +642,63 @@ func TestInstallPlanSummaryDurationAndNoExtras(t *testing.T) {
 		t.Errorf("expected 'Duration' in summary:\n%s", out)
 	}
 }
+
+func TestInstallMainlineAndExtraPHP(t *testing.T) {
+	root := t.TempDir()
+	etcOS := filepath.Join(root, "etc/os-release")
+	if err := os.MkdirAll(filepath.Dir(etcOS), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(etcOS, []byte("ID=ubuntu\nVERSION_ID=\"24.04\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meminfo := filepath.Join(root, "proc/meminfo")
+	if err := os.MkdirAll(filepath.Dir(meminfo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(meminfo, []byte("MemTotal:        2097152 kB\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	phpCache := filepath.Join(root, "var/cache/meow-lemp/php.ubuntu24.rows")
+	if err := os.MkdirAll(filepath.Dir(phpCache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(phpCache, []byte("8.4|false|2028-12-31|2024-11-21|y\n8.3|false|2027-12-31|2023-11-23|y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fr := &fakeRunner{
+		fn: func(c sys.Cmd) (sys.Result, error) {
+			if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
+				return sys.Result{}, errors.New("inactive")
+			}
+			return sys.Result{}, nil
+		},
+	}
+	h := testHost(root, map[string]string{
+		"MEOW_NGINX_TRACK": "mainline",
+		"MEOW_DB_ENGINE":   "none",
+		"MEOW_PHP_VERSION": "8.3",
+		"MEOW_PHP_EXTRA":   "8.4",
+		"MEOW_ALLOW_EOL":   "1",
+		"MEOW_YES":         "1",
+	}, false, fr)
+
+	var captured *cliEnv
+	h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
+	h.onOpen = func(e *cliEnv) { captured = e }
+
+	code, out, errs := runWith(h, "install", "--dry-run")
+	if code != 0 {
+		t.Fatalf("install --dry-run failed: code=%d err=%q", code, errs)
+	}
+	if !strings.Contains(out, "Plan: nginx (mainline) + PHP 8.3, 8.4") {
+		t.Errorf("expected mainline + multi-PHP plan in output:\n%s", out)
+	}
+	if captured == nil || captured.stack.Env == nil || len(captured.stack.Env.PHP) != 2 {
+		t.Fatalf("expected 2 PHP entries in Env, got %+v", captured)
+	}
+	if captured.stack.Env.PHP[0].Ver != "8.3" || captured.stack.Env.PHP[1].Ver != "8.4" {
+		t.Errorf("unexpected PHP versions: %+v", captured.stack.Env.PHP)
+	}
+}

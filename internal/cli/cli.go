@@ -67,6 +67,7 @@ func NewRootWith(stdout, stderr io.Writer, host Host) *cobra.Command {
 		newInstallCmd(h),
 		newTuneCmd(h),
 		newPHPCmd(h),
+		newServiceCmd(h),
 		newSiteCmd(h),
 		newPMACmd(h),
 		newComposerCmd(h),

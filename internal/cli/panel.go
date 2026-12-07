@@ -34,7 +34,11 @@ func newPanelCmd(h Host) *cobra.Command {
 		dom := flagOrEnv(install, "domain", "MEOW_PANEL_DOMAIN", "", e.getenv)
 		_ = domain
 		if dom == "" {
-			return fmt.Errorf("--domain is required (or set MEOW_PANEL_DOMAIN)")
+			var err error
+			dom, err = e.prompter.Ask("PANEL_DOMAIN", "Panel domain (e.g. panel.example.com)", "")
+			if err != nil || dom == "" {
+				return fmt.Errorf("--domain is required (or set MEOW_PANEL_DOMAIN)")
+			}
 		}
 		return e.stack.Panel().Install(e.ctx, panelInstallOpts(dom, *binary))
 	})

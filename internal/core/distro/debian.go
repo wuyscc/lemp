@@ -90,7 +90,7 @@ func (d *debian) Base(ctx context.Context) error {
 
 // --- nginx ---
 
-func (d *debian) NginxRepo(ctx context.Context) error {
+func (d *debian) NginxRepo(ctx context.Context, track string) error {
 	const desc = "Fetching the nginx.org signing key"
 	tmp, err := d.o.fetchTmp(ctx, desc, "https://nginx.org/keys/nginx_signing.key", nginxKeyring)
 	if err != nil {
@@ -115,7 +115,11 @@ func (d *debian) NginxRepo(ctx context.Context) error {
 		}
 	}
 	// nginx.list is written before the pin file; both precede the refresh.
-	list := fmt.Sprintf("deb [signed-by=%s] https://nginx.org/packages/%s %s nginx\n", nginxKeyring, d.o.Info.ID, d.o.Info.Codename)
+	prefix := "https://nginx.org/packages"
+	if track == "mainline" {
+		prefix = "https://nginx.org/packages/mainline"
+	}
+	list := fmt.Sprintf("deb [signed-by=%s] %s/%s %s nginx\n", nginxKeyring, prefix, d.o.Info.ID, d.o.Info.Codename)
 	if err := d.o.writeFile("/etc/apt/sources.list.d/nginx.list", []byte(list), 0o644); err != nil {
 		return fmt.Errorf("writing nginx.list: %w", err)
 	}

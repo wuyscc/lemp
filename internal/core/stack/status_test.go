@@ -191,3 +191,102 @@ func TestShowPropagatesErrors(t *testing.T) {
 		t.Fatalf("expected PanelDomain error, got %v", err)
 	}
 }
+
+func TestCollectStatus(t *testing.T) {
+	fake := sys.NewFake()
+	fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.26.2\n")}, nil)
+	fake.On("systemctl is-active nginx", sys.Result{Stdout: []byte("active\n")}, nil)
+	fake.On("systemctl is-active mariadb", sys.Result{Stdout: []byte("active\n")}, nil)
+	fake.On("systemctl is-active php8.3-fpm", sys.Result{Stdout: []byte("inactive\n"), ExitCode: 3}, &sys.ExitError{Code: 3})
+	fake.On("mariadb --version", sys.Result{Stdout: []byte("mariadb from 11.8.2-MariaDB, client 15.2\n")}, nil)
+
+	info := sys.OSInfo{ID: "debian", Version: "12", Family: "debian", Arch: "x86_64"}
+	d, err := distro.New(distro.Options{Info: info, Runner: fake})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rep, err := CollectStatus(context.Background(), StatusDeps{
+		Runner: fake,
+		Info:   info,
+		Env: state.Env{
+			Family: "debian",
+			OS:     "debian 12",
+			PHP:    []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}},
+			DB:     state.DB{Engine: "mariadb", Service: "mariadb"},
+		},
+		Distro: d,
+		Sites: stubSites{entries: []site.Entry{
+			{Domain: "a.example.com", Type: "php", PHP: "8.3", Root: "/var/www/a.example.com"},
+		}},
+		PMAInstalled:     func() bool { return true },
+		PanelDomain:      func() (string, error) { return "panel.example.com", nil },
+		CertbotInstalled: func() bool { return true },
+	})
+	if err != nil {
+		t.Fatalf("CollectStatus failed: %v", err)
+	}
+
+	if rep.OS != info {
+		t.Errorf("OS = %+v, want %+v", rep.OS, info)
+	}
+	if rep.Nginx.Name != "nginx" || rep.Nginx.Unit != "nginx" || rep.Nginx.Version != "1.26.2" || rep.Nginx.State != "active" || !rep.Nginx.Active {
+		t.Errorf("unexpected Nginx status: %+v", rep.Nginx)
+	}
+	if rep.DB == nil || rep.DB.Name != "mariadb" || rep.DB.Unit != "mariadb" || rep.DB.Version != "11.8.2" || rep.DB.State != "active" || !rep.DB.Active {
+		t.Errorf("unexpected DB status: %+v", rep.DB)
+	}
+	if len(rep.PHP) != 1 || rep.PHP[0].Name != "php" || rep.PHP[0].Unit != "php8.3-fpm" || rep.PHP[0].Version != "8.3" || rep.PHP[0].State != "inactive" || rep.PHP[0].Active {
+		t.Errorf("unexpected PHP status: %+v", rep.PHP)
+	}
+	if svcs := rep.Services(); len(svcs) != 3 {
+		t.Errorf("Services() len = %d, want 3", len(svcs))
+	}
+	if len(rep.Sites) != 1 || rep.Sites[0].Domain != "a.example.com" {
+		t.Errorf("unexpected Sites: %+v", rep.Sites)
+	}
+	if !rep.Certbot || !rep.PhpMyAdmin || rep.PanelDomain != "panel.example.com" {
+		t.Errorf("unexpected extras: certbot=%v pma=%v panel=%q", rep.Certbot, rep.PhpMyAdmin, rep.PanelDomain)
+	}
+}
+
+func TestCollectStatusNoDBAndUnitHelpers(t *testing.T) {
+	fake := sys.NewFake()
+	fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.27.0\n")}, nil)
+	fake.On("systemctl is-active nginx", sys.Result{Stdout: []byte("active\n")}, nil)
+
+	rep, err := CollectStatus(context.Background(), StatusDeps{
+		Runner:           fake,
+		Info:             sys.OSInfo{ID: "rocky", Version: "9", Family: "rhel", Arch: "aarch64"},
+		Env:              state.Env{Family: "rhel"},
+		Sites:            stubSites{},
+		CertbotInstalled: func() bool { return false },
+	})
+	if err != nil {
+		t.Fatalf("CollectStatus failed: %v", err)
+	}
+	if rep.DB != nil {
+		t.Errorf("expected nil DB, got %+v", rep.DB)
+	}
+	if len(rep.Services()) != 1 {
+		t.Errorf("Services() len = %d, want 1", len(rep.Services()))
+	}
+
+	if got := DBServiceUnit(nil); got != "" {
+		t.Errorf("DBServiceUnit(nil) = %q, want empty", got)
+	}
+	if got := DBServiceUnit(&state.Env{DB: state.DB{Engine: "mariadb"}}); got != "mariadb" {
+		t.Errorf("DBServiceUnit(engine fallback) = %q, want mariadb", got)
+	}
+	if got := DBServiceUnit(&state.Env{DB: state.DB{Engine: "mysql", Service: "mysqld"}}); got != "mysqld" {
+		t.Errorf("DBServiceUnit(explicit service) = %q, want mysqld", got)
+	}
+
+	env := &state.Env{PHP: []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}, {Ver: ""}}}
+	if units := PHPServiceUnits(env, nil); len(units) != 1 || units[0] != "php8.3-fpm" {
+		t.Errorf("PHPServiceUnits(nil distro) = %v, want [php8.3-fpm]", units)
+	}
+	if units := PHPServiceUnits(nil, nil); units != nil {
+		t.Errorf("PHPServiceUnits(nil env) = %v, want nil", units)
+	}
+}

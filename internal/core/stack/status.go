@@ -40,18 +40,51 @@ type StatusDeps struct {
 	CertbotInstalled func() bool
 }
 
-// ShowStatus prints the system, service, site, and extras status report.
-func ShowStatus(ctx context.Context, deps StatusDeps) error {
-	u := deps.UI
-	if u == nil {
-		u = ui.New(ui.Options{Runner: deps.Runner})
+// ServiceStatus describes the runtime status of a single stack service.
+type ServiceStatus struct {
+	Name    string
+	Unit    string
+	Version string
+	State   string
+	Active  bool
+}
+
+// StatusReport holds the collected runtime state of the LEMP stack.
+type StatusReport struct {
+	OS          sys.OSInfo
+	Nginx       ServiceStatus
+	DB          *ServiceStatus
+	PHP         []ServiceStatus
+	Sites       []site.Entry
+	Certbot     bool
+	PhpMyAdmin  bool
+	PanelDomain string
+}
+
+// Services returns all stack services in display order: nginx, optional DB, and PHP-FPMs.
+func (r *StatusReport) Services() []ServiceStatus {
+	svcs := make([]ServiceStatus, 0, 2+len(r.PHP))
+	svcs = append(svcs, r.Nginx)
+	if r.DB != nil {
+		svcs = append(svcs, *r.DB)
 	}
+	svcs = append(svcs, r.PHP...)
+	return svcs
+}
 
-	u.Title("meow-lemp status")
-	u.Info("OS: %s %s (%s, %s)", deps.Info.ID, deps.Info.Version, deps.Info.Family, deps.Info.Arch)
-
-	nginxState := svcState(ctx, deps.Runner, "nginx")
-	row(u, nginxState, fmt.Sprintf("nginx: %s [%s]", nginxVersion(ctx, deps.Runner), nginxState))
+// CollectStatus gathers the system, service, site, and extras status report.
+func CollectStatus(ctx context.Context, deps StatusDeps) (*StatusReport, error) {
+	nginxState, nginxActive := svcState(ctx, deps.Runner, "nginx")
+	rep := &StatusReport{
+		OS: deps.Info,
+		Nginx: ServiceStatus{
+			Name:    "nginx",
+			Unit:    "nginx",
+			Version: NginxVersion(ctx, deps.Runner),
+			State:   nginxState,
+			Active:  nginxActive,
+		},
+	}
 
 	if deps.Env.DB.Engine != "" {
 		dbv := ""
@@ -63,49 +96,97 @@ func ShowStatus(ctx context.Context, deps StatusDeps) error {
 				Runner:     deps.Runner,
 			}.Version(ctx)
 		}
-		if dbv == "" {
-			dbv = "?"
+		dbSvc := DBServiceUnit(&deps.Env)
+		dbState, dbActive := svcState(ctx, deps.Runner, dbSvc)
+		rep.DB = &ServiceStatus{
+			Name:    deps.Env.DB.Engine,
+			Unit:    dbSvc,
+			Version: dbv,
+			State:   dbState,
+			Active:  dbActive,
 		}
-		dbSvc := deps.Env.DB.Service
-		if dbSvc == "" {
-			dbSvc = deps.Env.DB.Engine
-		}
-		dbState := svcState(ctx, deps.Runner, dbSvc)
-		row(u, dbState, fmt.Sprintf("%s: %s [%s]", deps.Env.DB.Engine, dbv, dbState))
-	} else {
-		u.Info("database: none")
 	}
 
 	for _, p := range deps.Env.PHP {
 		if p.Ver == "" {
 			continue
 		}
-		fpmSvc := ""
-		if deps.Distro != nil {
-			fpmSvc = deps.Distro.PHPFPMService(p.Ver)
+		fpmSvc := PHPServiceUnit(deps.Distro, p)
+		st, active := svcState(ctx, deps.Runner, fpmSvc)
+		rep.PHP = append(rep.PHP, ServiceStatus{
+			Name:    "php",
+			Unit:    fpmSvc,
+			Version: p.Ver,
+			State:   st,
+			Active:  active,
+		})
+	}
+
+	if deps.Sites != nil {
+		entries, err := deps.Sites.List()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
 		}
-		if fpmSvc == "" {
-			fpmSvc = p.FPMService
+		rep.Sites = entries
+	}
+
+	if deps.CertbotInstalled != nil {
+		rep.Certbot = deps.CertbotInstalled()
+	} else if _, err := exec.LookPath("certbot"); err == nil {
+		rep.Certbot = true
+	}
+
+	rep.PhpMyAdmin = deps.PMAInstalled != nil && deps.PMAInstalled()
+
+	if deps.PanelDomain != nil {
+		dom, err := deps.PanelDomain()
+		if err != nil {
+			return nil, err
 		}
-		st := svcState(ctx, deps.Runner, fpmSvc)
-		row(u, st, fmt.Sprintf("PHP %s [%s]", p.Ver, st))
+		rep.PanelDomain = dom
+	}
+
+	return rep, nil
+}
+
+// ShowStatus prints the system, service, site, and extras status report.
+func ShowStatus(ctx context.Context, deps StatusDeps) error {
+	rep, err := CollectStatus(ctx, deps)
+	if err != nil {
+		return err
+	}
+
+	u := deps.UI
+	if u == nil {
+		u = ui.New(ui.Options{Runner: deps.Runner})
+	}
+
+	u.Title("meow-lemp status")
+	u.Info("OS: %s %s (%s, %s)", rep.OS.ID, rep.OS.Version, rep.OS.Family, rep.OS.Arch)
+
+	row(u, rep.Nginx.State, fmt.Sprintf("nginx: %s [%s]", rep.Nginx.Version, rep.Nginx.State))
+
+	if rep.DB != nil {
+		dbv := rep.DB.Version
+		if dbv == "" {
+			dbv = "?"
+		}
+		row(u, rep.DB.State, fmt.Sprintf("%s: %s [%s]", rep.DB.Name, dbv, rep.DB.State))
+	} else {
+		u.Info("database: none")
+	}
+
+	for _, p := range rep.PHP {
+		row(u, p.State, fmt.Sprintf("PHP %s [%s]", p.Version, p.State))
 	}
 
 	u.Title("Sites")
-	var entries []site.Entry
-	if deps.Sites != nil {
-		var err error
-		entries, err = deps.Sites.List()
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	if len(entries) == 0 {
+	if len(rep.Sites) == 0 {
 		u.Info("No sites yet. Add one: meow site add DOMAIN")
 	} else {
-		rows := make([]string, 0, len(entries)+1)
+		rows := make([]string, 0, len(rep.Sites)+1)
 		rows = append(rows, "DOMAIN|TYPE|PHP|ROOT")
-		for _, e := range entries {
+		for _, e := range rep.Sites {
 			phpVer := e.PHP
 			if phpVer == "" {
 				phpVer = "-"
@@ -116,41 +197,67 @@ func ShowStatus(ctx context.Context, deps StatusDeps) error {
 	}
 
 	u.Title("Extras")
-	certbotOK := false
-	if deps.CertbotInstalled != nil {
-		certbotOK = deps.CertbotInstalled()
-	} else if _, err := exec.LookPath("certbot"); err == nil {
-		certbotOK = true
-	}
-	u.Info("certbot: %s", yesNo(certbotOK))
-
-	pmaOK := deps.PMAInstalled != nil && deps.PMAInstalled()
-	u.Info("phpMyAdmin: %s", yesNo(pmaOK))
+	u.Info("certbot: %s", yesNo(rep.Certbot))
+	u.Info("phpMyAdmin: %s", yesNo(rep.PhpMyAdmin))
 
 	panel := "no"
-	if deps.PanelDomain != nil {
-		dom, err := deps.PanelDomain()
-		if err != nil {
-			return err
-		}
-		if dom != "" {
-			panel = dom
-		}
+	if rep.PanelDomain != "" {
+		panel = rep.PanelDomain
 	}
 	u.Info("panel: %s", panel)
 
 	return nil
 }
 
-func svcState(ctx context.Context, r sys.Runner, unit string) string {
-	if r == nil || unit == "" {
+// DBServiceUnit returns the systemd unit name for the configured database, or "".
+func DBServiceUnit(env *state.Env) string {
+	if env == nil {
 		return ""
 	}
-	res, _ := r.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"is-active", unit}})
-	return strings.TrimSpace(string(res.Stdout))
+	if env.DB.Service != "" {
+		return env.DB.Service
+	}
+	return env.DB.Engine
 }
 
-func nginxVersion(ctx context.Context, r sys.Runner) string {
+// PHPServiceUnit returns the systemd unit name for a PHP-FPM entry, or "".
+func PHPServiceUnit(d StatusDistro, p state.PHP) string {
+	if d != nil && p.Ver != "" {
+		if unit := d.PHPFPMService(p.Ver); unit != "" {
+			return unit
+		}
+	}
+	return p.FPMService
+}
+
+// PHPServiceUnits returns the non-empty systemd unit names for all PHP entries in env.
+func PHPServiceUnits(env *state.Env, d StatusDistro) []string {
+	if env == nil {
+		return nil
+	}
+	var units []string
+	for _, p := range env.PHP {
+		if p.Ver == "" && p.FPMService == "" {
+			continue
+		}
+		if unit := PHPServiceUnit(d, p); unit != "" {
+			units = append(units, unit)
+		}
+	}
+	return units
+}
+
+func svcState(ctx context.Context, r sys.Runner, unit string) (string, bool) {
+	if r == nil || unit == "" {
+		return "", false
+	}
+	res, err := r.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"is-active", unit}})
+	st := strings.TrimSpace(string(res.Stdout))
+	return st, err == nil && (st == "" || st == "active")
+}
+
+// NginxVersion returns the installed nginx version string, or "".
+func NginxVersion(ctx context.Context, r sys.Runner) string {
 	if r == nil {
 		return ""
 	}

@@ -75,7 +75,11 @@ func newSiteCmd(h Host) *cobra.Command {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			return e.stack.Site().Remove(e.ctx, args[0])
+			return e.stack.Site().Remove(e.ctx, args[0], site.RemoveOptions{
+				Confirm: func(d string) (bool, error) {
+					return e.prompter.AskYN("REMOVE", fmt.Sprintf("Remove the nginx site %s? (files and databases are kept)", d), false)
+				},
+			})
 		}),
 	}
 
@@ -91,7 +95,11 @@ func newSiteCmd(h Host) *cobra.Command {
 			if len(args) == 1 {
 				domain = args[0]
 			}
-			return e.stack.Site().Fix(e.ctx, domain)
+			return e.stack.Site().Fix(e.ctx, domain, site.FixOptions{
+				Confirm: func(todo []site.Entry) (bool, error) {
+					return e.prompter.AskYN("FIX", fmt.Sprintf("Reset ownership and permissions on %d site(s)? Files become 640, directories 750.", len(todo)), true)
+				},
+			})
 		}),
 	}
 

@@ -30,7 +30,7 @@ type Distro interface {
 	Base(ctx context.Context) error
 
 	// nginx
-	NginxRepo(ctx context.Context) error
+	NginxRepo(ctx context.Context, track string) error
 	NginxFixLabels(ctx context.Context) error
 
 	// php

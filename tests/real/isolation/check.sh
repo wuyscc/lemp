@@ -1,0 +1,306 @@
+#!/bin/sh
+# Isolation check, run as root inside the container built from Dockerfile with
+# the meow binary at /usr/local/bin/meow. Two isolated sites (a.test, b.test)
+# and one ordinary one (legacy.test) are created by meow itself; then site a's
+# PHP tries to reach b. Every negative probe has a control that shows the same
+# probe succeeding where it should, and checks that its target exists, so a
+# broken probe cannot pass.
+#
+# Prints PASS/FAIL per assertion and exits non-zero on any FAIL.
+set -u
+fails=0
+passes=0
+pass() { passes=$((passes + 1)); echo "PASS: $1"; }
+fail() {
+  fails=$((fails + 1))
+  echo "FAIL: $1"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/      /' | head -20
+}
+die() {
+  echo "SETUP FAILED: $*"
+  for f in /var/log/systemctl-shim.log /var/log/nginx/error.log /var/log/php*-fpm.log /var/log/meow-lemp/cli/*.log; do
+    # nginx's own logs are links to /dev/stdout and /dev/stderr in this image.
+    [ -f "$f" ] && [ ! -L "$f" ] && { echo "--- $f"; tail -20 "$f"; }
+  done
+  exit 1
+}
+
+# ---------------------------------------------------------------- the host
+# What "meow install" leaves behind, reduced to what the site commands read:
+# its state file, env.json, the www pool edited to run as nginx, and the
+# install's own "meow tune" (00-lemp.conf defines the vhosts' log format).
+V=$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')
+sed -i -e 's/^;\{0,1\}[[:space:]]*user[[:space:]]*=.*/user = nginx/' \
+  -e 's/^;\{0,1\}[[:space:]]*group[[:space:]]*=.*/group = nginx/' \
+  -e 's/^;\{0,1\}[[:space:]]*listen\.owner[[:space:]]*=.*/listen.owner = nginx/' \
+  -e 's/^;\{0,1\}[[:space:]]*listen\.group[[:space:]]*=.*/listen.group = nginx/' \
+  "/etc/php/$V/fpm/pool.d/www.conf"
+mkdir -p /etc/lemp /etc/meow-lemp /var/www
+printf 'installed=%s\nversion=dev\nsites_root=/var/www\n' "$(date +%F)" >/etc/meow-lemp/state
+cat >/etc/lemp/env.json <<EOF
+{"family":"debian","os":"debian $(. /etc/os-release && echo "$VERSION_ID")","nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","web_user":"nginx","php":[{"ver":"$V","fpm_service":"php$V-fpm"}],"db":null}
+EOF
+systemctl start nginx "php$V-fpm" || die "cannot start nginx and PHP-FPM"
+
+echo "--- nginx $(nginx -v 2>&1 | sed 's,.*/,,'), PHP $V, $(. /etc/os-release && echo "$PRETTY_NAME")"
+export MEOW_YES=1
+# A reload is asynchronous, under systemd too: for a moment after meow returns,
+# workers of the old configuration still accept connections, and answer a site
+# they do not know with the catch-all's 444 (a reset, as 00-lemp.conf sets
+# reset_timedout_connection). So every command that reloads nginx waits until
+# all accepting workers were started after it.
+NW=$(getconf _NPROCESSORS_ONLN)
+workers() { ps -o pid=,args= -C nginx | awk '$2 == "nginx:" && $3 == "worker" && $4 == "process" && NF == 4 { print $1 }'; }
+reloads() { # reloads <command...>: runs it, then waits for the new workers
+  workers >/tmp/before
+  "$@"
+  rc=$?
+  i=0
+  while :; do
+    now=$(workers)
+    if [ "$(printf '%s\n' "$now" | grep -c .)" -eq "$NW" ] && ! printf '%s\n' "$now" | grep -qxF -f /tmp/before; then
+      break
+    fi
+    i=$((i + 1))
+    [ $i -lt 100 ] || die "nginx workers did not change after: $*"
+    sleep 0.1
+  done
+  return $rc
+}
+run() {
+  echo "--- meow $*"
+  reloads meow "$@" || die "meow $* failed"
+}
+run tune
+run isolation enable
+run site add --isolated a.test
+run site add --isolated b.test
+run site add legacy.test
+
+# user <domain>, sockid <domain>: from the registry, which is what meow uses.
+reg() { php -r '$r=json_decode(file_get_contents("/etc/meow-lemp/sites.json"),true); foreach($r["sites"] as $s) if($s["domain"]===$argv[1]) echo $s[$argv[2]];' "$1" "$2"; }
+UA=$(reg a.test user)
+UB=$(reg b.test user)
+[ -n "$UA" ] && [ -n "$UB" ] || die "no registry entries: $(cat /etc/meow-lemp/sites.json)"
+SOCK_A=/run/php/meow-$(reg a.test id)-$(echo "$V" | tr -d .).sock
+SOCK_B=/run/php/meow-$(reg b.test id)-$(echo "$V" | tr -d .).sock
+A=/meow/a.test
+B=/meow/b.test
+L=/var/www/legacy.test/public
+echo "--- users: a=$UA b=$UB; sockets: $SOCK_A $SOCK_B"
+echo "--- nginx workers: $(ps -o user= -C nginx | sort | uniq -c | tr '\n' ' ')"
+
+as() { # as <user> <command...>: with the user's groups, as a process of it would have
+  u=$1
+  shift
+  setpriv --reuid="$u" --regid="$(id -g "$u")" --init-groups --reset-env "$@"
+}
+
+# Content written as the site user, as code it runs or uploads would be.
+as "$UA" sh -c "umask 022; echo static-a >$A/public_html/a.txt; echo '<?php echo \"php-a \".get_current_user().\" \".posix_getpwuid(posix_geteuid())[\"name\"];' >$A/public_html/hello.php"
+as "$UB" sh -c "umask 022; echo static-b >$B/public_html/b.txt; echo '<?php echo \"php-b \".posix_getpwuid(posix_geteuid())[\"name\"];' >$B/public_html/hello.php"
+as "$UB" sh -c "umask 022; echo '<?php return \"secret-of-b\";' >$B/public_html/secret.php"
+cat >/tmp/probe.php <<'EOF'
+<?php
+// Probes for the check. Output: "OK <data>" or "DENIED <error>".
+error_reporting(E_ALL);
+$err = '';
+set_error_handler(function ($no, $msg) use (&$err) { $err .= ($err === '' ? '' : ' | ') . $msg; return true; });
+$p = $_GET['path'] ?? '';
+switch ($_GET['op'] ?? '') {
+case 'read':
+    $r = file_get_contents($p);
+    echo $r === false ? "DENIED $err" : "OK $r";
+    break;
+case 'include':
+    $r = include $p;
+    echo $r === false ? "DENIED $err" : "OK $r";
+    break;
+case 'cached':
+    echo opcache_is_script_cached($p) ? "OK cached" : "DENIED not cached $err";
+    break;
+case 'connect':
+    $s = stream_socket_client("unix://$p", $no, $msg, 2);
+    echo $s === false ? "DENIED $msg $err" : "OK connected";
+    break;
+case 'shell': // a shell is not bound by open_basedir, only by file modes
+    exec('cat -- ' . escapeshellarg($p) . ' 2>&1', $out, $rc);
+    echo ($rc === 0 ? "OK " : "DENIED ") . implode("\n", $out);
+    break;
+case 'shell-connect':
+    exec('php -n -r ' . escapeshellarg('$s=stream_socket_client("unix://' . $p . '",$n,$m,2); echo $s?"connected":"$m";') . ' 2>&1', $out, $rc);
+    $o = implode("\n", $out);
+    echo ($o === 'connected' ? "OK " : "DENIED ") . $o;
+    break;
+case 'symlink':
+    exec('ln -sfn -- ' . escapeshellarg($p) . ' ' . escapeshellarg(__DIR__ . '/' . basename($_GET['name'])) . ' 2>&1', $out, $rc);
+    echo ($rc === 0 ? "OK " : "DENIED ") . implode("\n", $out);
+    break;
+case 'session':
+    session_start();
+    $_SESSION['n'] = ($_SESSION['n'] ?? 0) + 1;
+    echo "OK n=" . $_SESSION['n'] . " id=" . session_id() . " dir=" . session_save_path();
+    break;
+case 'upload':
+    @mkdir(__DIR__ . '/uploads');
+    $f = $_FILES['f'] ?? null;
+    $to = __DIR__ . '/uploads/' . basename($f['name'] ?? 'x');
+    echo $f && move_uploaded_file($f['tmp_name'], $to) ? "OK $to " . substr(sprintf('%o', fileperms($to)), -4) : "DENIED $err";
+    break;
+case 'ini':
+    echo "OK " . ini_get($p);
+    break;
+case 'log':
+    error_log('probe log line');
+    echo "OK logged";
+    break;
+default:
+    echo "DENIED bad op";
+}
+EOF
+as "$UA" sh -c "umask 022; cat >$A/public_html/probe.php" </tmp/probe.php
+as "$UB" sh -c "umask 022; cat >$B/public_html/probe.php" </tmp/probe.php
+as "$UA" sh -c "umask 022; echo '<?php return \"inc-of-a\";' >$A/public_html/inc.php"
+# OPcache does not cache a file changed in the last 2 seconds
+# (opcache.file_update_protection).
+sleep 3
+
+# ---------------------------------------------------------------- helpers
+http() { # http <host> <path> [curl args...]: prints "<status> <body>"
+  h=$1 p=$2
+  shift 2
+  rm -f /tmp/body
+  curl -sS -m 10 -o /tmp/body -w '%{http_code}' -H "Host: $h" "$@" "http://127.0.0.1$p" >/tmp/code 2>/tmp/curlerr
+  echo "$(cat /tmp/code) $(cat /tmp/body 2>/dev/null)$(cat /tmp/curlerr)"
+}
+probe() { # probe <host> <op> <path> [name]
+  http "$1" /probe.php -G --data-urlencode "op=$2" --data-urlencode "path=$3" --data-urlencode "name=${4:-}"
+}
+# expect <desc> <pattern> <actual>: a case pattern on the whole output.
+expect() {
+  # shellcheck disable=SC2254
+  case $3 in
+  $2) pass "$1" ;;
+  *) fail "$1" "got: $3" ;;
+  esac
+}
+exists() { # exists <path>: the target of a negative probe is there
+  if [ -e "$1" ]; then pass "control: $1 exists"; else fail "control: $1 exists" "missing"; fi
+}
+denied() { # denied <desc> <output>: refused for permissions, not for anything else
+  expect "$1" "200 DENIED *[Pp]ermission denied*" "$2"
+}
+basedir() { # basedir <desc> <output>: refused by open_basedir
+  expect "$1" "200 DENIED *open_basedir restriction in effect*" "$2"
+}
+
+# ---------------------------------------------------------------- what must work
+echo "--- must work"
+expect "a: static file over HTTP" "200 static-a" "$(http a.test /a.txt)"
+expect "a: PHP runs as $UA" "200 php-a * $UA" "$(http a.test /hello.php)"
+expect "b: static file over HTTP" "200 static-b" "$(http b.test /b.txt)"
+expect "b: PHP runs as $UB" "200 php-b $UB" "$(http b.test /hello.php)"
+echo static-legacy >"$L/l.txt"
+echo '<?php echo "php-legacy ".posix_getpwuid(posix_geteuid())["name"];' >"$L/hello.php"
+meow site fix legacy.test >/dev/null 2>&1 || fail "meow site fix legacy.test"
+expect "legacy: static file over HTTP" "200 static-legacy" "$(http legacy.test /l.txt)"
+expect "legacy: PHP over HTTP" "200 php-legacy *" "$(http legacy.test /hello.php)"
+expect "legacy: meow's own index.php" "200 meow-lemp OK*" "$(http legacy.test /)"
+
+rm -f /tmp/jar
+s1=$(http a.test /probe.php -G -d op=session -c /tmp/jar -b /tmp/jar)
+s2=$(http a.test /probe.php -G -d op=session -c /tmp/jar -b /tmp/jar)
+expect "a: session first request" "200 OK n=1 *dir=$A/sessions" "$s1"
+expect "a: session round trip" "200 OK n=2 *" "$s2"
+SID_A=$(echo "$s2" | sed -n 's/.* id=\([^ ]*\) .*/\1/p')
+if [ "$(stat -c '%U %a' "$A/sessions/sess_$SID_A" 2>&1)" = "$UA 600" ]; then
+  pass "a: session file is $UA's, 0600"
+else
+  fail "a: session file is $UA's, 0600" "$(ls -l "$A/sessions" 2>&1)"
+fi
+
+echo "uploaded-a" >/tmp/up.txt
+u=$(http a.test "/probe.php?op=upload" -F "f=@/tmp/up.txt;filename=up.txt")
+expect "a: upload moved into public_html" "200 OK $A/public_html/uploads/up.txt *" "$u"
+expect "a: uploaded file is served" "200 uploaded-a" "$(http a.test /uploads/up.txt)"
+
+# ---------------------------------------------------------------- b's things, from a
+echo "--- from a.test's PHP, b.test is out of reach"
+# Make sure b has sessions, logs and a cached script to steal.
+sb=$(http b.test /probe.php -G -d op=session)
+SID_B=$(echo "$sb" | sed -n 's/.* id=\([^ ]*\) .*/\1/p')
+http b.test /probe.php -G -d op=log >/dev/null
+http b.test /secret.php >/dev/null
+expect "control: b's secret.php is in OPcache (asked by b)" "200 OK cached" "$(probe b.test cached "$B/public_html/secret.php")"
+expect "control: b includes its own secret.php" "200 OK secret-of-b" "$(probe b.test include "$B/public_html/secret.php")"
+
+# Controls: each probe works on a's own files.
+expect "control: a reads its own code (PHP)" "200 OK <?php*" "$(probe a.test read "$A/public_html/hello.php")"
+expect "control: a reads its own code (shell)" "200 OK <?php*" "$(probe a.test shell "$A/public_html/hello.php")"
+expect "control: a reads its own conf.d/php.ini (shell)" "200 OK ; PHP settings*" "$(probe a.test shell "$A/conf.d/php.ini")"
+expect "control: a reads its own session (shell)" "200 OK n|i:2;*" "$(probe a.test shell "$A/sessions/sess_$SID_A")"
+http a.test /probe.php -G -d op=log >/dev/null
+expect "control: a reads its own PHP log (shell)" "200 OK *probe log line*" "$(probe a.test shell "$A/logs/php/error.log")"
+expect "control: a connects to its own socket (PHP)" "200 OK connected" "$(probe a.test connect "$SOCK_A")"
+expect "control: a connects to its own socket (shell)" "200 OK connected" "$(probe a.test shell-connect "$SOCK_A")"
+expect "control: a includes its own file" "200 OK inc-of-a" "$(probe a.test include "$A/public_html/inc.php")"
+expect "a's PHP has opcache.validate_permission on" "200 OK 1" "$(probe a.test ini opcache.validate_permission)"
+expect "a's PHP has opcache.validate_root on" "200 OK 1" "$(probe a.test ini opcache.validate_root)"
+
+for f in "$B/public_html/hello.php" "$B/conf.d/php.ini" "$B/logs/nginx/access.log" "$B/logs/php/error.log" "$B/sessions/sess_$SID_B" "$SOCK_B"; do
+  exists "$f"
+done
+basedir "a cannot read b's code (PHP)" "$(probe a.test read "$B/public_html/hello.php")"
+denied "a cannot read b's code (shell)" "$(probe a.test shell "$B/public_html/hello.php")"
+denied "a cannot read b's conf.d/php.ini (shell)" "$(probe a.test shell "$B/conf.d/php.ini")"
+basedir "a cannot read b's conf.d/php.ini (PHP)" "$(probe a.test read "$B/conf.d/php.ini")"
+denied "a cannot read b's nginx log (shell)" "$(probe a.test shell "$B/logs/nginx/access.log")"
+denied "a cannot read b's PHP log (shell)" "$(probe a.test shell "$B/logs/php/error.log")"
+denied "a cannot read b's session (shell)" "$(probe a.test shell "$B/sessions/sess_$SID_B")"
+basedir "a cannot read b's session (PHP)" "$(probe a.test read "$B/sessions/sess_$SID_B")"
+denied "a cannot connect to b's socket (PHP)" "$(probe a.test connect "$SOCK_B")"
+denied "a cannot connect to b's socket (shell)" "$(probe a.test shell-connect "$SOCK_B")"
+c=$(probe a.test include "$B/public_html/secret.php")
+case $c in
+*secret-of-b*) fail "a cannot include b's cached secret.php" "got: $c" ;;
+# Refused by OPcache's validate_permission: a cached script skips open_basedir.
+"200 DENIED "*) pass "a cannot include b's cached secret.php (${c#200 DENIED })" ;;
+*) fail "a cannot include b's cached secret.php" "got: $c" ;;
+esac
+
+# A symlink planted by a, pointing at b's file, which nginx itself could read.
+echo "--- symlinks"
+expect "control: a plants a link to its own file" "200 OK*" "$(probe a.test symlink "$A/public_html/a.txt" link-a.txt)"
+expect "control: a link to a's own file is served" "200 static-a" "$(http a.test /link-a.txt)"
+expect "control: nginx's user can read b's file" "static-b" "$(as meow-web cat "$B/public_html/b.txt" 2>&1)"
+expect "a plants a link to b's file" "200 OK*" "$(probe a.test symlink "$B/public_html/b.txt" link-b.txt)"
+lb=$(http a.test /link-b.txt)
+case $lb in
+*static-b*) fail "a link to b's file is not served" "got: $lb" ;;
+*) pass "a link to b's file is not served (${lb%% *})" ;;
+esac
+# Not served because of disable_symlinks, not for any other reason.
+expect "nginx refused the link as a symlink (ELOOP in a's error log)" "*link-b.txt*Too many levels of symbolic links*" "$(grep link-b.txt "$A/logs/nginx/error.log" 2>&1)"
+expect "a link to b's file is refused (403)" "403 *" "$lb"
+
+# PHP of old sites runs as nginx (the www pool, panel sites).
+echo "--- user nginx"
+expect "control: nginx reads legacy's code" "<?php*" "$(as nginx cat "$L/hello.php" 2>&1)"
+expect "nginx cannot read a's code" "*Permission denied*" "$(as nginx cat "$A/public_html/hello.php" 2>&1)"
+
+# ---------------------------------------------------------------- removal
+echo "--- meow site remove a.test"
+UID_A=$(id -u "$UA")
+if MEOW_REMOVE=y reloads meow site remove a.test; then pass "meow site remove a.test"; else fail "meow site remove a.test"; fi
+if id "$UA" >/dev/null 2>&1; then fail "$UA is removed" "$(id "$UA")"; else pass "$UA is removed"; fi
+left=$(find "$A" -uid "$UID_A" 2>&1 | head -5)
+if [ -d "$A/public_html" ] && [ -z "$left" ]; then
+  pass "a's kept files no longer belong to UID $UID_A"
+else
+  fail "a's kept files no longer belong to UID $UID_A" "$left"
+fi
+if id "$UB" >/dev/null 2>&1; then pass "control: $UB still exists"; else fail "control: $UB still exists"; fi
+expect "b still served after a is removed" "200 php-b $UB" "$(http b.test /hello.php)"
+
+echo "--- $passes passed, $fails failed"
+[ $fails -eq 0 ]

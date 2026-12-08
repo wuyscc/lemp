@@ -8,6 +8,8 @@
 #   tests/real/run.sh            # nginx, mariadb, mysql
 #   tests/real/run.sh nginx      # only some of them
 #   tests/real/run.sh cli        # CLI smoke check
+#   tests/real/run.sh isolation  # isolated sites against real nginx and PHP-FPM
+#                                # (builds an image; needs network for apt once)
 #
 # Images can be overridden: NGINX_IMAGE, MARIADB_IMAGE, MYSQL_IMAGE, DEBIAN_IMAGE.
 # See docs/VM-TEST.md "Real-server checks" for what this covers.
@@ -20,7 +22,7 @@ DEBIAN_IMAGE=${DEBIAN_IMAGE:-debian:bookworm-slim}
 P=meow-verify-$$
 OUT=$(mktemp -d)
 cleanup() {
-  for c in nginx mariadb mysql cli; do docker rm -f -v "$P-$c" >/dev/null 2>&1 || true; done
+  for c in nginx mariadb mysql cli isolation; do docker rm -f -v "$P-$c" >/dev/null 2>&1 || true; done
   rm -rf "$OUT"
 }
 trap cleanup EXIT INT TERM
@@ -123,8 +125,23 @@ for w in $WHAT; do
       ;;
     esac
     ;;
+  isolation)
+    # The image is $NGINX_IMAGE plus Debian's PHP-FPM, kept as a cache under
+    # meow-verify-isolation:<nginx image>; remove it with docker rmi. Building
+    # it needs the network, the container itself has none.
+    (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -o "$OUT/meow" ./cmd/meow)
+    img=meow-verify-isolation:$(printf '%s' "$NGINX_IMAGE" | tr -c 'A-Za-z0-9_.-' -)
+    docker build -q -t "$img" --build-arg NGINX_IMAGE="$NGINX_IMAGE" "$ROOT/tests/real/isolation" >/dev/null
+    docker run -d --name "$P-isolation" --network none --init "$img" >/dev/null
+    docker cp "$OUT/meow" "$P-isolation:/usr/local/bin/meow" >/dev/null
+    docker cp "$ROOT/tests/real/isolation/check.sh" "$P-isolation:/check.sh" >/dev/null
+    echo "--- isolation ($NGINX_IMAGE)"
+    if ! docker exec "$P-isolation" sh /check.sh; then
+      fails=$((fails + 1))
+    fi
+    ;;
   *)
-    echo "unknown target $w (nginx, mariadb, mysql, cli)" >&2
+    echo "unknown target $w (nginx, mariadb, mysql, cli, isolation)" >&2
     exit 2
     ;;
   esac

@@ -1,0 +1,90 @@
+#!/bin/sh
+# systemctl stand-in for the isolation container, which has no systemd. It does
+# what the Debian units do and nothing more: reload nginx with SIGHUP (nginx -s
+# reload), reload PHP-FPM with SIGUSR2, restart by stopping the master and
+# starting it again. It answers for nginx and phpX.Y-fpm only; any other unit
+# fails, so a call meow makes that the shim does not know shows up as an error.
+# Every call is logged to /var/log/systemctl-shim.log.
+set -u
+LOG=/var/log/systemctl-shim.log
+echo "systemctl $*" >>"$LOG"
+
+die() {
+  echo "systemctl shim: $*" >&2
+  echo "  -> FAIL: $*" >>"$LOG"
+  exit 1
+}
+
+alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
+
+# fpm <ver>: pid file, binary and config of a Debian phpX.Y-fpm.
+fpm_vars() {
+  ver=$1
+  pid=/run/php/php$ver-fpm.pid
+  bin=/usr/sbin/php-fpm$ver
+  conf=/etc/php/$ver/fpm/php-fpm.conf
+  [ -x "$bin" ] || die "no $bin"
+}
+
+stop_pid() { # stop_pid <pidfile> <signal>
+  alive "$1" || return 0
+  kill -s "$2" "$(cat "$1")"
+  i=0
+  while alive "$1"; do
+    i=$((i + 1))
+    [ $i -gt 100 ] && die "pid $(cat "$1") did not exit"
+    sleep 0.1
+  done
+}
+
+nginx_do() {
+  case $1 in
+  start) alive /run/nginx.pid || nginx 2>/dev/null ;;
+  stop) stop_pid /run/nginx.pid QUIT ;;
+  restart) nginx_do stop && nginx 2>/dev/null ;;
+  reload) alive /run/nginx.pid || die "nginx is not running"; kill -HUP "$(cat /run/nginx.pid)" ;;
+  is-active) alive /run/nginx.pid ;;
+  *) die "unsupported verb $1 for nginx" ;;
+  esac
+}
+
+fpm_do() { # fpm_do <verb> <ver>
+  fpm_vars "$2"
+  case $1 in
+  start) alive "$pid" || { mkdir -p /run/php && "$bin" -t --fpm-config "$conf" 2>/dev/null && "$bin" --daemonize --fpm-config "$conf"; } ;;
+  stop) stop_pid "$pid" QUIT ;;
+  restart) fpm_do stop "$2" && fpm_do start "$2" ;;
+  reload) alive "$pid" || die "php$2-fpm is not running"; kill -USR2 "$(cat "$pid")" ;;
+  is-active) alive "$pid" ;;
+  *) die "unsupported verb $1 for php$2-fpm" ;;
+  esac
+}
+
+verb=${1:-}
+[ "$verb" = --version ] && { echo "systemd 0 (meow isolation shim)"; exit 0; }
+shift || true
+units=""
+for a in "$@"; do
+  case $a in
+  --quiet | --now | --) ;;
+  -*) die "unsupported flag $a" ;;
+  *) units="$units $a" ;;
+  esac
+done
+[ -n "$units" ] || die "no unit given"
+case $verb in
+enable) verb=start ;; # only ever called as "enable --now" for these units
+start | stop | restart | reload | is-active) ;;
+*) die "unsupported verb $verb" ;;
+esac
+for u in $units; do
+  u=${u%.service}
+  case $u in
+  nginx) nginx_do "$verb" || exit $? ;;
+  php[0-9]*-fpm)
+    v=${u#php}
+    fpm_do "$verb" "${v%-fpm}" || exit $?
+    ;;
+  *) die "unknown unit $u" ;;
+  esac
+done

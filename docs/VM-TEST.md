@@ -21,6 +21,17 @@ Last run (arm64): nginx 1.30.8 and 1.31.10, MariaDB 10.11.20, 11.8.10 and 12.3.4
 
 Still needs the VM: systemd units and `systemctl reload` (the containers run `nginx -s reload`), SELinux labels on Rocky/Alma (`restorecon` of `/run/nginx.pid`, contexts of written files), the helper socket's peer-credential check and file modes, certbot and real certificates, the distro packages' paths (Debian/RHEL sockets, `/root/.my.cnf` on RHEL MySQL), the panel's REST layer and the browser UI end to end.
 
+### Isolated sites (`tests/real/run.sh isolation`)
+
+Not in the default set. Builds an image from `NGINX_IMAGE` plus Debian's `php-fpm`, `php-cli` and `curl` (`tests/real/isolation/Dockerfile`; the build needs the network, the container has none) and keeps it as `meow-verify-isolation:<nginx image>`. `tests/real/isolation/check.sh` writes what `meow install` would leave (state file, `env.json`, the `www` pool running as `nginx`), runs the real `meow tune`, `meow isolation enable`, `site add --isolated a.test`, `site add --isolated b.test` and `site add legacy.test`, then probes from a PHP script served by site a, both with PHP's file functions (bound by `open_basedir`) and through a shell (bound only by file modes). It prints PASS/FAIL per line; every refusal has a control showing the same probe succeeding on a's own file, and checks that its target exists.
+
+- Must work: static file and PHP of a, b and legacy; a session round trip (file 0600, owned by the site user); an upload moved into `public_html` is served; `meow site remove a.test` deletes the account and leaves no file owned by its UID, and b keeps working.
+- Must fail: from a, reading b's code, `conf.d/php.ini`, nginx and PHP logs and sessions; connecting to b's FPM socket; including b's script while it is in OPcache; serving a symlink a planted to b's file (nginx's own user can read the file, so only `disable_symlinks` stops it); user `nginx` (PHP of old and panel sites) reading a's code.
+
+Faked: `systemctl` is a shim (`tests/real/isolation/systemctl`) that does what the Debian units do: reload nginx with SIGHUP and PHP-FPM with SIGUSR2, restart by stopping and starting the master. Any other unit or verb fails. There is no database, so `--db`, WordPress and Laravel are not covered.
+
+Last run (arm64): nginx 1.30.8 and 1.31.10, PHP 8.4.28 on Debian 13: 54 pass, 1 fail. The symlink to b's file is refused (nginx logs `Too many levels of symbolic links`) but answers 404, not the expected 403, because the vhost's `try_files $uri $uri/ =404` turns the refusal into its fallback.
+
 ## 0. Install
 
 - [ ] `curl -fsSL <init>/install.sh | sudo bash` then `meow install` (pick pma, wp, certbot; `MEOW_YES=1` is fine). **expect** nginx, DB, PHP running; `/etc/lemp/env.json` exists with the right family, sites_root, web_user, php list, db engine.

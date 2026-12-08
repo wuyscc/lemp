@@ -39,14 +39,20 @@ If the checksum does not match, nothing is installed.
 
 ### Set up the server
 
-Run `sudo meow install` to configure a fresh server. The guided setup offers a
-web stack with recommended versions, a web stack with the control panel, and
-a custom path for selecting versions and tuning. Review the complete
-plan before approving it. In a terminal, use the arrow keys to move and Enter
-to select. In Custom setup, use Space to select multiple PHP versions, then
-choose the default for new sites. The final Install/Cancel menu starts on
-Cancel. Numbered input and a yes/no confirmation are available without
-terminal controls. Use `sudo meow install --dry-run` to preview setup.
+Run `sudo meow install` to configure a fresh server. Choose recommended
+web stack settings, add the control panel, or pick versions and tuning
+yourself. Use Ctrl+B to revisit a choice and Esc to cancel. The final review
+starts on Cancel. Limited terminals use numbered and text prompts.
+Use `sudo meow install --dry-run` to preview setup.
+
+The wizard offers to upgrade installed OS packages before adding stack
+packages. It defaults to Skip. To opt in from a script, pass
+`sudo meow install --upgrade-packages` with your usual unattended presets.
+Upgrades may restart services or leave a reboot pending.
+
+Run `meow tui` over an interactive terminal for a read-only service
+dashboard. Press `r` to refresh or `q` to quit. For scripts, use
+`meow status --json`.
 
 Install optional apps later with `sudo meow install --extras-only`, or opt in
 explicitly during setup with `MEOW_EXTRAS`.

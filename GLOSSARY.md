@@ -1,0 +1,6 @@
+# meow glossary
+
+- **Install plan** — the chosen stack settings and optional work shown for review before a fresh install. The core install plan is the subset used to provision and finalize the stack.
+- **Status report** — a snapshot of the configured host and observed runtime health. Text, JSON, and the terminal dashboard present that snapshot.
+- **Checked release** — the edition and architecture archive identified by an update check, with the checksum that installation must verify.
+- **Release publication** — making the notes and verified archives for a version tag public on GitHub.

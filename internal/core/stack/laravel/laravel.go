@@ -85,8 +85,8 @@ func setEnvLine(raw []byte, key, value string) []byte {
 const maxEnvBytes = 1 << 20
 
 // editSiteEnv sets vars in the .env of an isolated site and hands the file
-// back to its user. Composer has run the user's code by now, so a link or a
-// pipe in its place is refused, never followed.
+// back to its user. Composer has run the user's code by now, so a link of
+// either kind or a pipe in its place is refused, never followed.
 func (m *Manager) editSiteEnv(ctx context.Context, path, user string, vars [][2]string) error {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -97,8 +97,8 @@ func (m *Manager) editSiteEnv(ctx context.Context, path, user string, vars [][2]
 	if err != nil {
 		return err
 	}
-	if !st.Mode().IsRegular() || st.Size() > maxEnvBytes {
-		return fmt.Errorf("%s is not a plain file of a sensible size", path)
+	if !sys.SingleFile(st) || st.Size() > maxEnvBytes {
+		return fmt.Errorf("%s is not a plain file with one name and a sensible size", path)
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxEnvBytes))
 	if err != nil {
@@ -111,8 +111,7 @@ func (m *Manager) editSiteEnv(ctx context.Context, path, user string, vars [][2]
 	if err := sys.WriteFile(path, raw, 0o640); err != nil {
 		return err
 	}
-	_, err = m.Runner.Run(ctx, sys.Cmd{Name: "chown", Args: []string{"-h", user + ":" + isolation.WebUser, path}})
-	return err
+	return sys.ChownFile(ctx, m.Runner, path, user, isolation.WebUser)
 }
 
 // New creates a Laravel site using Composer and configures .env and optional

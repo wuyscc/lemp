@@ -282,6 +282,10 @@ func (u *UI) run(ctx context.Context, desc string, c sys.Cmd, diagnostics bool) 
 		fmt.Fprintf(u.o.Out, "  %s%s%s %s\n", u.cyn, u.symInfo, u.rst, desc)
 	}
 	res, err := u.o.Runner.Run(ctx, c)
+	if c.User != "" {
+		// A site's own code wrote this, and it goes to root's terminal.
+		res.Stdout, res.Stderr = printable(res.Stdout), printable(res.Stderr)
+	}
 	fields := []zap.Field{zap.String("program", filepath.Base(c.Name)), zap.String("operation", desc), zap.Duration("elapsed", time.Since(t0))}
 	if err != nil {
 		var exit *sys.ExitError

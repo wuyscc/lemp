@@ -274,7 +274,7 @@ next:
 
 // applyLayout creates the folder tree and sets its owners and modes. It works
 // from the top down: once a parent is root's, the site cannot swap a child for
-// a symlink. Only public_html is walked, and neither chown -R nor find -type
+// a symlink. Only public_html is walked, and neither chown -R nor chmodTree
 // follows the links the site may have put there.
 func (p Provisioner) applyLayout(ctx context.Context, paths Paths, u string) error {
 	for _, item := range []struct {
@@ -309,7 +309,9 @@ func (p Provisioner) applyLayout(ctx context.Context, paths Paths, u string) err
 			return fmt.Errorf("%s is not what the site layout expects (%s)", item.path, fi.Mode().Type())
 		}
 		if item.fileMode != "" {
-			err = sys.SetWebTreePerms(ctx, p.Runner, item.path, item.owner, item.group, item.mode, item.fileMode)
+			if err = sys.ChownR(ctx, p.Runner, item.path, item.owner, item.group); err == nil {
+				err = chmodModes(item.path, item.mode, item.fileMode)
+			}
 		} else if err = sys.Chown(ctx, p.Runner, item.path, item.owner, item.group); err == nil {
 			err = p.chmod(ctx, item.mode, item.path)
 		}
@@ -318,6 +320,19 @@ func (p Provisioner) applyLayout(ctx context.Context, paths Paths, u string) err
 		}
 	}
 	return nil
+}
+
+// chmodModes is chmodTree with the modes written as in the layout.
+func chmodModes(dir, dirMode, fileMode string) error {
+	d, err := strconv.ParseUint(dirMode, 8, 32)
+	if err != nil {
+		return err
+	}
+	f, err := strconv.ParseUint(fileMode, 8, 32)
+	if err != nil {
+		return err
+	}
+	return chmodTree(dir, uint32(d), uint32(f))
 }
 
 func (p Provisioner) chmod(ctx context.Context, mode, path string) error {

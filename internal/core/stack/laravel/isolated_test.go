@@ -172,6 +172,8 @@ func TestNewLaravelIsolatedDoesNotFollowEnv(t *testing.T) {
 	for name, plant := range map[string]func(env, secret string) error{
 		"symlink": func(env, secret string) error { return os.Symlink(secret, env) },
 		"fifo":    func(env, _ string) error { return syscall.Mkfifo(env, 0o644) },
+		// A second name of a file that belongs to someone else.
+		"hard link": func(env, secret string) error { return os.Link(secret, env) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, dir := setupLaravel(t, map[string]string{"MEOW_YES": "1"})

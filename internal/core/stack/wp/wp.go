@@ -132,10 +132,7 @@ func (m *Manager) appHook(ctx context.Context, s site.Site) error {
 		}
 		if s.User != "" {
 			// wp-cli runs as the site user and must be able to read it.
-			// -h: never change what a link points to.
-			if _, err := m.Runner.Run(ctx, sys.Cmd{Name: "chown", Args: []string{
-				"-h", s.User + ":" + isolation.WebUser, filepath.Join(s.DocRoot, "wp-config.php"),
-			}}); err != nil {
+			if err := sys.ChownFile(ctx, m.Runner, filepath.Join(s.DocRoot, "wp-config.php"), s.User, isolation.WebUser); err != nil {
 				return err
 			}
 		}

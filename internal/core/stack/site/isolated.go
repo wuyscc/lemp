@@ -124,6 +124,8 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		// Provision left public_html empty, so all that is in it now is ours.
 		// Still undo when the failure is the user pressing Ctrl-C.
 		undo := context.WithoutCancel(ctx)
+		// Code the AppHook ran may still be running, which userdel refuses.
+		err = errors.Join(err, prov.KillProcesses(undo, domain))
 		// A scheduler cron the AppHook wrote names the user and the files
 		// that go now.
 		cron, cronErr := m.siteCron(paths, domain)
@@ -154,6 +156,13 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 	}
 	if err := writeContent(ctx, opts.AppHook, *s, siteType); err != nil {
 		return err
+	}
+	// The AppHook may have run packages' code as the user. None of it may stay
+	// to change the files root works on next.
+	if opts.AppHook != nil {
+		if err := prov.KillProcesses(ctx, s.Domain); err != nil {
+			return err
+		}
 	}
 	// Settings an earlier site of this domain left are kept.
 	if _, err := os.Lstat(paths.PHPIni); errors.Is(err, fs.ErrNotExist) {

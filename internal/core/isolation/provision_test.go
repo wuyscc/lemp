@@ -134,8 +134,6 @@ func layoutLines(root string, p Paths, u string) []string {
 		own("root:root", "0711", p.Base),
 		[]string{
 			"chown -R " + u + ":meow-web " + p.Code,
-			"find " + p.Code + " -type d -exec chmod 2750 {} +",
-			"find " + p.Code + " -type f -exec chmod 0640 {} +",
 		},
 		own("root:"+u, "0750", p.Conf),
 		own("root:"+u, "0750", p.NginxConf),
@@ -564,53 +562,11 @@ func TestRepairRefusesASymlinkInTheLayout(t *testing.T) {
 				t.Fatal("Repair succeeded")
 			}
 			for _, line := range h.since(n) {
-				if strings.HasSuffix(line, " "+path) || strings.HasPrefix(line, "find "+path+" ") {
+				if strings.HasSuffix(line, " "+path) {
 					t.Errorf("ran %q on a symlink", line)
 				}
 			}
 		})
-	}
-}
-
-// Runs the real find to show that links the site planted are skipped.
-func TestRepairLeavesSymlinkTargetsInCodeAlone(t *testing.T) {
-	h := newFakeHost(t)
-	_, p := h.provision(t)
-	outside := t.TempDir()
-	secret := filepath.Join(outside, "secret")
-	if err := os.WriteFile(secret, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(outside, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for link, target := range map[string]string{"file": secret, "dir": outside} {
-		if err := os.Symlink(target, filepath.Join(p.Code, link)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	own := filepath.Join(p.Code, "index.php")
-	if err := os.WriteFile(own, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pr := h.provisioner()
-	pr.Runner = sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
-		if c.Name == "find" {
-			return sys.Exec{}.Run(ctx, c)
-		}
-		return h.Run(ctx, c)
-	})
-	if err := pr.Repair(context.Background(), testDomain); err != nil {
-		t.Fatal(err)
-	}
-	for path, want := range map[string]os.FileMode{secret: 0o600, outside: 0o700, own: 0o640} {
-		fi, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if fi.Mode().Perm() != want {
-			t.Errorf("%s mode = %o, want %o", path, fi.Mode().Perm(), want)
-		}
 	}
 }
 

@@ -666,3 +666,56 @@ func TestAddIsolatedKeepsTheAccountOfAPoolLeftBehind(t *testing.T) {
 		t.Errorf("vhost left: %v", err)
 	}
 }
+
+// killIndex is the position of the command that kills the site user's
+// processes, or -1.
+func killIndex(calls []sys.Cmd) int {
+	return slices.IndexFunc(calls, func(c sys.Cmd) bool {
+		return c.Name == "sh" && c.User == "s_a_example_com" && strings.Contains(strings.Join(c.Args, " "), "kill -9 -1")
+	})
+}
+
+func TestAddIsolatedKillsWhatTheAppHookLeft(t *testing.T) {
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	p := isoPaths(t, te)
+	hookAt := -1
+	hook := func(context.Context, Site) error {
+		hookAt = len(te.runner.Calls())
+		return nil
+	}
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, AppHook: hook}); err != nil {
+		t.Fatal(err)
+	}
+	after := te.runner.Calls()[hookAt:]
+	repair := slices.IndexFunc(after, func(c sys.Cmd) bool { return c.String() == "chown -R s_a_example_com:meow-web "+p.Code })
+	if kill := killIndex(after); kill < 0 || kill > repair {
+		t.Fatalf("kill=%d repair=%d after the hook", kill, repair)
+	}
+
+	// A live site's processes are its visitors' requests.
+	n := len(te.runner.Calls())
+	if err := te.mgr.Fix(context.Background(), isoDomain, FixOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := te.mgr.Remove(context.Background(), isoDomain, RemoveOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if killIndex(te.runner.Calls()[n:]) >= 0 {
+		t.Error("fix or remove killed processes")
+	}
+}
+
+func TestAddIsolatedFailureKillsBeforeUserdel(t *testing.T) {
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	hook := func(context.Context, Site) error { return errors.New("composer failed") }
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, AppHook: hook}); err == nil {
+		t.Fatal("expected an error")
+	}
+	calls := te.runner.Calls()
+	userdel := slices.IndexFunc(calls, func(c sys.Cmd) bool { return c.Name == "userdel" })
+	if kill := killIndex(calls); kill < 0 || userdel < 0 || kill > userdel {
+		t.Fatalf("kill=%d userdel=%d", kill, userdel)
+	}
+}

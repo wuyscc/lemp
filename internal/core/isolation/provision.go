@@ -68,7 +68,7 @@ func (p Provisioner) Provision(ctx context.Context, domain, wantUser string) (En
 	if err := reg.Put(e); err != nil {
 		return fail(err)
 	}
-	if err := sys.EnsureSystemUser(ctx, p.Runner, name, paths.Base); err != nil {
+	if err := sys.CreateSystemUser(ctx, p.Runner, name, paths.Base); err != nil {
 		return fail(errors.Join(err, reg.Delete(domain)))
 	}
 	if err := p.setUp(ctx, &e, paths); err != nil {
@@ -88,7 +88,8 @@ func (p Provisioner) Activate(domain string) error {
 	return RegistryAt(p.Root).Put(e)
 }
 
-// Repair re-applies the owners and modes of the layout.
+// Repair re-applies the owners and modes of the layout. It refuses if the
+// account is not the one made for the site, which would get the files.
 func (p Provisioner) Repair(ctx context.Context, domain string) error {
 	e, err := p.registered(domain)
 	if err != nil {
@@ -97,6 +98,13 @@ func (p Provisioner) Repair(ctx context.Context, domain string) error {
 	paths, err := PathsFor(p.Root, domain)
 	if err != nil {
 		return err
+	}
+	ours, err := p.ownsAccount(e)
+	if err != nil {
+		return err
+	}
+	if !ours {
+		return fmt.Errorf("user %s is missing or no longer has UID %d", e.User, e.UID)
 	}
 	return p.applyLayout(ctx, paths, e.User)
 }
@@ -150,6 +158,17 @@ func (p Provisioner) setUp(ctx context.Context, e *Entry, paths Paths) error {
 		return err
 	}
 	if err := p.applyLayout(ctx, paths, e.User); err != nil {
+		return err
+	}
+	// An earlier site of this domain may have left files here. The layout has
+	// just checked that these are real directories.
+	for _, dir := range []string{paths.Tmp, paths.Sessions} {
+		if err := emptyDir(dir); err != nil {
+			return err
+		}
+	}
+	// Old logs are kept, and PHP must be able to append to them.
+	if err := sys.ChownR(ctx, p.Runner, paths.PHPLogs, e.User, e.User); err != nil {
 		return err
 	}
 	if p.Labels == nil {
@@ -320,6 +339,25 @@ func (p Provisioner) lookup(name string) (int, int, error) {
 	}
 	gid, err := strconv.Atoi(u.Gid)
 	return uid, gid, err
+}
+
+// emptyDir removes what is in dir. Symlinks are removed, never followed.
+func emptyDir(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := root.RemoveAll(e.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkNoCode refuses to hand files that are already there to a new user.

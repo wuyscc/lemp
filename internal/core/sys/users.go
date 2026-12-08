@@ -29,6 +29,18 @@ func EnsureSystemUser(ctx context.Context, r Runner, name, home string) error {
 	if _, err := r.Run(ctx, Cmd{Name: "id", Args: []string{name}}); err == nil {
 		return nil
 	}
+	return CreateSystemUser(ctx, r, name, home)
+}
+
+// CreateSystemUser is EnsureSystemUser for a user that must be new: useradd
+// fails if the name exists, so another account is never adopted.
+func CreateSystemUser(ctx context.Context, r Runner, name, home string) error {
+	if r == nil {
+		return errors.New("runner is not configured")
+	}
+	if name == "" {
+		return errors.New("system user name is empty")
+	}
 	args := []string{"--system", "--user-group"}
 	if home != "" {
 		args = append(args, "--home-dir", home)
@@ -47,7 +59,12 @@ func RemoveSystemUser(ctx context.Context, r Runner, name string) error {
 		return errors.New("system user name is empty")
 	}
 	if _, err := r.Run(ctx, Cmd{Name: "id", Args: []string{name}}); err != nil {
-		return nil
+		// Only an exit status means "no such user".
+		var exit *ExitError
+		if errors.As(err, &exit) {
+			return nil
+		}
+		return err
 	}
 	_, err := r.Run(ctx, Cmd{Name: "userdel", Args: []string{name}})
 	return err

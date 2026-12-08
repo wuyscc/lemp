@@ -54,6 +54,9 @@ func (h *fakeHost) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
 			return res, missing
 		}
 	case "useradd":
+		if _, ok := h.accounts[name]; ok {
+			return res, &sys.ExitError{Cmd: c, Code: 9}
+		}
 		h.accounts[name], h.groups[name] = 990, true
 	case "userdel":
 		delete(h.accounts, name)
@@ -166,9 +169,8 @@ func TestProvision(t *testing.T) {
 	assertLines(t, h.Lines(), append([]string{
 		"id " + u,
 		"getent group " + u,
-		"id " + u, // EnsureSystemUser's own check
 		"useradd --system --user-group --home-dir " + p.Base + " --no-create-home --shell /usr/sbin/nologin " + u,
-	}, layoutLines(h.root, p, u)...))
+	}, append(layoutLines(h.root, p, u), "chown -R "+u+":"+u+" "+p.PHPLogs)...))
 	assertLines(t, h.labels, []string{
 		p.Code + "=", p.Tmp + "=", p.Sessions + "=", p.PHPLogs + "=",
 		p.NginxLogs + "=httpd_log_t", p.Conf + "=httpd_config_t",
@@ -390,6 +392,72 @@ func TestProvisionFailingUseraddDeletesNoAccount(t *testing.T) {
 	assertNotRegistered(t, h.root)
 }
 
+// The name can be taken between the check and useradd. That account is not
+// ours to adopt, and so not ours to delete.
+func TestProvisionDoesNotAdoptAnAccountMadeMeanwhile(t *testing.T) {
+	h := newFakeHost(t)
+	pr := h.provisioner()
+	pr.Runner = sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+		res, err := h.Run(ctx, c)
+		if c.Name == "getent" {
+			h.accounts["shop"] = 33
+		}
+		return res, err
+	})
+	if _, _, err := pr.Provision(context.Background(), testDomain, "shop"); err == nil {
+		t.Fatal("Provision adopted an existing account")
+	}
+	if h.accounts["shop"] != 33 || h.ran("userdel") || h.ran("chown") {
+		t.Errorf("the account was touched: %v", h.Lines())
+	}
+	assertNotRegistered(t, h.root)
+}
+
+// A removed site leaves its temporary files and sessions behind, and the next
+// site of the domain must not inherit them.
+func TestProvisionEmptiesTmpAndSessions(t *testing.T) {
+	h := newFakeHost(t)
+	p := h.paths(t)
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret")
+	if err := os.WriteFile(secret, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{p.Tmp, p.Sessions} {
+		if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range []string{"sess_1", ".hidden", "sub/deep"} {
+			if err := os.WriteFile(filepath.Join(dir, file), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for link, target := range map[string]string{"dirlink": outside, "filelink": secret, "sub/nested": outside} {
+			if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	h.provision(t)
+	assertEmptyDir(t, p.Tmp)
+	assertEmptyDir(t, p.Sessions)
+	if _, err := os.Stat(secret); err != nil {
+		t.Errorf("a symlink was followed: %v", err)
+	}
+
+	// Repair runs on a live site, whose sessions must survive.
+	live := filepath.Join(p.Sessions, "sess_live")
+	if err := os.WriteFile(live, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.provisioner().Repair(context.Background(), testDomain); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(live); err != nil {
+		t.Errorf("Repair removed a session: %v", err)
+	}
+}
+
 // An account that could not be deleted stays on record, so it can be removed
 // later.
 func TestProvisionKeepsTheEntryWhenUndoCannotDeleteTheAccount(t *testing.T) {
@@ -447,6 +515,24 @@ func TestRepair(t *testing.T) {
 	}
 	if len(h.labels) != labelled {
 		t.Errorf("Repair relabelled: %v", h.labels[labelled:])
+	}
+}
+
+func TestRepairRefusesAnAccountThatIsNotTheSites(t *testing.T) {
+	for name, change := range map[string]func(*fakeHost, string){
+		"another uid": func(h *fakeHost, u string) { h.accounts[u] = 1500 },
+		"gone":        func(h *fakeHost, u string) { delete(h.accounts, u) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFakeHost(t)
+			e, _ := h.provision(t)
+			change(h, e.User)
+			n := len(h.Lines())
+			if err := h.provisioner().Repair(context.Background(), testDomain); err == nil {
+				t.Fatal("Repair succeeded")
+			}
+			assertLines(t, h.since(n), []string{})
+		})
 	}
 }
 

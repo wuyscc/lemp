@@ -92,13 +92,25 @@ func TestRemoveSystemUser(t *testing.T) {
 
 	t.Run("noop when user missing", func(t *testing.T) {
 		f := NewFake()
-		f.On("id site_example_com", Result{ExitCode: 1}, errors.New("no such user"))
+		f.On("id site_example_com", Result{ExitCode: 1}, &ExitError{Code: 1})
 		if err := RemoveSystemUser(ctx, f, "site_example_com"); err != nil {
 			t.Fatalf("RemoveSystemUser: %v", err)
 		}
 		want := []string{"id site_example_com"}
 		if got := f.Lines(); !reflect.DeepEqual(got, want) {
 			t.Fatalf("calls = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("reports an id that could not run", func(t *testing.T) {
+		f := NewFake()
+		boom := errors.New("id did not start")
+		f.On("id lemp", Result{}, boom)
+		if err := RemoveSystemUser(ctx, f, "lemp"); !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want %v", err, boom)
+		}
+		if got := f.Lines(); !reflect.DeepEqual(got, []string{"id lemp"}) {
+			t.Fatalf("calls = %v", got)
 		}
 	})
 

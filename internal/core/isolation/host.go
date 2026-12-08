@@ -30,6 +30,24 @@ const (
 // nginxTemp are the temp directories of the nginx.org package.
 var nginxTemp = []string{"client_temp", "proxy_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"}
 
+// Fail2banJail is the drop-in, below the host root, that lets fail2ban watch the
+// logs of isolated sites.
+const Fail2banJail = "etc/fail2ban/jail.d/meow-isolation.local"
+
+// fail2banJail extends the two nginx jails. logpath replaces the default, so
+// that is repeated.
+func fail2banJail(root string) []byte {
+	var b strings.Builder
+	b.WriteString("# Managed by meow-lemp\n")
+	for i, jail := range []string{"nginx-http-auth", "nginx-botsearch"} {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "[%s]\nlogpath = /var/log/nginx/*error.log\n          %s/*/logs/nginx/error.log\n", jail, Home(root))
+	}
+	return []byte(b.String())
+}
+
 // Host is the one-time, server-wide setup that isolated sites need.
 type Host struct {
 	Runner     sys.Runner
@@ -93,7 +111,28 @@ func (h Host) Enable(ctx context.Context) error {
 	for _, p := range h.PHP {
 		php = append(php, phpChange{p.Ver, change{path: h.iniPath(p), data: []byte(opcacheIni)}})
 	}
-	return h.apply(ctx, ngx, php, nginxUser{from: d.name, to: WebUser, reload: true})
+	if err := h.apply(ctx, ngx, php, nginxUser{from: d.name, to: WebUser, reload: true}); err != nil {
+		return err
+	}
+	return h.writeFail2banJail()
+}
+
+// writeFail2banJail does nothing on a host without fail2ban.
+func (h Host) writeFail2banJail() error {
+	root := sys.NewRoot(h.Root)
+	if fi, err := os.Stat(root.Path("etc/fail2ban")); errors.Is(err, fs.ErrNotExist) || err == nil && !fi.IsDir() {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	c := change{path: root.Path(Fail2banJail), data: fail2banJail(h.Root)}
+	if needed, err := c.needed(); err != nil || !needed {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(c.path), 0o755); err != nil {
+		return err
+	}
+	return c.write()
 }
 
 // EnsureOPcache writes the OPcache drop-in of ver if it is missing and restarts
@@ -136,7 +175,13 @@ func (h Host) Disable(ctx context.Context) error {
 	for _, p := range h.PHP {
 		php = append(php, phpChange{p.Ver, change{path: h.iniPath(p)}})
 	}
-	return h.apply(ctx, ngx, php, user)
+	if err := h.apply(ctx, ngx, php, user); err != nil {
+		return err
+	}
+	if err := os.Remove(sys.NewRoot(h.Root).Path(Fail2banJail)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // RiskyLinks lists the symlinks under SitesRoot whose owner differs from their

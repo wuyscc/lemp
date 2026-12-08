@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
+	"io"
+	"slices"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -59,16 +63,7 @@ func newSiteCmd(h Host) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "DOMAIN\tTYPE\tPHP\tROOT")
-			for _, s := range entries {
-				phpCol := s.PHP
-				if phpCol == "" {
-					phpCol = "-"
-				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", s.Domain, s.Type, phpCol, s.Root)
-			}
-			return w.Flush()
+			return printSites(e.out, entries)
 		}),
 	}
 
@@ -127,4 +122,23 @@ func newSiteCmd(h Host) *cobra.Command {
 
 	root.AddCommand(add, list, remove, fix, siteRoot)
 	return root
+}
+
+// printSites writes the site table. The USER column appears only when there is
+// an isolated site, so other hosts see the list as before.
+func printSites(out io.Writer, entries []site.Entry) error {
+	isolated := slices.ContainsFunc(entries, func(s site.Entry) bool { return s.User != "" })
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	row := func(domain, typ, php, user, root string) {
+		cols := []string{domain, typ, cmp.Or(php, "-")}
+		if isolated {
+			cols = append(cols, cmp.Or(user, "-"))
+		}
+		fmt.Fprintln(w, strings.Join(append(cols, root), "\t"))
+	}
+	row("DOMAIN", "TYPE", "PHP", "USER", "ROOT")
+	for _, s := range entries {
+		row(s.Domain, s.Type, s.PHP, s.User, s.Root)
+	}
+	return w.Flush()
 }

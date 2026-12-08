@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -191,6 +192,7 @@ type Entry struct {
 	Type   string
 	PHP    string
 	Root   string
+	User   string // the account of an isolated site; empty for others
 }
 
 // RemoveOptions configures Manager.Remove.
@@ -342,6 +344,12 @@ func (m *Manager) resolveDBKey(domain string) (string, error) {
 		short = short[:prefixLen]
 	}
 	return short + "_" + suffix, nil
+}
+
+// within reports whether path is dir or below it.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 func writableDirs(siteType string) []string {
@@ -672,11 +680,17 @@ func (m *Manager) List() ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
+		// The registry is root's alone; others see the list without the users.
+		iso, _, err := m.isolatedSite(d)
+		if err != nil && !errors.Is(err, fs.ErrPermission) {
+			return nil, err
+		}
 		entries = append(entries, Entry{
 			Domain: d,
 			Type:   typ,
 			PHP:    phpVer,
 			Root:   root,
+			User:   iso.User,
 		})
 	}
 	return entries, nil
@@ -689,7 +703,12 @@ func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions)
 		return fmt.Errorf("invalid domain: %q", domain)
 	}
 	vh := m.vhosts()
-	if !vh.IsOurs(d) {
+	iso, isolated, err := m.isolatedSite(d)
+	if err != nil {
+		return err
+	}
+	// An isolated site whose vhost is already gone can still be removed.
+	if !isolated && !vh.IsOurs(d) {
 		return fmt.Errorf("%s is not a meow-lemp site.", d)
 	}
 	if !opts.Yes {
@@ -708,6 +727,9 @@ func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions)
 	conf := m.Layout.Vhost(d)
 	if m.drySkip("remove " + conf) {
 		return nil
+	}
+	if isolated {
+		return m.removeIsolated(ctx, iso)
 	}
 	base, _ := vh.Get(d, "root")
 	siteUser := m.userOf(d)
@@ -811,6 +833,10 @@ func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error
 			return err
 		}
 	}
+	registered, err := isolation.RegistryAt(m.State.Root).List()
+	if err != nil {
+		return err
+	}
 	var todo []Entry
 	for _, d := range candidates {
 		siteType, err := vh.Get(d, "type")
@@ -823,6 +849,22 @@ func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error
 			}
 			continue
 		}
+		iso, isolated, err := m.isolatedSite(d)
+		if err != nil {
+			return err
+		}
+		if isolated {
+			paths, err := isolation.PathsFor(m.State.Root, d)
+			if err != nil {
+				return err
+			}
+			phpVer, err := vh.Get(d, "php")
+			if err != nil {
+				return err
+			}
+			todo = append(todo, Entry{Domain: d, Type: siteType, PHP: phpVer, Root: paths.Code, User: iso.User})
+			continue
+		}
 		base, err := vh.Get(d, "root")
 		if err != nil || !ValidAbsBaseDir(base) {
 			m.warn("%s: root '%s' is not a valid site path; skipped", d, base)
@@ -831,6 +873,11 @@ func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error
 		st, err := os.Stat(base)
 		if err != nil || !st.IsDir() {
 			m.warn("%s: %s does not exist; skipped", d, base)
+			continue
+		}
+		// The reset below is recursive and would take over isolated sites.
+		if home := isolation.Home(m.State.Root); len(registered) > 0 && (within(base, home) || within(home, base)) {
+			m.warn("%s: %s overlaps the isolated sites in %s; skipped", d, base, home)
 			continue
 		}
 		todo = append(todo, Entry{Domain: d, Type: siteType, Root: base})
@@ -859,6 +906,13 @@ func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error
 		}
 	}
 	for _, e := range todo {
+		if e.User != "" {
+			if err := m.fixIsolated(ctx, e); err != nil {
+				return err
+			}
+			m.ok("Fixed " + e.Domain)
+			continue
+		}
 		// Read before FixPermissions resets the owner it may be derived from.
 		siteUser := ExistingUser(m.poolDirs(), e.Domain, e.Root)
 		if err := m.FixPermissions(ctx, e.Root, e.Type); err != nil {

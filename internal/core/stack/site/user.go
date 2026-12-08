@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"meow/internal/core/isolation"
 )
 
 const siteUserPrefix = "site_"
@@ -77,6 +79,9 @@ func (m *Manager) poolDirs() []string {
 
 // userOf is the user the existing site domain runs as.
 func (m *Manager) userOf(domain string) string {
+	if e, ok, err := m.isolatedSite(domain); err == nil && ok {
+		return e.User
+	}
 	base, err := m.vhosts().Get(domain, "root")
 	if err != nil {
 		base = filepath.Join(m.GetRoot(), domain)
@@ -89,6 +94,16 @@ func (m *Manager) userOf(domain string) string {
 
 // userTaken reports whether a site other than domain runs as name.
 func (m *Manager) userTaken(name, domain string) (bool, error) {
+	// An isolated account is taken even while its site has no vhost.
+	isolated, err := isolation.RegistryAt(m.State.Root).List()
+	if err != nil {
+		return false, err
+	}
+	for _, e := range isolated {
+		if e.Domain != domain && e.User == name {
+			return true, nil
+		}
+	}
 	others, err := m.vhosts().List()
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil

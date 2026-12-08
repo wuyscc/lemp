@@ -129,7 +129,9 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 			// A pool whose user is gone stops every site on its PHP version.
 			return AddResult{}, errors.Join(err, isolation.EmptyDir(paths.Code))
 		}
-		return AddResult{}, errors.Join(err, isolation.EmptyDir(paths.Code), prov.Remove(undo, domain))
+		// A killed run may have left a logrotate file, which the rollback put
+		// back and which must not outlive the user it names.
+		return AddResult{}, errors.Join(err, removeIfExists(m.rotateFile(domain)), isolation.EmptyDir(paths.Code), prov.Remove(undo, domain))
 	}
 	m.summary(s, siteType, opts.PMA)
 	return AddResult{Site: s, Vhost: conf}, nil
@@ -172,7 +174,7 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 	var sock, poolFile, poolBody string
 	targets := []string{"nginx"}
 	if siteType != "static" {
-		sock = filepath.Join(m.sockDir(s.PHP), "meow-"+e.ID+"-"+strings.ReplaceAll(s.PHP, ".", "")+".sock")
+		sock = m.isolatedSock(s.PHP, e.ID)
 		poolFile = m.isolatedPoolFile(s.PHP, s.Domain)
 		poolBody, err = m.isolatedPool(e, paths, sock)
 		if err != nil {
@@ -187,12 +189,16 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 		return err
 	}
 
-	files := []string{conf}
+	rotate := m.rotateFile(s.Domain)
+	if err := os.MkdirAll(filepath.Dir(rotate), 0o755); err != nil {
+		return err
+	}
+	files := []string{conf, rotate}
 	if poolFile != "" {
 		if err := os.MkdirAll(filepath.Dir(poolFile), 0o755); err != nil {
 			return err
 		}
-		files = []string{poolFile, conf}
+		files = []string{poolFile, conf, rotate}
 	}
 	if err := m.Txn.Begin(files...); err != nil {
 		return err
@@ -207,6 +213,10 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 		return errors.Join(err, m.Txn.Rollback())
 	}
 	m.ok("Wrote " + conf)
+	if err := sys.WriteFile(rotate, []byte(logrotateConf(paths, e.User)), 0o644); err != nil {
+		return errors.Join(err, m.Txn.Rollback())
+	}
+	m.ok("Wrote " + rotate)
 	// Commit puts the files back by itself when it fails.
 	if err := m.Txn.Commit(ctx, false, targets...); err != nil {
 		return err
@@ -218,11 +228,175 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 		}
 		return errors.Join(err, dropErr)
 	}
+	// fail2ban looks for new log files only when it reloads. The site works
+	// without it, and it may not be running.
+	if _, err := os.Stat(sys.NewRoot(m.State.Root).Path(isolation.Fail2banJail)); err == nil {
+		_, _ = m.runner().Run(ctx, sys.Cmd{Name: "fail2ban-client", Args: []string{"reload"}})
+	}
 	return nil
 }
 
 func (m *Manager) isolatedPoolFile(ver, domain string) string {
 	return filepath.Join(m.poolDir(ver), "meow-"+domain+".conf")
+}
+
+func (m *Manager) isolatedSock(ver, id string) string {
+	return filepath.Join(m.sockDir(ver), "meow-"+id+"-"+strings.ReplaceAll(ver, ".", "")+".sock")
+}
+
+func (m *Manager) rotateFile(domain string) string {
+	return sys.NewRoot(m.State.Root).Path("etc/logrotate.d/meow-" + domain)
+}
+
+// logrotateConf rotates the logs of a site. The site can write to its PHP log
+// directory, so logrotate must work there as that user, never as root.
+func logrotateConf(paths isolation.Paths, user string) string {
+	const common = `    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+`
+	return "# Managed by meow-lemp\n" +
+		paths.NginxLogs + "/*.log {\n" + common + `    sharedscripts
+    postrotate
+        [ ! -f /run/nginx.pid ] || kill -USR1 "$(cat /run/nginx.pid)"
+    endscript
+}
+
+` + paths.PHPLogs + "/*.log {\n    su " + user + " " + user + "\n" + common + "}\n"
+}
+
+// isolatedSite returns the entry of domain if the site of that name is the
+// isolated one. An interrupted add leaves an entry behind, and an ordinary site
+// may have been added under the name since.
+func (m *Manager) isolatedSite(domain string) (isolation.Entry, bool, error) {
+	e, ok, err := isolation.RegistryAt(m.State.Root).Get(domain)
+	if err != nil || !ok {
+		return isolation.Entry{}, false, err
+	}
+	if vh := m.vhosts(); e.State != isolation.StateActive && vh.IsOurs(domain) {
+		paths, err := isolation.PathsFor(m.State.Root, domain)
+		if err != nil {
+			return isolation.Entry{}, false, err
+		}
+		if base, err := vh.Get(domain, "root"); err != nil || base != paths.Code {
+			return isolation.Entry{}, false, err
+		}
+	}
+	return e, true, nil
+}
+
+// removeIsolated takes out everything that names the site's user and only then
+// the account: a PHP pool of a missing user stops every site on its version.
+func (m *Manager) removeIsolated(ctx context.Context, e isolation.Entry) error {
+	if m.Txn == nil {
+		return errors.New("transaction manager is required")
+	}
+	paths, err := isolation.PathsFor(m.State.Root, e.Domain)
+	if err != nil {
+		return err
+	}
+	var files, targets []string
+	for _, p := range m.Env.PHP {
+		pool := m.isolatedPoolFile(p.Ver, e.Domain)
+		if _, err := os.Lstat(pool); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		files = append(files, pool)
+		targets = append(targets, "php-fpm:"+p.Ver)
+	}
+	targets = append(targets, "nginx")
+	// A PHP version removed with --force keeps its pool files. Nothing runs
+	// them, but installing it again would.
+	for _, dir := range []string{"etc/php/*/fpm/pool.d", "etc/opt/remi/php*/php-fpm.d"} {
+		left, err := filepath.Glob(sys.NewRoot(m.State.Root).Path(dir + "/meow-" + e.Domain + ".conf"))
+		if err != nil {
+			return err
+		}
+		for _, pool := range left {
+			if !slices.Contains(files, pool) {
+				files = append(files, pool)
+			}
+		}
+	}
+	conf := m.Layout.Vhost(e.Domain)
+	if m.vhosts().IsOurs(e.Domain) {
+		files = append(files, conf)
+	} else if _, err := os.Lstat(conf); err == nil {
+		m.warn("%s is not a meow-lemp vhost; it is kept", conf)
+	}
+	files = append(files, m.rotateFile(e.Domain))
+	// Domains that differ only in dots and dashes share the cron file name, so
+	// it is only ours if it runs in this site's tree.
+	cron := sys.NewRoot(m.State.Root).Path("etc/cron.d/meow-lemp-" + strings.ReplaceAll(e.Domain, ".", "-"))
+	if b, err := os.ReadFile(cron); err == nil && strings.Contains(string(b), paths.Base+"/") {
+		files = append(files, cron)
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	if err := m.Txn.Begin(files...); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := removeIfExists(f); err != nil {
+			return errors.Join(err, m.Txn.Rollback())
+		}
+	}
+	if err := m.Txn.Commit(ctx, false, targets...); err != nil {
+		return err
+	}
+	if err := m.provisioner().Remove(ctx, e.Domain); err != nil {
+		// userdel refuses while a PHP worker is still exiting.
+		return fmt.Errorf("%w\n%s is no longer served, but user %s is not removed yet; run 'meow site remove %s' again.", err, e.Domain, e.User, e.Domain)
+	}
+	m.ok(fmt.Sprintf("Removed %s. Files remain in %s", e.Domain, paths.Base))
+	return nil
+}
+
+// fixIsolated re-applies the layout of a site and renders its pool again, which
+// picks up conf.d/php.ini. It must not use FixPermissions, which would give the
+// files to root and the shared web group.
+func (m *Manager) fixIsolated(ctx context.Context, site Entry) error {
+	e, ok, err := m.isolatedSite(site.Domain)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%s is not an isolated site", site.Domain)
+	}
+	if err := m.provisioner().Repair(ctx, e.Domain); err != nil {
+		return err
+	}
+	if site.Type == "static" {
+		return nil
+	}
+	if !m.hasPHP(site.PHP) {
+		return fmt.Errorf("%s: PHP %s is not installed.", e.Domain, site.PHP)
+	}
+	if m.Txn == nil {
+		return errors.New("transaction manager is required")
+	}
+	paths, err := isolation.PathsFor(m.State.Root, e.Domain)
+	if err != nil {
+		return err
+	}
+	body, err := m.isolatedPool(e, paths, m.isolatedSock(site.PHP, e.ID))
+	if err != nil {
+		return err
+	}
+	pool := m.isolatedPoolFile(site.PHP, e.Domain)
+	if err := m.Txn.Begin(pool); err != nil {
+		return err
+	}
+	if err := sys.WriteFile(pool, []byte(body), 0o644); err != nil {
+		return errors.Join(err, m.Txn.Rollback())
+	}
+	return m.Txn.Commit(ctx, false, "php-fpm:"+site.PHP)
 }
 
 // poolKeptError is a failure that left the site's pool behind, so its account
@@ -273,11 +447,8 @@ func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock st
 func (m *Manager) dropConfigs(ctx context.Context, poolFile, conf string, targets []string) error {
 	var errs []error
 	for _, f := range []string{poolFile, conf} {
-		if f == "" {
-			continue
-		}
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
+		if f != "" {
+			errs = append(errs, removeIfExists(f))
 		}
 	}
 	// With no files snapshotted, a failed check has nothing to roll back.
@@ -285,4 +456,11 @@ func (m *Manager) dropConfigs(ctx context.Context, poolFile, conf string, target
 		return errors.Join(append(errs, err)...)
 	}
 	return errors.Join(append(errs, m.Txn.Commit(ctx, false, targets...))...)
+}
+
+func removeIfExists(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }

@@ -48,12 +48,12 @@ Rules:
 ## Releases are tags
 
 Pushing a tag `vMAJOR.MINOR.PATCH` runs the release pipeline
-(`.gitlab-ci.yml`): checks, web build, tarballs, package registry upload, then
-a GitLab release whose description is `git cliff --current`.
+(`.github/workflows/ci.yml`): checks, web build, tarballs, then a GitHub
+Release whose description is `git cliff --current`.
 
-**Do not create or push tags by hand and do not edit release notes.** On the
-default branch, run the manual `tag` job in the pipeline. It computes the next
-version with `git cliff --bumped-version` and pushes the tag.
+**Do not create or push tags by hand and do not edit release notes.** In GitHub Actions, run **CI and release** on the default branch. It
+computes the next version with `git cliff --bumped-version`, pushes the tag,
+and publishes the release.
 
 Preview what the next release would contain:
 

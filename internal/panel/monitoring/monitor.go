@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/sysinfo"
@@ -140,7 +141,7 @@ func NewMonitorWith(db *sql.DB, h HelperClient, e *state.Env, notifier AlertNoti
 	}
 	disk := opts.Disk
 	if disk == nil {
-		disk = func() (uint64, uint64, error) { return sysinfo.DiskUsage(e.SitesRoot) }
+		disk = func() (uint64, uint64, error) { return sysinfo.DiskUsage(isolation.Home("")) }
 	}
 	return &Monitor{
 		db:       db,

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"meow/internal/core/isolation"
+	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -18,7 +20,7 @@ func (s *Server) checkCron(a rpc.CronWriteArgs) error {
 	if !rpc.ValidDomain(a.Domain) {
 		return errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
-	if s.cfg.CronDir == "" || s.cfg.WebUser == "" || s.cfg.SitesRoot == "" {
+	if s.cfg.CronDir == "" {
 		return errf(rpc.CodeInvalidArgs, "cron not configured")
 	}
 	if len(a.Entries) > rpc.MaxCronEntries {
@@ -44,19 +46,43 @@ func (s *Server) checkCron(a rpc.CronWriteArgs) error {
 	return nil
 }
 
-func (s *Server) renderCron(a rpc.CronWriteArgs) (string, error) {
+func (s *Server) cronPHPBin(ver string) (string, error) {
+	var p *state.PHP
+	if ver != "" {
+		var err error
+		p, err = s.phpInfo(ver)
+		if err != nil {
+			return "", err
+		}
+		if p == nil {
+			return "", errf(rpc.CodeInvalidArgs, "php version not installed")
+		}
+	} else if len(s.cfg.PHP) > 0 {
+		p = &s.cfg.PHP[0]
+	}
+	if p == nil {
+		return "php", nil
+	}
+	family := "debian"
+	if s.cfg.SELinux || strings.Contains(p.PoolDir, "/remi/") {
+		family = "rhel"
+	}
+	return rpc.PHPBin(family, p.Ver), nil
+}
+
+func (s *Server) renderCron(a rpc.CronWriteArgs, entry isolation.Entry, paths isolation.Paths, phpBin string) (string, error) {
 	type line struct {
 		Enabled           bool
 		Schedule, Command string
 	}
 	lines := make([]line, 0, len(a.Entries))
 	for _, e := range a.Entries {
-		lines = append(lines, line{e.Enabled, e.Schedule, rpc.CronCommand(s.cfg.SitesRoot, a.Domain, e)})
+		lines = append(lines, line{e.Enabled, e.Schedule, rpc.CronCommand(phpBin, paths.Code, e)})
 	}
 	return render("cron.tmpl", struct {
 		Domain, User string
 		Entries      []line
-	}{a.Domain, s.cfg.WebUser, lines})
+	}{a.Domain, entry.User, lines})
 }
 
 // cronWrite replaces /etc/cron.d/lemp-<domain>, or removes it when there are
@@ -73,7 +99,15 @@ func (s *Server) cronWrite(ctx context.Context, raw json.RawMessage) (any, error
 		_, _, err = s.remove(s.cfg.CronDir, cronFile(a.Domain))()
 		return struct{}{}, err
 	}
-	conf, err := s.renderCron(a)
+	entry, paths, err := s.registeredSite(a.Domain)
+	if err != nil {
+		return nil, err
+	}
+	phpBin, err := s.cronPHPBin(a.PHP)
+	if err != nil {
+		return nil, err
+	}
+	conf, err := s.renderCron(a, entry, paths, phpBin)
 	if err != nil {
 		return nil, err
 	}

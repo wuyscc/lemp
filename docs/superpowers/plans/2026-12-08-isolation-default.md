@@ -179,11 +179,11 @@ func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) error        
 - Produces: `func CronCommand(phpBin, codeDir string, e CronEntry) string`. `phpBin` is `/usr/bin/php<X.Y>` (Debian) or `/opt/remi/php<XY>/root/usr/bin/php` (RHEL).
 - Log ids stay `site:<domain>:access|error`, plus `site:<domain>:php`.
 
-- [ ] **Step 1: Failing tests:** the cron file's user column is the site user and the command is `<phpBin> /meow/<domain>/public_html/artisan schedule:run`; changing a site's PHP version rewrites its cron file; a static site uses the default PHP; the log catalogue lists the three logs from `/meow/<domain>/logs/`; tailing a `logs/php/error.log` that is a symlink or not a regular file returns an error and no content; disk usage is measured on `isolation.Home`.
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Implement; open per-site logs with `O_NOFOLLOW|O_NONBLOCK` and check the file type on the open handle.
-- [ ] **Step 4:** Tests pass.
-- [ ] **Step 5:** Commit `fix(helper): run site cron and read site logs per user`.
+- [x] **Step 1: Failing tests:** the cron file's user column is the site user and the command is `<phpBin> /meow/<domain>/public_html/artisan schedule:run`; changing a site's PHP version rewrites its cron file; a static site uses the default PHP; the log catalogue lists the three logs from `/meow/<domain>/logs/`; tailing a `logs/php/error.log` that is a symlink or not a regular file returns an error and no content; disk usage is measured on `isolation.Home`.
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Implement; open per-site logs with `O_NOFOLLOW|O_NONBLOCK` and check the file type on the open handle.
+- [x] **Step 4:** Tests pass.
+- [x] **Step 5:** Commit `fix(helper): run site cron and read site logs per user`.
 
 ### Task 7: Certificates and import
 

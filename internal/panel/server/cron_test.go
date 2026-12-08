@@ -17,6 +17,8 @@ func cronFile(se *siteEnv) string { return filepath.Join(se.cronDir, "lemp-examp
 func TestCronCRUD(t *testing.T) {
 	se, id := newFileEnv(t)
 	base := "/api/v1/sites/" + id + "/cron"
+	_, siteOut := se.req(t, "GET", "/api/v1/sites/"+id, nil)
+	codeDir := filepath.Join(fmt.Sprint(siteOut["data"].(map[string]any)["dir"]), "public_html")
 
 	code, out := se.req(t, "GET", base, nil)
 	if code != 200 || len(out["data"].([]any)) != 0 {
@@ -29,19 +31,19 @@ func TestCronCRUD(t *testing.T) {
 	}
 	e := out["data"].(map[string]any)
 	cid := fmt.Sprint(e["id"])
-	if e["enabled"] != true || e["command"] != "php "+se.www+"/example.com/scripts/job.php" || e["kind"] != "php" {
+	if e["enabled"] != true || e["command"] != "/usr/bin/php8.3 "+codeDir+"/scripts/job.php" || e["kind"] != "php" {
 		t.Fatalf("entry %v", e)
 	}
 	if want := []string{rpc.ActionCronWrite}; fmt.Sprint(se.h.calls) != fmt.Sprint(want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	b, err := os.ReadFile(cronFile(se))
-	if err != nil || !strings.Contains(string(b), "*/5 * * * * nginx php "+se.www+"/example.com/scripts/job.php >/dev/null 2>&1\n") {
+	if err != nil || !strings.Contains(string(b), "*/5 * * * * s_example_com /usr/bin/php8.3 "+codeDir+"/scripts/job.php >/dev/null 2>&1\n") {
 		t.Fatalf("file %v:\n%s", err, b)
 	}
 
 	code, out = se.req(t, "POST", base, map[string]any{"schedule": "@daily", "kind": "artisan"})
-	if code != 201 || out["data"].(map[string]any)["command"] != "php "+se.www+"/example.com/artisan schedule:run" {
+	if code != 201 || out["data"].(map[string]any)["command"] != "/usr/bin/php8.3 "+codeDir+"/artisan schedule:run" {
 		t.Fatalf("artisan %d %v", code, out)
 	}
 
@@ -51,7 +53,7 @@ func TestCronCRUD(t *testing.T) {
 		t.Fatalf("update %d %v", code, out)
 	}
 	b, _ = os.ReadFile(cronFile(se))
-	if !strings.Contains(string(b), "\n#0 3 * * * nginx php ") || !strings.Contains(string(b), "\n@daily nginx php ") {
+	if !strings.Contains(string(b), "\n#0 3 * * * s_example_com /usr/bin/php8.3 ") || !strings.Contains(string(b), "\n@daily s_example_com /usr/bin/php8.3 ") {
 		t.Fatalf("file:\n%s", b)
 	}
 
@@ -170,5 +172,29 @@ func TestCronRemovedWithSite(t *testing.T) {
 	db.QueryRow(`SELECT COUNT(*) FROM cron_entries`).Scan(&n)
 	if n != 0 {
 		t.Fatalf("%d rows left", n)
+	}
+}
+
+func TestCronRewrittenOnPHPChange(t *testing.T) {
+	se, id := newFileEnv(t)
+	base := "/api/v1/sites/" + id + "/cron"
+	code, out := se.req(t, "POST", base, map[string]any{"schedule": "* * * * *", "kind": "artisan"})
+	if code != 201 {
+		t.Fatalf("create cron %d %v", code, out)
+	}
+
+	upd := site("example.com")
+	upd["php_version"] = "8.2"
+	se.h.calls = nil
+	code, out = se.req(t, "PUT", "/api/v1/sites/"+id, upd)
+	if code != 200 {
+		t.Fatalf("update php %d %v", code, out)
+	}
+	b, err := os.ReadFile(cronFile(se))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "/usr/bin/php8.2 ") {
+		t.Errorf("cron file not rewritten for PHP 8.2:\n%s", b)
 	}
 }

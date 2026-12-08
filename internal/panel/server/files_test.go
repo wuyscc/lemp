@@ -40,7 +40,7 @@ func TestFilesRequireAuth(t *testing.T) {
 func TestFilesFlow(t *testing.T) {
 	se, id := newFileEnv(t)
 	base := "/api/v1/sites/" + id + "/files"
-	site := filepath.Join(se.www, "example.com")
+	site := filepath.Join(filepath.Dir(se.www), "meow", "example.com", "public_html")
 
 	code, out := se.req(t, "POST", base+"/dir", map[string]any{"path": "src"})
 	if code != 201 {
@@ -134,7 +134,7 @@ func TestFilesRejectBadInput(t *testing.T) {
 		}
 	}
 	// Symlink escape reaches the helper and is refused there.
-	os.Symlink(se.nginx, filepath.Join(se.www, "example.com", "esc"))
+	os.Symlink(se.nginx, filepath.Join(filepath.Dir(se.www), "meow", "example.com", "public_html", "esc"))
 	if code, out := se.req(t, "GET", base+"?path=esc", nil); code != 422 || out["error"].(map[string]any)["code"] != "path_escape" {
 		t.Fatalf("escape %d %v", code, out)
 	}
@@ -145,7 +145,7 @@ func TestFilesRejectBadInput(t *testing.T) {
 
 func TestFilesReadErrors(t *testing.T) {
 	se, id := newFileEnv(t)
-	site := filepath.Join(se.www, "example.com")
+	site := filepath.Join(filepath.Dir(se.www), "meow", "example.com", "public_html")
 	os.WriteFile(filepath.Join(site, "bin"), []byte("a\x00b"), 0o640)
 	os.WriteFile(filepath.Join(site, "big"), bytes.Repeat([]byte("a"), rpc.MaxEditBytes+1), 0o640)
 	base := "/api/v1/sites/" + id + "/files/content"
@@ -191,7 +191,7 @@ func upload(t *testing.T, se *siteEnv, id string, fields map[string]string, name
 
 func TestFilesUpload(t *testing.T) {
 	se, id := newFileEnv(t)
-	site := filepath.Join(se.www, "example.com")
+	site := filepath.Join(filepath.Dir(se.www), "meow", "example.com", "public_html")
 	os.Mkdir(filepath.Join(site, "up"), 0o755)
 	data := []byte("\x89PNG\x00\x01binary")
 

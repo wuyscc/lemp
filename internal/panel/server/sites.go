@@ -363,6 +363,22 @@ func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
 		}
 		plan := newStepPlan(ctx, helperErr)
 		s.planTransition(plan, prev, st)
+		if prev.PHPVersion != st.PHPVersion && cronCount(s.db, prev.ID) > 0 {
+			cj := &cronJobs{sites: s, h: s.h}
+			if entries, err := cj.load(prev); err == nil && len(entries) > 0 {
+				es := make([]rpc.CronEntry, 0, len(entries))
+				for _, e := range entries {
+					es = append(es, rpc.CronEntry{Schedule: e.Schedule, Kind: e.Kind, Script: e.Script, Enabled: e.Enabled})
+				}
+				plan.call("update cron php "+st.Domain,
+					func(ctx context.Context) error {
+						return s.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: st.Domain, PHP: st.PHPVersion, Entries: es})
+					},
+					func(ctx context.Context) error {
+						return s.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: prev.Domain, PHP: prev.PHPVersion, Entries: es})
+					})
+			}
+		}
 		plan.do("update site row", func() error {
 			_, err := s.db.Exec(`UPDATE sites SET domain = ?, user = ?, dir = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
 		pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, updated_at = ? WHERE id = ?`, append(s.values(st), time.Now().Unix(), prev.ID)...)

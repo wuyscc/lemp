@@ -637,6 +637,7 @@ type CronEntry struct {
 // CronWriteArgs replaces the site's cron file; no entries removes it.
 type CronWriteArgs struct {
 	Domain  string      `json:"domain"`
+	PHP     string      `json:"php,omitempty"`
 	Entries []CronEntry `json:"entries"`
 }
 

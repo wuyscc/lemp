@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"path"
 	"strconv"
 	"sync"
 	"time"
@@ -65,7 +66,15 @@ func (cj *cronJobs) load(site *Site) ([]CronEntry, error) {
 }
 
 func (cj *cronJobs) command(site *Site, e CronEntry) string {
-	return rpc.CronCommand(cj.sites.env.SitesRoot, site.Domain, rpc.CronEntry{Kind: e.Kind, Script: e.Script})
+	ver := site.PHPVersion
+	if ver == "" && len(cj.sites.env.PHP) > 0 {
+		ver = cj.sites.env.PHP[0].Ver
+	}
+	dir := site.Dir
+	if dir == "" {
+		dir = path.Join("/meow", site.Domain)
+	}
+	return rpc.CronCommand(rpc.PHPBin(cj.sites.env.Family, ver), path.Join(dir, "public_html"), rpc.CronEntry{Kind: e.Kind, Script: e.Script})
 }
 
 // push renders the site's cron file from entries (none removes it).
@@ -75,7 +84,7 @@ func (cj *cronJobs) push(site *Site, entries []CronEntry) error {
 		es = append(es, rpc.CronEntry{Schedule: e.Schedule, Kind: e.Kind, Script: e.Script, Enabled: e.Enabled})
 	}
 	return callHelperVoid(helperTimeout, cronErr, func(ctx context.Context) error {
-		return cj.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain, Entries: es})
+		return cj.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain, PHP: site.PHPVersion, Entries: es})
 	})
 }
 

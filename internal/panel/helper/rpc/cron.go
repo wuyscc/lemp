@@ -87,12 +87,25 @@ func validCronField(f string, lo, hi int) bool {
 // ValidCronScript: see cronScriptRe.
 func ValidCronScript(p string) bool { return cronScriptRe.MatchString(p) }
 
-// CronCommand is the command line cron runs for e in site domain. The only
-// variable parts are the validated domain and script.
-func CronCommand(sitesRoot, domain string, e CronEntry) string {
-	site := path.Join(sitesRoot, domain)
-	if e.Kind == CronArtisan {
-		return "php " + site + "/artisan schedule:run"
+// PHPBin returns the CLI binary path for a PHP version on family ("rhel" or debian/ubuntu).
+func PHPBin(family, ver string) string {
+	if ver == "" {
+		return "php"
 	}
-	return "php " + path.Join(site, e.Script)
+	if family == "rhel" {
+		return "/opt/remi/php" + strings.ReplaceAll(ver, ".", "") + "/root/usr/bin/php"
+	}
+	return "/usr/bin/php" + ver
+}
+
+// CronCommand is the command line cron runs for e in codeDir. The only
+// variable parts are the validated codeDir and script.
+func CronCommand(phpBin, codeDir string, e CronEntry) string {
+	if phpBin == "" {
+		phpBin = "php"
+	}
+	if e.Kind == CronArtisan {
+		return phpBin + " " + path.Join(codeDir, "artisan") + " schedule:run"
+	}
+	return phpBin + " " + path.Join(codeDir, e.Script)
 }

@@ -1,11 +1,13 @@
 package helper
 
 import (
-	"meow/internal/panel/helper/rpc"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"meow/internal/core/isolation"
+	"meow/internal/panel/helper/rpc"
 )
 
 func TestValidCronSchedule(t *testing.T) {
@@ -43,12 +45,14 @@ func TestValidCronScript(t *testing.T) {
 
 func TestCronGolden(t *testing.T) {
 	s := layoutServer(t, "env.json")
+	e := isolation.Entry{Domain: "example.com", User: "s_example_com"}
+	p, _ := isolation.PathsFor("", "example.com")
 	out, err := s.renderCron(rpc.CronWriteArgs{Domain: "example.com", Entries: []rpc.CronEntry{
 		{Schedule: "*/5 * * * *", Kind: rpc.CronPHP, Script: "scripts/queue.php", Enabled: true},
 		{Schedule: "0 3 * * 1-5", Kind: rpc.CronPHP, Script: "cron.php", Enabled: false},
 		{Schedule: "* * * * *", Kind: rpc.CronArtisan, Enabled: true},
 		{Schedule: "@daily", Kind: rpc.CronPHP, Script: "daily.php", Enabled: true},
-	}})
+	}}, e, p, "/usr/bin/php8.3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +68,7 @@ func TestCronWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "*/5 * * * * nginx php "+f.site+"/cron.php >/dev/null 2>&1\n") {
+	if !strings.Contains(string(b), "*/5 * * * * s_example_com php "+f.site+"/cron.php >/dev/null 2>&1\n") {
 		t.Fatalf("file:\n%s", b)
 	}
 	if fi, _ := os.Stat(file); fi.Mode().Perm() != 0o644 {
@@ -106,5 +110,40 @@ func TestCronWriteValidates(t *testing.T) {
 func TestCronCommandDomainsDistinct(t *testing.T) {
 	if cronFile("a.b-c.com") == cronFile("a-b.c.com") || strings.Contains(cronFile("a.b.com"), ".") {
 		t.Fatal("cron file names collide or contain dots")
+	}
+}
+
+func TestCronWriteIsolatedAndPHPBin(t *testing.T) {
+	f := newIsoFixture(t, true)
+	wantCode(t, do(f.s, rpc.ActionSiteCreate, rpc.SiteCreateArgs{Domain: "a.example.com"}), "")
+
+	// PHP 8.3 artisan cron uses site user and /usr/bin/php8.3.
+	wantCode(t, do(f.s, rpc.ActionCronWrite, rpc.CronWriteArgs{
+		Domain:  "a.example.com",
+		PHP:     "8.3",
+		Entries: []rpc.CronEntry{{Schedule: "* * * * *", Kind: rpc.CronArtisan, Enabled: true}},
+	}), "")
+
+	paths, _ := isolation.PathsFor(f.root, "a.example.com")
+	got := readOr(filepath.Join(f.cronDir, "lemp-a_example_com"), "")
+	wantLine := "* * * * * s_a_example_com /usr/bin/php8.3 " + paths.Code + "/artisan schedule:run >/dev/null 2>&1"
+	if !strings.Contains(got, wantLine) {
+		t.Errorf("cron file missing %q:\n%s", wantLine, got)
+	}
+
+	// Static site (PHP == "") uses the default PHP.
+	wantCode(t, do(f.s, rpc.ActionCronWrite, rpc.CronWriteArgs{
+		Domain:  "a.example.com",
+		Entries: []rpc.CronEntry{{Schedule: "0 * * * *", Kind: rpc.CronPHP, Script: "job.php", Enabled: true}},
+	}), "")
+	got = readOr(filepath.Join(f.cronDir, "lemp-a_example_com"), "")
+	wantStatic := "0 * * * * s_a_example_com /usr/bin/php8.3 " + paths.Code + "/job.php >/dev/null 2>&1"
+	if !strings.Contains(got, wantStatic) {
+		t.Errorf("static cron missing %q:\n%s", wantStatic, got)
+	}
+
+	// RHEL Remi PHP binary path.
+	if gotBin := rpc.PHPBin("rhel", "8.3"); gotBin != "/opt/remi/php83/root/usr/bin/php" {
+		t.Errorf("PHPBin(rhel, 8.3) = %q", gotBin)
 	}
 }

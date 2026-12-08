@@ -3,7 +3,7 @@ SHELL=/bin/sh
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 MAILTO=""
 
-*/5 * * * * www-data php /var/www/example.com/scripts/queue.php >/dev/null 2>&1
-#0 3 * * 1-5 www-data php /var/www/example.com/cron.php >/dev/null 2>&1
-* * * * * www-data php /var/www/example.com/artisan schedule:run >/dev/null 2>&1
-@daily www-data php /var/www/example.com/daily.php >/dev/null 2>&1
+*/5 * * * * s_example_com /usr/bin/php8.3 /meow/example.com/public_html/scripts/queue.php >/dev/null 2>&1
+#0 3 * * 1-5 s_example_com /usr/bin/php8.3 /meow/example.com/public_html/cron.php >/dev/null 2>&1
+* * * * * s_example_com /usr/bin/php8.3 /meow/example.com/public_html/artisan schedule:run >/dev/null 2>&1
+@daily s_example_com /usr/bin/php8.3 /meow/example.com/public_html/daily.php >/dev/null 2>&1

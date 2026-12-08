@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
 )
@@ -22,11 +23,18 @@ func logServer(t *testing.T) (*Server, string) {
 	}
 	must(os.WriteFile(filepath.Join(dir, "access.log"), []byte("GET /a\nGET /B 500\nGET /c\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "error.log"), []byte("boom\n"), 0o644))
-	must(os.WriteFile(filepath.Join(dir, "example.com.access.log"), []byte("site line\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "Bad_Name.access.log"), []byte("x\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "other.txt"), []byte("x\n"), 0o644))
 	must(os.WriteFile(filepath.Join(dir, "php.log"), []byte("fpm\n"), 0o644))
-	s, err := New(Config{Units: []string{"nginx"}, Runner: &fakeExec{}, LogDir: dir, Logs: []rpc.LogFile{
+	p, _ := isolation.PathsFor(dir, "example.com")
+	must(os.MkdirAll(p.NginxLogs, 0o755))
+	must(os.WriteFile(filepath.Join(p.NginxLogs, "access.log"), []byte("site line\n"), 0o644))
+	must(os.MkdirAll(filepath.Join(dir, "etc/meow-lemp"), 0o755))
+	must(isolation.RegistryAt(dir).Put(isolation.Entry{
+		Domain: "example.com", ID: "00112233", User: "s_example_com",
+		UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive,
+	}))
+	s, err := New(Config{Root: dir, Units: []string{"nginx"}, Runner: &fakeExec{}, LogDir: dir, Logs: []rpc.LogFile{
 		{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(dir, "access.log")},
 		{ID: "nginx-error", Label: "nginx error", Group: "nginx", Path: filepath.Join(dir, "error.log")},
 		{ID: "php-8.3", Label: "PHP 8.3 FPM", Group: "php-fpm", Path: filepath.Join(dir, "php.log")},
@@ -133,14 +141,15 @@ func TestLogRejects(t *testing.T) {
 	if err := os.Symlink(secret, filepath.Join(dir, "error.log")); err != nil {
 		t.Fatal(err)
 	}
-	os.Symlink(secret, filepath.Join(dir, "evil.example.com.error.log"))
+	evilPaths, _ := isolation.PathsFor(dir, "evil.example.com")
+	os.MkdirAll(evilPaths.NginxLogs, 0o755)
+	os.Symlink(secret, filepath.Join(evilPaths.NginxLogs, "error.log"))
+	isolation.RegistryAt(dir).Put(isolation.Entry{
+		Domain: "evil.example.com", ID: "44556677", User: "s_evil_example_com",
+		UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive,
+	})
 	wantCode(t, do(s, rpc.ActionLogTail, rpc.LogTailArgs{ID: "nginx-error"}), rpc.CodePathEscape)
 	wantCode(t, do(s, rpc.ActionLogTail, rpc.LogTailArgs{ID: "site:evil.example.com:error"}), rpc.CodePathEscape)
-	// A symlink that stays inside the log dir is fine.
-	os.Symlink("php.log", filepath.Join(dir, "ok.example.com.error.log"))
-	if res := tail(t, s, rpc.LogTailArgs{ID: "site:ok.example.com:error"}); strings.Join(res.Lines, "|") != "fpm" {
-		t.Fatalf("%+v", res)
-	}
 	for _, id := range []string{"", "../../etc/passwd", "/etc/passwd", "nginx-access/../x", "site:../x:access", "nope", "db"} {
 		wantCode(t, do(s, rpc.ActionLogTail, rpc.LogTailArgs{ID: id}), rpc.CodeNotFound)
 	}
@@ -160,5 +169,50 @@ func TestLogsFor(t *testing.T) {
 	e = &state.Env{Family: "debian", PHP: []state.PHP{{Ver: "8.3"}}}
 	if got := LogsFor(e); len(got) != 3 || got[2].Path != "/var/log/php8.3-fpm.log" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestLogsIsolatedCatalogueAndSymlinkRefused(t *testing.T) {
+	f := newIsoFixture(t, true)
+	wantCode(t, do(f.s, rpc.ActionSiteCreate, rpc.SiteCreateArgs{Domain: "a.example.com"}), "")
+	paths, _ := isolation.PathsFor(f.root, "a.example.com")
+
+	for _, p := range []string{
+		filepath.Join(paths.NginxLogs, "access.log"),
+		filepath.Join(paths.NginxLogs, "error.log"),
+		filepath.Join(paths.PHPLogs, "error.log"),
+	} {
+		if err := os.WriteFile(p, []byte("line1\n"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res := do(f.s, rpc.ActionLogList, struct{}{})
+	wantCode(t, res, "")
+	var list rpc.LogListResult
+	if err := json.Unmarshal(res.Data, &list); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, l := range list.Logs {
+		ids[l.ID] = true
+	}
+	for _, want := range []string{"site:a.example.com:access", "site:a.example.com:error", "site:a.example.com:php"} {
+		if !ids[want] {
+			t.Errorf("log.list missing %q in %+v", want, list.Logs)
+		}
+	}
+
+	// Replace logs/php/error.log with a symlink pointing outside; tailing must fail with no content.
+	secret := filepath.Join(f.root, "secret")
+	os.WriteFile(secret, []byte("root:x:0:0\n"), 0o600)
+	phpLog := filepath.Join(paths.PHPLogs, "error.log")
+	os.Remove(phpLog)
+	os.Symlink(secret, phpLog)
+
+	tailRes := do(f.s, rpc.ActionLogTail, rpc.LogTailArgs{ID: "site:a.example.com:php"})
+	wantCode(t, tailRes, rpc.CodePathEscape)
+	if strings.Contains(string(tailRes.Data), "root:x") {
+		t.Fatal("leaked symlink target content")
 	}
 }

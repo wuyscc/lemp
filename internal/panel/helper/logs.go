@@ -10,11 +10,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
 )
@@ -26,9 +27,6 @@ const (
 	tailWindow   = 4 << 20
 	maxTailBytes = 1 << 20
 )
-
-// siteLogRe matches the per-site log names the vhost template writes.
-var siteLogRe = regexp.MustCompile(`^(.+)\.(access|error)\.log$`)
 
 // LogsFor lists the fixed (non per-site) logs for an installation.
 func LogsFor(e *state.Env) []rpc.LogFile {
@@ -57,7 +55,7 @@ func LogsFor(e *state.Env) []rpc.LogFile {
 }
 
 // catalogue returns the allowlisted logs that currently exist: the fixed ones
-// plus per-site logs found in LogDir (names must match a valid domain).
+// plus per-site logs found under /meow/<domain>/logs/.
 func (s *Server) catalogue() []rpc.LogFile {
 	var out []rpc.LogFile
 	for _, l := range s.cfg.Logs {
@@ -65,17 +63,33 @@ func (s *Server) catalogue() []rpc.LogFile {
 			out = append(out, l)
 		}
 	}
-	if s.cfg.LogDir == "" {
+	entries, err := isolation.RegistryAt(s.cfg.Root).List()
+	if err != nil {
 		return out
 	}
-	ents, _ := os.ReadDir(s.cfg.LogDir)
 	var sites []rpc.LogFile
-	for _, e := range ents {
-		m := siteLogRe.FindStringSubmatch(e.Name())
-		if m == nil || !rpc.ValidDomain(m[1]) || e.IsDir() {
+	for _, e := range entries {
+		paths, err := isolation.PathsFor(s.cfg.Root, e.Domain)
+		if err != nil {
 			continue
 		}
-		sites = append(sites, rpc.LogFile{ID: "site:" + m[1] + ":" + m[2], Label: m[1] + " " + m[2], Group: "sites", Path: filepath.Join(s.cfg.LogDir, e.Name())})
+		candidates := []struct {
+			kind, path string
+		}{
+			{"access", filepath.Join(paths.NginxLogs, "access.log")},
+			{"error", filepath.Join(paths.NginxLogs, "error.log")},
+			{"php", filepath.Join(paths.PHPLogs, "error.log")},
+		}
+		for _, c := range candidates {
+			if fi, err := os.Lstat(c.path); err == nil && !fi.IsDir() {
+				sites = append(sites, rpc.LogFile{
+					ID:    "site:" + e.Domain + ":" + c.kind,
+					Label: e.Domain + " " + c.kind,
+					Group: "sites",
+					Path:  c.path,
+				})
+			}
+		}
 	}
 	sort.Slice(sites, func(i, j int) bool { return sites[i].ID < sites[j].ID })
 	return append(out, sites...)
@@ -121,7 +135,7 @@ func (s *Server) logTail(ctx context.Context, raw json.RawMessage) (any, error) 
 		return nil, logIOErr(err)
 	}
 	defer root.Close()
-	f, err := root.Open(filepath.Base(file.Path))
+	f, err := root.OpenFile(filepath.Base(file.Path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, logIOErr(err)
 	}
@@ -194,7 +208,7 @@ func logIOErr(err error) error {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return errf(rpc.CodeNotFound, "log not found")
-	case errors.Is(err, fs.ErrPermission), strings.Contains(err.Error(), "escapes"):
+	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.ELOOP), strings.Contains(err.Error(), "escapes"):
 		return errf(rpc.CodePathEscape, "log path rejected")
 	}
 	return errf(rpc.CodeIO, fmt.Sprint(err))

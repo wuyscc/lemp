@@ -396,6 +396,8 @@ func TestAddIsolatedRejections(t *testing.T) {
 	}{
 		{"user without isolated", AddOptions{Domain: isoDomain, User: "alice"}, "--user needs --isolated"},
 		{"isolated with root", AddOptions{Domain: isoDomain, Isolated: true, Root: filepath.Join(te.tmp, "srv")}, "--root"},
+		// The site's code would run on phpMyAdmin's origin.
+		{"isolated with pma", AddOptions{Domain: isoDomain, Isolated: true, PMA: true}, "--pma cannot be used with --isolated"},
 		{"not enabled", AddOptions{Domain: isoDomain, Isolated: true}, "Run 'sudo meow isolation enable' first."},
 	}
 	for _, tc := range cases {

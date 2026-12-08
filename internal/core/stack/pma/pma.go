@@ -372,6 +372,11 @@ func (m *Manager) Attach(ctx context.Context, domain string) error {
 	if !m.Vhosts.IsOurs(domain) {
 		return fmt.Errorf("%s was not made by meow-lemp.", conf)
 	}
+	if _, isolated, err := site.IsolatedSite(m.Root, m.Vhosts, domain); err != nil {
+		return err
+	} else if isolated {
+		return fmt.Errorf("%s is an isolated site: phpMyAdmin under its domain would share its origin with the site's own code, which could then read and drive a logged-in phpMyAdmin session. Attach /pma to an ordinary site instead.", domain)
+	}
 	phpv, err := m.Vhosts.Get(domain, "php")
 	if err != nil {
 		return err

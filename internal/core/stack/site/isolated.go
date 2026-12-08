@@ -17,6 +17,10 @@ import (
 	"meow/internal/core/sys"
 )
 
+// pmaIsolatedRefusal explains why an isolated site gets no /pma: its code
+// would share phpMyAdmin's origin and could act in a logged-in session.
+const pmaIsolatedRefusal = "--pma cannot be used with --isolated: phpMyAdmin under the site's domain shares its origin with the site's own code, which could then read and drive a logged-in phpMyAdmin session. Reach phpMyAdmin through an ordinary site instead."
+
 // siteIniKeys are the settings a site's conf.d/php.ini may change. Anything
 // else, open_basedir above all, would undo the isolation.
 var siteIniKeys = []string{
@@ -300,12 +304,18 @@ func logrotateConf(paths isolation.Paths, user string) string {
 // isolated one. An interrupted add leaves an entry behind, and an ordinary site
 // may have been added under the name since.
 func (m *Manager) isolatedSite(domain string) (isolation.Entry, bool, error) {
-	e, ok, err := isolation.RegistryAt(m.State.Root).Get(domain)
+	return IsolatedSite(m.State.Root, m.vhosts(), domain)
+}
+
+// IsolatedSite is Manager.isolatedSite for callers that have only the host
+// root and the vhosts.
+func IsolatedSite(root string, vh Vhosts, domain string) (isolation.Entry, bool, error) {
+	e, ok, err := isolation.RegistryAt(root).Get(domain)
 	if err != nil || !ok {
 		return isolation.Entry{}, false, err
 	}
-	if vh := m.vhosts(); e.State != isolation.StateActive && vh.IsOurs(domain) {
-		paths, err := isolation.PathsFor(m.State.Root, domain)
+	if e.State != isolation.StateActive && vh.IsOurs(domain) {
+		paths, err := isolation.PathsFor(root, domain)
 		if err != nil {
 			return isolation.Entry{}, false, err
 		}

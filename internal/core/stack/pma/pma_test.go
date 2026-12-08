@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/login"
 	"meow/internal/core/stack/nginx"
@@ -208,6 +209,34 @@ func TestInstallAndChecksum(t *testing.T) {
 	}
 	if m2.Installed() {
 		t.Fatal("expected bad checksum not to install")
+	}
+}
+
+// phpMyAdmin on an isolated site's domain would share its origin with the
+// site's own code.
+func TestAttachRefusesAnIsolatedSite(t *testing.T) {
+	m, dir := setupPMA(t, nil, &fakeRunner{}, nil)
+	pmaDir := filepath.Join(dir, defaultDir)
+	_ = os.MkdirAll(pmaDir, 0o755)
+	_ = os.WriteFile(filepath.Join(pmaDir, "index.php"), []byte("<?php\n"), 0o644)
+	const d = "iso.example.com"
+	paths, err := isolation.PathsFor(dir, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Vhosts.Write(d, "php", "8.3", paths.Code, "server {\n    server_name iso.example.com;\n}\n"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := m.Vhosts.Read(d)
+	if err := isolation.RegistryAt(dir).Put(isolation.Entry{Domain: d, ID: "0123abcd", User: "s_iso", UID: 990, GID: 990, State: isolation.StateActive}); err != nil {
+		t.Fatal(err)
+	}
+	err = m.Attach(context.Background(), d)
+	if err == nil || !strings.Contains(err.Error(), "isolated") || !strings.Contains(err.Error(), "origin") {
+		t.Fatalf("err = %v", err)
+	}
+	if after, _ := m.Vhosts.Read(d); after != before {
+		t.Errorf("vhost changed:\n%s", after)
 	}
 }
 

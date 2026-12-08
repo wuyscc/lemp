@@ -417,6 +417,9 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	if opts.Isolated && opts.Root != "" {
 		return AddResult{}, errors.New("--isolated sites live under /meow; --root cannot be used with it.")
 	}
+	if opts.Isolated && opts.PMA {
+		return AddResult{}, errors.New(pmaIsolatedRefusal)
+	}
 	siteType := opts.Type
 	if siteType == "" {
 		siteType = "php"

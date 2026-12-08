@@ -34,13 +34,15 @@ func newInstallCmd(h Host) *cobra.Command {
 		case extrasOnly:
 			return e.installExtrasOnly()
 		default:
-			return e.runInstallInteractive()
+			upgrade, _ := cmd.Flags().GetBool("upgrade-packages")
+			return e.runInstallInteractive(upgrade)
 		}
 	})
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")
 	cmd.Flags().Bool("resume", false, "finish an interrupted core install from its saved checkpoint")
 	cmd.Flags().Bool("extras-only", false, "install selected extras on an existing stack")
-	cmd.MarkFlagsMutuallyExclusive("resume", "extras-only")
+	cmd.Flags().Bool("upgrade-packages", false, "upgrade installed OS packages before setting up the stack")
+	cmd.MarkFlagsMutuallyExclusive("resume", "extras-only", "upgrade-packages")
 	return cmd
 }
 
@@ -51,7 +53,7 @@ func (e *cliEnv) runWelcome() error {
 		return nil
 	}
 	if e.getenv("MEOW_BOOTSTRAPPED") == "1" && e.isTTY() && e.getenv("MEOW_START_INSTALL") == "" {
-		return e.runInstallInteractive()
+		return e.runInstallInteractive(false)
 	}
 	e.prompter.Keyboard = e.isTTY()
 	yes, err := e.prompter.Confirm("START_INSTALL", "Set up this server now?")
@@ -59,14 +61,14 @@ func (e *cliEnv) runWelcome() error {
 		return err
 	}
 	if yes {
-		return e.runInstallInteractive()
+		return e.runInstallInteractive(false)
 	}
 	e.ui.Info("Run 'meow install' when you are ready, or 'meow help' for all commands.")
 	return nil
 }
 
-func (e *cliEnv) runInstallInteractive() error {
-	err := e.runInstall()
+func (e *cliEnv) runInstallInteractive(upgrade bool) error {
+	err := e.runInstall(upgrade)
 	if errors.Is(err, ui.ErrPromptCancelled) {
 		e.ui.Info("Installation cancelled.")
 		return nil
@@ -74,7 +76,7 @@ func (e *cliEnv) runInstallInteractive() error {
 	return err
 }
 
-func (e *cliEnv) runInstall() error {
+func (e *cliEnv) runInstall(upgrade bool) error {
 	var interrupted *stack.InstallInterruptedError
 	if err := e.stack.CheckInstallFresh(e.ctx); err != nil {
 		if errors.As(err, &interrupted) {
@@ -82,110 +84,40 @@ func (e *cliEnv) runInstall() error {
 		}
 		return err
 	}
-	var err error
 	start := time.Now()
-	e.ui.Title(fmt.Sprintf("meow install on %s %s", e.stack.Info.ID, e.stack.Info.Version))
-	if e.dry {
-		e.ui.Info("Dry-run mode: no changes will be made to the system")
-	}
-
-	profile := "custom"
 	interactive := e.isTTY() && e.getenv("MEOW_YES") != "1"
-	e.prompter.Keyboard = interactive
-	if interactive || e.getenv("MEOW_INSTALL_PROFILE") != "" {
-		preferred := "web"
-		if e.getenv("MEOW_EDITION") == "full" {
-			preferred = "panel"
+	title := fmt.Sprintf("meow install on %s %s", e.stack.Info.ID, e.stack.Info.Version)
+	var plan preparedInstallPlan
+	var err error
+	if interactive && e.canRunInstallWizard() && e.getenv("MEOW_INSTALL_CONFIRM") == "" {
+		if e.dry {
+			title += " (dry run)"
 		}
-		profile, err = e.prompter.Choose("INSTALL_PROFILE", "What would you like to set up?", preferred, []ui.Option{
-			{Value: "web", Label: "Web stack (recommended defaults)"},
-			{Value: "panel", Label: "Web stack + control panel"},
-			{Value: "custom", Label: "Custom (versions and tuning)"},
-		})
+		plan, err = e.installWizard(title, upgrade)
 		if err != nil {
 			return err
 		}
-	}
-	choices := e.prompter
-	switch profile {
-	case "web", "panel":
-		choices = &ui.Prompter{UI: e.ui, Getenv: e.getenv, MenuDefaults: true}
-	case "custom":
-	default:
-		return fmt.Errorf("invalid install profile %q (choose web, panel or custom)", profile)
-	}
-
-	nginxTrack, err := choices.Choose("NGINX_TRACK", "Nginx release track", "stable", []ui.Option{
-		{Value: "stable", Label: "Stable (recommended)"},
-		{Value: "mainline", Label: "Mainline (latest features)"},
-	})
-	if err != nil {
-		return err
-	}
-	if nginxTrack != "stable" && nginxTrack != "mainline" {
-		return fmt.Errorf("invalid nginx track %q (choose stable or mainline)", nginxTrack)
-	}
-
-	dbEngine, err := choices.Choose("DB_ENGINE", "Database engine", "mariadb", []ui.Option{
-		{Value: "mariadb", Label: "MariaDB"},
-		{Value: "mysql", Label: "MySQL"},
-		{Value: "none", Label: "None"},
-	})
-	if err != nil {
-		return err
-	}
-
-	finder := e.stack.VersionsFinder(false)
-	var dbVer string
-	if dbEngine != "none" {
-		dbVer, err = finder.Pick(e.ctx, choices, "DB_VERSION", dbEngine, dbEngine+" version", false)
+	} else {
+		e.ui.Title(title)
+		if e.dry {
+			e.ui.Info("Dry-run mode: no changes will be made to the system")
+		}
+		plan, err = e.prepareInstall(interactive, upgrade)
 		if err != nil {
 			return err
 		}
-	}
-	if err := e.stack.PreflightDB(e.ctx, dbEngine); err != nil {
-		return err
-	}
-
-	phpVers, err := e.selectInstallPHP(finder, choices, interactive && profile == "custom")
-	if err != nil {
-		return err
-	}
-
-	tuneRole := "web"
-	if dbEngine != "none" {
-		tuneRole, err = chooseTuneRole(choices)
-		if err != nil {
-			return err
+		plan.review(e.ui)
+		if interactive && !e.dry {
+			proceed, err := e.prompter.Confirm("INSTALL_CONFIRM", "Apply this install plan?")
+			if err != nil {
+				return err
+			}
+			if !proceed {
+				return ui.ErrPromptCancelled
+			}
 		}
 	}
 
-	selected, err := e.selectInstallExtras(profile)
-	if err != nil {
-		return err
-	}
-	extras, err := e.prepareInstallExtras(selected, dbEngine)
-	if err != nil {
-		return err
-	}
-	plan := preparedInstallPlan{
-		core: stack.InstallPlan{
-			NginxTrack: nginxTrack, DBEngine: dbEngine, DBVersion: dbVer,
-			PHPVersions: phpVers, TuneRole: tuneRole,
-		},
-		extras: extras,
-	}
-	plan.review(e.ui)
-	if interactive && !e.dry {
-		proceed, err := e.prompter.Confirm("INSTALL_CONFIRM", "Apply this install plan?")
-		if err != nil {
-			return err
-		}
-		if !proceed {
-			e.ui.Info("Installation cancelled.")
-			return nil
-		}
-	}
 	e.ui.StepsTotal(7)
 	res, err := e.stack.InstallFresh(e.ctx, plan.core)
 	if err != nil {
@@ -206,7 +138,7 @@ func (e *cliEnv) runInstall() error {
 			e.ui.Info("To enable the firewall later, run sudo meow security harden")
 		}
 	}
-	title := "meow install finished"
+	title = "meow install finished"
 	if e.dry {
 		title = "Install preview complete"
 	}
@@ -231,6 +163,109 @@ func (e *cliEnv) runInstall() error {
 		"Log", e.ui.LogPath(),
 	)
 	return nil
+}
+
+func (e *cliEnv) prepareInstall(interactive, upgrade bool) (preparedInstallPlan, error) {
+	var err error
+	profile := "custom"
+	e.prompter.Keyboard = interactive
+	if interactive || e.getenv("MEOW_INSTALL_PROFILE") != "" {
+		preferred := "web"
+		if e.getenv("MEOW_EDITION") == "full" {
+			preferred = "panel"
+		}
+		profile, err = e.prompter.Choose("INSTALL_PROFILE", "What would you like to set up?", preferred, []ui.Option{
+			{Value: "web", Label: "Web stack (recommended defaults)"},
+			{Value: "panel", Label: "Web stack + control panel"},
+			{Value: "custom", Label: "Custom (versions and tuning)"},
+		})
+		if err != nil {
+			return preparedInstallPlan{}, err
+		}
+	}
+	choices := e.prompter
+	switch profile {
+	case "web", "panel":
+		choices = &ui.Prompter{UI: e.prompter.UI, Getenv: e.getenv, MenuDefaults: true}
+	case "custom":
+	default:
+		return preparedInstallPlan{}, fmt.Errorf("invalid install profile %q (choose web, panel or custom)", profile)
+	}
+
+	nginxTrack, err := choices.Choose("NGINX_TRACK", "Nginx release track", "stable", []ui.Option{
+		{Value: "stable", Label: "Stable (recommended)"},
+		{Value: "mainline", Label: "Mainline (latest features)"},
+	})
+	if err != nil {
+		return preparedInstallPlan{}, err
+	}
+	if nginxTrack != "stable" && nginxTrack != "mainline" {
+		return preparedInstallPlan{}, fmt.Errorf("invalid nginx track %q (choose stable or mainline)", nginxTrack)
+	}
+
+	dbEngine, err := choices.Choose("DB_ENGINE", "Database engine", "mariadb", []ui.Option{
+		{Value: "mariadb", Label: "MariaDB"},
+		{Value: "mysql", Label: "MySQL"},
+		{Value: "none", Label: "None"},
+	})
+	if err != nil {
+		return preparedInstallPlan{}, err
+	}
+
+	finder := e.stack.VersionsFinder(false)
+	var dbVer string
+	if dbEngine != "none" {
+		dbVer, err = finder.Pick(e.ctx, scopedInstallPrompt(choices, dbEngine), "DB_VERSION", dbEngine, dbEngine+" version", false)
+		if err != nil {
+			return preparedInstallPlan{}, err
+		}
+	}
+	if err := e.stack.PreflightDB(e.ctx, dbEngine); err != nil {
+		return preparedInstallPlan{}, err
+	}
+
+	phpVers, err := e.selectInstallPHP(finder, choices, interactive && profile == "custom")
+	if err != nil {
+		return preparedInstallPlan{}, err
+	}
+
+	tuneRole := "web"
+	if dbEngine != "none" {
+		tuneRole, err = chooseTuneRole(choices)
+		if err != nil {
+			return preparedInstallPlan{}, err
+		}
+	}
+
+	selected, err := e.selectInstallExtras(profile)
+	if err != nil {
+		return preparedInstallPlan{}, err
+	}
+	extras, err := e.prepareInstallExtras(selected, dbEngine)
+	if err != nil {
+		return preparedInstallPlan{}, err
+	}
+	if !upgrade && interactive && e.hasInstallTerminal() {
+		choice, err := e.prompter.Choose("UPGRADE_PACKAGES", "Upgrade installed OS packages first? Services may restart and a reboot may be needed.", "skip", []ui.Option{
+			{Value: "skip", Label: "Skip"},
+			{Value: "upgrade", Label: "Upgrade packages"},
+		})
+		if err != nil {
+			return preparedInstallPlan{}, err
+		}
+		if choice != "skip" && choice != "upgrade" {
+			return preparedInstallPlan{}, fmt.Errorf("invalid package upgrade choice %q", choice)
+		}
+		upgrade = choice == "upgrade"
+	}
+	plan := preparedInstallPlan{
+		core: stack.InstallPlan{
+			UpgradePackages: upgrade, NginxTrack: nginxTrack, DBEngine: dbEngine, DBVersion: dbVer,
+			PHPVersions: phpVers, TuneRole: tuneRole,
+		},
+		extras: extras,
+	}
+	return plan, nil
 }
 
 func (e *cliEnv) selectInstallExtras(profile string) ([]string, error) {
@@ -282,6 +317,11 @@ func (p preparedInstallPlan) review(u *ui.UI) {
 		u.Info("Default PHP for new sites: %s", p.core.PHPVersions[0])
 	}
 	u.Info("Tuning: %s", p.core.TuneRole)
+	if p.core.UpgradePackages {
+		u.Info("OS package upgrades: run before stack installation")
+	} else {
+		u.Info("OS package upgrades: skip")
+	}
 	p.extras.review(u)
 }
 
@@ -452,7 +492,7 @@ func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter,
 			}
 			labels[options[i].Value] = options[i].Label
 		}
-		selected, err := choices.MultiChoose("PHP versions", recommended, options)
+		selected, err := choices.MultiChooseNamed("PHP_VERSIONS", "PHP versions", recommended, options)
 		if err != nil || len(selected) < 2 {
 			return selected, err
 		}
@@ -464,7 +504,7 @@ func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter,
 		if !slices.Contains(selected, primary) {
 			primary = selected[0]
 		}
-		primary, err = choices.Choose("PHP_VERSION", "Default PHP for new sites", primary, selectedOptions)
+		primary, err = scopedInstallPrompt(choices, strings.Join(selected, ",")).Choose("PHP_VERSION", "Default PHP for new sites", primary, selectedOptions)
 		if err != nil {
 			return nil, err
 		}
@@ -500,7 +540,8 @@ func (e *cliEnv) pickExtraPHPVersions(finder *versions.Finder, primary string, a
 		return phpVers, nil
 	}
 	for {
-		more, err := e.prompter.AskYN("PHP_ADD_MORE", "Install an additional PHP version?", false)
+		choices := scopedInstallPrompt(e.prompter, strings.Join(phpVers, ","))
+		more, err := choices.AskYN("PHP_ADD_MORE", "Install an additional PHP version?", false)
 		if err != nil {
 			if errors.Is(err, ui.ErrNoInput) {
 				break
@@ -510,7 +551,7 @@ func (e *cliEnv) pickExtraPHPVersions(finder *versions.Finder, primary string, a
 		if !more {
 			break
 		}
-		extraVer, err := finder.PickExcluding(e.ctx, e.prompter, "PHP_EXTRA_VERSION", "php", "Additional PHP version", allowEOL, phpVers)
+		extraVer, err := finder.PickExcluding(e.ctx, choices, "PHP_EXTRA_VERSION", "php", "Additional PHP version", allowEOL, phpVers)
 		if err != nil {
 			if errors.Is(err, ui.ErrNoInput) || errors.Is(err, versions.ErrNoChoices) {
 				break

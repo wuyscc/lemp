@@ -130,7 +130,12 @@ func PrepareExtras(list []string, p *ui.Prompter) (PreparedExtras, error) {
 				return PreparedExtras{}, ui.ErrNoInput
 			}
 			upper := strings.ToUpper(name)
-			raw, err := p.Ask(upper+"_DOMAIN", "Domain for "+name, "")
+			raw, err := p.AskValidated(upper+"_DOMAIN", "Domain for "+name, "", func(raw string) error {
+				if !site.ValidDomain(strings.ToLower(strings.TrimSpace(raw))) {
+					return fmt.Errorf("Enter a valid domain, such as panel.example.com")
+				}
+				return nil
+			})
 			if err != nil {
 				return PreparedExtras{}, err
 			}

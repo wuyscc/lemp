@@ -31,8 +31,16 @@ func (p *Prompter) Confirm(name, question string) (bool, error) {
 // MultiChoose selects one or more options, using comma-separated numbers
 // when terminal controls are unavailable.
 func (p *Prompter) MultiChoose(question, recommended string, options []Option) ([]string, error) {
+	return p.MultiChooseNamed("", question, recommended, options)
+}
+
+// MultiChooseNamed supplies a stable identity to alternate presentations.
+func (p *Prompter) MultiChooseNamed(name, question, recommended string, options []Option) ([]string, error) {
 	if len(options) == 0 {
 		return nil, errors.New("no options available")
+	}
+	if p.Present != nil {
+		return p.Present(Question{Name: name, Text: question, Default: recommended, Options: options, Multiple: true})
 	}
 	i := defaultIndex(options, recommended)
 	if result, used, err := p.selectTerminal(question, options, i, true, false); used {

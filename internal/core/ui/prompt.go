@@ -20,6 +20,15 @@ var ErrNoInput = errors.New("no input available; set MEOW_* variables for unatte
 // Option is one entry of a Choose menu.
 type Option struct{ Value, Label string }
 
+// Question describes an interactive prompt for an alternate presentation.
+type Question struct {
+	Name, Scope   string
+	Text, Default string
+	Options       []Option
+	Multiple      bool
+	Validate      func(string) error
+}
+
 // Prompter asks questions. In nil means any interactive read fails with
 // ErrNoInput. Getenv supplies MEOW_<NAME> presets and MEOW_YES.
 //
@@ -32,6 +41,7 @@ type Prompter struct {
 	// MenuDefaults selects the default without displaying a choice menu. Presets still win.
 	MenuDefaults bool
 	Keyboard     bool
+	Present      func(Question) ([]string, error)
 
 	br *bufio.Reader
 }
@@ -105,9 +115,21 @@ func (p *Prompter) AskSecret(name, question string) (string, error) {
 
 // Ask returns the preset, or the typed line, or def when empty.
 func (p *Prompter) Ask(name, question, def string) (string, error) {
+	return p.AskValidated(name, question, def, nil)
+}
+
+// AskValidated gives alternate presentations a way to validate input in place.
+func (p *Prompter) AskValidated(name, question, def string, validate func(string) error) (string, error) {
 	if v := p.preset(name); v != "" {
 		p.echo(question, v)
 		return v, nil
+	}
+	if p.Present != nil {
+		answer, err := p.Present(Question{Name: name, Text: question, Default: def, Validate: validate})
+		if err != nil {
+			return "", err
+		}
+		return answer[0], nil
 	}
 	_, dim, cyn, rst := p.UI.Styles()
 	hint := ""
@@ -134,6 +156,14 @@ func (p *Prompter) AskYN(name, question string, defYes bool) (bool, error) {
 	if v := p.preset(name); v != "" {
 		ans = v
 		p.echo(question, v)
+	} else if p.Present != nil && !p.yes() {
+		answer, err := p.Present(Question{Name: name, Text: question, Default: def, Options: []Option{
+			{Value: "y", Label: "Yes"}, {Value: "n", Label: "No"},
+		}})
+		if err != nil {
+			return false, err
+		}
+		ans = answer[0]
 	} else {
 		_, dim, cyn, rst := p.UI.Styles()
 		a, err := p.read(fmt.Sprintf("  %s?%s %s %s[%s]%s: ", cyn, rst, question, dim, hint, rst))
@@ -156,6 +186,13 @@ func (p *Prompter) Choose(name, question, def string, opts []Option) (string, er
 	}
 	if p.MenuDefaults {
 		return def, nil
+	}
+	if p.Present != nil {
+		answer, err := p.Present(Question{Name: name, Text: question, Default: def, Options: opts})
+		if err != nil {
+			return "", err
+		}
+		return answer[0], nil
 	}
 	if selected, used, err := p.selectTerminal(question, opts, defaultIndex(opts, def), false, false); used {
 		if err != nil {

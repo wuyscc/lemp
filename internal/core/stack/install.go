@@ -15,11 +15,12 @@ import (
 
 // InstallPlan describes the non-interactive selections for a fresh stack install.
 type InstallPlan struct {
-	NginxTrack  string
-	DBEngine    string
-	DBVersion   string
-	PHPVersions []string // first selected version is primary
-	TuneRole    string
+	NginxTrack      string
+	DBEngine        string
+	DBVersion       string
+	PHPVersions     []string // first selected version is primary
+	TuneRole        string
+	UpgradePackages bool
 }
 
 // InstallResult summarizes the installed stack components.
@@ -154,6 +155,11 @@ func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool) 
 func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan) (state.EnvInput, error) {
 	d := s.Distro
 	s.step("Preparing the system")
+	if plan.UpgradePackages {
+		if err := d.PkgUpgrade(ctx); err != nil {
+			return state.EnvInput{}, fmt.Errorf("upgrading installed OS packages: %w", err)
+		}
+	}
 	if err := d.Base(ctx); err != nil {
 		return state.EnvInput{}, fmt.Errorf("preparing the system: %w", err)
 	}

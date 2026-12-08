@@ -24,6 +24,7 @@ type Distro interface {
 	// packages
 	PkgInstall(ctx context.Context, desc string, pkgs ...string) error
 	PkgRemove(ctx context.Context, desc string, pkgs ...string) error
+	PkgUpgrade(ctx context.Context) error
 	PkgRefresh(ctx context.Context) error // warn-only on failure for Debian (bash parity); error on EL
 	PkgExists(ctx context.Context, pkg string) bool
 	PkgInstalled(ctx context.Context, pattern string) bool

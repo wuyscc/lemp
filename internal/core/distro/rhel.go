@@ -78,6 +78,12 @@ func (d *rhel) PkgRefresh(ctx context.Context) error {
 	return d.o.UI.Run(ctx, "Refreshing package metadata", sys.Cmd{Name: "dnf", Args: []string{"-q", "makecache"}})
 }
 
+func (d *rhel) PkgUpgrade(ctx context.Context) error {
+	return d.o.UI.RunWithDiagnostics(ctx, "Upgrading installed OS packages", sys.Cmd{
+		Name: "dnf", Args: []string{"upgrade", "--refresh", "-y"},
+	})
+}
+
 // PkgExists reports false when the lookup fails, including on a cancelled context.
 func (d *rhel) PkgExists(ctx context.Context, pkg string) bool {
 	_, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "dnf", Args: []string{"-q", "info", pkg}})

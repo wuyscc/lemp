@@ -1,0 +1,219 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"meow/internal/core/sys"
+	"meow/internal/core/ui"
+)
+
+func TestInstallWizardBackRetainsChoiceAndReviewDefaultsToCancel(t *testing.T) {
+	session := &installSession{
+		ctx: context.Background(),
+		prepare: func(_ context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
+			_, err := present(ui.Question{Name: "PROFILE", Text: "Profile", Default: "web", Options: []ui.Option{
+				{Value: "web", Label: "Web"}, {Value: "panel", Label: "Panel"},
+			}})
+			return preparedInstallPlan{}, err
+		},
+	}
+	defer session.stop()
+	m := &installWizard{session: session}
+	m.Update(m.Init()())
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	_, next := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.Update(next())
+	_, back := m.Update(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
+	m.Update(back())
+	if m.cursor != 1 {
+		t.Fatalf("returning cursor = %d, want panel", m.cursor)
+	}
+	_, next = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.Update(next())
+	_, quit := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	_, err := session.result()
+	if quit == nil || !errors.Is(err, ui.ErrPromptCancelled) {
+		t.Fatalf("Enter on the default review action should cancel, got %v", err)
+	}
+}
+
+func TestInstallWizardRejectsInvalidInputInPlace(t *testing.T) {
+	m := &installWizard{session: &installSession{}}
+	m.Update(installPage{question: ui.Question{Name: "DOMAIN", Text: "Domain", Validate: func(string) error {
+		return errors.New("invalid domain")
+	}}})
+	_, next := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if next != nil || m.validation == nil || len(m.session.saved) != 0 {
+		t.Fatal("invalid value advanced the wizard")
+	}
+}
+
+func TestInstallWizardDoesNotRestoreInvalidInput(t *testing.T) {
+	q := ui.Question{Name: "DOMAIN", Text: "Domain", Default: "new.example.com", Validate: func(value string) error {
+		if value != "new.example.com" {
+			return errors.New("invalid domain")
+		}
+		return nil
+	}}
+	key := installQuestionKey{name: q.Name, occurrence: 1}
+	m := &installWizard{session: &installSession{saved: map[installQuestionKey][]string{key: {"old.example.com"}}}}
+	m.Update(installPage{question: q, key: key})
+	if got := m.input.Value(); got != "new.example.com" {
+		t.Fatalf("domain after the context changed = %q, want new.example.com", got)
+	}
+}
+
+func TestInstallSessionDoesNotRestoreAnswerFromDifferentScope(t *testing.T) {
+	q := ui.Question{Name: "VERSION", Scope: "mysql", Text: "Version", Default: "8.4", Options: []ui.Option{
+		{Value: "8.4", Label: "8.4"}, {Value: "8.0", Label: "8.0"},
+	}}
+	session := &installSession{
+		page: installPage{question: q, key: installQuestionKey{name: q.Name, scope: q.Scope, occurrence: 1}},
+		saved: map[installQuestionKey][]string{
+			{name: q.Name, scope: "mariadb", occurrence: 1}: {"8.0"},
+		},
+	}
+	if got := session.defaults(); !slices.Equal(got, []string{"8.4"}) {
+		t.Fatalf("mysql version defaults = %v, want [8.4]", got)
+	}
+}
+
+func TestInstallSessionRebuildsPlanAfterProfileChange(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"etc/os-release":                        "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
+		"var/cache/meow-lemp/php.ubuntu24.rows": "8.4|false|2030-12-31|2024-11-21|y\n8.3|false|2030-12-31|2023-11-23|y\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+		switch c.Name {
+		case "uname":
+			return sys.Result{Stdout: []byte("x86_64\n")}, nil
+		case "systemctl":
+			if slices.Equal(c.Args, []string{"--version"}) {
+				return sys.Result{}, nil
+			}
+		}
+		t.Errorf("planning ran an unexpected command: %v", c)
+		return sys.Result{}, errors.New("unexpected command")
+	}}
+	host := testHost(root, map[string]string{"MEOW_DB_ENGINE": "none"}, true, runner)
+	e, err := newCLIEnvWithHost(NewRootWith(io.Discard, io.Discard, host), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.stack.EnsureDistro(); err != nil {
+		t.Fatal(err)
+	}
+	s := e.newInstallSession(false)
+	defer s.stop()
+	submit := func(value string) {
+		t.Helper()
+		next, err := s.submit([]string{value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next != nil {
+			s.page = next()
+		}
+		if s.page.err != nil {
+			t.Fatal(s.page.err)
+		}
+	}
+
+	s.page = s.restart(nil)()
+	if got := s.page.question.Name; got != "INSTALL_PROFILE" {
+		t.Fatalf("first prompt = %q, want INSTALL_PROFILE", got)
+	}
+	submit("panel")
+	if got := s.page.question.Name; got != "PANEL_DOMAIN" {
+		t.Fatalf("panel prompt = %q, want PANEL_DOMAIN", got)
+	}
+	submit("panel.example.com")
+	if s.page.plan == nil || len(s.page.plan.extras.choices.Choices()) != 1 {
+		t.Fatal("panel plan was missing from review")
+	}
+	if _, err := s.result(); !errors.Is(err, ui.ErrPromptCancelled) {
+		t.Fatalf("plan available before approval: %v", err)
+	}
+	s.page = s.back()()
+	s.page = s.back()()
+	submit("web")
+	submit("apply")
+	plan, err := s.result()
+	if err != nil || len(plan.extras.choices.Choices()) != 0 || plan.core.DBEngine != "none" {
+		t.Fatalf("approved web plan = %+v, error = %v", plan, err)
+	}
+}
+
+func TestInstallSessionCancelReleasesPlannerWaitingForAnswer(t *testing.T) {
+	finished := make(chan error, 1)
+	s := &installSession{
+		ctx: context.Background(),
+		prepare: func(_ context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
+			_, err := present(ui.Question{Name: "PROFILE"})
+			finished <- err
+			return preparedInstallPlan{}, err
+		},
+	}
+	s.page = s.restart(nil)()
+	s.stop()
+	select {
+	case err := <-finished:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("planner error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("planner remained blocked after cancellation")
+	}
+	if _, err := s.result(); !errors.Is(err, ui.ErrPromptCancelled) {
+		t.Fatalf("cancelled session returned %v", err)
+	}
+}
+
+func TestInstallSessionRevalidatesConfirmedAnswersWhenGoingBack(t *testing.T) {
+	version := "8.0"
+	s := &installSession{
+		ctx: context.Background(),
+		prepare: func(_ context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
+			_, err := present(ui.Question{Name: "DB_VERSION", Default: version, Options: []ui.Option{{Value: version}}})
+			if err == nil {
+				_, err = present(ui.Question{Name: "DOMAIN"})
+			}
+			return preparedInstallPlan{}, err
+		},
+	}
+	defer s.stop()
+	s.page = s.restart(nil)()
+	for _, value := range []string{"8.0", "example.com"} {
+		next, err := s.submit([]string{value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.page = next()
+	}
+	version = "8.4"
+	s.page = s.back()()
+	if got := s.page.question.Name; got != "DB_VERSION" {
+		t.Fatalf("back after version disappeared showed %q, want DB_VERSION", got)
+	}
+	if got := s.defaults(); !slices.Equal(got, []string{"8.4"}) {
+		t.Fatalf("defaults for changed options = %v, want [8.4]", got)
+	}
+}

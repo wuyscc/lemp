@@ -97,12 +97,21 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		})
 
 		res, err := stk.Install(context.Background(), InstallPlan{
-			DBEngine:    "none",
-			PHPVersions: []string{"8.3"},
-			TuneRole:    "web",
+			UpgradePackages: true,
+			DBEngine:        "none",
+			PHPVersions:     []string{"8.3"},
+			TuneRole:        "web",
 		})
 		if err != nil {
 			t.Fatalf("Install dry-run: %v", err)
+		}
+		if !strings.Contains(out.String(), "apt-get upgrade -y --no-remove") {
+			t.Fatalf("dry-run omitted upgrade from preview: %s", &out)
+		}
+		for _, cmd := range fake.Lines() {
+			if strings.Contains(cmd, "apt-get upgrade") {
+				t.Fatalf("dry-run executed %q", cmd)
+			}
 		}
 		if res.NginxVersion != "1.26.2" || res.PHPVersion != "8.3" || res.DBEngine != "" {
 			t.Errorf("unexpected InstallResult: %+v", res)
@@ -121,6 +130,30 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		}
 		if _, err := stk.ResumeInstall(context.Background()); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("dry-run should not create a checkpoint: %v", err)
+		}
+	})
+
+	t.Run("failed upgrade stops before base packages", func(t *testing.T) {
+		tmp := t.TempDir()
+		seedOS(t, tmp)
+		fake := sys.NewFake()
+		fake.On("env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-remove -o Dpkg::Options::=--force-confold", sys.Result{}, errors.New("upgrade failed"))
+		stk := New(Options{
+			Root: tmp, Runner: fake, State: state.Store{Root: tmp},
+			UI: ui.New(ui.Options{Runner: fake, Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}),
+		})
+		_, err := stk.Install(context.Background(), InstallPlan{UpgradePackages: true, PHPVersions: []string{"8.3"}})
+		if err == nil || !strings.Contains(err.Error(), "upgrading installed OS packages") {
+			t.Fatalf("expected upgrade failure, got %v", err)
+		}
+		want := []string{
+			"uname -m",
+			"systemctl --version",
+			"apt-get -o APT::Update::Error-Mode=any update -qq",
+			"env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-remove -o Dpkg::Options::=--force-confold",
+		}
+		if got := fake.Lines(); strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("commands = %q, want %q", got, want)
 		}
 	})
 

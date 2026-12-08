@@ -37,6 +37,18 @@ func (d *debian) PkgRemove(ctx context.Context, desc string, pkgs ...string) err
 	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "env", Args: args})
 }
 
+func (d *debian) PkgUpgrade(ctx context.Context) error {
+	u := d.o.UI
+	if err := u.RunWithDiagnostics(ctx, "Refreshing package metadata for upgrade", sys.Cmd{
+		Name: "apt-get", Args: []string{"-o", "APT::Update::Error-Mode=any", "update", "-qq"},
+	}); err != nil {
+		return err
+	}
+	return u.RunWithDiagnostics(ctx, "Upgrading installed OS packages", sys.Cmd{
+		Name: "env", Args: []string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "upgrade", "-y", "--no-remove", "-o", "Dpkg::Options::=--force-confold"},
+	})
+}
+
 // PkgRefresh warns only: a vendor repo left from an earlier failed run must
 // not block the re-run that repairs it.
 func (d *debian) PkgRefresh(ctx context.Context) error {

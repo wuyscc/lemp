@@ -18,6 +18,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/sys"
 	"meow/internal/panel/helper/rpc"
 )
@@ -60,12 +61,20 @@ func newBkFix(t *testing.T) *bkFix {
 	base := t.TempDir()
 	f := &bkFix{www: filepath.Join(base, "www"), dir: filepath.Join(base, "backups"),
 		x: &streamExec{fakeExec: fakeExec{out: map[string][]byte{}, fail: map[string]error{}}, restored: map[string]string{}}}
-	f.site = filepath.Join(f.www, "example.com")
+	p, _ := isolation.PathsFor(base, "example.com")
+	f.site = p.Code
 	os.MkdirAll(f.site, 0o755)
+	os.MkdirAll(filepath.Join(base, "etc/meow-lemp"), 0o755)
+	if err := isolation.RegistryAt(base).Put(isolation.Entry{
+		Domain: "example.com", ID: "00112233", User: "s_example_com",
+		UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	owned := filepath.Join(base, "db-owned.json")
 	b, _ := json.Marshal(defaultOwned)
 	os.WriteFile(owned, b, 0o600)
-	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, SitesRoot: f.www, WebUser: "nginx",
+	s, err := New(Config{Root: base, AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, SitesRoot: f.www, WebUser: isolation.WebUser,
 		WebUID: os.Getuid(), WebGID: os.Getgid(), DB: mariadbDB, OwnedFile: owned, BackupDir: f.dir, Runner: f.x})
 	if err != nil {
 		t.Fatal(err)
@@ -445,4 +454,49 @@ func TestBackupRunDoesNotBlockOtherActions(t *testing.T) {
 		t.Fatal("blocked by a long-running action")
 	}
 	cancel()
+}
+
+func TestRestoreStripsSetuidAndForcesSiteOwner(t *testing.T) {
+	f := newBkFix(t)
+	uid, gid := f.s.restoreOwner(990, &tar.Header{Uid: 0, Gid: 0, Mode: 0o4755})
+	if uid != 990 || gid != f.s.cfg.WebGID {
+		t.Errorf("restoreOwner = (%d, %d), want (990, %d)", uid, gid, f.s.cfg.WebGID)
+	}
+	if perm := restorePerm(&tar.Header{Mode: 0o4755}); perm != 0o755 {
+		t.Errorf("restorePerm(4755) = %o, want 0755", perm)
+	}
+
+	// Build a zstd-compressed tar with uid=0, mode=04755 and verify restore strips setuid.
+	var buf bytes.Buffer
+	zw, _ := zstd.NewWriter(&buf)
+	tw := tar.NewWriter(zw)
+	man, _ := json.Marshal(backupManifest{Version: 1, Domain: "example.com", FilesBytes: 2})
+	tw.WriteHeader(&tar.Header{Name: manifestName, Typeflag: tar.TypeReg, Size: int64(len(man)), Mode: 0o600})
+	tw.Write(man)
+	tw.WriteHeader(&tar.Header{Name: sitePrefix + "bin/", Typeflag: tar.TypeDir, Mode: 0o4750, Uid: 0, Gid: 0})
+	tw.WriteHeader(&tar.Header{Name: sitePrefix + "bin/tool", Typeflag: tar.TypeReg, Size: 2, Mode: 0o4755, Uid: 0, Gid: 0})
+	tw.Write([]byte("hi"))
+	tw.Close()
+	zw.Close()
+
+	id := "example.com_20260101T000000Z_01234568"
+	os.MkdirAll(f.dir, 0o700)
+	os.WriteFile(filepath.Join(f.dir, id+".tar.zst"), buf.Bytes(), 0o600)
+	decode[rpc.BackupRestoreResult](t, do(f.s, rpc.ActionBackupRestore, rpc.BackupRestoreArgs{ID: id, Files: true}))
+
+	di, err := os.Stat(filepath.Join(f.site, "bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if di.Mode()&os.ModeSetuid != 0 || di.Mode()&os.ModeSetgid == 0 || di.Mode().Perm() != 0o750 {
+		t.Errorf("restored dir mode = %v, want 2750 without setuid", di.Mode())
+	}
+
+	fi, err := os.Stat(filepath.Join(f.site, "bin/tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeSetuid != 0 || fi.Mode().Perm() != 0o755 {
+		t.Errorf("restored mode = %v, want 0755 without setuid", fi.Mode())
+	}
 }

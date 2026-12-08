@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/sys"
 	"meow/internal/panel/helper/rpc"
 )
@@ -27,24 +28,9 @@ func checkRel(p string, needNonEmpty bool) error {
 	return nil
 }
 
-// newEntryOwner is the ownership rule for files and directories the helper
-// creates in the site tree. The installer layout keeps code root-owned and
-// group-readable by the web group (files 0640, dirs 0750), and makes only the
-// directories PHP must write to (the site root, uploads, caches, ...) owned
-// by the web user. A site with its own user has everything owned by that user.
-// So: under a parent not owned by root the new entry inherits that parent's
-// owner and group, so PHP can keep managing what it can already write;
-// anywhere else it is root:<web group>.
-func (s *Server) newEntryOwner(parentUID, parentGID int) (uid, gid int) {
-	if parentUID != 0 {
-		return parentUID, parentGID
-	}
-	return 0, s.cfg.WebGID
-}
-
 const (
 	newFileMode = fs.FileMode(0o640)
-	newDirMode  = fs.FileMode(0o750)
+	newDirMode  = fs.ModeSetgid | 0o750
 )
 
 // mapFSErr turns os errors into structured ones. Messages are fixed strings:
@@ -71,27 +57,39 @@ func mapFSErr(err error) error {
 	return errf(rpc.CodeIO, err.Error())
 }
 
-// openSite opens <sites_root>/<domain> as a jail.
-func (s *Server) openSite(domain string) (*os.Root, error) {
+// openSite opens /meow/<domain>/public_html as a jail and returns the site's registry entry.
+func (s *Server) openSite(domain string) (*os.Root, isolation.Entry, error) {
 	if !rpc.ValidDomain(domain) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+		return nil, isolation.Entry{}, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
-	if s.cfg.SitesRoot == "" {
-		return nil, errf(rpc.CodeInvalidArgs, "file manager not configured")
-	}
-	r, err := os.OpenRoot(s.cfg.SitesRoot)
+	e, _, err := s.registeredSite(domain)
 	if err != nil {
-		return nil, errf(rpc.CodeIO, err.Error())
+		return nil, isolation.Entry{}, err
 	}
-	defer r.Close()
-	site, err := r.OpenRoot(domain)
+	home, err := os.OpenRoot(isolation.Home(s.cfg.Root))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, errf(rpc.CodeNotFound, "site directory not found")
+			return nil, isolation.Entry{}, errf(rpc.CodeNotFound, "site directory not found")
 		}
-		return nil, errf(rpc.CodePathEscape, "site directory is not usable")
+		return nil, isolation.Entry{}, errf(rpc.CodeIO, err.Error())
 	}
-	return site, nil
+	defer home.Close()
+	siteBase, err := home.OpenRoot(domain)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, isolation.Entry{}, errf(rpc.CodeNotFound, "site directory not found")
+		}
+		return nil, isolation.Entry{}, errf(rpc.CodePathEscape, "site directory is not usable")
+	}
+	defer siteBase.Close()
+	site, err := siteBase.OpenRoot("public_html")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, isolation.Entry{}, errf(rpc.CodeNotFound, "site directory not found")
+		}
+		return nil, isolation.Entry{}, errf(rpc.CodePathEscape, "site directory is not usable")
+	}
+	return site, e, nil
 }
 
 // openParent opens the directory that holds rel (non-empty) and returns it
@@ -133,7 +131,7 @@ func (s *Server) fsList(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := checkRel(a.Path, false); err != nil {
 		return nil, err
 	}
-	site, err := s.openSite(a.Domain)
+	site, _, err := s.openSite(a.Domain)
 	if err != nil {
 		return nil, err
 	}
@@ -187,13 +185,13 @@ func (s *Server) fsRead(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := checkRel(a.Path, true); err != nil {
 		return nil, err
 	}
-	site, err := s.openSite(a.Domain)
+	site, _, err := s.openSite(a.Domain)
 	if err != nil {
 		return nil, err
 	}
 	defer site.Close()
 	// O_NONBLOCK: opening a FIFO planted in the site must not hang the helper.
-	f, err := site.OpenFile(a.Path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := site.OpenFile(a.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, mapFSErr(err)
 	}
@@ -225,7 +223,7 @@ func (s *Server) fsRead(ctx context.Context, raw json.RawMessage) (any, error) {
 // An existing file keeps owner, group and mode; a new one follows
 // newEntryOwner with mode 0640.
 func (s *Server) putFile(domain, rel string, data []byte, overwrite bool) error {
-	site, err := s.openSite(domain)
+	site, entry, err := s.openSite(domain)
 	if err != nil {
 		return err
 	}
@@ -235,7 +233,7 @@ func (s *Server) putFile(domain, rel string, data []byte, overwrite bool) error 
 		return err
 	}
 	defer dir.Close()
-	var uid, gid int
+	uid, gid := entry.UID, s.cfg.WebGID
 	perm := newFileMode
 	fi, err := dir.Lstat(base)
 	switch {
@@ -246,15 +244,8 @@ func (s *Server) putFile(domain, rel string, data []byte, overwrite bool) error 
 		if !overwrite {
 			return errf(rpc.CodeExists, "already exists")
 		}
-		st := fi.Sys().(*syscall.Stat_t)
-		uid, gid, perm = int(st.Uid), int(st.Gid), fi.Mode().Perm()
+		perm = fi.Mode().Perm()
 	case errors.Is(err, fs.ErrNotExist):
-		pi, err := dir.Stat(".")
-		if err != nil {
-			return mapFSErr(err)
-		}
-		pst := pi.Sys().(*syscall.Stat_t)
-		uid, gid = s.newEntryOwner(int(pst.Uid), int(pst.Gid))
 	default:
 		return mapFSErr(err)
 	}
@@ -307,7 +298,7 @@ func (s *Server) fsMkdir(ctx context.Context, raw json.RawMessage) (any, error) 
 	if err := checkRel(a.Path, true); err != nil {
 		return nil, err
 	}
-	site, err := s.openSite(a.Domain)
+	site, entry, err := s.openSite(a.Domain)
 	if err != nil {
 		return nil, err
 	}
@@ -317,13 +308,8 @@ func (s *Server) fsMkdir(ctx context.Context, raw json.RawMessage) (any, error) 
 		return nil, err
 	}
 	defer dir.Close()
-	pi, err := dir.Stat(".")
-	if err != nil {
-		return nil, mapFSErr(err)
-	}
-	pst := pi.Sys().(*syscall.Stat_t)
-	uid, gid := s.newEntryOwner(int(pst.Uid), int(pst.Gid))
-	if err := dir.Mkdir(base, newDirMode); err != nil {
+	uid, gid := entry.UID, s.cfg.WebGID
+	if err := dir.Mkdir(base, 0o750); err != nil {
 		return nil, mapFSErr(err)
 	}
 	// Chown/chmod through an fd opened without following symlinks: the tree
@@ -350,7 +336,7 @@ func (s *Server) fsDelete(ctx context.Context, raw json.RawMessage) (any, error)
 	if err := checkRel(a.Path, true); err != nil { // "" would be the site root
 		return nil, err
 	}
-	site, err := s.openSite(a.Domain)
+	site, _, err := s.openSite(a.Domain)
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +372,7 @@ func (s *Server) fsRename(ctx context.Context, raw json.RawMessage) (any, error)
 	if a.From == a.To || strings.HasPrefix(a.To, a.From+"/") {
 		return nil, errf(rpc.CodeInvalidArgs, "cannot move a path into itself")
 	}
-	site, err := s.openSite(a.Domain)
+	site, _, err := s.openSite(a.Domain)
 	if err != nil {
 		return nil, err
 	}

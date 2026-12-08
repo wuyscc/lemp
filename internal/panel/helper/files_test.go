@@ -3,11 +3,13 @@ package helper
 import (
 	"encoding/base64"
 	"encoding/json"
-	"meow/internal/panel/helper/rpc"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"meow/internal/core/isolation"
+	"meow/internal/panel/helper/rpc"
 )
 
 type fileFix struct {
@@ -21,18 +23,24 @@ func newFileFix(t *testing.T) *fileFix {
 	t.Helper()
 	base := t.TempDir()
 	f := &fileFix{www: filepath.Join(base, "www"), outside: filepath.Join(base, "outside")}
-	f.site = filepath.Join(f.www, "example.com")
-	for _, d := range []string{f.site, f.outside} {
+	p, _ := isolation.PathsFor(base, "example.com")
+	f.site = p.Code
+	for _, d := range []string{f.www, f.site, f.outside, filepath.Join(base, "etc/meow-lemp"), filepath.Join(base, "cron.d")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, SitesRoot: f.www,
-		WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(), CronDir: filepath.Join(base, "cron.d"), Runner: &fakeExec{}})
+	if err := isolation.RegistryAt(base).Put(isolation.Entry{
+		Domain: "example.com", ID: "00112233", User: "s_example_com",
+		UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{Root: base, AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, SitesRoot: f.www,
+		WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), CronDir: filepath.Join(base, "cron.d"), Runner: &fakeExec{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.Mkdir(filepath.Join(base, "cron.d"), 0o755)
 	f.s = s
 	return f
 }
@@ -198,7 +206,13 @@ func TestFSWriteSymlinkEscape(t *testing.T) {
 
 func TestFSSiteDirSymlinkEscape(t *testing.T) {
 	f := newFileFix(t)
-	os.Symlink(f.outside, filepath.Join(f.www, "evil.example.com"))
+	evil, _ := isolation.PathsFor(f.s.cfg.Root, "evil.example.com")
+	os.MkdirAll(filepath.Dir(evil.Code), 0o755)
+	os.Symlink(f.outside, evil.Code)
+	isolation.RegistryAt(f.s.cfg.Root).Put(isolation.Entry{
+		Domain: "evil.example.com", ID: "44556677", User: "s_evil_example_com",
+		UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive,
+	})
 	wantCode(t, do(f.s, rpc.ActionFSList, rpc.FileArgs{Domain: "evil.example.com"}), rpc.CodePathEscape)
 }
 
@@ -282,12 +296,50 @@ func TestFSUpload(t *testing.T) {
 	wantCode(t, do(f.s, rpc.ActionFSUpload, rpc.FSUploadArgs{Domain: "example.com", Path: "max", Data: max}), "")
 }
 
-func TestNewEntryOwnerRule(t *testing.T) {
-	s, _ := New(Config{WebUID: 33, WebGID: 34, Runner: &fakeExec{}})
-	if u, g := s.newEntryOwner(33, 99); u != 33 || g != 99 {
-		t.Errorf("writable dir: %d:%d", u, g)
+func TestFSOpenSiteJailsToPublicHTMLAndSetsModes(t *testing.T) {
+	f := newIsoFixture(t, true)
+	wantCode(t, do(f.s, rpc.ActionSiteCreate, rpc.SiteCreateArgs{Domain: "a.example.com"}), "")
+
+	// ../conf.d/php.ini exists in /meow/a.example.com/conf.d/php.ini, but fs.read must refuse it.
+	wantCode(t, do(f.s, rpc.ActionFSRead, rpc.FileArgs{Domain: "a.example.com", Path: "../conf.d/php.ini"}), rpc.CodeInvalidArgs)
+	// Unknown domain returns CodeNotFound.
+	wantCode(t, do(f.s, rpc.ActionFSRead, rpc.FileArgs{Domain: "unknown.example.com", Path: "index.php"}), rpc.CodeNotFound)
+
+	// mkdir produces 2750, write and upload produce 0640.
+	wantCode(t, do(f.s, rpc.ActionFSMkdir, rpc.FileArgs{Domain: "a.example.com", Path: "sub"}), "")
+	paths, _ := isolation.PathsFor(f.root, "a.example.com")
+	fi, err := os.Stat(filepath.Join(paths.Code, "sub"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if u, g := s.newEntryOwner(0, 0); u != 0 || g != 34 {
-		t.Errorf("code dir: %d:%d", u, g)
+	if fi.Mode()&os.ModeSetgid == 0 || fi.Mode().Perm() != 0o750 {
+		t.Errorf("mkdir mode = %v, want 2750", fi.Mode())
 	}
+
+	wantCode(t, do(f.s, rpc.ActionFSWrite, rpc.FSWriteArgs{Domain: "a.example.com", Path: "sub/a.txt", Content: "hi"}), "")
+	fi, err = os.Stat(filepath.Join(paths.Code, "sub/a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o640 {
+		t.Errorf("write mode = %o, want 0640", fi.Mode().Perm())
+	}
+
+	wantCode(t, do(f.s, rpc.ActionFSUpload, rpc.FSUploadArgs{
+		Domain: "a.example.com", Path: "sub/b.txt", Data: base64.StdEncoding.EncodeToString([]byte("up")),
+	}), "")
+	fi, err = os.Stat(filepath.Join(paths.Code, "sub/b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o640 {
+		t.Errorf("upload mode = %o, want 0640", fi.Mode().Perm())
+	}
+
+	// Symlink in public_html pointing outside is not followed by read or write.
+	outside := filepath.Join(f.root, "secret.txt")
+	os.WriteFile(outside, []byte("secret"), 0o644)
+	os.Symlink(outside, filepath.Join(paths.Code, "leak.txt"))
+	wantCode(t, do(f.s, rpc.ActionFSRead, rpc.FileArgs{Domain: "a.example.com", Path: "leak.txt"}), rpc.CodePathEscape)
+	wantCode(t, do(f.s, rpc.ActionFSWrite, rpc.FSWriteArgs{Domain: "a.example.com", Path: "leak.txt", Content: "x"}), rpc.CodeInvalidArgs)
 }

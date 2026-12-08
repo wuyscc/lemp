@@ -21,6 +21,7 @@ import (
 	"filippo.io/age"
 	"github.com/klauspost/compress/zstd"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/db"
 	"meow/internal/panel/helper/rpc"
 )
@@ -269,7 +270,7 @@ func (s *Server) backupRun(ctx context.Context, raw json.RawMessage) (any, error
 			return nil, err
 		}
 	}
-	site, err := s.openSite(a.Domain)
+	site, _, err := s.openSite(a.Domain)
 	if err != nil {
 		return nil, err
 	}
@@ -581,8 +582,9 @@ func (s *Server) backupRestore(ctx context.Context, raw json.RawMessage) (any, e
 		return nil, errf(rpc.CodeBadPassphrase, "the archive is encrypted: a passphrase is required")
 	}
 	var site *os.Root
+	var entry isolation.Entry
 	if a.Files {
-		if site, err = s.openSite(domain); err != nil {
+		if site, entry, err = s.openSite(domain); err != nil {
 			return nil, err
 		}
 		defer site.Close()
@@ -618,7 +620,7 @@ func (s *Server) backupRestore(ctx context.Context, raw json.RawMessage) (any, e
 		return nil, errf(rpc.CodeBadArchive, "not a valid archive")
 	}
 	defer zr.Close()
-	res, err := s.extract(ctx, tar.NewReader(ctxReader{ctx, zr}), domain, a, site)
+	res, err := s.extract(ctx, tar.NewReader(ctxReader{ctx, zr}), domain, a, site, entry)
 	if err != nil {
 		return nil, timeoutOr(ctx, err)
 	}
@@ -630,7 +632,7 @@ func bad(msg string) error { return errf(rpc.CodeBadArchive, msg) }
 // extract applies the archive to the site and databases. Every entry name and
 // type is validated before it is acted on; the site is only reachable through
 // the os.Root, so a name or an existing symlink cannot lead outside it.
-func (s *Server) extract(ctx context.Context, tr *tar.Reader, domain string, a rpc.BackupRestoreArgs, site *os.Root) (*rpc.BackupRestoreResult, error) {
+func (s *Server) extract(ctx context.Context, tr *tar.Reader, domain string, a rpc.BackupRestoreArgs, site *os.Root, entry isolation.Entry) (*rpc.BackupRestoreResult, error) {
 	hdr, err := tr.Next()
 	if err != nil || hdr.Name != manifestName || hdr.Typeflag != tar.TypeReg || hdr.Size > maxManifest {
 		return nil, bad("missing manifest")
@@ -652,7 +654,11 @@ func (s *Server) extract(ctx context.Context, tr *tar.Reader, domain string, a r
 		}
 	}
 	if a.Files {
-		if err := s.checkSpace(s.cfg.SitesRoot, man.FilesBytes+restoreMargin); err != nil {
+		paths, err := isolation.PathsFor(s.cfg.Root, domain)
+		if err != nil {
+			return nil, errf(rpc.CodeInvalidArgs, err.Error())
+		}
+		if err := s.checkSpace(paths.Code, man.FilesBytes+restoreMargin); err != nil {
 			return nil, err
 		}
 	}
@@ -690,12 +696,12 @@ func (s *Server) extract(ctx context.Context, tr *tar.Reader, domain string, a r
 			}
 			switch hdr.Typeflag {
 			case tar.TypeDir:
-				err = s.restoreDir(site, rel, hdr)
+				err = s.restoreDir(site, rel, hdr, entry.UID)
 			case tar.TypeReg:
 				if written += hdr.Size; hdr.Size < 0 || written > man.FilesBytes {
 					return nil, bad("archive is larger than its manifest")
 				}
-				err = s.restoreFile(ctx, site, rel, hdr, tr)
+				err = s.restoreFile(ctx, site, rel, hdr, tr, entry.UID)
 				res.Files++
 			default:
 				return nil, bad("links and special files are not restored")
@@ -710,33 +716,15 @@ func (s *Server) extract(ctx context.Context, tr *tar.Reader, domain string, a r
 	return res, nil
 }
 
-// restoreOwner follows the file manager's rule. siteUID owns the site folder:
-// when it is a site user, everything restored is that user's, whatever the
-// archive recorded. Otherwise entries the web user owned stay web-user owned
-// and everything else becomes root:<web group>.
-func (s *Server) restoreOwner(siteUID int, h *tar.Header) (uid, gid int) {
-	if siteUID != 0 && siteUID != s.cfg.WebUID {
-		return siteUID, s.cfg.WebGID
-	}
-	if h.Uid == s.cfg.WebUID {
-		return s.cfg.WebUID, s.cfg.WebGID
-	}
-	return 0, s.cfg.WebGID
-}
-
-// ownerUID is the owner of the jail's top directory, 0 if unknown.
-func ownerUID(r *os.Root) int {
-	if fi, err := r.Stat("."); err == nil {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			return int(st.Uid)
-		}
-	}
-	return 0
+// restoreOwner gives every restored file and directory to the site user and
+// meow-web, regardless of what uid/gid the archive carried.
+func (s *Server) restoreOwner(siteUID int, _ *tar.Header) (uid, gid int) {
+	return siteUID, s.cfg.WebGID
 }
 
 func restorePerm(h *tar.Header) fs.FileMode { return fs.FileMode(h.Mode).Perm() &^ 0o002 }
 
-func (s *Server) restoreDir(site *os.Root, rel string, h *tar.Header) error {
+func (s *Server) restoreDir(site *os.Root, rel string, h *tar.Header, siteUID int) error {
 	fi, err := site.Lstat(rel)
 	switch {
 	case err == nil && fi.IsDir():
@@ -754,17 +742,17 @@ func (s *Server) restoreDir(site *os.Root, rel string, h *tar.Header) error {
 		return mapFSErr(err)
 	}
 	defer d.Close()
-	uid, gid := s.restoreOwner(ownerUID(site), h)
+	uid, gid := s.restoreOwner(siteUID, h)
 	if err := d.Chown(uid, gid); err != nil {
 		return mapFSErr(err)
 	}
-	if err := d.Chmod(restorePerm(h)); err != nil {
+	if err := d.Chmod(restorePerm(h) | fs.ModeSetgid); err != nil {
 		return mapFSErr(err)
 	}
 	return nil
 }
 
-func (s *Server) restoreFile(ctx context.Context, site *os.Root, rel string, h *tar.Header, r io.Reader) error {
+func (s *Server) restoreFile(ctx context.Context, site *os.Root, rel string, h *tar.Header, r io.Reader, siteUID int) error {
 	dir, base, err := openParent(site, rel)
 	if err != nil {
 		return err
@@ -783,7 +771,7 @@ func (s *Server) restoreFile(ctx context.Context, site *os.Root, rel string, h *
 	if err != nil {
 		return mapFSErr(err)
 	}
-	uid, gid := s.restoreOwner(ownerUID(site), h)
+	uid, gid := s.restoreOwner(siteUID, h)
 	_, err = io.Copy(f, r)
 	if err == nil {
 		err = f.Chown(uid, gid)

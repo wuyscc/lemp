@@ -165,11 +165,11 @@ func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) error        
 **Interfaces:**
 - Produces: `func (s *Server) openSite(domain string) (*os.Root, isolation.Entry, error)` jailed at `public_html`; `UnknownDomain` → `CodeNotFound`.
 
-- [ ] **Step 1: Failing tests:** write, mkdir, upload and restore all produce owner = entry UID, group = `meow-web` GID, files `0640`, dirs `2750`; a restored archive carrying uid 0 and mode `4755` comes out as the site user without setuid; `fs.read` of `../conf.d/php.ini` is refused; a symlink in `public_html` pointing outside is not followed by read, write or backup.
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Implement. The backup archive format does not change; the space check measures `public_html`'s filesystem.
-- [ ] **Step 4:** Tests pass.
-- [ ] **Step 5:** Commit `fix(helper): keep panel file writes owned by the site`.
+- [x] **Step 1: Failing tests:** write, mkdir, upload and restore all produce owner = entry UID, group = `meow-web` GID, files `0640`, dirs `2750`; a restored archive carrying uid 0 and mode `4755` comes out as the site user without setuid; `fs.read` of `../conf.d/php.ini` is refused; a symlink in `public_html` pointing outside is not followed by read, write or backup.
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Implement. The backup archive format does not change; the space check measures `public_html`'s filesystem.
+- [x] **Step 4:** Tests pass.
+- [x] **Step 5:** Commit `fix(helper): keep panel file writes owned by the site`.
 
 ### Task 6: Cron, logs and monitoring
 

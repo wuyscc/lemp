@@ -92,7 +92,7 @@ func TestTemplatesGolden(t *testing.T) {
 
 			for _, pm := range rpc.PMs {
 				p, err := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: pm, MaxChildren: 10,
-					Ini: map[string]int{"memory_limit": 256, "max_execution_time": 60}}, &s.cfg.PHP[0])
+					Ini: map[string]int{"memory_limit": 256, "max_execution_time": 60}}, &s.cfg.PHP[0], s.cfg.WebUser)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -359,7 +359,7 @@ func TestWritePoolAndRollback(t *testing.T) {
 	}
 	p := filepath.Join(f.pool, "lemp-example.com.conf")
 	conf := readOr(p, "")
-	for _, want := range []string{"[example.com]", "user = nginx", "listen = /run/php/lemp-example.com-php83.sock",
+	for _, want := range []string{"[lemp-example.com]", "user = nginx", "listen = /run/php/lemp-example.com-php83.sock",
 		"php_admin_value[open_basedir] = " + f.www + "/example.com/:/tmp/:" + f.sessions + "/example.com/",
 		"php_admin_value[session.save_path] = " + f.sessions + "/example.com\n", "php_value[memory_limit] = 128M"} {
 		if !strings.Contains(conf, want) {
@@ -556,7 +556,7 @@ func TestSocketPerVersion(t *testing.T) {
 	for _, php := range s.cfg.PHP {
 		ver := php.Ver
 		v, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: ver}, site.Vhost{}, "", &php)
-		p, _ := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1}, &php)
+		p, _ := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1}, &php, s.cfg.WebUser)
 		sock := sockPath(&php, "example.com")
 		if !strings.Contains(v, "fastcgi_pass unix:"+sock+";") || !strings.Contains(p, "listen = "+sock+"\n") {
 			t.Fatalf("vhost/pool socket mismatch for %s", ver)

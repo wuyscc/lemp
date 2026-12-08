@@ -31,11 +31,12 @@ func checkRel(p string, needNonEmpty bool) error {
 // creates in the site tree. The installer layout keeps code root-owned and
 // group-readable by the web group (files 0640, dirs 0750), and makes only the
 // directories PHP must write to (the site root, uploads, caches, ...) owned
-// by the web user. So: under a parent owned by the web user (a writable dir)
-// the new entry inherits that parent's owner and group, so PHP can keep
-// managing what it can already write; anywhere else it is root:<web group>.
+// by the web user. A site with its own user has everything owned by that user.
+// So: under a parent not owned by root the new entry inherits that parent's
+// owner and group, so PHP can keep managing what it can already write;
+// anywhere else it is root:<web group>.
 func (s *Server) newEntryOwner(parentUID, parentGID int) (uid, gid int) {
-	if parentUID == s.cfg.WebUID {
+	if parentUID != 0 {
 		return parentUID, parentGID
 	}
 	return 0, s.cfg.WebGID

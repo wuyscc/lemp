@@ -57,10 +57,12 @@ type Config struct {
 	ToolTimeout   time.Duration // bound on one tools job; default 30m
 	Root          string        // optional root prefix for core packages (tests)
 	ToolRunner    func(ctx context.Context, a rpc.ToolRunArgs, out io.Writer) error
-	OwnedFile     string        // DBs/accounts the helper created (see owned.go); required with a DB engine
-	SELinux       bool          // rhel family: repair /run/nginx.pid's label after `nginx -t`
-	Runner        sys.Runner    // runs systemctl / nginx / php-fpm / core tools
-	Timeout       time.Duration // per-request action timeout; default 60s
+	OwnedFile     string     // DBs/accounts the helper created (see owned.go); required with a DB engine
+	SELinux       bool       // rhel family: repair /run/nginx.pid's label after `nginx -t`
+	Runner        sys.Runner // runs systemctl / nginx / php-fpm / core tools
+	// LookupUser resolves a site user's ids; nil uses the system's accounts.
+	LookupUser func(name string) (uid, gid int, err error)
+	Timeout    time.Duration // per-request action timeout; default 60s
 
 	// OpenTarget and ProbeHostKey connect to remote backup targets; nil uses the
 	// real network (tests inject fakes).
@@ -121,6 +123,9 @@ type Server struct {
 func New(cfg Config) (*Server, error) {
 	if cfg.Runner == nil {
 		return nil, errors.New("helper: no runner")
+	}
+	if cfg.LookupUser == nil {
+		cfg.LookupUser = lookupUser
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 60 * time.Second

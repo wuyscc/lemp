@@ -101,6 +101,7 @@ type PoolIni struct {
 type PoolConfig struct {
 	Header     string // leading comment line; defaults to "; Managed by meow-lemp"
 	Domain     string
+	Name       string // pool section name; defaults to Domain
 	User       string // pool process user & group
 	ListenUser string // socket listen.owner & listen.group; defaults to User
 	Sock       string // unix socket path
@@ -137,9 +138,14 @@ func RenderPool(cfg PoolConfig) string {
 		maxReq = 500
 	}
 
+	name := cfg.Name
+	if name == "" {
+		name = cfg.Domain
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n[%s]\nuser = %s\ngroup = %s\nlisten = %s\nlisten.owner = %s\nlisten.group = %s\nlisten.mode = 0660\n\n",
-		header, cfg.Domain, cfg.User, cfg.User, cfg.Sock, listenUser, listenUser)
+		header, name, cfg.User, cfg.User, cfg.Sock, listenUser, listenUser)
 
 	fmt.Fprintf(&b, "pm = %s\npm.max_children = %d\n", pm, cfg.MaxChildren)
 	switch pm {

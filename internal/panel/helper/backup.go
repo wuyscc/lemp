@@ -710,13 +710,28 @@ func (s *Server) extract(ctx context.Context, tr *tar.Reader, domain string, a r
 	return res, nil
 }
 
-// restoreOwner follows the file manager's rule: entries the web user owned
-// stay web-user owned; everything else becomes root:<web group>.
-func (s *Server) restoreOwner(h *tar.Header) (uid, gid int) {
+// restoreOwner follows the file manager's rule. siteUID owns the site folder:
+// when it is a site user, everything restored is that user's, whatever the
+// archive recorded. Otherwise entries the web user owned stay web-user owned
+// and everything else becomes root:<web group>.
+func (s *Server) restoreOwner(siteUID int, h *tar.Header) (uid, gid int) {
+	if siteUID != 0 && siteUID != s.cfg.WebUID {
+		return siteUID, s.cfg.WebGID
+	}
 	if h.Uid == s.cfg.WebUID {
 		return s.cfg.WebUID, s.cfg.WebGID
 	}
 	return 0, s.cfg.WebGID
+}
+
+// ownerUID is the owner of the jail's top directory, 0 if unknown.
+func ownerUID(r *os.Root) int {
+	if fi, err := r.Stat("."); err == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			return int(st.Uid)
+		}
+	}
+	return 0
 }
 
 func restorePerm(h *tar.Header) fs.FileMode { return fs.FileMode(h.Mode).Perm() &^ 0o002 }
@@ -739,7 +754,7 @@ func (s *Server) restoreDir(site *os.Root, rel string, h *tar.Header) error {
 		return mapFSErr(err)
 	}
 	defer d.Close()
-	uid, gid := s.restoreOwner(h)
+	uid, gid := s.restoreOwner(ownerUID(site), h)
 	if err := d.Chown(uid, gid); err != nil {
 		return mapFSErr(err)
 	}
@@ -768,7 +783,7 @@ func (s *Server) restoreFile(ctx context.Context, site *os.Root, rel string, h *
 	if err != nil {
 		return mapFSErr(err)
 	}
-	uid, gid := s.restoreOwner(h)
+	uid, gid := s.restoreOwner(ownerUID(site), h)
 	_, err = io.Copy(f, r)
 	if err == nil {
 		err = f.Chown(uid, gid)

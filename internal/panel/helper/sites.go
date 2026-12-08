@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/template"
 
 	"meow/internal/core/stack/nginx"
@@ -102,11 +103,13 @@ func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string, p
 	return out, nil
 }
 
-func (s *Server) renderPool(a rpc.PoolArgs, p *state.PHP) (string, error) {
+func (s *Server) renderPool(a rpc.PoolArgs, p *state.PHP, user string) (string, error) {
 	return site.RenderPool(site.PoolConfig{
 		Header:      site.PanelPoolSpec.Header,
 		Domain:      a.Domain,
-		User:        s.cfg.WebUser,
+		Name:        "lemp-" + a.Domain, // distinct from the installer pool it replaces
+		User:        user,
+		ListenUser:  s.cfg.WebUser,
 		Sock:        sockPath(p, a.Domain),
 		PM:          a.PM,
 		MaxChildren: a.MaxChildren,
@@ -169,7 +172,11 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 		auth = s.put(s.cfg.HtpasswdDir, a.Domain, line, 0o640, s.cfg.WebGID)
 	}
 	vhost := s.put(s.cfg.NginxDir, a.Domain+".conf", conf, 0o644, -1)
-	return struct{}{}, s.transact(ctx, []txn.Step{auth, vhost}, "nginx")
+	if err := s.transact(ctx, []txn.Step{auth, vhost}, "nginx"); err != nil {
+		return nil, err
+	}
+	s.dropInstallerPools(ctx, a.Domain)
+	return struct{}{}, nil
 }
 
 func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -191,7 +198,11 @@ func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, err
 		s.remove(s.cfg.NginxDir, a.Domain+".conf"),
 		s.remove(s.cfg.HtpasswdDir, a.Domain),
 	}
-	return struct{}{}, s.transact(ctx, steps, "nginx")
+	if err := s.transact(ctx, steps, "nginx"); err != nil {
+		return nil, err
+	}
+	s.dropInstallerPools(ctx, a.Domain)
+	return struct{}{}, nil
 }
 
 func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -209,11 +220,15 @@ func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error
 	if p == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "php version not installed")
 	}
-	conf, err := s.renderPool(a, p)
+	user, uid, gid, err := s.siteUser(a.Domain)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureSessionDir(a.Domain); err != nil {
+	conf, err := s.renderPool(a, p, user)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureSessionDir(a.Domain, uid, gid); err != nil {
 		return nil, err
 	}
 	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1)}, "php-fpm:"+p.Ver)
@@ -296,11 +311,11 @@ func (s *Server) ensureDocRoot(domain, root string) error {
 	return nil
 }
 
-// ensureSessionDir creates <SessionDir>/<domain> (0700, web user) via
+// ensureSessionDir creates <SessionDir>/<domain> (0700, the pool's user) via
 // os.Root. An existing entry must be a real directory, not a symlink. It is
 // kept when the pool is deleted (a version switch deletes the old pool after
 // the new one is live, and sessions must survive that).
-func (s *Server) ensureSessionDir(domain string) error {
+func (s *Server) ensureSessionDir(domain string, uid, gid int) error {
 	r, err := os.OpenRoot(s.cfg.SessionDir)
 	if err != nil {
 		return errf(rpc.CodeIO, err.Error())
@@ -312,12 +327,13 @@ func (s *Server) ensureSessionDir(domain string) error {
 		if err != nil || !fi.IsDir() {
 			return errf(rpc.CodePathEscape, "session dir exists and is not a directory")
 		}
-		return nil
-	}
-	if err != nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) == uid {
+			return nil
+		}
+	} else if err != nil {
 		return errf(rpc.CodeIO, err.Error())
 	}
-	if err := r.Chown(domain, s.cfg.WebUID, s.cfg.WebGID); err != nil {
+	if err := chownSessions(r, domain, uid, gid); err != nil {
 		return errf(rpc.CodeIO, err.Error())
 	}
 	return nil

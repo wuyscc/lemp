@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/composer"
@@ -290,6 +291,20 @@ func (s *Stack) Certbot() *certbot.Manager {
 		Email:    s.opts.SSLEmail,
 		Yes:      s.opts.Yes,
 		Root:     s.opts.Root,
+	}
+}
+
+// Isolation returns the host setup for isolated sites. EnsureDistro and LoadEnv
+// must have run.
+func (s *Stack) Isolation() isolation.Host {
+	return isolation.Host{
+		Runner:     s.opts.Runner,
+		Root:       s.opts.Root,
+		Layout:     s.Layout,
+		Txn:        s.Txn(),
+		PHP:        s.Env.PHP,
+		PHPService: s.Distro.PHPFPMService,
+		SitesRoot:  s.Site().GetRoot(),
 	}
 }
 

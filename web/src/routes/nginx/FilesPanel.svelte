@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FilePlus, FileText } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -25,7 +26,6 @@
 	} = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
 
 	let newName = $state('');
 	let newError = $state('');
@@ -48,7 +48,7 @@
 
 <Panel title="Files" count={files.length}>
 	<div class="grid gap-3">
-		{#if listError}<p role="alert" class={alert}>{listError}</p>{/if}
+		{#if listError}<Alert.Root variant="destructive">{listError}</Alert.Root>{/if}
 		{#if files.length === 0}
 			<p class="text-xs text-muted-foreground">No editable nginx files yet.</p>
 		{:else}
@@ -69,7 +69,7 @@
 				{/each}
 			</ul>
 		{/if}
-		{#if discardFor}<p role="alert" class={alert}>You have unsaved changes. Choose again to discard them.</p>{/if}
+		{#if discardFor}<Alert.Root variant="destructive">You have unsaved changes. Choose again to discard them.</Alert.Root>{/if}
 		<form onsubmit={createFile} class="grid gap-2 border-t pt-3" novalidate>
 			<Field id="ng-new" label="New file" error={newError} hint="NAME.conf or snippets/NAME.conf">
 				<Input id="ng-new" bind:value={newName} placeholder="snippets/extra.conf" autocomplete="off" spellcheck="false" class="font-mono text-xs" aria-invalid={!!newError} />

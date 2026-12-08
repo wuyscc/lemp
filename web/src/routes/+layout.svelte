@@ -8,7 +8,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import MeowLogo from '#lib/components/MeowLogo.svelte';
-	import Toaster from '#lib/components/Toaster.svelte';
+	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { logout as apiLogout } from '#lib/api/auth.js';
 	import { moreNav, nav, primaryNav } from '#lib/nav.js';
 	import { schemes, setScheme, theme } from '#lib/theme.svelte.js';

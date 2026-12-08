@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { invalidateAll } from '$app/navigation';
@@ -144,7 +145,7 @@
 		<Field id="en-code" label="Code" error={$sErrors.code}>
 			<Input id="en-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={7} bind:value={$sForm.code} aria-invalid={$sErrors.code ? 'true' : undefined} disabled={!setup} />
 		</Field>
-		{#if setupError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{setupError}</p>{/if}
+		{#if setupError}<Alert.Root variant="destructive">{setupError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (setupOpen = false)}>Cancel</Button>
 			<Button type="submit" class={btn} disabled={$sSubmitting || !setup}><KeyRound />Verify and enable</Button>
@@ -161,7 +162,7 @@
 		<Field id="dis-code" label="Code or recovery code" error={$dErrors.code}>
 			<Input id="dis-code" name="code" autocomplete="one-time-code" bind:value={$dForm.code} aria-invalid={$dErrors.code ? 'true' : undefined} />
 		</Field>
-		{#if disableError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{disableError}</p>{/if}
+		{#if disableError}<Alert.Root variant="destructive">{disableError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (disableOpen = false)}>Cancel</Button>
 			<Button type="submit" variant="destructive" class={btn} disabled={$dSubmitting}>Disable 2FA</Button>
@@ -175,7 +176,7 @@
 		<Field id="rg-code" label="Code" error={$rErrors.code}>
 			<Input id="rg-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={7} bind:value={$rForm.code} aria-invalid={$rErrors.code ? 'true' : undefined} />
 		</Field>
-		{#if regenError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{regenError}</p>{/if}
+		{#if regenError}<Alert.Root variant="destructive">{regenError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (regenOpen = false)}>Cancel</Button>
 			<Button type="submit" class={btn} disabled={$rSubmitting}>Generate</Button>

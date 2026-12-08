@@ -1,4 +1,5 @@
 <script lang="ts">
+ import * as Alert from '#lib/components/ui/alert/index.js';
  import SegTabs from '#lib/components/SegTabs.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { ChevronLeft } from '@lucide/svelte';
@@ -42,10 +43,10 @@
 </PageHeader>
 
 {#if data.site.imported}
-	<p role="status" class="mb-4 border border-primary px-3 py-2 text-xs">
+	<Alert.Root role="status" variant="notice" class="mb-4">
 		Imported from the installer. Its nginx config is unchanged. The first save here re-renders it in the panel's format and replaces any custom
 		nginx directives, redirects or basic auth that config had; check the Redirects & access tab first.
-	</p>
+	</Alert.Root>
 {/if}
 
 <div class="border bg-card p-4">

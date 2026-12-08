@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { onMount } from 'svelte';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -11,7 +12,7 @@
 	import { ApiError } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
 	import { createJobPoller } from '#lib/jobs.svelte.js';
-	import { toast } from '#lib/toast.svelte.js';
+	import { toast } from '#lib/toast.js';
 	import { iniFromApi, iniSchema, iniToApi } from '#lib/schemas/php.js';
 	import { addPhpExtensions, listPhpExtensions, removePhpExtension, updatePhpIni, getPhpInfo, type PhpInfo } from '#lib/api/php.js';
 	import { STATE_LABEL } from '#lib/api/tools.js';
@@ -175,7 +176,7 @@
 	</div>
 	<form method="POST" use:enhance novalidate class="grid gap-4 p-4">
 		<IniFields {current} bind:ini={$form} errors={$errors as never} {limits} prefix="php{version.version}" />
-		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 		<div class="flex items-center gap-3">
 			<Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Save />Save</Button>
 			{#if saved}<span role="status" class="text-xs text-ok">Saved</span>{/if}
@@ -192,7 +193,7 @@
 			{/if}
 		</div>
 
-		{#if extError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{extError}</p>{/if}
+		{#if extError}<Alert.Root variant="destructive">{extError}</Alert.Root>{/if}
 		{#if extJobState !== null}
 			<div class="border bg-background p-2.5 text-xs">
 				<div class="mb-1 flex items-center justify-between text-[10px] tracking-[0.12em] text-muted-foreground uppercase">

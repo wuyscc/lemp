@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { Download } from '@lucide/svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -35,14 +36,14 @@
 </script>
 
 {#if candidates.length > 0}
-	<div role="status" class="mb-4 flex flex-wrap items-center justify-between gap-3 border border-primary px-3 py-2 text-sm">
+	<Alert.Root role="status" variant="notice" layout="bar" class="mb-4 text-sm">
 		<p>
 			{candidates.length}
 			{candidates.length === 1 ? 'site was' : 'sites were'} created with the installer (<code>meow site add</code>) and
 			{candidates.length === 1 ? 'is' : 'are'} not in the panel yet.
 		</p>
 		<Button variant="outline" onclick={show} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Download />Import existing sites</Button>
-	</div>
+	</Alert.Root>
 
 	<Modal bind:open title="Import existing sites">
 		<div class="grid gap-4">
@@ -66,7 +67,7 @@
 					</li>
 				{/each}
 			</ul>
-			{#if error}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{error}</p>{/if}
+			{#if error}<Alert.Root variant="destructive">{error}</Alert.Root>{/if}
 			<div class="flex justify-end gap-2">
 				<Button variant="outline" onclick={() => (open = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 				<Button onclick={run} disabled={busy || picked.length === 0} class="text-[11px] tracking-[0.14em] uppercase"><Download />Import {picked.length}</Button>

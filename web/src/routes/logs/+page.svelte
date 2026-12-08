@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { tick } from 'svelte';
 	import { ArrowDown, Radio, Search } from '@lucide/svelte';
@@ -140,7 +141,7 @@
 		<Button type="submit" variant="outline" class="h-9 text-[11px] tracking-[0.14em] uppercase"><Search />Search</Button>
 	</form>
 
-	{#if error}<p role="alert" class="mb-4 border border-destructive px-3 py-2 text-xs text-destructive">{error}</p>{/if}
+	{#if error}<Alert.Root variant="destructive" class="mb-4">{error}</Alert.Root>{/if}
 
 	<div class="relative border bg-card">
 		<!-- A scrollable region must be keyboard-focusable. -->

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { onMount } from 'svelte';
 	import { Eye, Power, PowerOff, RotateCcw, Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -23,7 +24,6 @@
 	let { site }: { site: Site } = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
 
 	let data = $state<SiteSnippets | null>(null);
 	let loadError = $state('');
@@ -117,16 +117,16 @@
 	}
 </script>
 
-{#if loadError}<p role="alert" class="{alert} mb-4">{loadError}</p>{/if}
+{#if loadError}<Alert.Root variant="destructive" class="mb-4">{loadError}</Alert.Root>{/if}
 
 {#if warning}
-	<div role="alert" class="mb-4 grid gap-2 border border-primary px-3 py-2 text-xs">
+	<Alert.Root variant="notice" class="mb-4 gap-2">
 		<p>{data?.warning_message}</p>
 		{#if warning === 'vhost_user_edited'}
 			<div class="flex flex-wrap items-center gap-2">
 				{#if resetAsk}
 					<span>This discards your hand edits to the site's nginx config.</span>
-					<Button variant="outline" size="sm" disabled={busy} onclick={resetVhost} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><RotateCcw />Discard edits and reset</Button>
+					<Button size="sm" disabled={busy} onclick={resetVhost} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><RotateCcw />Discard edits and reset</Button>
 					<Button variant="outline" size="sm" onclick={() => (resetAsk = false)} class={btn}>Cancel</Button>
 				{:else}
 					<Button variant="outline" size="sm" disabled={busy} onclick={() => (resetAsk = true)} class={btn}><RotateCcw />Reset to template</Button>
@@ -134,7 +134,7 @@
 				{/if}
 			</div>
 		{/if}
-	</div>
+	</Alert.Root>
 {/if}
 
 {#if data}
@@ -156,7 +156,7 @@
 					<div id="{id}-body" class="grid gap-4 border-t px-4 py-4">
 						<SnippetVarsForm vars={s.vars} bind:values {errors} prefix={id} />
 						{#if actionError}
-							<div role="alert" class={alert}><pre class="font-mono text-xs break-words whitespace-pre-wrap">{actionError}</pre></div>
+							<Alert.Root variant="destructive"><pre class="font-mono text-xs break-words whitespace-pre-wrap">{actionError}</pre></Alert.Root>
 						{/if}
 						{#if preview}
 							{#each preview.files as f (f.name)}

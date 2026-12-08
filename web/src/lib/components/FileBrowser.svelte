@@ -1,8 +1,10 @@
 <script lang="ts">
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import * as Breadcrumb from '#lib/components/ui/breadcrumb/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { ChevronRight, File as FileIcon, Folder, FolderPlus, Link, Pencil, RefreshCw, Save, TextCursorInput, Trash2, Upload } from '@lucide/svelte';
+	import { File as FileIcon, Folder, FolderPlus, Link, Pencil, RefreshCw, Save, TextCursorInput, Trash2, Upload } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -33,8 +35,7 @@
 	let { siteId, domain }: { siteId: number; domain: string } = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	let path = $state('');
 	let listing = $state<FileListing | null>(null);
@@ -265,13 +266,25 @@
 	const sel = $derived(crumbs(path));
 </script>
 
-<nav aria-label="Folder" class="flex flex-wrap items-center gap-1 pb-3 text-sm">
-	<button type="button" class="font-medium hover:text-primary {sel.length === 0 ? 'text-foreground' : 'text-muted-foreground'}" aria-current={sel.length === 0 ? 'page' : undefined} onclick={() => (path = '')}>{domain}</button>
-	{#each sel as c, i (c.path)}
-		<ChevronRight class="size-3.5 text-muted-foreground" aria-hidden="true" />
-		<button type="button" class="hover:text-primary {i === sel.length - 1 ? 'font-medium' : 'text-muted-foreground'}" aria-current={i === sel.length - 1 ? 'page' : undefined} onclick={() => (path = c.path)}>{c.name}</button>
-	{/each}
-</nav>
+{#snippet crumb(name: string, to: string, current: boolean, cls: string)}
+	<Breadcrumb.Item class="min-w-0">
+		<Breadcrumb.Link class="text-left wrap-anywhere hover:text-primary {cls}">
+			{#snippet child({ props })}
+				<button type="button" class={props.class} data-slot="breadcrumb-link" aria-current={current ? 'page' : undefined} onclick={() => (path = to)}>{name}</button>
+			{/snippet}
+		</Breadcrumb.Link>
+	</Breadcrumb.Item>
+{/snippet}
+
+<Breadcrumb.Root aria-label="Folder" class="pb-3">
+	<Breadcrumb.List class="gap-1 sm:gap-1">
+		{@render crumb(domain, '', sel.length === 0, sel.length === 0 ? 'font-medium text-foreground' : 'font-medium')}
+		{#each sel as c, i (c.path)}
+			<Breadcrumb.Separator />
+			{@render crumb(c.name, c.path, i === sel.length - 1, i === sel.length - 1 ? 'font-medium text-foreground' : '')}
+		{/each}
+	</Breadcrumb.List>
+</Breadcrumb.Root>
 
 <div class="flex flex-wrap items-center gap-2 pb-3">
 	<input bind:this={picker} type="file" multiple class="sr-only" tabindex="-1" aria-label="Choose files to upload" onchange={picked} />
@@ -281,54 +294,54 @@
 	<span class="text-xs text-muted-foreground">Uploads up to {fmtSize(MAX_UPLOAD_BYTES)}; the editor opens text files up to {fmtSize(MAX_EDIT_BYTES)}.</span>
 </div>
 
-{#if error}<p role="alert" class="mb-3 border border-destructive px-3 py-2 text-xs text-destructive">{error}</p>{/if}
+{#if error}<Alert.Root variant="destructive" class="mb-3">{error}</Alert.Root>{/if}
 {#if notice}<p role="status" class="mb-3 text-xs text-ok">{notice}</p>{/if}
 
 {#if listing && listing.entries.length === 0}
 	<div class="border bg-card p-8 text-center text-sm">This folder is empty.</div>
 {:else if listing}
 	<div class="border bg-card">
-		<Table class="w-full text-sm max-md:block">
-			<thead class="border-b max-md:sr-only">
-				<tr>
-					<th scope="col" class={th}>Name</th>
-					<th scope="col" class={th}>Size</th>
-					<th scope="col" class={th}>Modified</th>
-					<th scope="col" class={th}>Mode</th>
-					<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody class="max-md:block">
+		<Table.Root class="max-md:block">
+			<Table.Header class="max-md:sr-only">
+				<Table.Row>
+					<Table.Head>Name</Table.Head>
+					<Table.Head>Size</Table.Head>
+					<Table.Head>Modified</Table.Head>
+					<Table.Head>Mode</Table.Head>
+					<Table.Head><span class="sr-only">Actions</span></Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body class="max-md:block">
 				{#each listing.entries as e (e.name)}
-					<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-						<td class="{td} font-medium">
+					<Table.Row class="max-md:block max-md:p-3">
+						<Table.Cell class="{td} font-medium">
 							<span class="inline-flex items-center gap-2">
 								{#if e.type === 'dir'}
-									<Folder class="size-4 text-primary" aria-label="Folder" />
-									<button type="button" class="hover:underline" onclick={() => open(e)}>{e.name}</button>
+									<Folder class="size-4 shrink-0 text-primary" aria-label="Folder" />
+									<button type="button" class="text-left hover:underline" onclick={() => open(e)}>{e.name}</button>
 								{:else if e.type === 'symlink'}
-									<Link class="size-4 text-muted-foreground" aria-label="Symbolic link" />
+									<Link class="size-4 shrink-0 text-muted-foreground" aria-label="Symbolic link" />
 									<span>{e.name}</span><Chip>link</Chip>
 								{:else}
-									<FileIcon class="size-4 text-muted-foreground" aria-label="File" />
-									{#if canEdit(e)}<button type="button" class="hover:underline" onclick={() => edit(e)}>{e.name}</button>{:else}<span>{e.name}</span>{/if}
+									<FileIcon class="size-4 shrink-0 text-muted-foreground" aria-label="File" />
+									{#if canEdit(e)}<button type="button" class="text-left hover:underline" onclick={() => edit(e)}>{e.name}</button>{:else}<span>{e.name}</span>{/if}
 								{/if}
 							</span>
-						</td>
-						<td class="{td} text-muted-foreground">{e.type === 'dir' ? '' : fmtSize(e.size)}</td>
-						<td class="{td} text-muted-foreground"><time datetime={e.modified}>{fmtDate(e.modified)}</time></td>
-						<td class="{td} text-muted-foreground tabular-nums">{e.mode}</td>
-						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+						</Table.Cell>
+						<Table.Cell class="{td} text-muted-foreground">{e.type === 'dir' ? '' : fmtSize(e.size)}</Table.Cell>
+						<Table.Cell class="{td} text-muted-foreground"><time datetime={e.modified}>{fmtDate(e.modified)}</time></Table.Cell>
+						<Table.Cell class="{td} text-muted-foreground tabular-nums">{e.mode}</Table.Cell>
+						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 							<span class="inline-flex gap-1">
 								{#if canEdit(e)}<Button variant="outline" size="icon-sm" aria-label="Edit {e.name}" onclick={() => edit(e)}><Pencil /></Button>{/if}
 								{#if e.type !== 'other'}<Button variant="outline" size="icon-sm" aria-label="Rename {e.name}" onclick={() => startRename(e)}><TextCursorInput /></Button>{/if}
 								<Button variant="outline" size="icon-sm" aria-label="Delete {e.name}" onclick={() => startDelete(e)}><Trash2 /></Button>
 							</span>
-						</td>
-					</tr>
+						</Table.Cell>
+					</Table.Row>
 				{/each}
-			</tbody>
-		</Table>
+			</Table.Body>
+		</Table.Root>
 	</div>
 	{#if listing.truncated}<p class="pt-2 text-xs text-muted-foreground">Only the first entries are shown.</p>{/if}
 {:else if loading}
@@ -355,7 +368,7 @@
 		<Field id="fb-folder" label="Folder name" error={$fErrors.name} hint="Created in /{path}">
 			<Input id="fb-folder" bind:value={$fForm.name} autocomplete="off" spellcheck="false" aria-invalid={$fErrors.name ? 'true' : undefined} aria-describedby="fb-folder-hint{$fErrors.name ? ' fb-folder-err' : ''}" />
 		</Field>
-		{#if folderError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{folderError}</p>{/if}
+		{#if folderError}<Alert.Root variant="destructive">{folderError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (folderOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$fSubmitting} class={btn}><FolderPlus />Create</Button>
@@ -368,7 +381,7 @@
 		<Field id="fb-rename" label="New name" error={$rErrors.name} hint="Renaming {renaming?.name}. Same folder only; an existing name is never replaced.">
 			<Input id="fb-rename" bind:value={$rForm.name} autocomplete="off" spellcheck="false" aria-invalid={$rErrors.name ? 'true' : undefined} aria-describedby="fb-rename-hint{$rErrors.name ? ' fb-rename-err' : ''}" />
 		</Field>
-		{#if renameError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{renameError}</p>{/if}
+		{#if renameError}<Alert.Root variant="destructive">{renameError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (renaming = null)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$rSubmitting} class={btn}>Rename</Button>
@@ -379,16 +392,16 @@
 <Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete {toDelete?.type === 'dir' ? 'folder' : 'file'}">
 	<form class="grid gap-4" onsubmit={(e) => { e.preventDefault(); if (!needTyped || typed === toDelete?.name) void remove(); }}>
 		{#if needTyped}
-			<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">
-				<strong>{toDelete?.name}</strong> is not empty. This permanently deletes the folder and everything inside it.
-			</p>
+			<Alert.Root variant="destructive">
+				<Alert.Description><strong>{toDelete?.name}</strong> is not empty. This permanently deletes the folder and everything inside it.</Alert.Description>
+			</Alert.Root>
 			<Field id="fb-del-confirm" label="Type the folder name to confirm">
 				<Input id="fb-del-confirm" bind:value={typed} autocomplete="off" spellcheck="false" placeholder={toDelete?.name} />
 			</Field>
 		{:else}
 			<p class="text-sm">Delete <strong>{toDelete?.name}</strong>? This cannot be undone.</p>
 		{/if}
-		{#if deleteError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{deleteError}</p>{/if}
+		{#if deleteError}<Alert.Root variant="destructive">{deleteError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={busy || (needTyped && typed !== toDelete?.name)} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />{needTyped ? 'Delete everything' : 'Delete'}</Button>
@@ -399,7 +412,7 @@
 <Modal bind:open={() => replace !== null, (v) => { if (!v) replace = null; }} title="Replace file">
 	<div class="grid gap-4">
 		<p class="text-sm"><strong>{replace?.name}</strong> already exists in this folder. Replace it? Its owner and permissions are kept.</p>
-		{#if replaceError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{replaceError}</p>{/if}
+		{#if replaceError}<Alert.Root variant="destructive">{replaceError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (replace = null)} class={btn}>Cancel</Button>
 			<Button disabled={uploading} onclick={confirmReplace} class={btn}><Upload />Replace</Button>
@@ -411,8 +424,8 @@
 	<div class="grid gap-3">
 		<label for="fb-editor" class="sr-only">Contents of {editing?.path}</label>
 		<Textarea id="fb-editor" bind:value={text} spellcheck="false" autocomplete="off" wrap="off" class="field-sizing-fixed h-[55vh] resize-none font-mono text-xs" />
-		{#if discardWarn}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">You have unsaved changes. Close again to discard them.</p>{/if}
-		{#if editError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{editError}</p>{/if}
+		{#if discardWarn}<Alert.Root variant="destructive">You have unsaved changes. Close again to discard them.</Alert.Root>{/if}
+		{#if editError}<Alert.Root variant="destructive">{editError}</Alert.Root>{/if}
 		<div class="flex items-center justify-between gap-2">
 			<span class="text-xs text-muted-foreground">{dirty ? 'Unsaved changes' : 'No changes'} · mode {editing?.mode}</span>
 			<span class="flex gap-2">

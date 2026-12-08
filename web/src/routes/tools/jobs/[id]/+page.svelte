@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { tick } from 'svelte';
 	import { ArrowDown, ArrowLeft, Check, Copy, Download } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -112,10 +113,10 @@
 </PageHeader>
 
 {#if poller.result?.kind === 'gone'}
-	<div role="alert" class="border bg-card p-8 text-center text-sm">
+	<Alert.Root class="justify-items-center gap-4 p-8 text-center text-sm">
 		<p>The helper no longer knows this job. Jobs are kept in memory only and are forgotten when the helper restarts.</p>
-		<Button variant="outline" href="/tools" class="mt-4 h-9 text-[11px] tracking-[0.14em] uppercase">Back to Tools</Button>
-	</div>
+		<Button variant="outline" href="/tools" class="h-9 text-[11px] tracking-[0.14em] uppercase">Back to Tools</Button>
+	</Alert.Root>
 {:else}
 	<Panel title="Output">
 		<div class="grid gap-3">
@@ -135,9 +136,9 @@
 				</Button>
 			</div>
 
-			{#if pollError || copyError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{pollError || copyError}</p>{/if}
+			{#if pollError || copyError}<Alert.Root variant="destructive">{pollError || copyError}</Alert.Root>{/if}
 			{#if poller.result?.kind === 'timeout'}
-				<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">The job ran longer than 30 minutes and was stopped.</p>
+				<Alert.Root variant="destructive">The job ran longer than 30 minutes and was stopped.</Alert.Root>
 			{/if}
 
 			<div class="relative border bg-background">
@@ -154,7 +155,7 @@
 			</div>
 
 			{#if poller.job && SITE_TOOLS.includes(poller.job.tool) && poller.job.state === 'ok' && poller.job.domain}
-				<div role="status" class="flex flex-wrap items-center justify-between gap-3 border px-3 py-2 text-sm">
+				<Alert.Root role="status" layout="bar" class="text-sm">
 					{#if imported}
 						<p>{imported.domain} is in the panel.</p>
 						<Button variant="outline" href="/sites/{imported.id}" class="h-9 text-[11px] tracking-[0.14em] uppercase">Open site</Button>
@@ -165,7 +166,7 @@
 						</p>
 						<Button variant="outline" disabled={importing} onclick={importSite} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Download />Import into panel</Button>
 					{/if}
-				</div>
+				</Alert.Root>
 			{/if}
 		</div>
 	</Panel>

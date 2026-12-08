@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { onMount } from 'svelte';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -119,7 +120,7 @@
 						{#if $errors[name]}<p id="{name}-err" class="text-xs text-destructive">{$errors[name]}</p>{/if}
 					</div>
 				{/each}
-				{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+				{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 				<Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase">
 					<LogIn />Sign in
 				</Button>
@@ -161,7 +162,7 @@
 						<p class="text-xs text-muted-foreground">{recovery ? 'Enter one of your unused recovery codes.' : 'Enter the 6-digit code from your authenticator app.'}</p>
 					</div>
 				{/if}
-				{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+				{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 				{#if showTotpForm}
 					<Button type="submit" disabled={$mSubmitting || passkeyPending} class="h-9 text-[11px] tracking-[0.14em] uppercase"><KeyRound />Verify</Button>
 				{/if}

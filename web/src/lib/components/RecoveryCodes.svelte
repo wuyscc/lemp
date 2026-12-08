@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Check, Copy, Download } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { copyText } from '#lib/api/security.js';
@@ -28,9 +29,9 @@
 	title="Recovery codes"
 >
 	<div class="grid gap-4">
-		<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">
+		<Alert.Root variant="destructive">
 			These codes are shown only once and cannot be shown again. Each one signs you in once if you lose your authenticator. Store them somewhere safe.
-		</p>
+		</Alert.Root>
 		<ul class="grid grid-cols-2 gap-x-4 gap-y-1 border bg-background px-3 py-2 text-sm select-all">
 			{#each codes ?? [] as c}<li><code>{c}</code></li>{/each}
 		</ul>

@@ -1,12 +1,14 @@
 <script lang="ts">
+	import Pager from '#lib/components/Pager.svelte';
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ArrowDown, ArrowUp, LayoutGrid, List, Plus, Power, Search, Trash2 } from '@lucide/svelte';
+	import { LayoutGrid, List, Plus, Power, Search, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -14,6 +16,7 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
+	import SortHeader from '#lib/components/SortHeader.svelte';
 	import RedirectsEditor from '#lib/components/RedirectsEditor.svelte';
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
@@ -24,7 +27,7 @@
 	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { runTool } from '#lib/api/tools.js';
 	import { requestError } from '#lib/errors.js';
-	import { toast } from '#lib/toast.svelte.js';
+	import { toast } from '#lib/toast.js';
 	import ImportSites from '#lib/components/ImportSites.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 
@@ -68,7 +71,6 @@
 		goto(u);
 	}
 	const toggleSort = (f: string) => go({ sort: sort === f ? `-${f}` : f === 'domain' && sort === `-${f}` ? null : f });
-	const ariaSort = (f: string) => (sort === f ? 'ascending' : sort === `-${f}` ? 'descending' : 'none');
 
 	const cols = [
 		['domain', 'Domain'],
@@ -167,7 +169,7 @@
 		preset = data.php.length > 0 ? 'php' : 'static';
 		createOpen = true;
 	}
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 </script>
 
 <svelte:head><title>Sites · meow</title></svelte:head>
@@ -268,34 +270,29 @@
 		</div>
 	{:else}
 		<div class="border bg-card">
-			<Table class="w-full text-sm max-md:block">
-				<thead class="border-b max-md:sr-only">
-					<tr>
+			<Table.Root class="max-md:block">
+				<Table.Header class="max-md:sr-only">
+					<Table.Row>
 						{#each cols as [f, label]}
-							<th scope="col" aria-sort={ariaSort(f)} class="p-0">
-								<button type="button" onclick={() => toggleSort(f)} class="{th} flex w-full items-center gap-1 hover:text-foreground">
-									{label}
-									{#if sort === f}<ArrowUp class="size-3" />{:else if sort === `-${f}`}<ArrowDown class="size-3" />{/if}
-								</button>
-							</th>
+							<SortHeader field={f} {label} {sort} ontoggle={toggleSort} />
 						{/each}
-						<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-					</tr>
-				</thead>
-				<tbody class="max-md:block">
+						<Table.Head><span class="sr-only">Actions</span></Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body class="max-md:block">
 					{#each data.sites as s (s.id)}
-						<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-							<td class="px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5">
+						<Table.Row class="max-md:block max-md:p-3">
+							<Table.Cell class={td}>
 								<a href="/sites/{s.id}" class="font-medium text-primary underline-offset-4 hover:underline">{s.domain}</a>
-							</td>
-							<td class="px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5">
+							</Table.Cell>
+							<Table.Cell class={td}>
 								<span class="text-muted-foreground md:hidden">PHP </span>{s.php_version || 'none'}
-							</td>
-							<td class="px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5"><StatusBadge status={s.status} /></td>
-							<td class="px-3 py-2 text-muted-foreground max-md:block max-md:px-0 max-md:py-0.5">
+							</Table.Cell>
+							<Table.Cell class={td}><StatusBadge status={s.status} /></Table.Cell>
+							<Table.Cell class="{td} text-muted-foreground">
 								<span class="md:hidden">Created </span><time datetime={s.created_at}>{s.created_at.slice(0, 10)}</time>
-							</td>
-							<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+							</Table.Cell>
+							<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 								<span class="inline-flex items-center gap-1">
 									<Button
 										variant="outline"
@@ -310,20 +307,14 @@
 										<Trash2 />
 									</Button>
 								</span>
-							</td>
-						</tr>
+							</Table.Cell>
+						</Table.Row>
 					{/each}
-				</tbody>
-			</Table>
+				</Table.Body>
+			</Table.Root>
 		</div>
 	{/if}
-	<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
-		<span>{data.meta.total} {data.meta.total === 1 ? 'site' : 'sites'} · page {data.meta.page} of {Math.max(data.meta.total_pages, 1)}</span>
-		<span class="flex gap-2">
-			<Button variant="outline" size="sm" disabled={data.meta.page <= 1} onclick={() => go({ page: String(data.meta.page - 1) })}>Previous</Button>
-			<Button variant="outline" size="sm" disabled={data.meta.page >= data.meta.total_pages} onclick={() => go({ page: String(data.meta.page + 1) })}>Next</Button>
-		</span>
-	</nav>
+	<Pager meta={data.meta} noun="site" ongo={go} />
 {/if}
 
 <DeleteSiteDialog bind:site={toDelete} ondone={() => invalidateAll()} />
@@ -353,7 +344,7 @@
 					<Checkbox bind:checked={pDb} />Create a database and user
 				</label>
 			{/if}
-			{#if pError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{pError}</p>{/if}
+			{#if pError}<Alert.Root variant="destructive">{pError}</Alert.Root>{/if}
 			<div class="flex justify-end gap-2">
 				<Button type="button" variant="outline" disabled={pBusy || $submitting} onclick={() => (createOpen = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 				<Button type="submit" disabled={pBusy} class="text-[11px] tracking-[0.14em] uppercase"><Plus />Install {preset === 'wordpress' ? 'WordPress' : 'Laravel'}</Button>
@@ -376,7 +367,7 @@
 		</Field>
 		<RedirectsEditor bind:redirects={$form.redirects} maxRedirects={siteRules.max_redirects} errors={$errors.redirects as never} prefix="new-redirect" />
 		<AuthFields bind:enabled={$form.auth_enabled} bind:user={$form.auth_user} bind:password={$form.auth_password} errors={$errors} prefix="new-auth" />
-		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" disabled={pBusy || $submitting} onclick={() => (createOpen = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 			<Button type="submit" disabled={$submitting} class="text-[11px] tracking-[0.14em] uppercase"><Plus />Add site</Button>

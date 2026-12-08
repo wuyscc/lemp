@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { FileCheck2, Play, RefreshCw, RotateCw, Square, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -10,7 +11,7 @@
 	import ServiceBadge from '#lib/components/ServiceBadge.svelte';
 	import { requestError } from '#lib/errors.js';
 	import { serviceAction, testServiceConfig, type Service, type ServiceAction } from '#lib/api/system.js';
-	import { toast } from '#lib/toast.svelte.js';
+	import { toast } from '#lib/toast.js';
 
 	let { data } = $props();
 	let busy = $state<string | null>(null); // "unit action"
@@ -20,8 +21,7 @@
 	let testResult = $state<{ service: Service; ok: boolean; output: string } | null>(null);
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 	const KIND = { nginx: 'Web server', 'php-fpm': 'PHP-FPM', database: 'Database' } as const;
 
 	async function run(s: Service, action: ServiceAction) {
@@ -71,11 +71,11 @@
 	<Button variant="outline" onclick={refresh} disabled={refreshing} class="h-9 {btn}"><RefreshCw />Refresh</Button>
 </PageHeader>
 
-{#if error}<p role="alert" class="mb-4 border border-destructive px-3 py-2 text-xs text-destructive">{error}</p>{/if}
+{#if error}<Alert.Root variant="destructive" class="mb-4">{error}</Alert.Root>{/if}
 
 {#if testResult}
-	<div class="mb-4 border bg-card p-3 text-xs {testResult.ok ? 'border-ok/50' : 'border-destructive'}">
-		<div class="mb-1.5 flex items-center justify-between gap-2">
+	<Alert.Root role={undefined} class="mb-4 gap-1.5 p-3 {testResult.ok ? 'border-ok/50' : 'border-destructive'}">
+		<div class="flex items-center justify-between gap-2">
 			<div class="flex items-center gap-2 text-[10px] tracking-[0.14em] uppercase">
 				<span class="font-medium">{testResult.service.name} ({testResult.service.unit}) config test</span>
 				<span class={testResult.ok ? 'text-ok' : 'text-destructive'}>{testResult.ok ? 'OK' : 'Failed'}</span>
@@ -90,29 +90,29 @@
 			</button>
 		</div>
 		<pre class="max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">{testResult.output || (testResult.ok ? 'Syntax OK' : 'Test failed with no output')}</pre>
-	</div>
+	</Alert.Root>
 {/if}
 
 {#if data.error}
 	<HelperUnavailable />
 {:else}
 <div class="border bg-card">
-	<Table class="w-full text-sm max-md:block">
-		<thead class="border-b max-md:sr-only">
-			<tr>
-				<th scope="col" class={th}>Service</th>
-				<th scope="col" class={th}>Type</th>
-				<th scope="col" class={th}>Status</th>
-				<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-			</tr>
-		</thead>
-		<tbody class="max-md:block">
+	<Table.Root class="max-md:block">
+		<Table.Header class="max-md:sr-only">
+			<Table.Row>
+				<Table.Head>Service</Table.Head>
+				<Table.Head>Type</Table.Head>
+				<Table.Head>Status</Table.Head>
+				<Table.Head><span class="sr-only">Actions</span></Table.Head>
+			</Table.Row>
+		</Table.Header>
+		<Table.Body class="max-md:block">
 			{#each data.services as s (s.unit)}
-				<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-					<td class="{td} font-medium">{s.name}<span class="ml-2 text-xs font-normal text-muted-foreground">{s.unit}</span></td>
-					<td class={td}><Chip>{KIND[s.kind]}</Chip></td>
-					<td class={td}><ServiceBadge status={s.status} /></td>
-					<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+				<Table.Row class="max-md:block max-md:p-3">
+					<Table.Cell class="{td} font-medium">{s.name}<span class="ml-2 text-xs font-normal text-muted-foreground">{s.unit}</span></Table.Cell>
+					<Table.Cell class={td}><Chip>{KIND[s.kind]}</Chip></Table.Cell>
+					<Table.Cell class={td}><ServiceBadge status={s.status} /></Table.Cell>
+					<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 						<span class="inline-flex flex-wrap gap-1 max-md:mt-1">
 							{#if s.kind === 'nginx' || s.kind === 'php-fpm'}
 								<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => testConfig(s)} class={btn}>
@@ -124,11 +124,11 @@
 							<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => run(s, 'reload')} class={btn}><RefreshCw />Reload</Button>
 							<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => { error = ''; toStop = s; }} class={btn}><Square />Stop</Button>
 						</span>
-					</td>
-				</tr>
+					</Table.Cell>
+				</Table.Row>
 			{/each}
-		</tbody>
-	</Table>
+		</Table.Body>
+	</Table.Root>
 </div>
 {/if}
 

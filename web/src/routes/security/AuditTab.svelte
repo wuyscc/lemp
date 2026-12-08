@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Table } from '#lib/components/ui/table/index.js';
+	import Pager from '#lib/components/Pager.svelte';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { page } from '$app/state';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -22,8 +23,7 @@
 
 	const params = $derived(page.url.searchParams);
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const filtered = $derived([...params.keys()].some((k) => k !== 'tab' && k !== 'page'));
 	let filtersKey = $derived(page.url.search);
@@ -78,44 +78,38 @@
 	<div class="border bg-card p-8 text-center text-sm">No audit entries{filtered ? ' match' : ' yet'}.</div>
 {:else}
 	<div class="border bg-card">
-		<Table class="w-full text-sm max-md:block">
-			<thead class="border-b max-md:sr-only">
-				<tr>
-					<th scope="col" class={th}>Time (UTC)</th>
-					<th scope="col" class={th}>Actor</th>
-					<th scope="col" class={th}>Action</th>
-					<th scope="col" class={th}>Request</th>
-					<th scope="col" class={th}>Status</th>
-					<th scope="col" class={th}>IP</th>
-				</tr>
-			</thead>
-			<tbody class="max-md:block">
+		<Table.Root class="max-md:block">
+			<Table.Header class="max-md:sr-only">
+				<Table.Row>
+					<Table.Head>Time (UTC)</Table.Head>
+					<Table.Head>Actor</Table.Head>
+					<Table.Head>Action</Table.Head>
+					<Table.Head>Request</Table.Head>
+					<Table.Head>Status</Table.Head>
+					<Table.Head>IP</Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body class="max-md:block">
 				{#each audit as a (a.id)}
-					<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-						<td class="{td} text-muted-foreground"><time datetime={a.ts}>{stamp(a.ts)}</time></td>
-						<td class={td}>
+					<Table.Row class="max-md:block max-md:p-3">
+						<Table.Cell class="{td} text-muted-foreground"><time datetime={a.ts}>{stamp(a.ts)}</time></Table.Cell>
+						<Table.Cell class={td}>
 							{a.username || '—'}
 							{#if a.token_id !== null}<Chip>token {a.token_id}</Chip>{/if}
-						</td>
-						<td class={td}>
+						</Table.Cell>
+						<Table.Cell class={td}>
 							{a.action || '—'}
 							{#if a.detail}<span class="block text-xs text-muted-foreground">{a.detail}</span>{/if}
-						</td>
-						<td class="{td} text-xs"><span class="font-medium">{a.method}</span> <code class="break-all">{a.path}</code></td>
-						<td class={td}>
+						</Table.Cell>
+						<Table.Cell class="{td} text-xs"><span class="font-medium">{a.method}</span> <code class="break-all">{a.path}</code></Table.Cell>
+						<Table.Cell class={td}>
 							<span class="inline-flex items-center gap-1.5 text-xs tabular-nums"><span class="size-1.5 {auditStatusDot(a.status)}" aria-hidden="true"></span>{a.status}</span>
-						</td>
-						<td class="{td} text-xs text-muted-foreground">{a.ip || '—'}</td>
-					</tr>
+						</Table.Cell>
+						<Table.Cell class="{td} text-xs text-muted-foreground">{a.ip || '—'}</Table.Cell>
+					</Table.Row>
 				{/each}
-			</tbody>
-		</Table>
+			</Table.Body>
+		</Table.Root>
 	</div>
-	<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
-		<span>{meta.total} {meta.total === 1 ? 'entry' : 'entries'} · page {meta.page} of {Math.max(meta.total_pages, 1)}</span>
-		<span class="flex gap-2">
-			<Button variant="outline" size="sm" disabled={meta.page <= 1} onclick={() => ongo({ page: String(meta.page - 1) })}>Previous</Button>
-			<Button variant="outline" size="sm" disabled={meta.page >= meta.total_pages} onclick={() => ongo({ page: String(meta.page + 1) })}>Next</Button>
-		</span>
-	</nav>
+	<Pager {meta} noun="entry" plural="entries" {ongo} />
 {/if}

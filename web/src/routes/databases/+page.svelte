@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Pager from '#lib/components/Pager.svelte';
  import SegTabs from '#lib/components/SegTabs.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -89,13 +90,7 @@
 			{/if}
 		{/key}
 		{#if rows.length > 0}
-			<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
-				<span>{data.meta.total} {data.meta.total === 1 ? noun : `${noun}s`} · page {data.meta.page} of {Math.max(data.meta.total_pages, 1)}</span>
-				<span class="flex gap-2">
-					<Button variant="outline" size="sm" disabled={data.meta.page <= 1} onclick={() => go({ page: String(data.meta.page - 1) })}>Previous</Button>
-					<Button variant="outline" size="sm" disabled={data.meta.page >= data.meta.total_pages} onclick={() => go({ page: String(data.meta.page + 1) })}>Next</Button>
-				</span>
-			</nav>
+			<Pager meta={data.meta} {noun} ongo={go} />
 		{/if}
 	</div>
  </SegTabs>

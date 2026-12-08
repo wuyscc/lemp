@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Modal from './Modal.svelte';
@@ -41,7 +42,7 @@
 			Delete <strong>{site?.domain}</strong>? Its nginx vhost and PHP pool are removed. The site files under
 			<code>{site?.doc_root}</code> are <strong>not</strong> deleted.
 		</p>
-		{#if error}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{error}</p>{/if}
+		{#if error}<Alert.Root variant="destructive">{error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (open = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 			<Button disabled={busy} onclick={remove} class="bg-destructive text-background text-[11px] tracking-[0.14em] uppercase hover:bg-destructive/80">

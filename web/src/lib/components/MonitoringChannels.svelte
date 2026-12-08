@@ -1,6 +1,7 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -28,9 +29,7 @@
 	let { channels, siteRules }: { channels: Channel[]; siteRules: SiteRules } = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	let open = $state(false);
 	let editing = $state<Channel | null>(null);
@@ -143,37 +142,37 @@
 {:else}
 	<div class="flex justify-end pb-3"><Button onclick={() => openChannel(null)} class="h-9 {btn}"><Plus />Add channel</Button></div>
 	<div class="border bg-card">
-		<Table class="w-full text-sm max-md:block">
-			<thead class="border-b max-md:sr-only">
-				<tr>
-					<th scope="col" class={th}>Name</th>
-					<th scope="col" class={th}>Type</th>
-					<th scope="col" class={th}>Destination</th>
-					<th scope="col" class={th}>State</th>
-					<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody class="max-md:block">
+		<Table.Root class="max-md:block">
+			<Table.Header class="max-md:sr-only">
+				<Table.Row>
+					<Table.Head>Name</Table.Head>
+					<Table.Head>Type</Table.Head>
+					<Table.Head>Destination</Table.Head>
+					<Table.Head>State</Table.Head>
+					<Table.Head><span class="sr-only">Actions</span></Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body class="max-md:block">
 				{#each channels as c (c.id)}
-					<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-						<td class="{td} font-medium">
+					<Table.Row class="max-md:block max-md:p-3">
+						<Table.Cell class="{td} font-medium">
 							{c.name}
 							{#if result?.id === c.id}<span class="block text-xs font-normal {result.ok ? 'text-ok' : 'text-destructive'}" role="status">{result.text}</span>{/if}
-						</td>
-						<td class={td}><Chip>{CHANNEL_LABEL[c.type]}</Chip></td>
-						<td class="{td} text-xs break-all">{where(c)}</td>
-						<td class={td}><Chip>{c.enabled ? 'Enabled' : 'Disabled'}</Chip></td>
-						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+						</Table.Cell>
+						<Table.Cell class={td}><Chip>{CHANNEL_LABEL[c.type]}</Chip></Table.Cell>
+						<Table.Cell class="{td} text-xs break-all">{where(c)}</Table.Cell>
+						<Table.Cell class={td}><Chip>{c.enabled ? 'Enabled' : 'Disabled'}</Chip></Table.Cell>
+						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 							<span class="inline-flex gap-1">
 								<Button variant="outline" size="icon-sm" disabled={testing === c.id} aria-label="Send test to {c.name}" onclick={() => test(c)}><Send /></Button>
 								<Button variant="outline" size="icon-sm" aria-label="Edit channel {c.name}" onclick={() => openChannel(c)}><Pencil /></Button>
 								<Button variant="outline" size="icon-sm" aria-label="Delete channel {c.name}" onclick={() => { delError = ''; toDelete = c; }}><Trash2 /></Button>
 							</span>
-						</td>
-					</tr>
+						</Table.Cell>
+					</Table.Row>
 				{/each}
-			</tbody>
-		</Table>
+			</Table.Body>
+		</Table.Root>
 	</div>
 {/if}
 
@@ -238,7 +237,7 @@
 		{/if}
 
 		<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.enabled} />Enabled</label>
-		{#if formError}<p role="alert" class={alert}>{formError}</p>{/if}
+		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 		<div class="flex flex-wrap justify-end gap-2">
 			<Button variant="outline" onclick={() => (open = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$submitting} class={btn}>{editing ? 'Save channel' : 'Add channel'}</Button>
@@ -249,7 +248,7 @@
 <Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete channel">
 	<div class="grid gap-4">
 		<p class="text-sm">Delete the channel <strong>{toDelete?.name}</strong>? Its stored secrets are removed.</p>
-		{#if delError}<p role="alert" class={alert}>{delError}</p>{/if}
+		{#if delError}<Alert.Root variant="destructive">{delError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
 			<Button disabled={busy} onclick={del} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete channel</Button>

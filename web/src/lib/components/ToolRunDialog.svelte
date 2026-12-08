@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { goto } from '$app/navigation';
@@ -69,7 +70,7 @@
 		<form onsubmit={submit} novalidate class="grid gap-4">
 			<p class="text-xs text-muted-foreground">{tool.description}</p>
 			{#if tool.confirm}
-				<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">This changes the server and cannot be undone from the panel.</p>
+				<Alert.Root variant="destructive">This changes the server and cannot be undone from the panel.</Alert.Root>
 			{/if}
 			{#each tool.args as a (a.name)}
 				{#if a.type === 'domain'}
@@ -142,7 +143,7 @@
 					</fieldset>
 				{/if}
 			{/each}
-			{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+			{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 			<div class="flex justify-end gap-2">
 				<Button variant="outline" onclick={() => (tool = null)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 				<Button type="submit" disabled={busy} variant={tool.confirm ? 'destructive' : 'default'} class="text-[11px] tracking-[0.14em] uppercase"><Play />Run</Button>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { Eye, TextCursorInput } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -23,7 +24,6 @@
 	} = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
 
 	let pickName = $state('');
 	// svelte-ignore state_referenced_locally
@@ -81,7 +81,7 @@
 		{#if picked}
 			<SnippetVarsForm vars={picked.vars} bind:values={pickValues} errors={pickErrors} prefix="ng-v" />
 			{#if pickError}
-				<div role="alert" class={alert}><pre class="font-mono text-xs break-words whitespace-pre-wrap">{pickError}</pre></div>
+				<Alert.Root variant="destructive"><pre class="font-mono text-xs break-words whitespace-pre-wrap">{pickError}</pre></Alert.Root>
 			{/if}
 			<div><Button variant="outline" disabled={previewing} onclick={runPreview} class={btn}><Eye />{previewing ? 'Rendering…' : 'Preview'}</Button></div>
 		{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -21,7 +22,6 @@
 		firewall: Firewall | null;
 	} = $props();
 
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
 	let actionError = $state('');
 
 	async function revokeSession(s: SessionInfo) {
@@ -39,7 +39,7 @@
 	<TwoFactorCard status={totp} />
 
 	<Panel title="Active sessions" count={sessions.length}>
-		{#if actionError}<p role="alert" class="{alert} mb-3">{actionError}</p>{/if}
+		{#if actionError}<Alert.Root variant="destructive" class="mb-3">{actionError}</Alert.Root>{/if}
 		<ul class="grid gap-2 text-sm">
 			{#each sessions as s (s.id)}
 				<li class="flex items-center justify-between gap-3">

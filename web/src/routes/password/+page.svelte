@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -116,9 +117,9 @@
 		</div>
 		<div class="grid gap-5 p-4 sm:p-6">
 			{#if data.user?.must_change}
-				<p role="status" class="border border-primary bg-primary/10 px-3 py-2.5 text-xs">
+				<Alert.Root role="status" variant="notice" class="bg-primary/10 py-2.5">
 					You must set a new password before continuing.
-				</p>
+				</Alert.Root>
 			{/if}
 
 			{#each fields as [name, label, ac]}
@@ -179,7 +180,7 @@
 				</ul>
 			</div>
 
-			{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+			{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 
 			<div class="flex flex-col gap-2 sm:flex-row sm:items-center">
 				<Button type="submit" disabled={$submitting} class="h-9 text-[11px] sm:flex-1 tracking-[0.14em] uppercase transition-opacity duration-150">
@@ -242,8 +243,8 @@
 						</div>
 						{#if $userErrors.current}<p id="username-current-pw-err" class="text-xs text-destructive">{$userErrors.current}</p>{/if}
 					</div>
-					{#if userError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{userError}</p>{/if}
-					{#if userSuccess}<p role="status" class="border border-ok bg-ok/10 px-3 py-2 text-xs text-ok">{userSuccess}</p>{/if}
+					{#if userError}<Alert.Root variant="destructive">{userError}</Alert.Root>{/if}
+					{#if userSuccess}<Alert.Root role="status" variant="success" class="bg-ok/10">{userSuccess}</Alert.Root>{/if}
 					<Button type="submit" disabled={$userSubmitting} class="h-9 text-[11px] tracking-[0.14em] uppercase">
 						<UserPen />{$userSubmitting ? 'Updating…' : 'Update username'}
 					</Button>

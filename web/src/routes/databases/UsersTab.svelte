@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -40,8 +41,7 @@
 		createOpen = $bindable()
 	}: { rows: DBUser[]; options: Database[]; info: DbServer; live: DbLive | null; sort: string; ontoggle: (f: string) => void; createOpen: boolean } = $props();
 
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 
 	// A generated password is held here only until its dialog closes.
@@ -198,38 +198,38 @@
 
 {#if rows.length > 0}
 <div class="border bg-card">
-	<Table class="w-full text-sm max-md:block">
-		<thead class="border-b max-md:sr-only">
-			<tr>
+	<Table.Root class="max-md:block">
+		<Table.Header class="max-md:sr-only">
+			<Table.Row>
 				<SortHeader field="name" label="User" {sort} {ontoggle} />
 				<SortHeader field="host" label="Host" {sort} {ontoggle} />
-				<th scope="col" class={th}>Databases</th>
+				<Table.Head>Databases</Table.Head>
 				<SortHeader field="updated_at" label="Updated" {sort} {ontoggle} />
-				<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-			</tr>
-		</thead>
-		<tbody class="max-md:block">
+				<Table.Head><span class="sr-only">Actions</span></Table.Head>
+			</Table.Row>
+		</Table.Header>
+		<Table.Body class="max-md:block">
 			{#each rows as u (u.id)}
-				<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-					<td class="{td} font-medium">{u.name}</td>
-					<td class={td}><span class="text-muted-foreground md:hidden">Host </span>{u.host}</td>
-					<td class={td}>
+				<Table.Row class="max-md:block max-md:p-3">
+					<Table.Cell class="{td} font-medium">{u.name}</Table.Cell>
+					<Table.Cell class={td}><span class="text-muted-foreground md:hidden">Host </span>{u.host}</Table.Cell>
+					<Table.Cell class={td}>
 						{#if u.grants.length === 0}<span class="text-muted-foreground">none</span>{:else}
 							{u.grants.map((g) => `${g.database} (${privLabel(g.privileges)})`).join(', ')}
 						{/if}
-					</td>
-					<td class="{td} text-muted-foreground"><span class="md:hidden">Updated </span><time datetime={u.updated_at}>{u.updated_at.slice(0, 10)}</time></td>
-					<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+					</Table.Cell>
+					<Table.Cell class="{td} text-muted-foreground"><span class="md:hidden">Updated </span><time datetime={u.updated_at}>{u.updated_at.slice(0, 10)}</time></Table.Cell>
+					<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 						<span class="inline-flex gap-1">
 							<Button variant="outline" size="icon-sm" aria-label="Grants for {u.name}@{u.host}" onclick={() => openGrants(u)}><ShieldCheck /></Button>
 							<Button variant="outline" size="icon-sm" aria-label="Change password for {u.name}@{u.host}" onclick={() => openPassword(u)}><KeyRound /></Button>
 							<Button variant="outline" size="icon-sm" aria-label="Delete user {u.name}@{u.host}" onclick={() => { delError = ''; delBusy = false; toDelete = u; }}><Trash2 /></Button>
 						</span>
-					</td>
-				</tr>
+					</Table.Cell>
+				</Table.Row>
 			{/each}
-		</tbody>
-	</Table>
+		</Table.Body>
+	</Table.Root>
 </div>
 {/if}
 
@@ -246,7 +246,7 @@
   </Field>
 		<PasswordFields bind:generate={$cf.generate} bind:password={$cf.password} error={$ce.password} min={info.password.min} max={info.password.max} prefix="new-user" />
 		<GrantsEditor databases={options} bind:value={newGrants} privileges={info.privileges} privilegeList={info.privilege_list} prefix="new-grant" />
-		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (createOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$csub} class={btn}><Plus />Create user</Button>
@@ -258,7 +258,7 @@
 	<form method="POST" use:penhance novalidate class="grid gap-4">
 		<p class="text-sm">New password for <strong>{pwUser?.name}@{pwUser?.host}</strong></p>
 		<PasswordFields bind:generate={$pf.generate} bind:password={$pf.password} error={$pe.password} min={info.password.min} max={info.password.max} prefix="chg-user" />
-		{#if pwError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{pwError}</p>{/if}
+		{#if pwError}<Alert.Root variant="destructive">{pwError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (pwUser = null)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$psub} class={btn}><KeyRound />Change password</Button>
@@ -270,7 +270,7 @@
 	<div class="grid gap-4">
 		<p class="text-sm">Database access for <strong>{grantUser?.name}@{grantUser?.host}</strong>. Saving replaces all of this user's grants.</p>
 		<GrantsEditor databases={options} bind:value={grants} privileges={info.privileges} privilegeList={info.privilege_list} prefix="grant-{grantUser?.id}" />
-		{#if grantError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{grantError}</p>{/if}
+		{#if grantError}<Alert.Root variant="destructive">{grantError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" disabled={grantBusy} onclick={() => (grantUser = null)} class={btn}>Cancel</Button>
 			<Button disabled={grantBusy} onclick={saveGrants} class={btn}>Save grants</Button>
@@ -281,7 +281,7 @@
 <Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete database user">
 	<div class="grid gap-4">
 		<p class="text-sm">Delete the user <strong>{toDelete?.name}@{toDelete?.host}</strong>? Its grants are removed and it can no longer connect. The databases are not deleted.</p>
-		{#if delError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{delError}</p>{/if}
+		{#if delError}<Alert.Root variant="destructive">{delError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
 			<Button disabled={delBusy} onclick={remove} class="bg-destructive text-background {btn} hover:bg-destructive/80"><Trash2 />Delete user</Button>

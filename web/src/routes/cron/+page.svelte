@@ -1,7 +1,8 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -32,8 +33,7 @@
 	const cronRules = data.rules!.cron;
 	const schema = cronSchema(cronRules);
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	function pick(v: string) {
 		const u = new URL(page.url.href);
@@ -131,7 +131,7 @@
 		</NativeSelect>
 	</div>
 
-	{#if toggleError}<p role="alert" class="mb-3 border border-destructive px-3 py-2 text-xs text-destructive">{toggleError}</p>{/if}
+	{#if toggleError}<Alert.Root variant="destructive" class="mb-3">{toggleError}</Alert.Root>{/if}
 
 	{#if data.entries.length === 0}
 		<div class="border bg-card p-8 text-center">
@@ -140,36 +140,36 @@
 		</div>
 	{:else}
 		<div class="border bg-card">
-			<Table class="w-full text-sm max-md:block">
-				<thead class="border-b max-md:sr-only">
-					<tr>
-						<th scope="col" class={th}>Schedule</th>
-						<th scope="col" class={th}>Command</th>
-						<th scope="col" class={th}>Enabled</th>
-						<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-					</tr>
-				</thead>
-				<tbody class="max-md:block">
+			<Table.Root class="max-md:block">
+				<Table.Header class="max-md:sr-only">
+					<Table.Row>
+						<Table.Head>Schedule</Table.Head>
+						<Table.Head>Command</Table.Head>
+						<Table.Head>Enabled</Table.Head>
+						<Table.Head><span class="sr-only">Actions</span></Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body class="max-md:block">
 					{#each data.entries as e (e.id)}
-						<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-							<td class={td}>
+						<Table.Row class="max-md:block max-md:p-3">
+							<Table.Cell class={td}>
 								<code class="text-xs">{e.schedule}</code>
 								<span class="block text-xs text-muted-foreground">{describeSchedule(e.schedule)}</span>
-							</td>
-							<td class={td}><code class="text-xs break-all">{e.command}</code> <Chip>{KIND_LABEL[e.kind]}</Chip></td>
-							<td class={td}>
+							</Table.Cell>
+							<Table.Cell class={td}><code class="text-xs break-all">{e.command}</code> <Chip>{KIND_LABEL[e.kind]}</Chip></Table.Cell>
+							<Table.Cell class={td}>
 								<Switch bind:checked={() => e.enabled, () => toggle(e)} aria-label="Run {e.command}" />
-							</td>
-							<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+							</Table.Cell>
+							<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 								<span class="inline-flex gap-1">
 									<Button variant="outline" size="icon-sm" aria-label="Edit job {e.command}" onclick={() => openEdit(e)}><Pencil /></Button>
 									<Button variant="outline" size="icon-sm" aria-label="Delete job {e.command}" onclick={() => { actionError = ''; toDelete = e; }}><Trash2 /></Button>
 								</span>
-							</td>
-						</tr>
+							</Table.Cell>
+						</Table.Row>
 					{/each}
-				</tbody>
-			</Table>
+				</Table.Body>
+			</Table.Root>
 		</div>
 		<p class="pt-3 text-xs text-muted-foreground">{data.entries.length} of {cronRules.max_entries} jobs. Output is discarded; jobs run with the server time zone.</p>
 	{/if}
@@ -206,7 +206,7 @@
 			<Checkbox bind:checked={$form.enabled} />
 			Enabled
 		</label>
-		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (editOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$submitting} class={btn}><Save />Save</Button>
@@ -217,7 +217,7 @@
 <Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete cron job">
 	<div class="grid gap-4">
 		<p class="text-sm">Delete the job <code class="text-xs">{toDelete?.command}</code> ({toDelete?.schedule})?</p>
-		{#if actionError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{actionError}</p>{/if}
+		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
 			<Button disabled={busy} onclick={remove} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete job</Button>

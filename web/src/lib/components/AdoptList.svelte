@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Download } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { requestError } from '#lib/errors.js';
@@ -37,7 +38,7 @@
 		<p class="px-3 pt-2 text-xs text-muted-foreground">
 			These {noun}s exist on the database server but were not created here. Adopt one to manage it from the panel.
 		</p>
-		{#if error}<p role="alert" class="mx-3 mt-2 border border-destructive px-3 py-2 text-xs text-destructive">{error}</p>{/if}
+		{#if error}<Alert.Root variant="destructive" class="mx-3 mt-2">{error}</Alert.Root>{/if}
 		<ul class="divide-y">
 			{#each items as it (it.id)}
 				<li class="flex items-center justify-between gap-3 px-3 py-2 text-sm">

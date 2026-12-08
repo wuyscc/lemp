@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
@@ -85,6 +86,6 @@
             ...Object.fromEntries(Object.entries(site.ini).map(([k, v]) => [k, `${v}${php.ini_limits[k]?.unit ?? ''}`]))
         }} bind:ini={$form.ini} errors={$errors.ini as never} limits={php.ini_limits} prefix="p-ini" />
 	</FieldSet>
-	{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+	{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 	<div><Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Save />Save</Button></div>
 </form>

@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { Table } from '#lib/components/ui/table/index.js';
+	import Pager from '#lib/components/Pager.svelte';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -20,7 +22,7 @@
 	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
 	import { formError, requestError } from '#lib/errors.js';
-	import { toast } from '#lib/toast.svelte.js';
+	import { toast } from '#lib/toast.js';
 
 	let { data } = $props();
 	// svelte-ignore state_referenced_locally
@@ -47,8 +49,7 @@
 	const toggleSort = (f: string) => go({ sort: sort === f ? `-${f}` : f === 'not_after' && sort === `-${f}` ? null : f });
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const issue = superForm(defaults({ domain: '', email: '' }, zod4(issueSch)), {
 		SPA: true,
@@ -181,29 +182,29 @@
 	</div>
 {:else}
 	<div class="border bg-card">
-		<Table class="w-full text-sm max-md:block">
-			<thead class="border-b max-md:sr-only">
-				<tr>
+		<Table.Root class="max-md:block">
+			<Table.Header class="max-md:sr-only">
+				<Table.Row>
 					<SortHeader field="domain" label="Domain" {sort} ontoggle={toggleSort} />
 					<SortHeader field="status" label="Status" {sort} ontoggle={toggleSort} />
 					<SortHeader field="not_after" label="Days left" {sort} ontoggle={toggleSort} />
 					<SortHeader field="source" label="Source" {sort} ontoggle={toggleSort} />
-					<th scope="col" class={th}>Issued</th>
-					<th scope="col" class={th}>Expires</th>
-					<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody class="max-md:block">
+					<Table.Head>Issued</Table.Head>
+					<Table.Head>Expires</Table.Head>
+					<Table.Head><span class="sr-only">Actions</span></Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body class="max-md:block">
 				{#each data.certs as c (c.domain)}
-					<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-						<td class="{td} font-medium">{c.domain}</td>
-						<td class={td}>
+					<Table.Row class="max-md:block max-md:p-3">
+						<Table.Cell class="{td} font-medium">{c.domain}</Table.Cell>
+						<Table.Cell class={td}>
 							<span class="inline-flex items-center gap-1.5 text-xs">
 								<span class="size-1.5 {CERT_STATUS_DOT[c.status]}" aria-hidden="true"></span>
 								{c.status === 'expiring' ? 'Expiring <14d' : STATUS_LABEL[c.status]}
 							</span>
-						</td>
-						<td class={td}>
+						</Table.Cell>
+						<Table.Cell class={td}>
 							<div class="flex items-center gap-2 md:w-40">
 								<Progress
 									value={meterValue(c.days_left)}
@@ -212,30 +213,24 @@
 								/>
 								<span class="w-12 text-right text-xs tabular-nums">{daysText(c)}</span>
 							</div>
-						</td>
-						<td class={td}><Chip>{SOURCE_LABEL[c.source]}</Chip></td>
-						<td class="{td} text-muted-foreground"><span class="md:hidden">Issued </span><time datetime={c.not_before}>{fmt(c.not_before)}</time></td>
-						<td class="{td} text-muted-foreground"><span class="md:hidden">Expires </span><time datetime={c.not_after}>{fmt(c.not_after)}</time></td>
-						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+						</Table.Cell>
+						<Table.Cell class={td}><Chip>{SOURCE_LABEL[c.source]}</Chip></Table.Cell>
+						<Table.Cell class="{td} text-muted-foreground"><span class="md:hidden">Issued </span><time datetime={c.not_before}>{fmt(c.not_before)}</time></Table.Cell>
+						<Table.Cell class="{td} text-muted-foreground"><span class="md:hidden">Expires </span><time datetime={c.not_after}>{fmt(c.not_after)}</time></Table.Cell>
+						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 							<span class="inline-flex gap-1">
 								{#if c.source === 'acme'}
 									<Button variant="outline" size="icon-sm" aria-label="Renew {c.domain}" onclick={() => { actionError = ''; toRenew = c; }}><RefreshCw /></Button>
 								{/if}
 								<Button variant="outline" size="icon-sm" aria-label="Delete certificate for {c.domain}" onclick={() => { confirm = ''; actionError = ''; toDelete = c; }}><Trash2 /></Button>
 							</span>
-						</td>
-					</tr>
+						</Table.Cell>
+					</Table.Row>
 				{/each}
-			</tbody>
-		</Table>
+			</Table.Body>
+		</Table.Root>
 	</div>
-	<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
-		<span>{data.meta.total} {data.meta.total === 1 ? 'certificate' : 'certificates'} · page {data.meta.page} of {Math.max(data.meta.total_pages, 1)}</span>
-		<span class="flex gap-2">
-			<Button variant="outline" size="sm" disabled={data.meta.page <= 1} onclick={() => go({ page: String(data.meta.page - 1) })}>Previous</Button>
-			<Button variant="outline" size="sm" disabled={data.meta.page >= data.meta.total_pages} onclick={() => go({ page: String(data.meta.page + 1) })}>Next</Button>
-		</span>
-	</nav>
+	<Pager meta={data.meta} noun="certificate" ongo={go} />
 {/if}
 {/if}
 
@@ -250,7 +245,7 @@
 		<Field id="issue-email" label="Contact email" error={$iErrors.email} hint="Used by Let's Encrypt for expiry notices.">
 			<Input id="issue-email" type="email" bind:value={$iForm.email} autocomplete="email" spellcheck="false" aria-invalid={$iErrors.email ? 'true' : undefined} aria-describedby="issue-email-hint{$iErrors.email ? ' issue-email-err' : ''}" />
 		</Field>
-		{#if issueError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{issueError}</p>{/if}
+		{#if issueError}<Alert.Root variant="destructive">{issueError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (issueOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$iSubmitting} class={btn}><Plus />{$iSubmitting ? 'Issuing…' : 'Issue certificate'}</Button>
@@ -272,7 +267,7 @@
 		<Field id="up-key" label="Private key (PEM)" error={$uErrors.key} hint="Unencrypted RSA 2048-8192 or ECDSA P-256/P-384.">
 			<Textarea id="up-key" bind:value={$uForm.key} rows={6} spellcheck="false" autocomplete="off" class="font-mono text-xs" aria-invalid={$uErrors.key ? 'true' : undefined} aria-describedby="up-key-hint{$uErrors.key ? ' up-key-err' : ''}" />
 		</Field>
-		{#if uploadError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{uploadError}</p>{/if}
+		{#if uploadError}<Alert.Root variant="destructive">{uploadError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (uploadOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$uSubmitting} class={btn}><Upload />Upload</Button>
@@ -283,7 +278,7 @@
 <Modal bind:open={() => toRenew !== null, (v) => { if (!v) toRenew = null; }} title="Renew certificate">
 	<div class="grid gap-4">
 		<p class="text-sm">Request a new Let's Encrypt certificate for <strong>{toRenew?.domain}</strong>. This can take up to a few minutes.</p>
-		{#if actionError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{actionError}</p>{/if}
+		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (toRenew = null)} class={btn}>Cancel</Button>
 			<Button disabled={busy} onclick={renew} class={btn}><RefreshCw />{busy ? 'Renewing…' : 'Renew'}</Button>
@@ -293,13 +288,13 @@
 
 <Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete certificate">
 	<form class="grid gap-4" onsubmit={(e) => { e.preventDefault(); if (confirm === toDelete?.domain) remove(); }}>
-		<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">
-			This permanently deletes the certificate and private key for <strong>{toDelete?.domain}</strong>. It is refused while the site uses it.
-		</p>
+		<Alert.Root variant="destructive">
+			<Alert.Description>This permanently deletes the certificate and private key for <strong>{toDelete?.domain}</strong>. It is refused while the site uses it.</Alert.Description>
+		</Alert.Root>
 		<Field id="cert-confirm" label="Type the domain to confirm">
 			<Input id="cert-confirm" bind:value={confirm} autocomplete="off" spellcheck="false" placeholder={toDelete?.domain} />
 		</Field>
-		{#if actionError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{actionError}</p>{/if}
+		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={busy || confirm !== toDelete?.domain} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete certificate</Button>

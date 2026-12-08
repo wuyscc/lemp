@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Check, Copy } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Modal from './Modal.svelte';
@@ -32,9 +33,9 @@
 	title={secret?.items ? 'Generated credentials' : 'Generated password'}
 >
 	<div class="grid gap-4">
-		<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">
+		<Alert.Root variant="destructive">
 			{secret?.items ? 'These values are' : 'This password is'} shown only once. {secret?.items ? 'They are' : 'It is'} not stored and cannot be shown again. Copy {secret?.items ? 'them' : 'it'} now.
-		</p>
+		</Alert.Root>
 		{#each rows as r (r.label)}
 			<div class="grid gap-1.5">
 				<span class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">{r.label}</span>

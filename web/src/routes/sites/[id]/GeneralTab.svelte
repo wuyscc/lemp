@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
@@ -69,7 +70,7 @@
 			<Input id="g-mpath" bind:value={$form.monitor_path} autocomplete="off" spellcheck="false" aria-invalid={$errors.monitor_path ? 'true' : undefined} aria-describedby="g-mpath-hint{$errors.monitor_path ? ' g-mpath-err' : ''}" />
 		</Field>
 	{/if}
-	{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+	{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Save />Save</Button>
 		<Button variant="outline" onclick={ondelete} class="h-9 text-[11px] tracking-[0.14em] text-destructive uppercase"><Trash2 />Delete site</Button>

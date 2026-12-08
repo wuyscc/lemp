@@ -1,6 +1,7 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -29,10 +30,7 @@
 	let { targets, rules }: { targets: BackupTarget[]; rules: BackupRules } = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
-	const notice = 'border px-3 py-2 text-xs';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	let open = $state(false);
 	let editing = $state<BackupTarget | null>(null);
@@ -180,37 +178,37 @@
 {:else}
 	<div class="flex justify-end pb-3"><Button onclick={() => openTarget(null)} class="h-9 {btn}"><Plus />Add target</Button></div>
 	<div class="border bg-card">
-		<Table class="w-full text-sm max-md:block">
-			<thead class="border-b max-md:sr-only">
-				<tr>
-					<th scope="col" class={th}>Name</th>
-					<th scope="col" class={th}>Type</th>
-					<th scope="col" class={th}>Location</th>
-					<th scope="col" class={th}>Used by</th>
-					<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody class="max-md:block">
+		<Table.Root class="max-md:block">
+			<Table.Header class="max-md:sr-only">
+				<Table.Row>
+					<Table.Head>Name</Table.Head>
+					<Table.Head>Type</Table.Head>
+					<Table.Head>Location</Table.Head>
+					<Table.Head>Used by</Table.Head>
+					<Table.Head><span class="sr-only">Actions</span></Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body class="max-md:block">
 				{#each targets as t (t.id)}
-					<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-						<td class="{td} font-medium">
+					<Table.Row class="max-md:block max-md:p-3">
+						<Table.Cell class="{td} font-medium">
 							{t.name}
 							{#if rowResult?.id === t.id}<span class="block text-xs font-normal {rowResult.ok ? 'text-ok' : 'text-destructive'}" role="status">{rowResult.text}</span>{/if}
-						</td>
-						<td class={td}><Chip>{TARGET_LABEL[t.type]}</Chip></td>
-						<td class="{td} text-xs break-all"><code>{where(t)}</code></td>
-						<td class="{td} text-xs">{t.jobs} {t.jobs === 1 ? 'job' : 'jobs'} · {t.remote_copies} {t.remote_copies === 1 ? 'copy' : 'copies'}</td>
-						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+						</Table.Cell>
+						<Table.Cell class={td}><Chip>{TARGET_LABEL[t.type]}</Chip></Table.Cell>
+						<Table.Cell class="{td} text-xs break-all"><code>{where(t)}</code></Table.Cell>
+						<Table.Cell class="{td} text-xs">{t.jobs} {t.jobs === 1 ? 'job' : 'jobs'} · {t.remote_copies} {t.remote_copies === 1 ? 'copy' : 'copies'}</Table.Cell>
+						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 							<span class="inline-flex gap-1">
 								<Button variant="outline" size="icon-sm" aria-label="Test connection to {t.name}" onclick={() => testSaved(t)}><ListChecks /></Button>
 								<Button variant="outline" size="icon-sm" aria-label="Edit target {t.name}" onclick={() => openTarget(t)}><Pencil /></Button>
 								<Button variant="outline" size="icon-sm" aria-label="Delete target {t.name}" onclick={() => { delError = ''; toDelete = t; }}><Trash2 /></Button>
 							</span>
-						</td>
-					</tr>
+						</Table.Cell>
+					</Table.Row>
 				{/each}
-			</tbody>
-		</Table>
+			</Table.Body>
+		</Table.Root>
 	</div>
 {/if}
 
@@ -250,7 +248,7 @@
 			</div>
 			<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.path_style} />Path-style addressing (MinIO and most self-hosted S3)</label>
 			<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.insecure} />Allow plain HTTP (development only; credentials travel unencrypted)</label>
-			{#if $form.insecure}<p role="alert" class={alert}>TLS is turned off for this target. Use this only for a local MinIO test server.</p>{/if}
+			{#if $form.insecure}<Alert.Root variant="destructive">TLS is turned off for this target. Use this only for a local MinIO test server.</Alert.Root>{/if}
 		{:else}
 			<div class="grid grid-cols-[1fr_6rem] gap-4">
 				<Field id="tg-host" label="Host" error={$errors.host}>
@@ -293,8 +291,8 @@
 			</Field>
 		{/if}
 
-		{#if result}<p role="status" class="{notice} {result.ok ? 'border-ok text-ok' : 'border-destructive text-destructive'}">{result.text}</p>{/if}
-		{#if formError}<p role="alert" class={alert}>{formError}</p>{/if}
+		{#if result}<Alert.Root role="status" variant={result.ok ? 'success' : 'destructive'}>{result.text}</Alert.Root>{/if}
+		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 		<div class="flex flex-wrap justify-end gap-2">
 			<Button variant="outline" onclick={() => (open = false)} class={btn}>Cancel</Button>
 			<Button variant="outline" disabled={testing} onclick={test} class={btn}><ListChecks />{testing ? 'Testing…' : 'Test connection'}</Button>
@@ -322,9 +320,9 @@
 	<div class="grid gap-4">
 		<p class="text-sm">Delete the target <strong>{toDelete?.name}</strong>? Its stored credentials are removed. Nothing on the remote is touched.</p>
 		{#if toDelete && (toDelete.jobs > 0 || toDelete.remote_copies > 0)}
-			<p role="alert" class={alert}>It is still used by {toDelete.jobs} job(s) and holds {toDelete.remote_copies} remote copy(ies). Remove those first.</p>
+			<Alert.Root variant="destructive">It is still used by {toDelete.jobs} job(s) and holds {toDelete.remote_copies} remote copy(ies). Remove those first.</Alert.Root>
 		{/if}
-		{#if delError}<p role="alert" class={alert}>{delError}</p>{/if}
+		{#if delError}<Alert.Root variant="destructive">{delError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
 			<Button disabled={busy} onclick={del} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete target</Button>

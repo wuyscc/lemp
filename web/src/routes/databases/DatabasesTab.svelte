@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
@@ -81,8 +82,7 @@
 		toDelete = null;
 		await invalidateAll();
 	}
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const found = $derived(
 		(live?.databases ?? [])
@@ -97,34 +97,34 @@
 
 {#if rows.length > 0}
 <div class="border bg-card">
-	<Table class="w-full text-sm max-md:block">
-		<thead class="border-b max-md:sr-only">
-			<tr>
+	<Table.Root class="max-md:block">
+		<Table.Header class="max-md:sr-only">
+			<Table.Row>
 				<SortHeader field="name" label="Name" {sort} {ontoggle} />
 				<SortHeader field="charset" label="Charset" {sort} {ontoggle} />
-				<th scope="col" class={th}>Users</th>
+				<Table.Head>Users</Table.Head>
 				<SortHeader field="created_at" label="Created" {sort} {ontoggle} />
-				<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-			</tr>
-		</thead>
-		<tbody class="max-md:block">
+				<Table.Head><span class="sr-only">Actions</span></Table.Head>
+			</Table.Row>
+		</Table.Header>
+		<Table.Body class="max-md:block">
 			{#each rows as d (d.id)}
-				<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-					<td class="{td} font-medium">{d.name}</td>
-					<td class={td}>{d.charset} <span class="text-muted-foreground">{d.collation}</span></td>
-					<td class={td}>
+				<Table.Row class="max-md:block max-md:p-3">
+					<Table.Cell class="{td} font-medium">{d.name}</Table.Cell>
+					<Table.Cell class={td}>{d.charset} <span class="text-muted-foreground">{d.collation}</span></Table.Cell>
+					<Table.Cell class={td}>
 						{#if d.grants.length === 0}<span class="text-muted-foreground">none</span>{:else}
 							{d.grants.map((g) => `${g.user}@${g.host} (${privLabel(g.privileges)})`).join(', ')}
 						{/if}
-					</td>
-					<td class="{td} text-muted-foreground"><span class="md:hidden">Created </span><time datetime={d.created_at}>{d.created_at.slice(0, 10)}</time></td>
-					<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+					</Table.Cell>
+					<Table.Cell class="{td} text-muted-foreground"><span class="md:hidden">Created </span><time datetime={d.created_at}>{d.created_at.slice(0, 10)}</time></Table.Cell>
+					<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 						<Button variant="outline" size="icon-sm" aria-label="Delete database {d.name}" onclick={() => { confirm = ''; delError = ''; delBusy = false; toDelete = d; }}><Trash2 /></Button>
-					</td>
-				</tr>
+					</Table.Cell>
+				</Table.Row>
 			{/each}
-		</tbody>
-	</Table>
+		</Table.Body>
+	</Table.Root>
 </div>
 {/if}
 
@@ -148,7 +148,7 @@
 			</Field>
 		</div>
 		<p class="text-xs text-muted-foreground">Grant access to a database from the Users tab.</p>
-		{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (createOpen = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 			<Button type="submit" disabled={$submitting} class="text-[11px] tracking-[0.14em] uppercase"><Plus />Create database</Button>
@@ -158,13 +158,13 @@
 
 <Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete database">
 	<form class="grid gap-4" onsubmit={(e) => { e.preventDefault(); if (confirm === toDelete?.name) remove(); }}>
-		<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">
-			This permanently deletes the database <strong>{toDelete?.name}</strong> and all of its data. Its grants are revoked. This cannot be undone.
-		</p>
+		<Alert.Root variant="destructive">
+			<Alert.Description>This permanently deletes the database <strong>{toDelete?.name}</strong> and all of its data. Its grants are revoked. This cannot be undone.</Alert.Description>
+		</Alert.Root>
 		<Field id="db-confirm" label="Type the database name to confirm">
 			<Input id="db-confirm" bind:value={confirm} autocomplete="off" spellcheck="false" placeholder={toDelete?.name} />
 		</Field>
-		{#if delError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{delError}</p>{/if}
+		{#if delError}<Alert.Root variant="destructive">{delError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (toDelete = null)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 			<Button type="submit" disabled={delBusy || confirm !== toDelete?.name} class="bg-destructive text-background text-[11px] tracking-[0.14em] uppercase hover:bg-destructive/80">

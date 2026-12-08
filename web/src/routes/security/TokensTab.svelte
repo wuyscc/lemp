@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
@@ -34,9 +35,7 @@
 	} = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	let actionError = $state('');
 	let createError = $state('');
@@ -99,7 +98,7 @@
 	}
 </script>
 
-{#if actionError}<p role="alert" class="{alert} mb-4">{actionError}</p>{/if}
+{#if actionError}<Alert.Root variant="destructive" class="mb-4">{actionError}</Alert.Root>{/if}
 
 {#if tokens.length === 0}
 	<div class="border bg-card p-8 text-center">
@@ -108,40 +107,40 @@
 	</div>
 {:else}
 	<div class="border bg-card">
-		<Table class="w-full text-sm max-md:block">
-			<thead class="border-b max-md:sr-only">
-				<tr>
-					<th scope="col" class={th}>Name</th>
-					<th scope="col" class={th}>Token</th>
-					<th scope="col" class={th}>Scope</th>
-					<th scope="col" class={th}>Created</th>
-					<th scope="col" class={th}>Last used</th>
-					<th scope="col" class={th}>Expires</th>
-					<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody class="max-md:block">
+		<Table.Root class="max-md:block">
+			<Table.Header class="max-md:sr-only">
+				<Table.Row>
+					<Table.Head>Name</Table.Head>
+					<Table.Head>Token</Table.Head>
+					<Table.Head>Scope</Table.Head>
+					<Table.Head>Created</Table.Head>
+					<Table.Head>Last used</Table.Head>
+					<Table.Head>Expires</Table.Head>
+					<Table.Head><span class="sr-only">Actions</span></Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body class="max-md:block">
 				{#each tokens as t (t.id)}
 					{@const state = tokenState(t)}
-					<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-						<td class="{td} font-medium">
+					<Table.Row class="max-md:block max-md:p-3">
+						<Table.Cell class="{td} font-medium">
 							{t.name}
 							{#if state !== 'active'}<Chip>{state}</Chip>{/if}
-						</td>
-						<td class="{td} text-xs"><code>{t.prefix}…</code></td>
-						<td class="{td} text-xs">{SCOPE_LABEL[t.scope]}</td>
-						<td class="{td} text-xs text-muted-foreground">{stamp(t.created_at)}</td>
-						<td class="{td} text-xs text-muted-foreground">{t.last_used_at ? stamp(t.last_used_at) : 'Never'}</td>
-						<td class="{td} text-xs text-muted-foreground">{t.expires_at ? stamp(t.expires_at) : 'Never'}</td>
-						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+						</Table.Cell>
+						<Table.Cell class="{td} text-xs"><code>{t.prefix}…</code></Table.Cell>
+						<Table.Cell class="{td} text-xs">{SCOPE_LABEL[t.scope]}</Table.Cell>
+						<Table.Cell class="{td} text-xs text-muted-foreground">{stamp(t.created_at)}</Table.Cell>
+						<Table.Cell class="{td} text-xs text-muted-foreground">{t.last_used_at ? stamp(t.last_used_at) : 'Never'}</Table.Cell>
+						<Table.Cell class="{td} text-xs text-muted-foreground">{t.expires_at ? stamp(t.expires_at) : 'Never'}</Table.Cell>
+						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 							{#if state === 'active'}
 								<Button variant="outline" size="icon-sm" aria-label="Revoke token {t.name}" onclick={() => { actionError = ''; toRevoke = t; }}><Trash2 /></Button>
 							{/if}
-						</td>
-					</tr>
+						</Table.Cell>
+					</Table.Row>
 				{/each}
-			</tbody>
-		</Table>
+			</Table.Body>
+		</Table.Root>
 	</div>
 {/if}
 
@@ -165,7 +164,7 @@
 				{#each EXPIRY_CHOICES as [v, l]}<option value={v}>{l}</option>{/each}
 			</NativeSelect>
 		</Field>
-		{#if createError}<p role="alert" class={alert}>{createError}</p>{/if}
+		{#if createError}<Alert.Root variant="destructive">{createError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (createOpen = false)}>Cancel</Button>
 			<Button type="submit" class={btn} disabled={$submitting}>Create</Button>
@@ -175,7 +174,7 @@
 
 <Modal bind:open={() => created !== null, (v) => { if (!v) created = null; }} title="API token created">
 	<div class="grid gap-4">
-		<p role="alert" class={alert}>This token is shown only once. It is stored hashed and cannot be shown again. Copy it now.</p>
+		<Alert.Root variant="destructive">This token is shown only once. It is stored hashed and cannot be shown again. Copy it now.</Alert.Root>
 		<p class="text-sm">Token <strong>{created?.name}</strong> ({created ? SCOPE_LABEL[created.scope] : ''})</p>
 		<code class="block border bg-background px-3 py-2 text-sm break-all select-all">{created?.token}</code>
 		{#if copyFailed}<p role="alert" class="text-xs text-destructive">Could not copy. Select the token and copy it manually.</p>{/if}
@@ -191,7 +190,7 @@
 <Modal bind:open={() => toRevoke !== null, (v) => { if (!v) toRevoke = null; }} title="Revoke token">
 	<div class="grid gap-4">
 		<p class="text-sm">Revoke <strong>{toRevoke?.name}</strong>? Anything using it stops working immediately. This cannot be undone.</p>
-		{#if actionError}<p role="alert" class={alert}>{actionError}</p>{/if}
+		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" class={btn} onclick={() => (toRevoke = null)}>Cancel</Button>
 			<Button variant="destructive" class={btn} disabled={busy} onclick={revoke}>Revoke</Button>

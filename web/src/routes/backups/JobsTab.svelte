@@ -1,8 +1,9 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
@@ -15,7 +16,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import { formError, requestError } from '#lib/errors.js';
-	import { toast } from '#lib/toast.svelte.js';
+	import { toast } from '#lib/toast.js';
 	import { CUSTOM, PRESETS, describeSchedule } from '#lib/api/cron.js';
 	import { validSchedule } from '#lib/schemas/cron.js';
 	import { jobSchema } from '#lib/schemas/backups.js';
@@ -51,9 +52,7 @@
 	} = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const boot = untrack(() => rules);
 	const jobSch = jobSchema(boot.backup, boot.cron);
@@ -177,7 +176,7 @@
 	}
 </script>
 
-{#if toggleError}<p role="alert" class="{alert} mb-4">{toggleError}</p>{/if}
+{#if toggleError}<Alert.Root variant="destructive" class="mb-4">{toggleError}</Alert.Root>{/if}
 
 {#if jobs.length === 0}
 	<div class="border bg-card p-8 text-center">
@@ -186,35 +185,35 @@
 	</div>
 {:else}
 	<div class="border bg-card">
-		<Table class="w-full text-sm max-md:block">
-			<thead class="border-b max-md:sr-only">
-				<tr>
-					<th scope="col" class={th}>Site</th>
-					<th scope="col" class={th}>Schedule</th>
-					<th scope="col" class={th}>Keep</th>
-					<th scope="col" class={th}>Last run</th>
-					<th scope="col" class={th}>Enabled</th>
-					<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody class="max-md:block">
+		<Table.Root class="max-md:block">
+			<Table.Header class="max-md:sr-only">
+				<Table.Row>
+					<Table.Head>Site</Table.Head>
+					<Table.Head>Schedule</Table.Head>
+					<Table.Head>Keep</Table.Head>
+					<Table.Head>Last run</Table.Head>
+					<Table.Head>Enabled</Table.Head>
+					<Table.Head><span class="sr-only">Actions</span></Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body class="max-md:block">
 				{#each jobs as j (j.id)}
-					<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-						<td class="{td} font-medium">
+					<Table.Row class="max-md:block max-md:p-3">
+						<Table.Cell class="{td} font-medium">
 							{j.domain}
 							{#if j.databases.length > 0}<span class="block text-xs font-normal text-muted-foreground">+ {j.databases.join(', ')}</span>{/if}
 							{#if j.encrypted}<Chip>Encrypted</Chip>{/if}
 							{#if j.target_name}<Chip>→ {j.target_name}{j.keep_local ? '' : ' only'}</Chip>{/if}
-						</td>
-						<td class={td}>
+						</Table.Cell>
+						<Table.Cell class={td}>
 							<code class="text-xs">{j.schedule}</code>
 							<span class="block text-xs text-muted-foreground">{describeSchedule(j.schedule)}</span>
 							{#if j.next_run}<span class="block text-xs text-muted-foreground">Next {stamp(j.next_run)} UTC</span>{/if}
-						</td>
-						<td class="{td} text-xs">
+						</Table.Cell>
+						<Table.Cell class="{td} text-xs">
 							{j.keep_last ? `${j.keep_last} newest` : ''}{j.keep_last && j.keep_days ? ', ' : ''}{j.keep_days ? `${j.keep_days} days` : ''}
-						</td>
-						<td class={td}>
+						</Table.Cell>
+						<Table.Cell class={td}>
 							{#if j.last_run}
 								<span class="inline-flex items-center gap-1.5 text-xs">
 									<span class="size-1.5 {RUN_STATUS_DOT[j.last_run.status]}" aria-hidden="true"></span>
@@ -227,21 +226,21 @@
 							{:else}
 								<span class="text-xs text-muted-foreground">Never</span>
 							{/if}
-						</td>
-						<td class={td}>
+						</Table.Cell>
+						<Table.Cell class={td}>
 							<Switch bind:checked={() => j.enabled, () => toggle(j)} aria-label="Backups for {j.domain}" />
-						</td>
-						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+						</Table.Cell>
+						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 							<span class="inline-flex gap-1">
 								<Button variant="outline" size="icon-sm" aria-label="Run backup of {j.domain} now" disabled={j.last_run?.status === 'running'} onclick={() => runNow(j)}><Play /></Button>
 								<Button variant="outline" size="icon-sm" aria-label="Edit backup job for {j.domain}" onclick={() => openJob(j)}><Pencil /></Button>
 								<Button variant="outline" size="icon-sm" aria-label="Delete backup job for {j.domain}" onclick={() => { actionError = ''; jobToDelete = j; }}><Trash2 /></Button>
 							</span>
-						</td>
-					</tr>
+						</Table.Cell>
+					</Table.Row>
 				{/each}
-			</tbody>
-		</Table>
+			</Table.Body>
+		</Table.Root>
 	</div>
 {/if}
 
@@ -314,7 +313,7 @@
 			<Checkbox bind:checked={$form.enabled} />
 			Enabled
 		</label>
-		{#if jobError}<p role="alert" class={alert}>{jobError}</p>{/if}
+		{#if jobError}<Alert.Root variant="destructive">{jobError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (jobOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$submitting} class={btn}>{editing ? 'Save job' : 'Add job'}</Button>
@@ -325,7 +324,7 @@
 <Modal bind:open={() => jobToDelete !== null, (v) => { if (!v) jobToDelete = null; }} title="Delete backup job">
 	<div class="grid gap-4">
 		<p class="text-sm">Delete the schedule for <strong>{jobToDelete?.domain}</strong>? Existing archives and run history are kept.</p>
-		{#if actionError}<p role="alert" class={alert}>{actionError}</p>{/if}
+		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (jobToDelete = null)} class={btn}>Cancel</Button>
 			<Button disabled={busy} onclick={deleteJob} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete job</Button>

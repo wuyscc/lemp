@@ -1,6 +1,7 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { onMount } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -32,8 +33,7 @@
 	}
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	// The checks run every interval in the panel process; keep the view fresh.
 	onMount(() => {
@@ -100,30 +100,30 @@
 			{#if st.checks.length === 0}
 				<p class="text-xs text-muted-foreground">{st.enabled ? 'No check has run yet.' : 'Monitoring is turned off in Settings.'}</p>
 			{:else}
-				<Table class="w-full text-sm max-md:block">
-					<thead class="border-b max-md:sr-only">
-						<tr>
-							<th scope="col" class={th}>Check</th>
-							<th scope="col" class={th}>Status</th>
-							<th scope="col" class={th}>Detail</th>
-							<th scope="col" class={th}>Since</th>
-							<th scope="col" class={th}>Last checked</th>
-						</tr>
-					</thead>
-					<tbody class="max-md:block">
+				<Table.Root class="max-md:block">
+					<Table.Header class="max-md:sr-only">
+						<Table.Row>
+							<Table.Head>Check</Table.Head>
+							<Table.Head>Status</Table.Head>
+							<Table.Head>Detail</Table.Head>
+							<Table.Head>Since</Table.Head>
+							<Table.Head>Last checked</Table.Head>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body class="max-md:block">
 						{#each st.checks as c (c.key)}
-							<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:py-2">
-								<td class="{td} font-medium">{c.name} <span class="ml-1 align-middle"><Chip>{KIND_LABEL[c.kind]}</Chip></span></td>
-								<td class={td}>
+							<Table.Row class="max-md:block max-md:py-2">
+								<Table.Cell class="{td} font-medium">{c.name} <span class="ml-1 align-middle"><Chip>{KIND_LABEL[c.kind]}</Chip></span></Table.Cell>
+								<Table.Cell class={td}>
 									<span class="inline-flex items-center gap-1.5 text-xs"><span class="size-1.5 {MONITOR_STATUS_DOT[c.status]}" aria-hidden="true"></span>{STATUS_LABEL[c.status]}</span>
-								</td>
-								<td class="{td} text-xs {c.status === 'failing' ? 'text-destructive' : 'text-muted-foreground'}">{c.status === 'unknown' ? 'Cannot be determined right now' : errorText(c.error) || '—'}</td>
-								<td class="{td} text-xs tabular-nums">{stamp(c.since)}</td>
-								<td class="{td} text-xs tabular-nums text-muted-foreground">{ago(c.last_checked)} ago</td>
-							</tr>
+								</Table.Cell>
+								<Table.Cell class="{td} text-xs {c.status === 'failing' ? 'text-destructive' : 'text-muted-foreground'}">{c.status === 'unknown' ? 'Cannot be determined right now' : errorText(c.error) || '—'}</Table.Cell>
+								<Table.Cell class="{td} text-xs tabular-nums">{stamp(c.since)}</Table.Cell>
+								<Table.Cell class="{td} text-xs tabular-nums text-muted-foreground">{ago(c.last_checked)} ago</Table.Cell>
+							</Table.Row>
 						{/each}
-					</tbody>
-				</Table>
+					</Table.Body>
+				</Table.Root>
 			{/if}
 		</Panel>
 
@@ -181,7 +181,7 @@
 				</Field>
 			</div>
 			<p class="text-xs text-muted-foreground">Site probes are switched on per site under Sites, General.</p>
-			{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
+			{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
 			<div class="flex items-center gap-3">
 				<Button type="submit" disabled={$submitting} class="h-9 {btn}"><Save />Save</Button>
 				{#if saved}<span role="status" class="text-xs text-ok">Saved.</span>{/if}

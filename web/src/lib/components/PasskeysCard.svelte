@@ -10,7 +10,7 @@
 	import { ApiError } from '#lib/api/client.js';
 	import { deletePasskey, type Passkey } from '#lib/api/security.js';
 	import { requestError } from '#lib/errors.js';
-	import { toast } from '#lib/toast.svelte.js';
+	import { toast } from '#lib/toast.js';
 	import { isWebAuthnSupported, registerPasskey } from '#lib/webauthn.js';
 
 	let { passkeys = [] }: { passkeys: Passkey[] } = $props();

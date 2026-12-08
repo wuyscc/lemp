@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FlaskConical, Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
@@ -25,7 +26,6 @@
 	let { data } = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
 
 	// svelte-ignore state_referenced_locally
 	let files = $state<NginxFile[]>(data.files);
@@ -183,9 +183,9 @@
 					<div class="grid gap-3">
 						{#if current.state}<div><Chip>{STATE_LABEL[current.state] ?? current.state}</Chip></div>{/if}
 						{#if current.state === 'managed'}
-							<p role="status" class="border border-primary px-3 py-2 text-xs">
+							<Alert.Root role="status" variant="notice">
 								The panel renders this file from the site's settings. Saving your edit marks it as edited by hand: later site saves leave it alone, and new snippets are not added to it. You can reset it to the template on the site's Snippets tab.
-							</p>
+							</Alert.Root>
 						{/if}
 						<label for="ng-editor" class="sr-only">Contents of {current.name}</label>
 						<Textarea
@@ -198,18 +198,18 @@
 							wrap="off"
 							class="field-sizing-fixed h-[50vh] resize-none font-mono text-xs"
 						/>
-						{#if tooBig}<p role="alert" class={alert}>The file is over {fmtSize(MAX_NGINX_BYTES)}.</p>{/if}
+						{#if tooBig}<Alert.Root variant="destructive">The file is over {fmtSize(MAX_NGINX_BYTES)}.</Alert.Root>{/if}
 						{#if testError}
-							<div role="alert" class={alert}>
-								<p class="pb-1 font-medium">nginx rejected this config</p>
+							<Alert.Root variant="destructive" class="gap-1">
+								<Alert.Title>nginx rejected this config</Alert.Title>
 								<pre class="font-mono text-xs break-words whitespace-pre-wrap">{testError}</pre>
-							</div>
+							</Alert.Root>
 						{/if}
 						{#if saveError}
-							<div role="alert" class={alert}><pre class="font-mono text-xs break-words whitespace-pre-wrap">{saveError}</pre></div>
+							<Alert.Root variant="destructive"><pre class="font-mono text-xs break-words whitespace-pre-wrap">{saveError}</pre></Alert.Root>
 						{/if}
 						{#if passed && !notice}
-							<p role="status" class="text-xs text-ok">Test passed{testOutput ? ': ' : '.'}<span class="font-mono">{testOutput}</span> Save to apply it.</p>
+							<p role="status" class="text-xs wrap-anywhere text-ok">Test passed{testOutput ? ': ' : '.'}<span class="font-mono">{testOutput}</span> Save to apply it.</p>
 						{/if}
 						{#if notice}<p role="status" class="text-xs text-ok">{notice}</p>{/if}
 						<div class="flex flex-wrap items-center justify-between gap-2">

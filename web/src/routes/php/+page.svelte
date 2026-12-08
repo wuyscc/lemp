@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { Plus, Trash2 } from '@lucide/svelte';
@@ -12,7 +13,7 @@
 	import { STATE_LABEL } from '#lib/api/tools.js';
 	import { requestError } from '#lib/errors.js';
 	import { createJobPoller, type JobPollResult } from '#lib/jobs.svelte.js';
-	import { toast } from '#lib/toast.svelte.js';
+	import { toast } from '#lib/toast.js';
 
 	let { data } = $props();
 	let selectedVer = $state('');
@@ -192,14 +193,14 @@
 </PageHeader>
 
 {#if actionError}
-	<div role="alert" class="mb-4 flex flex-wrap items-center justify-between gap-2 border border-destructive bg-card px-3 py-2 text-xs text-destructive">
+	<Alert.Root variant="destructive" layout="bar" class="mb-4 gap-2 bg-card">
 		<p>{actionError}</p>
 		{#if forceTarget}
 			<Button type="button" size="sm" disabled={busy} onclick={() => forceTarget && handleRemove(forceTarget, true)} class="h-7 bg-destructive text-[10px] tracking-[0.12em] text-background uppercase hover:bg-destructive/80">
 				<Trash2 class="size-3" />Remove anyway (force)
 			</Button>
 		{/if}
-	</div>
+	</Alert.Root>
 {/if}
 
 {#if jobState !== null}
@@ -239,7 +240,7 @@
 			Remove <strong>PHP {toRemove}</strong> and its FPM service? Sites still using it will fail unless reassigned.
 		</p>
 		{#if removeError}
-			<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{removeError}</p>
+			<Alert.Root variant="destructive">{removeError}</Alert.Root>
 		{/if}
 		<div class="flex flex-wrap justify-end gap-2">
 			<Button variant="outline" disabled={busy} onclick={() => { toRemove = null; removeError = ''; forceTarget = null; }} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
@@ -262,7 +263,7 @@
 		{#if legacyBusy}
 			<p role="status" class="text-sm text-muted-foreground">Checking PHP repositories…</p>
 		{:else if legacyError}
-			<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">Could not check legacy PHP versions. {legacyError}</p>
+			<Alert.Root variant="destructive">Could not check legacy PHP versions. {legacyError}</Alert.Root>
 		{:else if legacyVersions.length === 0}
 			<p role="status" class="text-sm text-muted-foreground">No uninstalled legacy PHP versions are available from the configured repositories.</p>
 		{:else}

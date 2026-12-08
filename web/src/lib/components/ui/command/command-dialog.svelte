@@ -36,6 +36,7 @@
 		class={cn("rounded-xl! top-1/3 translate-y-0 overflow-hidden p-0", className)}
 		{showCloseButton}
 		{portalProps}
+		onInteractOutside={(e) => { if ((e.target as Element | null)?.closest('[data-sonner-toaster]')) e.preventDefault(); }}
 	>
 		<Command {...restProps} bind:value bind:ref {children} />
 	</Dialog.Content>

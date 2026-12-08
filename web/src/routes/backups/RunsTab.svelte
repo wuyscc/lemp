@@ -1,7 +1,9 @@
 <script lang="ts">
+	import Pager from '#lib/components/Pager.svelte';
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Table } from '#lib/components/ui/table/index.js';
+	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
@@ -16,7 +18,7 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import type { Meta } from '#lib/api/client.js';
 	import { formError, requestError } from '#lib/errors.js';
-	import { toast } from '#lib/toast.svelte.js';
+	import { toast } from '#lib/toast.js';
 	import { restoreSchema } from '#lib/schemas/backups.js';
 	import {
 		deleteBackupRun,
@@ -49,9 +51,7 @@
 
 	const params = $derived(page.url.searchParams);
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
-	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
-	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
+	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const boot = untrack(() => backupRules);
 	const restoreSch = restoreSchema(boot);
@@ -133,78 +133,72 @@
 	<div class="border bg-card p-8 text-center text-sm">No backup runs{params.get('status') || params.get('site') ? ' match' : ' yet'}.</div>
 {:else}
 	<div class="border bg-card">
-		<Table class="w-full text-sm max-md:block">
-			<thead class="border-b max-md:sr-only">
-				<tr>
-					<th scope="col" class={th}>Site</th>
-					<th scope="col" class={th}>Status</th>
-					<th scope="col" class={th}>Started</th>
-					<th scope="col" class={th}>Size</th>
-					<th scope="col" class={th}>Duration</th>
-					<th scope="col" class={th}>Remote</th>
-					<th scope="col" class={th}>Restore</th>
-					<th scope="col" class={th}><span class="sr-only">Actions</span></th>
-				</tr>
-			</thead>
-			<tbody class="max-md:block">
+		<Table.Root class="max-md:block">
+			<Table.Header class="max-md:sr-only">
+				<Table.Row>
+					<Table.Head>Site</Table.Head>
+					<Table.Head>Status</Table.Head>
+					<Table.Head>Started</Table.Head>
+					<Table.Head>Size</Table.Head>
+					<Table.Head>Duration</Table.Head>
+					<Table.Head>Remote</Table.Head>
+					<Table.Head>Restore</Table.Head>
+					<Table.Head><span class="sr-only">Actions</span></Table.Head>
+				</Table.Row>
+			</Table.Header>
+			<Table.Body class="max-md:block">
 				{#each runs as r (r.id)}
-					<tr class="border-b last:border-b-0 hover:bg-accent/50 max-md:block max-md:p-3">
-						<td class="{td} font-medium">
+					<Table.Row class="max-md:block max-md:p-3">
+						<Table.Cell class="{td} font-medium">
 							{r.domain}
 							<Chip>{r.source === 'schedule' ? 'Scheduled' : 'Manual'}</Chip>
 							{#if r.encrypted}<Chip>Encrypted</Chip>{/if}
-						</td>
-						<td class={td}>
+						</Table.Cell>
+						<Table.Cell class={td}>
 							<span class="inline-flex items-center gap-1.5 text-xs">
 								<span class="size-1.5 {RUN_STATUS_DOT[r.status]}" aria-hidden="true"></span>
 								{STATUS_LABEL[r.status]}
 							</span>
 							{#if r.error}<span class="block text-xs text-destructive">{errorText(r.error, backupRules.error_labels)}</span>{/if}
-						</td>
-						<td class="{td} text-muted-foreground"><time datetime={r.started_at}>{stamp(r.started_at)}</time></td>
-						<td class="{td} tabular-nums">{r.status === 'ok' ? sizeText(r.size) : '—'}</td>
-						<td class="{td} tabular-nums">{r.finished_at ? durationText(r.duration_ms) : '—'}</td>
-						<td class={td}>
+						</Table.Cell>
+						<Table.Cell class="{td} text-muted-foreground"><time datetime={r.started_at}>{stamp(r.started_at)}</time></Table.Cell>
+						<Table.Cell class="{td} tabular-nums">{r.status === 'ok' ? sizeText(r.size) : '—'}</Table.Cell>
+						<Table.Cell class="{td} tabular-nums">{r.finished_at ? durationText(r.duration_ms) : '—'}</Table.Cell>
+						<Table.Cell class={td}>
 							{#if r.remote_status}
 								<span class="text-xs {r.remote_status === 'failed' ? 'text-destructive' : ''}">
 									{r.remote_status === 'failed' ? `${REMOTE_LABEL.failed} · ${errorText(r.remote_error, backupRules.error_labels)}` : REMOTE_LABEL[r.remote_status]}
 								</span>
 								<span class="block text-xs text-muted-foreground">{r.target_name}{r.local_present ? '' : ' · remote only'}</span>
 							{:else}<span class="text-xs text-muted-foreground">—</span>{/if}
-						</td>
-						<td class={td}>
+						</Table.Cell>
+						<Table.Cell class={td}>
 							{#if r.restore_status}
 								<span class="text-xs {r.restore_status === 'failed' ? 'text-destructive' : ''}">
 									{r.restore_status === 'running' ? 'Restoring…' : r.restore_status === 'ok' ? 'Restored' : errorText(r.restore_error, backupRules.error_labels)}
 								</span>
 							{:else}<span class="text-xs text-muted-foreground">—</span>{/if}
-						</td>
-						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
+						</Table.Cell>
+						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 							<span class="inline-flex gap-1">
 								{#if r.status === 'ok' && r.archive_id}
 									<Button variant="outline" size="icon-sm" aria-label="Restore {r.domain} backup from {stamp(r.started_at)}" disabled={r.restore_status === 'running'} onclick={() => openRestore(r)}><RotateCcw /></Button>
 								{/if}
 								<Button variant="outline" size="icon-sm" aria-label="Delete backup run of {r.domain} from {stamp(r.started_at)}" disabled={r.status === 'running'} onclick={() => { actionError = ''; runToDelete = r; }}><Trash2 /></Button>
 							</span>
-						</td>
-					</tr>
+						</Table.Cell>
+					</Table.Row>
 				{/each}
-			</tbody>
-		</Table>
+			</Table.Body>
+		</Table.Root>
 	</div>
-	<nav aria-label="Pagination" class="flex items-center justify-between gap-3 pt-3 text-xs text-muted-foreground">
-		<span>{meta.total} {meta.total === 1 ? 'run' : 'runs'} · page {meta.page} of {Math.max(meta.total_pages, 1)}</span>
-		<span class="flex gap-2">
-			<Button variant="outline" size="sm" disabled={meta.page <= 1} onclick={() => ongo({ page: String(meta.page - 1) })}>Previous</Button>
-			<Button variant="outline" size="sm" disabled={meta.page >= meta.total_pages} onclick={() => ongo({ page: String(meta.page + 1) })}>Next</Button>
-		</span>
-	</nav>
+	<Pager {meta} noun="run" {ongo} />
 {/if}
 
 <Modal bind:open={() => runToDelete !== null, (v) => { if (!v) runToDelete = null; }} title="Delete backup">
 	<div class="grid gap-4">
 		<p class="text-sm">Permanently delete the archive of <strong>{runToDelete?.domain}</strong> from {runToDelete ? stamp(runToDelete.started_at) : ''}{runToDelete?.remote_status === 'ok' ? ` (the local file and the copy on ${runToDelete.target_name})` : ''} and its history entry.</p>
-		{#if actionError}<p role="alert" class={alert}>{actionError}</p>{/if}
+		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (runToDelete = null)} class={btn}>Cancel</Button>
 			<Button disabled={busy} onclick={deleteRun} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete backup</Button>
@@ -214,9 +208,9 @@
 
 <Modal bind:open={() => restoring !== null, (v) => { if (!v) restoring = null; }} title="Restore backup">
 	<form method="POST" use:rEnhance novalidate class="grid gap-4">
-		<p role="alert" class={alert}>
-			Restoring overwrites current files of <strong>{restoring?.domain}</strong> with the archived versions (files created since stay) and replaces the contents of the selected databases.
-		</p>
+		<Alert.Root variant="destructive">
+			<Alert.Description>Restoring overwrites current files of <strong>{restoring?.domain}</strong> with the archived versions (files created since stay) and replaces the contents of the selected databases.</Alert.Description>
+		</Alert.Root>
 		<FieldSet class="gap-2">
 			<FieldLegend variant="label" class="mb-1.5 text-muted-foreground uppercase tracking-[0.14em] data-[variant=label]:text-[10px]">Restore</FieldLegend>
 			<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$rForm.files} />Site files</label>
@@ -234,7 +228,7 @@
 		<Field id="rs-confirm" label="Type the domain to confirm">
 			<Input id="rs-confirm" bind:value={confirm} autocomplete="off" spellcheck="false" placeholder={restoring?.domain} />
 		</Field>
-		{#if restoreError}<p role="alert" class={alert}>{restoreError}</p>{/if}
+		{#if restoreError}<Alert.Root variant="destructive">{restoreError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (restoring = null)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$rSubmitting || confirm !== restoring?.domain} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><RotateCcw />Restore</Button>

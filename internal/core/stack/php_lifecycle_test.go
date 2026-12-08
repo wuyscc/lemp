@@ -199,8 +199,13 @@ func TestRemovePHP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := stk.RemovePHP(context.Background(), "8.2", false, false); err == nil || !strings.Contains(err.Error(), "example.com") {
-		t.Fatalf("expected site-in-use error, got %v", err)
+	err := stk.RemovePHP(context.Background(), "8.2", false, false)
+	var inUse *PHPInUseError
+	if !errors.As(err, &inUse) || inUse.Version != "8.2" || len(inUse.Sites) != 1 || inUse.Sites[0] != "example.com" {
+		t.Fatalf("expected PHP 8.2 site-in-use error for example.com, got %v", err)
+	}
+	if got, want := err.Error(), "PHP 8.2 is in use by site(s): example.com (use --force to remove anyway)"; got != want {
+		t.Fatalf("error message = %q, want %q", got, want)
 	}
 	// Dry-run with force leaves env.json intact
 	if err := stk.RemovePHP(context.Background(), "8.2", true, true); err != nil {

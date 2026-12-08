@@ -59,13 +59,13 @@ func TestTemplatesGolden(t *testing.T) {
 			s := layoutServer(t, envFile)
 			v, err := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
 				Redirects: []rpc.Redirect{{From: "/old", To: "/new", Code: 301}, {From: "/blog", To: "https://blog.example.org/a?b=1&c=2", Code: 302}},
-				BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}, site.Vhost{}, "")
+				BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}, site.Vhost{}, "", &s.cfg.PHP[0])
 			if err != nil {
 				t.Fatal(err)
 			}
 			golden(t, layout+"/vhost-php.conf", v)
 
-			v, err = s.renderVhost(rpc.VhostArgs{Domain: "static.example.com", SSL: true}, site.Vhost{}, "/etc/letsencrypt/live/static.example.com")
+			v, err = s.renderVhost(rpc.VhostArgs{Domain: "static.example.com", SSL: true}, site.Vhost{}, "/etc/letsencrypt/live/static.example.com", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,7 +73,7 @@ func TestTemplatesGolden(t *testing.T) {
 
 			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", SSL: true,
 				Redirects: []rpc.Redirect{{From: "/old", To: "/new", Code: 301}}, BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}},
-				site.Vhost{}, "/etc/letsencrypt/live/example.com")
+				site.Vhost{}, "/etc/letsencrypt/live/example.com", &s.cfg.PHP[0])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +84,7 @@ func TestTemplatesGolden(t *testing.T) {
 			os.MkdirAll(filepath.Join(s.cfg.NginxDir, "snippets"), 0o755)
 			os.WriteFile(filepath.Join(s.cfg.NginxDir, "snippets", "meow-php.conf"), []byte("x"), 0o644)
 			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"},
-				site.Vhost{Meow: true, Type: "wordpress", Names: []string{"example.com", "www.example.com"}}, "")
+				site.Vhost{Meow: true, Type: "wordpress", Names: []string{"example.com", "www.example.com"}}, "", &s.cfg.PHP[0])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +92,7 @@ func TestTemplatesGolden(t *testing.T) {
 
 			for _, pm := range rpc.PMs {
 				p, err := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: pm, MaxChildren: 10,
-					Ini: map[string]int{"memory_limit": 256, "max_execution_time": 60}})
+					Ini: map[string]int{"memory_limit": 256, "max_execution_time": 60}}, &s.cfg.PHP[0])
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -549,14 +549,15 @@ func TestSocketPerVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b := s.sock("8.3", "example.com"), s.sock("8.2", "example.com")
+	a, b := sockPath(&s.cfg.PHP[0], "example.com"), sockPath(&s.cfg.PHP[1], "example.com")
 	if a == b || a != "/run/php/lemp-example.com-php83.sock" {
 		t.Fatalf("%s %s", a, b)
 	}
-	for _, ver := range []string{"8.3", "8.2"} {
-		v, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: ver}, site.Vhost{}, "")
-		p, _ := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1})
-		sock := s.sock(ver, "example.com")
+	for _, php := range s.cfg.PHP {
+		ver := php.Ver
+		v, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: ver}, site.Vhost{}, "", &php)
+		p, _ := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1}, &php)
+		sock := sockPath(&php, "example.com")
 		if !strings.Contains(v, "fastcgi_pass unix:"+sock+";") || !strings.Contains(p, "listen = "+sock+"\n") {
 			t.Fatalf("vhost/pool socket mismatch for %s", ver)
 		}

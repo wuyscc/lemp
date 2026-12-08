@@ -348,21 +348,26 @@ func TestPanelInstallReinstallPasswdRemove(t *testing.T) {
 	}
 }
 
-func makePanelTarGz(t *testing.T, content []byte) []byte {
+func makePanelTarGz(t *testing.T, content []byte, names ...string) []byte {
 	t.Helper()
+	if len(names) == 0 {
+		names = []string{"lemp-panel"}
+	}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	hdr := &tar.Header{
-		Name: "lemp-panel",
-		Mode: 0o755,
-		Size: int64(len(content)),
-	}
-	if err := tw.WriteHeader(hdr); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(content); err != nil {
-		t.Fatal(err)
+	for _, name := range names {
+		hdr := &tar.Header{
+			Name: name,
+			Mode: 0o755,
+			Size: int64(len(content)),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(content); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
@@ -373,19 +378,64 @@ func makePanelTarGz(t *testing.T, content []byte) []byte {
 	return buf.Bytes()
 }
 
+func TestPanelInstallRejectsMalformedRelease(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{"duplicate panel", []string{"lemp-panel", "nested/lemp-panel"}, "duplicate entry for lemp-panel"},
+		{"unsafe entry after panel", []string{"lemp-panel", "../unrelated"}, "unsafe path"},
+		{"missing panel", []string{"meow"}, "The tarball has no lemp-panel binary."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tgz := makePanelTarGz(t, []byte("panel content"), tt.files...)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/meowlemp-linux-amd64.tar.gz":
+					_, _ = w.Write(tgz)
+				case "/meowlemp-linux-amd64.tar.gz.sha256":
+					_, _ = fmt.Fprintf(w, "%x  meowlemp-linux-amd64.tar.gz\n", sha256.Sum256(tgz))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			e := newTestEnv(t, false, nil)
+			writeEnvJSON(t, e.mgr.State)
+			e.mgr.PanelURL = srv.URL
+			e.mgr.HTTP = srv.Client()
+			stubSuccessCommands(e.runner)
+			err := e.mgr.Install(context.Background(), InstallOptions{Domain: "panel.example.com"})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Install error = %v, want %q", err, tt.want)
+			}
+			for _, path := range []string{e.mgr.BinPath, e.mgr.BinPath + ".new"} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("stat %s: %v, want no file", path, err)
+				}
+			}
+		})
+	}
+}
+
 func TestPanelInstallFetchTarball(t *testing.T) {
 	ctx := context.Background()
 	wantBin := []byte("#!/bin/sh\necho fetched-panel\n")
-	tgz := makePanelTarGz(t, wantBin)
+	tgz := makePanelTarGz(t, wantBin, "nested/lemp-panel")
 	sum := sha256.Sum256(tgz)
 	sumHex := hex.EncodeToString(sum[:])
 
 	badSum := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/meowlemp-linux-amd64.tar.gz":
+		case "/custom/meowlemp-linux-amd64.tar.gz":
+			http.Redirect(w, r, "/files/panel.tar.gz", http.StatusFound)
+		case "/files/panel.tar.gz":
 			_, _ = w.Write(tgz)
-		case "/meowlemp-linux-amd64.tar.gz.sha256":
+		case "/custom/meowlemp-linux-amd64.tar.gz.sha256":
+			http.Redirect(w, r, "/checksums/panel.sha256", http.StatusFound)
+		case "/checksums/panel.sha256":
 			if badSum {
 				_, _ = w.Write([]byte("0000000000000000000000000000000000000000000000000000000000000000  meowlemp-linux-amd64.tar.gz\n"))
 				return
@@ -401,18 +451,18 @@ func TestPanelInstallFetchTarball(t *testing.T) {
 	badSum = true
 	eBad := newTestEnv(t, false, nil)
 	writeEnvJSON(t, eBad.mgr.State)
-	eBad.mgr.PanelURL = srv.URL
+	eBad.mgr.PanelURL = srv.URL + "/custom/"
 	eBad.mgr.HTTP = srv.Client()
 	stubSuccessCommands(eBad.runner)
-	if err := eBad.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com"}); err == nil {
-		t.Fatal("expected checksum mismatch error")
+	if err := eBad.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com"}); err == nil || !strings.Contains(err.Error(), "Panel checksum mismatch") {
+		t.Fatalf("expected checksum mismatch error, got %v", err)
 	}
 
 	// Valid checksum downloads, verifies, extracts, and installs.
 	badSum = false
 	e := newTestEnv(t, false, nil)
 	writeEnvJSON(t, e.mgr.State)
-	e.mgr.PanelURL = srv.URL
+	e.mgr.PanelURL = srv.URL + "/custom/"
 	e.mgr.HTTP = srv.Client()
 	stubSuccessCommands(e.runner)
 	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com"}); err != nil {

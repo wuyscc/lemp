@@ -7,12 +7,16 @@ import (
 	"log"
 	"strings"
 
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/panel/helper/rpc"
 )
 
-type helperTxn struct{ s *Server }
+type helperTxn struct {
+	s   *Server
+	php *state.PHP
+}
 
 func (h helperTxn) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
 	if c.Env == nil {
@@ -27,15 +31,15 @@ func (h helperTxn) NginxFixLabels(ctx context.Context) error {
 }
 
 func (h helperTxn) PHPFPMBin(ver string) string {
-	if p := h.s.phpInfo(ver); p != nil {
-		return p.FPMBin
+	if h.php != nil && h.php.Ver == ver {
+		return h.php.FPMBin
 	}
 	return "php-fpm" + ver
 }
 
 func (h helperTxn) PHPFPMService(ver string) string {
-	if p := h.s.phpInfo(ver); p != nil {
-		return p.FPMService
+	if h.php != nil && h.php.Ver == ver {
+		return h.php.FPMService
 	}
 	return "php" + ver + "-fpm"
 }
@@ -53,7 +57,10 @@ func (h helperTxn) Restart(ctx context.Context, svc string) error {
 // transact runs steps via core/txn and maps validation/reload failures to
 // helper protocol error codes.
 func (s *Server) transact(ctx context.Context, steps []txn.Step, targets ...string) error {
-	a := helperTxn{s}
+	return (helperTxn{s: s}).transact(ctx, steps, targets...)
+}
+
+func (a helperTxn) transact(ctx context.Context, steps []txn.Step, targets ...string) error {
 	tx := txn.New(a, nil, a, a)
 	err := tx.Transact(ctx, false, steps, targets...)
 	if err == nil {

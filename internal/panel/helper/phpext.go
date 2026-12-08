@@ -3,6 +3,7 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"regexp"
@@ -12,7 +13,6 @@ import (
 
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/php"
-	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 	"meow/internal/core/versions"
@@ -35,38 +35,15 @@ func (s *Server) newStack(out io.Writer) *stack.Stack {
 		Runner:    runner,
 		UI:        u,
 		HTTP:      &http.Client{Timeout: 30 * time.Second},
-		State:     state.Store{Root: s.cfg.Root},
+		State:     s.stateStore(),
 		Creds:     s.cfg.CredsStore,
 		OwnedFile: s.cfg.OwnedFile,
 	})
 }
 
-func (s *Server) syncPHPs(env *state.Env) {
-	if env == nil {
-		return
-	}
-	s.phpMu.Lock()
-	defer s.phpMu.Unlock()
-	for _, p := range s.php {
-		if p.FPMService != "" {
-			delete(s.units, p.FPMService)
-		}
-	}
-	m := make(map[string]*state.PHP, len(env.PHP))
-	for i := range env.PHP {
-		p := env.PHP[i]
-		m[p.Ver] = &p
-		if p.FPMService != "" {
-			s.units[p.FPMService] = true
-		}
-	}
-	s.php = m
-	s.cfg.PHP = append([]state.PHP(nil), env.PHP...)
-}
-
 func (s *Server) validatePHPExtArgs(a rpc.PHPExtArgs) error {
-	if !s.hasPHP(a.PHP) {
-		return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "php", Message: "version not installed"}
+	if err := s.requirePHP(a.PHP); err != nil {
+		return err
 	}
 	if len(a.Extensions) == 0 {
 		return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "extensions", Message: "must not be empty"}
@@ -84,8 +61,8 @@ func (s *Server) phpExtList(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if !s.hasPHP(a.PHP) {
-		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "php", Message: "version not installed"}
+	if err := s.requirePHP(a.PHP); err != nil {
+		return nil, err
 	}
 	stk := s.newStack(io.Discard)
 	if _, err := stk.EnsureDistro(); err != nil {
@@ -155,30 +132,21 @@ func (s *Server) phpList(ctx context.Context, raw json.RawMessage) (any, error) 
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	stk := s.newStack(io.Discard)
-	var rows []stack.PHPStatus
-	if _, err := stk.LoadEnv(); err == nil {
-		rows, _ = stk.ListPHP(ctx)
-	} else {
-		// Fallback to in-memory config when env.json is absent (e.g. unit tests).
-		for i, p := range s.phpVersions() {
-			rows = append(rows, stack.PHPStatus{
-				PHP:     p,
-				Active:  p.FPMService != "" && stk.Svc.Active(ctx, p.FPMService),
-				Default: i == 0,
-			})
-		}
+	inventory, err := s.loadPHPInventory()
+	if err != nil {
+		return nil, err
 	}
-	installed := make(map[string]bool, len(rows))
-	out := make([]rpc.PHPVersionInfo, 0, len(rows))
-	for _, r := range rows {
-		installed[r.Ver] = true
+	stk := s.newStack(io.Discard)
+	installed := make(map[string]bool, len(inventory.versions))
+	out := make([]rpc.PHPVersionInfo, 0, len(inventory.versions))
+	for i, p := range inventory.versions {
+		installed[p.Ver] = true
 		out = append(out, rpc.PHPVersionInfo{
-			CurrentIni: s.readCurrentIni(ctx, r.FPMBin),
-			Version:    r.Ver,
-			FPMService: r.FPMService,
-			Active:     r.Active,
-			Default:    r.Default,
+			Active:     p.FPMService != "" && stk.Svc.Active(ctx, p.FPMService),
+			CurrentIni: s.readCurrentIni(ctx, p.FPMBin),
+			Version:    p.Ver,
+			FPMService: p.FPMService,
+			Default:    i == 0,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Version > out[j].Version })
@@ -203,7 +171,11 @@ func (s *Server) phpInstall(_ context.Context, raw json.RawMessage) (any, error)
 	if !php.ValidVersion(a.PHP) {
 		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "php", Message: "expected a version like 8.3"}
 	}
-	if s.hasPHP(a.PHP) {
+	p, err := s.phpInfo(a.PHP)
+	if err != nil {
+		return nil, err
+	}
+	if p != nil {
 		return nil, errf(rpc.CodeConflict, "PHP "+a.PHP+" is already installed")
 	}
 	id, err := s.tools.Start(
@@ -213,11 +185,7 @@ func (s *Server) phpInstall(_ context.Context, raw json.RawMessage) (any, error)
 			if _, err := stk.LoadAll(); err != nil {
 				return err
 			}
-			if err := stk.InstallPHP(ctx, a.PHP, "shared", false); err != nil {
-				return err
-			}
-			s.syncPHPs(stk.Env)
-			return nil
+			return stk.InstallPHP(ctx, a.PHP, "shared", false)
 		},
 		nil,
 	)
@@ -232,8 +200,8 @@ func (s *Server) phpRemove(_ context.Context, raw json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	if !s.hasPHP(a.PHP) {
-		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "php", Message: "version not installed"}
+	if err := s.requirePHP(a.PHP); err != nil {
+		return nil, err
 	}
 	id, err := s.tools.Start(
 		rpc.ActionPHPRemove, a.PHP, s.cfg.ToolTimeout, nil,
@@ -242,11 +210,12 @@ func (s *Server) phpRemove(_ context.Context, raw json.RawMessage) (any, error) 
 			if _, err := stk.LoadAll(); err != nil {
 				return err
 			}
-			if err := stk.RemovePHP(ctx, a.PHP, a.Force, false); err != nil {
-				return err
+			err := stk.RemovePHP(ctx, a.PHP, a.Force, false)
+			var inUse *stack.PHPInUseError
+			if errors.As(err, &inUse) {
+				return &jobError{error: err, code: rpc.CodePHPInUse}
 			}
-			s.syncPHPs(stk.Env)
-			return nil
+			return err
 		},
 		nil,
 	)
@@ -261,8 +230,8 @@ func (s *Server) phpDefault(_ context.Context, raw json.RawMessage) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	if !s.hasPHP(a.PHP) {
-		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "php", Message: "version not installed"}
+	if err := s.requirePHP(a.PHP); err != nil {
+		return nil, err
 	}
 	stk := s.newStack(io.Discard)
 	if _, err := stk.LoadEnv(); err != nil {
@@ -271,7 +240,6 @@ func (s *Server) phpDefault(_ context.Context, raw json.RawMessage) (any, error)
 	if err := stk.SetDefaultPHP(a.PHP); err != nil {
 		return nil, errf(rpc.CodeExecFailed, err.Error())
 	}
-	s.syncPHPs(stk.Env)
 	return struct{}{}, nil
 }
 
@@ -281,7 +249,7 @@ func (s *Server) readCurrentIni(ctx context.Context, binary string) map[string]s
 	if binary == "" {
 		return nil
 	}
-	res, err := (helperTxn{s}).Run(ctx, sys.Cmd{Name: binary, Args: []string{"-i"}})
+	res, err := (helperTxn{s: s}).Run(ctx, sys.Cmd{Name: binary, Args: []string{"-i"}})
 	if err != nil {
 		return nil
 	}

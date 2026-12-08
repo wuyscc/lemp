@@ -57,6 +57,14 @@ const targetCols = `id, name, type, config, secret, created_at, updated_at,
 	(SELECT COUNT(*) FROM backup_jobs j WHERE j.target_id = backup_targets.id),
 	(SELECT COUNT(*) FROM backup_runs r WHERE r.target_id = backup_targets.id AND r.remote_status = 'ok')`
 
+// Check references in the mutation itself so a new run cannot slip between
+// checking the destination and changing its type or deleting it.
+const targetUnused = `NOT EXISTS (SELECT 1 FROM backup_jobs j WHERE j.target_id = backup_targets.id)
+	AND NOT EXISTS (SELECT 1 FROM backup_runs r WHERE r.target_id = backup_targets.id AND (
+		r.remote_status IN ('ok', 'running') OR r.remote_error = 'interrupted'
+		OR (r.remote_status = '' AND r.status IN ('running', 'ok'))
+	))`
+
 func scanTarget(r scanner) (*BackupTarget, error) {
 	var t BackupTarget
 	var cfg string
@@ -221,9 +229,18 @@ func (b *Backups) UpdateTarget(id int64, in TargetInput) (*BackupTarget, error) 
 	if err != nil {
 		return nil, err
 	}
-	if _, err := b.db.Exec(`UPDATE backup_targets SET name = ?, type = ?, config = ?, secret = ?, updated_at = ? WHERE id = ?`,
-		strings.TrimSpace(in.Name), in.Type, cfg, secret, b.now().Unix(), id); err != nil {
+	res, err := b.db.Exec(`UPDATE backup_targets SET name = ?, type = ?, config = ?, secret = ?, updated_at = ?
+		WHERE id = ? AND (type = ? OR (`+targetUnused+`))`,
+		strings.TrimSpace(in.Name), in.Type, cfg, secret, b.now().Unix(), id, in.Type)
+	if err != nil {
 		return nil, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, fieldErr("type", "cannot be changed while jobs or remote copies use this target")
 	}
 	return b.target(id)
 }
@@ -232,15 +249,19 @@ func (b *Backups) UpdateTarget(id int64, in TargetInput) (*BackupTarget, error) 
 func (b *Backups) DeleteTarget(id int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t, err := b.target(id)
+	if _, err := b.target(id); err != nil {
+		return err
+	}
+	res, err := b.db.Exec(`DELETE FROM backup_targets WHERE id = ? AND `+targetUnused, id)
 	if err != nil {
 		return err
 	}
-	if t.Jobs > 0 || t.Copies > 0 {
-		return newError(KindConflict, "in_use", "this target is used by backup jobs or holds remote copies; remove those first")
-	}
-	if _, err := b.db.Exec(`DELETE FROM backup_targets WHERE id = ?`, id); err != nil {
+	n, err := res.RowsAffected()
+	if err != nil {
 		return err
+	}
+	if n == 0 {
+		return newError(KindConflict, "in_use", "this target is used by backup jobs or holds remote copies; remove those first")
 	}
 	return nil
 }

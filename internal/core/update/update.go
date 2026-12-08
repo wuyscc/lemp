@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -300,13 +301,14 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		return nil
 	}
 
-	rel, err := fetchAndExtractRelease(ctx, u.HTTP, res.ReleaseURL, res.Asset, res.Edition, "meow-update-*")
+	bins := editionBinaries(res.Edition)
+	rel, err := FetchRelease(ctx, u.HTTP, res.ReleaseURL, res.Asset, bins, nil)
 	if err != nil {
 		return err
 	}
-	defer rel.cleanup()
+	defer rel.Cleanup()
 
-	if err := installBinaries(rel.extractDir, u.binDir(), rel.bins); err != nil {
+	if err := installBinaries(rel.Dir, u.binDir(), bins); err != nil {
 		return err
 	}
 	if _, err := MigrateServer(ctx, MigrateOptions{
@@ -324,7 +326,7 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		if err := os.MkdirAll(filepath.Dir(u.ChecksumPath), 0o755); err != nil {
 			return err
 		}
-		if err := sys.WriteFile(u.ChecksumPath, []byte(strings.ToLower(rel.sha256)+"  "+res.Asset+"\n"), 0o644); err != nil {
+		if err := sys.WriteFile(u.ChecksumPath, []byte(strings.ToLower(rel.SHA256)+"  "+res.Asset+"\n"), 0o644); err != nil {
 			return err
 		}
 	}
@@ -383,52 +385,84 @@ func sameVersion(a, b string) bool {
 	return strings.TrimPrefix(strings.TrimSpace(a), "v") == strings.TrimPrefix(strings.TrimSpace(b), "v")
 }
 
-type extractedRelease struct {
-	extractDir string
-	sha256     string
-	bins       []string
-	cleanup    func()
+// VerifiedRelease holds the requested binaries from a checksum-verified archive.
+type VerifiedRelease struct {
+	Dir    string
+	SHA256 string
+	tmpDir string
 }
 
-func fetchAndExtractRelease(ctx context.Context, client HTTPDoer, releaseURL, asset, edition, tmpPrefix string) (extractedRelease, error) {
-	client = defaultHTTPClient(client)
-	tmpDir, err := os.MkdirTemp("", tmpPrefix)
-	if err != nil {
-		return extractedRelease{}, err
-	}
-	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+// Cleanup removes the staged release files.
+func (r VerifiedRelease) Cleanup() { _ = os.RemoveAll(r.tmpDir) }
 
-	wantSum, _, err := fetchChecksum(ctx, client, releaseURL+"/"+asset+".sha256")
+// ReleaseChecksumError reports failure to retrieve the checksum or verify the archive.
+type ReleaseChecksumError struct{ err error }
+
+func (e *ReleaseChecksumError) Error() string { return e.err.Error() }
+func (e *ReleaseChecksumError) Unwrap() error { return e.err }
+
+// MissingReleaseBinaryError reports a missing required binary.
+type MissingReleaseBinaryError struct{ Name string }
+
+func (e *MissingReleaseBinaryError) Error() string {
+	return fmt.Sprintf("bad archive: %s missing or not a regular file", e.Name)
+}
+
+// FetchRelease downloads an asset and its .sha256 sidecar, verifies the
+// archive, and extracts the requested binaries into private staging.
+// The caller must call Cleanup on success. verified runs after checksum
+// verification and before extraction, if provided.
+func FetchRelease(ctx context.Context, client HTTPDoer, releaseURL, asset string, binaries []string, verified func()) (VerifiedRelease, error) {
+	if !validReleaseName(asset) {
+		return VerifiedRelease{}, fmt.Errorf("invalid release asset name %q", asset)
+	}
+	for _, name := range binaries {
+		if !validReleaseName(name) {
+			return VerifiedRelease{}, fmt.Errorf("invalid release binary name %q", name)
+		}
+	}
+	client = defaultHTTPClient(client)
+	tmpDir, err := os.MkdirTemp("", "meow-release-*")
 	if err != nil {
-		cleanup()
-		return extractedRelease{}, fmt.Errorf("Cannot reach %s: %w", releaseURL, err)
+		return VerifiedRelease{}, err
+	}
+	rel := VerifiedRelease{Dir: filepath.Join(tmpDir, "extract"), tmpDir: tmpDir}
+	keep := false
+	defer func() {
+		if !keep {
+			rel.Cleanup()
+		}
+	}()
+
+	assetURL := releaseURL + "/" + asset
+	wantSum, _, err := fetchChecksum(ctx, client, assetURL+".sha256")
+	if err != nil {
+		return VerifiedRelease{}, &ReleaseChecksumError{err: fmt.Errorf("Cannot reach %s: %w", releaseURL, err)}
 	}
 	tgzPath := filepath.Join(tmpDir, asset)
-	if err := downloadToFile(ctx, client, releaseURL+"/"+asset, tgzPath); err != nil {
-		cleanup()
-		return extractedRelease{}, fmt.Errorf("Cannot download %s from %s: %w", asset, releaseURL, err)
+	if err := downloadToFile(ctx, client, assetURL, tgzPath); err != nil {
+		return VerifiedRelease{}, fmt.Errorf("Cannot download %s from %s: %w", asset, releaseURL, err)
 	}
 	if err := VerifySum(tgzPath, "sha256", wantSum); err != nil {
-		cleanup()
-		return extractedRelease{}, err
+		return VerifiedRelease{}, &ReleaseChecksumError{err: err}
 	}
+	if verified != nil {
+		verified()
+	}
+	if err := os.Mkdir(rel.Dir, 0o755); err != nil {
+		return VerifiedRelease{}, err
+	}
+	if err := extractBinaries(tgzPath, rel.Dir, binaries); err != nil {
+		return VerifiedRelease{}, err
+	}
+	rel.SHA256 = wantSum
+	keep = true
+	return rel, nil
+}
 
-	extractDir := filepath.Join(tmpDir, "extract")
-	if err := os.MkdirAll(extractDir, 0o755); err != nil {
-		cleanup()
-		return extractedRelease{}, err
-	}
-	bins := editionBinaries(edition)
-	if err := extractBinaries(tgzPath, extractDir, bins); err != nil {
-		cleanup()
-		return extractedRelease{}, err
-	}
-	return extractedRelease{
-		extractDir: extractDir,
-		sha256:     wantSum,
-		bins:       bins,
-		cleanup:    cleanup,
-	}, nil
+func validReleaseName(name string) bool {
+	return name != "" && name != "." && name != ".." &&
+		!strings.ContainsAny(name, "/\\") && url.PathEscape(name) == name
 }
 
 func fetchChecksum(ctx context.Context, client HTTPDoer, url string) (sum, finalURL string, err error) {
@@ -539,11 +573,11 @@ func extractBinaries(tgzPath, dstDir string, names []string) error {
 
 	for _, n := range names {
 		if !got[n] {
-			return fmt.Errorf("bad archive: %s missing or not a regular file", n)
+			return &MissingReleaseBinaryError{Name: n}
 		}
 		info, err := os.Lstat(filepath.Join(dstDir, n))
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("bad archive: %s missing or not a regular file", n)
+			return &MissingReleaseBinaryError{Name: n}
 		}
 	}
 	return nil

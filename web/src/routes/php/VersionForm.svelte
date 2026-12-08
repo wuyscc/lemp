@@ -65,18 +65,24 @@
 
 	onMount(loadExtensions);
 
-	async function pollExtJob(jobId: string): Promise<boolean> {
-		const st = await extPoller.start(jobId, { intervalMs: 800 });
-		if (!st) {
-			if (extPoller.error) extError = extPoller.error;
-			else if (extPoller.gone) extError = 'Job no longer exists';
-			return false;
+	async function pollExtJob(jobId: string) {
+		const result = await extPoller.start(jobId, { intervalMs: 800 });
+		if (result.kind === 'cancelled') return result.kind;
+
+		await loadExtensions();
+		switch (result.kind) {
+			case 'failed':
+			case 'timeout':
+				extError = `Job ${STATE_LABEL[result.kind].toLowerCase()}`;
+				break;
+			case 'gone':
+				extError = 'Job no longer exists';
+				break;
+			case 'error':
+				extError = result.message;
+				break;
 		}
-		if (st.state !== 'ok') {
-			extError = `Job ${STATE_LABEL[st.state].toLowerCase()}`;
-			return false;
-		}
-		return true;
+		return result.kind;
 	}
 
 	async function installExtensions(list: string[]) {
@@ -87,9 +93,9 @@
 		try {
 			const res = await addPhpExtensions(version.version, cleaned);
 			extInput = '';
-			const ok = await pollExtJob(res.job);
-			await loadExtensions();
-			if (ok) toast.success(`Installed ${cleaned.join(', ')} for PHP ${version.version}`);
+			const outcome = await pollExtJob(res.job);
+			if (outcome === 'cancelled') return;
+			if (outcome === 'ok') toast.success(`Installed ${cleaned.join(', ')} for PHP ${version.version}`);
 			else toast.error(extError || `Failed to install ${cleaned.join(', ')}`);
 		} catch (e) {
 			extError = requestError(e);
@@ -106,9 +112,9 @@
 		try {
 			const res = await removePhpExtension(version.version, ext);
 			extToRemove = null;
-			const ok = await pollExtJob(res.job);
-			await loadExtensions();
-			if (ok) toast.success(`Removed ${ext} from PHP ${version.version}`);
+			const outcome = await pollExtJob(res.job);
+			if (outcome === 'cancelled') return;
+			if (outcome === 'ok') toast.success(`Removed ${ext} from PHP ${version.version}`);
 			else toast.error(extError || `Failed to remove ${ext}`);
 		} catch (e) {
 			extError = requestError(e);

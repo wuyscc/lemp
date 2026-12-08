@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"meow/internal/core/stack/site"
 	"meow/internal/core/ui"
 )
 
@@ -22,6 +23,7 @@ var extraPrompts = map[string]string{
 	"certbot":  "Install Certbot (Let's Encrypt SSL)?",
 	"panel":    "Install lemp-panel (web control panel)?",
 }
+
 // AllExtras lists every supported optional extra in prompt order.
 var AllExtras = []string{"pma", "composer", "wp", "laravel", "certbot", "panel"}
 
@@ -45,7 +47,7 @@ func ParseExtras(raw string) ([]string, error) {
 			continue
 		}
 		if !slices.Contains(AllExtras, x) {
-			return nil, fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(AllExtras, " "))
+			return nil, unknownExtra(x)
 		}
 		out = append(out, x)
 	}
@@ -93,74 +95,140 @@ func SelectExtras(p *ui.Prompter, getenv func(string) string) ([]string, error) 
 	return out, nil
 }
 
-// RunExtras executes each extra in list against target.
-func RunExtras(ctx context.Context, list []string, phpVer string, u *ui.UI, p *ui.Prompter, target ExtrasTarget) error {
-	for _, x := range list {
+// PreparedExtra describes one selected extra and its domain, if it has one.
+type PreparedExtra struct {
+	Name   string
+	Domain string
+}
+
+// PreparedExtras holds validated choices in installation order.
+type PreparedExtras struct {
+	choices []PreparedExtra
+}
+
+// Choices returns a copy for display.
+func (p PreparedExtras) Choices() []PreparedExtra {
+	return slices.Clone(p.choices)
+}
+
+func unknownExtra(name string) error {
+	return fmt.Errorf("Unknown extra '%s'. Choose from: %s", name, strings.Join(AllExtras, " "))
+}
+
+// PrepareExtras gathers and validates the inputs for all selected extras.
+func PrepareExtras(list []string, p *ui.Prompter) (PreparedExtras, error) {
+	choices := make([]PreparedExtra, 0, len(list))
+	serverNames := make(map[string]PreparedExtra)
+	for _, name := range list {
+		if !slices.Contains(AllExtras, name) {
+			return PreparedExtras{}, unknownExtra(name)
+		}
+		choice := PreparedExtra{Name: name}
+		switch name {
+		case "wp", "laravel", "panel":
+			if p == nil {
+				return PreparedExtras{}, ui.ErrNoInput
+			}
+			upper := strings.ToUpper(name)
+			raw, err := p.Ask(upper+"_DOMAIN", "Domain for "+name, "")
+			if err != nil {
+				return PreparedExtras{}, err
+			}
+			choice.Domain = strings.ToLower(strings.TrimSpace(raw))
+			if choice.Domain == "" {
+				return PreparedExtras{}, fmt.Errorf("A domain is required for %s (set MEOW_%s_DOMAIN).", name, upper)
+			}
+			if !site.ValidDomain(choice.Domain) {
+				return PreparedExtras{}, fmt.Errorf("invalid domain for %s: %q", name, raw)
+			}
+			names := []string{choice.Domain}
+			// The WordPress and Laravel vhosts also serve a www alias.
+			if name != "panel" {
+				names = append(names, "www."+choice.Domain)
+			}
+			for _, serverName := range names {
+				if previous, exists := serverNames[serverName]; exists {
+					return PreparedExtras{}, fmt.Errorf("server name %q conflicts between %s (%s) and %s (%s)",
+						serverName, previous.Name, previous.Domain, choice.Name, choice.Domain)
+				}
+				serverNames[serverName] = choice
+			}
+		}
+		choices = append(choices, choice)
+	}
+	return PreparedExtras{choices: choices}, nil
+}
+
+// ExtraFailure identifies the extra that failed to install.
+type ExtraFailure struct {
+	Extra  string
+	Domain string
+	Err    error
+}
+
+func (e *ExtraFailure) Error() string {
+	if e.Domain != "" {
+		return fmt.Sprintf("install extra %s for %s: %v", e.Extra, e.Domain, e.Err)
+	}
+	return fmt.Sprintf("install extra %s: %v", e.Extra, e.Err)
+}
+
+func (e *ExtraFailure) Unwrap() error {
+	return e.Err
+}
+
+// Run installs the prepared choices without prompting and stops on failure.
+func (p PreparedExtras) Run(ctx context.Context, phpVer string, u *ui.UI, target ExtrasTarget) error {
+	for _, choice := range p.choices {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if u != nil {
-			u.Title("Extra: " + x)
+			u.Title("Extra: " + choice.Name)
 		}
-		switch x {
-		case "pma":
-			if target == nil {
-				return fmt.Errorf("extra %s target is not configured", x)
-			}
-			if err := target.InstallPMA(ctx); err != nil {
-				return err
-			}
-		case "composer":
-			if target == nil {
-				return fmt.Errorf("extra %s target is not configured", x)
-			}
-			if err := target.InstallComposer(ctx, phpVer); err != nil {
-				return err
-			}
-		case "certbot":
-			if u != nil && u.DrySkip("install certbot") {
-				continue
-			}
-			if target == nil {
-				return fmt.Errorf("extra %s target is not configured", x)
-			}
-			if err := target.InstallCertbot(ctx); err != nil {
-				return err
-			}
-		case "wp", "laravel", "panel":
-			if err := runDomainExtra(ctx, x, phpVer, p, target); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(AllExtras, " "))
+		if choice.Name == "certbot" && u != nil && u.DrySkip("install certbot") {
+			continue
+		}
+		if err := choice.install(ctx, phpVer, target); err != nil {
+			return &ExtraFailure{Extra: choice.Name, Domain: choice.Domain, Err: err}
+		}
+		if u != nil && !u.DryRun() {
+			u.OK("Installed %s", choice.Name)
 		}
 	}
 	return nil
 }
 
-func runDomainExtra(ctx context.Context, x, phpVer string, p *ui.Prompter, target ExtrasTarget) error {
+func (e PreparedExtra) install(ctx context.Context, phpVer string, target ExtrasTarget) error {
 	if target == nil {
-		return fmt.Errorf("extra %s target is not configured", x)
+		return fmt.Errorf("extra %s target is not configured", e.Name)
 	}
-	if p == nil {
-		return ui.ErrNoInput
+	switch e.Name {
+	case "pma":
+		return target.InstallPMA(ctx)
+	case "composer":
+		return target.InstallComposer(ctx, phpVer)
+	case "certbot":
+		return target.InstallCertbot(ctx)
+	case "wp":
+		return target.InstallWP(ctx, e.Domain, phpVer)
+	case "laravel":
+		return target.InstallLaravel(ctx, e.Domain, phpVer)
+	case "panel":
+		return target.InstallPanel(ctx, e.Domain)
+	default:
+		return unknownExtra(e.Name)
 	}
-	upper := strings.ToUpper(x)
-	domain, err := p.Ask(upper+"_DOMAIN", "Domain for "+x, "")
+}
+
+// RunExtras gathers all necessary inputs before executing the selected extras.
+func RunExtras(ctx context.Context, list []string, phpVer string, u *ui.UI, p *ui.Prompter, target ExtrasTarget) error {
+	if len(list) > 0 && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	prepared, err := PrepareExtras(list, p)
 	if err != nil {
 		return err
 	}
-	if domain == "" {
-		return fmt.Errorf("A domain is required for %s (set MEOW_%s_DOMAIN).", x, upper)
-	}
-	switch x {
-	case "wp":
-		return target.InstallWP(ctx, domain, phpVer)
-	case "laravel":
-		return target.InstallLaravel(ctx, domain, phpVer)
-	case "panel":
-		return target.InstallPanel(ctx, domain)
-	default:
-		return fmt.Errorf("Unknown extra '%s'. Choose from: %s", x, strings.Join(AllExtras, " "))
-	}
+	return prepared.Run(ctx, phpVer, u, target)
 }

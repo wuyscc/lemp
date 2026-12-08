@@ -4,6 +4,8 @@ After=network.target lemp-panel-helper.service
 Requires=lemp-panel-helper.service
 
 [Service]
+LogsDirectory=meow-lemp/panel
+LogsDirectoryMode=0700
 User=lemp
 Group=lemp
 ExecStart=/opt/meow-lemp/panel/lemp-panel serve -listen 127.0.0.1:8443

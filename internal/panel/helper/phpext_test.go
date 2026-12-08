@@ -148,3 +148,52 @@ func TestParseCurrentIni(t *testing.T) {
 		t.Fatalf("unexpected settings: %v", got)
 	}
 }
+
+func TestPHPRemoveJobStatus(t *testing.T) {
+	s, fx := newPHPExtServer(t)
+	store := state.Store{Root: s.cfg.Root, SitesRootEnv: "/srv/www"}
+	env := state.EnvInput{
+		Family: "debian", OSID: "ubuntu", OSVersion: "24.04",
+		NginxDir: "/etc/nginx", WebUser: "www-data",
+		PHP: []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}},
+	}
+	if err := store.WriteEnv(env); err != nil {
+		t.Fatal(err)
+	}
+	check := func(args rpc.PHPVersionArgs, wantCodeValue, wantOutput string) {
+		t.Helper()
+		r := do(s, rpc.ActionPHPRemove, args)
+		wantCode(t, r, "")
+		var job rpc.ToolRunResult
+		if err := json.Unmarshal(r.Data, &job); err != nil || job.Job == "" {
+			t.Fatalf("expected job id, got %s (%v)", r.Data, err)
+		}
+		s.tools.Wait()
+		r = do(s, rpc.ActionToolsStatus, rpc.ToolStatusArgs{Job: job.Job})
+		wantCode(t, r, "")
+		var status rpc.ToolStatusResult
+		if err := json.Unmarshal(r.Data, &status); err != nil {
+			t.Fatal(err)
+		}
+		if status.State != rpc.ToolFailed || status.ErrorCode != wantCodeValue || !strings.Contains(status.Output, wantOutput) {
+			t.Fatalf("job status = %s, want failed, error_code %q, output containing %q", r.Data, wantCodeValue, wantOutput)
+		}
+	}
+	check(rpc.PHPVersionArgs{PHP: "8.3"}, "", "it is the only installed PHP version")
+
+	env.PHP = append(env.PHP, state.PHP{Ver: "8.2", FPMService: "php8.2-fpm"})
+	if err := store.WriteEnv(env); err != nil {
+		t.Fatal(err)
+	}
+	vhost := filepath.Join(s.cfg.Root, "etc/nginx/conf.d/example.com.conf")
+	if err := os.MkdirAll(filepath.Dir(vhost), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(vhost, []byte("# meow-lemp: type=php php=8.2\n# root: /var/www/example.com\nserver {\n    server_name example.com;\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	check(rpc.PHPVersionArgs{PHP: "8.2"}, rpc.CodePHPInUse, "PHP 8.2 is in use by site(s): example.com (use --force to remove anyway)")
+	fx.fail["systemctl disable --now php8.2-fpm"] = errors.New("exit 1")
+	check(rpc.PHPVersionArgs{PHP: "8.2", Force: true}, "", "disable php8.2-fpm: Failed: Disabling and stopping php8.2-fpm")
+}

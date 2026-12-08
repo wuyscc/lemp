@@ -817,6 +817,9 @@ type ToolSecret struct {
 	Value string `json:"value"`
 }
 
+// CodePHPInUse is the job error code for removal blocked by site references.
+const CodePHPInUse = "php_in_use"
+
 type PHPVersionInfo struct {
 	CurrentIni map[string]string `json:"current_ini,omitempty"`
 	Version    string            `json:"version"`
@@ -840,6 +843,7 @@ type PHPVersionArgs struct {
 // NextOffset, which is the Offset for the next call.
 type ToolStatusResult struct {
 	ToolJob
+	ErrorCode  string       `json:"error_code,omitempty"`
 	Output     string       `json:"output"`
 	Offset     int64        `json:"offset"`
 	NextOffset int64        `json:"next_offset"`

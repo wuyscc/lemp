@@ -641,6 +641,9 @@ func TestInstallPlanSummaryDurationAndNoExtras(t *testing.T) {
 	if !strings.Contains(out, "Duration") {
 		t.Errorf("expected 'Duration' in summary:\n%s", out)
 	}
+	if strings.Contains(out, "meow site add example.com --db") || !strings.Contains(out, "Install preview complete") {
+		t.Errorf("preview should show a database-free next step and preview status:\n%s", out)
+	}
 }
 
 func TestInstallMainlineAndExtraPHP(t *testing.T) {

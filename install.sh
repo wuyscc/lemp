@@ -60,6 +60,76 @@ case $(uname -m) in
   *) die "unsupported architecture: $(uname -m)" ;;
 esac
 
+restore_edition_terminal() {
+  stty "$edition_terminal" <&3 2>/dev/null || :
+}
+
+draw_editions() {
+  cli_mark=' ' full_mark=' '
+  case $ed in
+    cli) cli_mark='>' ;;
+    full) full_mark='>' ;;
+  esac
+  printf '%s cli   - meow command-line tool only\n%s full  - meow plus the lemp-panel web UI\n' \
+    "$cli_mark" "$full_mark" >&2
+}
+
+edition_key() {
+  # Read a single byte without letting od buffer subsequent keypresses.
+  key=$({ dd bs=1 count=1 <&3 2>/dev/null || printf '\003'; } | LC_ALL=C od -A n -t u1) ||
+    die "could not read edition choice"
+  # od pads the decimal byte with spaces.
+  key=${key#"${key%%[! ]*}"}
+  key=${key%% *}
+}
+
+choose_edition() {
+  [ -t 3 ] && [ -t 2 ] && [ "${TERM:-}" != dumb ] || return 1
+  edition_terminal=$(stty -g <&3 2>/dev/null) || return 1
+  trap restore_edition_terminal EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 131' QUIT
+  trap 'exit 143' TERM
+  # A bounded read lets the shell handle signals sent during the prompt.
+  if ! stty -icanon -echo -isig min 0 time 10 <&3 2>/dev/null; then
+    restore_edition_terminal
+    trap - EXIT HUP INT QUIT TERM
+    return 1
+  fi
+
+  ed=cli
+  printf '%s\n' 'Choose an edition (↑/↓ to move, Enter to select, Esc to cancel):' >&2
+  draw_editions
+  while :; do
+    edition_key
+    case $key in
+      3|4) exit 130 ;;
+      10|13) break ;;
+      27)
+        # Distinguish Escape from the beginning of a CSI or SS3 arrow.
+        stty min 0 time 2 <&3 || die "could not set edition input timeout"
+        edition_key
+        case $key in
+          79|91) edition_key ;;
+          *) exit 130 ;;
+        esac
+        stty min 0 time 10 <&3 || die "could not set edition input timeout"
+        case $key in
+          3|4) exit 130 ;;
+          65) ed=cli ;;
+          66) ed=full ;;
+          *) continue ;;
+        esac
+        printf '\033[2A' >&2
+        draw_editions
+        ;;
+    esac
+  done
+  restore_edition_terminal
+  trap - EXIT HUP INT QUIT TERM
+}
+
 ed=${MEOW_EDITION:-}
 if [ -z "$ed" ] && [ "$bridge" -eq 1 ]; then
   if [ -e /opt/meow-lemp/panel/lemp-panel ]; then
@@ -68,16 +138,21 @@ if [ -z "$ed" ] && [ "$bridge" -eq 1 ]; then
     ed=cli
   fi
 elif [ -z "$ed" ] && ( : <"$TTY" ) 2>/dev/null; then
-  printf '%s\n' "Choose an edition:" \
-    "  1) cli   - meow command-line tool only" \
-    "  2) full  - meow plus the lemp-panel web UI" >&2
-  printf 'Edition [1]: ' >&2
-  read -r choice <"$TTY" || choice=
-  case $choice in
-    2|full) ed=full ;;
-    ""|1|cli) ed=cli ;;
-    *) die "unknown choice '$choice'" ;;
-  esac
+  # Keep the descriptor open while the EXIT trap restores the terminal.
+  exec 3<"$TTY"
+  if ! choose_edition; then
+    printf '%s\n' "Choose an edition:" \
+      "  1) cli   - meow command-line tool only" \
+      "  2) full  - meow plus the lemp-panel web UI" >&2
+    printf 'Edition [1]: ' >&2
+    read -r choice <&3 || choice=
+    case $choice in
+      2|full) ed=full ;;
+      ""|1|cli) ed=cli ;;
+      *) die "unknown choice '$choice'" ;;
+    esac
+  fi
+  exec 3<&-
 fi
 case ${ed:-cli} in
   cli) name=meowlemp-cli-linux-$arch files=meow ;;
@@ -130,6 +205,7 @@ if [ "${MEOW_NO_EXEC:-}" = "1" ]; then
   exit 0
 fi
 export MEOW_EDITION="${ed:-cli}"
+export MEOW_BOOTSTRAPPED=1
 if [ ! -t 0 ] && ( : <"$TTY" ) 2>/dev/null; then
   exec "$BIN/meow" "$@" <"$TTY"
 fi

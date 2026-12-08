@@ -58,8 +58,6 @@ func sockPath(p *state.PHP, domain string) string {
 	return site.PanelPoolSpec.SockPath(p.SockDir, p.Ver, domain)
 }
 
-func (s *Server) sock(ver, domain string) string { return sockPath(s.phpInfo(ver), domain) }
-
 // sessionDir is the per-site PHP session dir: helper-fixed, outside the doc root.
 func (s *Server) sessionDir(domain string) string { return s.cfg.SessionDir + "/" + domain }
 
@@ -68,7 +66,7 @@ func poolFile(domain string) string { return site.PanelPoolSpec.ConfFile(domain)
 // renderVhost renders conf.d/<domain>.conf. prev is the vhost being replaced
 // (zero if none): its installer type and www alias are kept. certDir is the
 // directory of the certificate to serve over HTTPS ("" = HTTP only).
-func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string) (string, error) {
+func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string, php *state.PHP) (string, error) {
 	base := path.Join(s.cfg.SitesRoot, a.Domain)
 	names := a.Domain
 	if prev.HasName("www." + a.Domain) {
@@ -94,8 +92,8 @@ func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string) (
 		HTTPSnippets: httpSnippets,
 		DisableIPv6:  !nginx.HasIPv6(),
 	}
-	if a.PHP != "" {
-		data.Sock = s.sock(a.PHP, a.Domain)
+	if php != nil {
+		data.Sock = sockPath(php, a.Domain)
 	}
 	out, err := site.RenderPanelVhost(data)
 	if err != nil {
@@ -104,12 +102,12 @@ func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string) (
 	return out, nil
 }
 
-func (s *Server) renderPool(a rpc.PoolArgs) (string, error) {
+func (s *Server) renderPool(a rpc.PoolArgs, p *state.PHP) (string, error) {
 	return site.RenderPool(site.PoolConfig{
 		Header:      site.PanelPoolSpec.Header,
 		Domain:      a.Domain,
 		User:        s.cfg.WebUser,
-		Sock:        s.sock(a.PHP, a.Domain),
+		Sock:        sockPath(p, a.Domain),
 		PM:          a.PM,
 		MaxChildren: a.MaxChildren,
 		SiteDir:     path.Join(s.cfg.SitesRoot, a.Domain),
@@ -123,8 +121,18 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkVhost(a); err != nil {
+	if err := checkVhost(a); err != nil {
 		return nil, err
+	}
+	var php *state.PHP
+	if a.PHP != "" {
+		php, err = s.phpInfo(a.PHP)
+		if err != nil {
+			return nil, err
+		}
+		if php == nil {
+			return nil, errf(rpc.CodeInvalidArgs, "php version not installed")
+		}
 	}
 	prev, exists, err := s.existing(a.Domain)
 	if err != nil {
@@ -147,7 +155,7 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 		}
 		certDir = dir
 	}
-	conf, err := s.renderVhost(a, prev, certDir)
+	conf, err := s.renderVhost(a, prev, certDir, php)
 	if err != nil {
 		return nil, err
 	}
@@ -191,18 +199,24 @@ func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkPool(a); err != nil {
+	if err := checkPool(a); err != nil {
 		return nil, err
 	}
-	conf, err := s.renderPool(a)
+	p, err := s.phpInfo(a.PHP)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, errf(rpc.CodeInvalidArgs, "php version not installed")
+	}
+	conf, err := s.renderPool(a, p)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.ensureSessionDir(a.Domain); err != nil {
 		return nil, err
 	}
-	p := s.phpInfo(a.PHP)
-	return struct{}{}, s.transact(ctx, []txn.Step{s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1)}, "php-fpm:"+p.Ver)
+	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1)}, "php-fpm:"+p.Ver)
 }
 
 func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -210,11 +224,14 @@ func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	p := s.phpInfo(a.PHP)
+	p, err := s.phpInfo(a.PHP)
+	if err != nil {
+		return nil, err
+	}
 	if !rpc.ValidDomain(a.Domain) || p == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid domain or php version")
 	}
-	return struct{}{}, s.transact(ctx, []txn.Step{s.remove(p.PoolDir, poolFile(a.Domain))}, "php-fpm:"+p.Ver)
+	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{s.remove(p.PoolDir, poolFile(a.Domain))}, "php-fpm:"+p.Ver)
 }
 
 func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -222,7 +239,10 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	p := s.phpInfo(a.PHP)
+	p, err := s.phpInfo(a.PHP)
+	if err != nil {
+		return nil, err
+	}
 	if p == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "php version not installed")
 	}
@@ -237,7 +257,7 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 		}
 		st = s.put(p.IniDir, IniFile, conf, 0o644, -1)
 	}
-	return struct{}{}, s.transact(ctx, []txn.Step{st}, "php-fpm:"+p.Ver)
+	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{st}, "php-fpm:"+p.Ver)
 }
 
 // ensureDocRoot creates <sites_root>/<domain>[/<root>] (0755, web user) via

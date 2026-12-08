@@ -1,0 +1,194 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"meow/internal/core/sys"
+)
+
+func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+		env               map[string]string
+		dry               bool
+	}{
+		{name: "decline", input: "2\npanel.example.com\nn\n", want: "Installation cancelled"},
+		{name: "multiple PHP preview", input: "3\n1,2\n2\n", want: "Default PHP for new sites: 8.3", dry: true, env: map[string]string{"MEOW_NGINX_TRACK": "stable"}},
+		{name: "custom skips optional prompts", input: "3\nn\n", want: "Installation cancelled", env: map[string]string{
+			"MEOW_NGINX_TRACK": "stable", "MEOW_PHP_VERSION": "8.3", "MEOW_PHP_ADD_MORE": "n",
+		}},
+		{name: "invalid domain", input: "2\ninvalid domain\n", want: "invalid"},
+		{name: "wordpress requires database", input: "1\nwp.example.com\n", want: "wordpress requires", env: map[string]string{"MEOW_EXTRAS": "wp"}},
+		{name: "preview panel", input: "2\npanel.example.com\n", want: "Would install panel on panel.example.com", dry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, content := range map[string]string{
+				"proc/meminfo":                          "MemTotal:        2097152 kB\n",
+				"etc/os-release":                        "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
+				"var/cache/meow-lemp/php.ubuntu24.rows": "8.4|false|2030-12-31|2024-11-21|y\n8.3|false|2030-12-31|2023-11-23|y\n",
+			} {
+				path := filepath.Join(root, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+				if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
+					return sys.Result{}, errors.New("inactive")
+				}
+				return sys.Result{}, nil
+			}}
+			env := map[string]string{"MEOW_DB_ENGINE": "none"}
+			for name, value := range tc.env {
+				env[name] = value
+			}
+			h := testHost(root, env, true, runner)
+			h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
+			var out, stderr bytes.Buffer
+			cmd := NewRootWith(&out, &stderr, h)
+			cmd.SetIn(strings.NewReader(tc.input))
+			args := []string{"install"}
+			if tc.dry {
+				args = append(args, "--dry-run")
+			}
+			cmd.SetArgs(args)
+			_, err := cmd.ExecuteC()
+			if tc.name == "invalid domain" || tc.name == "wordpress requires database" {
+				if err == nil || !strings.Contains(strings.ToLower(err.Error()), tc.want) {
+					t.Fatalf("expected domain validation error, got %v", err)
+				}
+			} else if tc.name == "custom skips optional prompts" {
+				got := out.String()
+				if err != nil || !strings.Contains(got, tc.want) || !strings.Contains(got, "Optional setup: none") {
+					t.Fatalf("expected custom install to go straight to confirmation, err=%v\n%s", err, got)
+				}
+			} else if tc.dry {
+				if err != nil || !strings.Contains(out.String(), tc.want) {
+					t.Fatalf("expected panel preview, err=%v\n%s", err, out.String())
+				}
+			} else {
+				got := out.String()
+				domain := strings.Index(got, "Optional setup: panel on panel.example.com")
+				confirm := strings.Index(got, "Apply this install plan")
+				if err != nil || domain < 0 || confirm <= domain || !strings.Contains(got, tc.want) {
+					t.Fatalf("expected complete plan before confirmation, err=%v\n%s", err, got)
+				}
+				if strings.Contains(got, "Nginx release track") || strings.Contains(got, "Additional PHP version") {
+					t.Fatalf("guided setup displayed advanced questions:\n%s", got)
+				}
+			}
+			for _, call := range runner.calls {
+				switch call.Name {
+				case "apt", "apt-get", "dnf", "yum":
+					t.Errorf("package operation ran before approval: %v", call)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(root, "etc/lemp/env.json")); !os.IsNotExist(err) {
+				t.Fatalf("install wrote environment before approval: %v", err)
+			}
+		})
+	}
+}
+
+func TestInstallAppliesReviewedLaravel(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		existing bool
+		php      string
+	}{
+		{name: "fresh install", php: "8.4"},
+		{name: "extras only", existing: true, php: "8.3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			composer := filepath.Join(root, "usr/local/bin/composer")
+			files := map[string]string{
+				"usr/local/bin/composer": "composer fixture",
+			}
+			args := []string{"install"}
+			env := map[string]string{
+				"MEOW_EXTRAS":         "laravel",
+				"MEOW_LARAVEL_DOMAIN": " Laravel.Example.COM ",
+			}
+			if tc.existing {
+				setupInstalledRoot(t, root)
+				args = append(args, "--extras-only")
+			} else {
+				files["etc/os-release"] = "ID=ubuntu\nVERSION_ID=\"24.04\"\n"
+				files["etc/nginx/nginx.conf"] = "worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"
+				files["var/cache/meow-lemp/php.ubuntu24.rows"] = "8.4|false|2030-12-31|2024-11-21|y\n8.3|false|2030-12-31|2023-11-23|y\n"
+				for _, php := range []string{"8.4", "8.3"} {
+					files["etc/php/"+php+"/fpm/pool.d/www.conf"] = "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n"
+				}
+				env["MEOW_INSTALL_PROFILE"] = "web"
+				env["MEOW_DB_ENGINE"] = "none"
+				env["MEOW_PHP_VERSION"] = tc.php
+				env["MEOW_PHP_EXTRA"] = "8.3"
+				env["MEOW_SITES_ROOT"] = filepath.Join(root, "var/www")
+			}
+			for name, body := range files {
+				path := filepath.Join(root, name)
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const domain = "laravel.example.com"
+			var projectPHP string
+			runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+				if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
+					return sys.Result{}, errors.New("inactive")
+				}
+				if c.Name == "apt-cache" {
+					return sys.Result{Stdout: []byte("Candidate: 1.0\n")}, nil
+				}
+				if len(c.Args) > 3 && c.Args[0] == composer && c.Args[1] == "create-project" {
+					projectPHP = c.Name
+					return sys.Result{}, os.WriteFile(filepath.Join(c.Args[3], ".env"), nil, 0o644)
+				}
+				return sys.Result{}, nil
+			}}
+			var out, stderr bytes.Buffer
+			h := testHost(root, env, true, runner)
+			getenv := h.Getenv
+			h.Getenv = func(name string) string {
+				if name == "MEOW_LARAVEL_CRON" {
+					if strings.Contains(out.String(), "Optional setup: laravel on "+domain) {
+						return "n"
+					}
+					return "y"
+				}
+				return getenv(name)
+			}
+			h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
+			cmd := NewRootWith(&out, &stderr, h)
+			cmd.SetIn(strings.NewReader("y\n"))
+			cmd.SetArgs(args)
+			if _, err := cmd.ExecuteC(); err != nil {
+				t.Fatalf("install: %v\n%s", err, out.String())
+			}
+			if !tc.existing && !strings.Contains(out.String(), "Default PHP for new sites: "+tc.php) {
+				t.Fatalf("missing primary PHP version in review\n%s", out.String())
+			}
+			cron, err := os.ReadFile(filepath.Join(root, "etc/cron.d/meow-lemp-laravel-example-com"))
+			phpCLI := "php" + tc.php
+			if err != nil || !strings.Contains(string(cron), phpCLI+" artisan schedule:run") {
+				t.Fatalf("Laravel scheduler did not use the preset and primary PHP, cron=%q, err=%v\n%s", cron, err, out.String())
+			}
+			if projectPHP != phpCLI {
+				t.Errorf("Laravel project used %q, want %s", projectPHP, phpCLI)
+			}
+		})
+	}
+}

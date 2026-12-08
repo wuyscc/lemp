@@ -35,12 +35,22 @@ func (h helperTxn) PHPFPMBin(ver string) string {
 	if h.php != nil && h.php.Ver == ver {
 		return h.php.FPMBin
 	}
+	for _, p := range h.s.cfg.PHP {
+		if p.Ver == ver {
+			return p.FPMBin
+		}
+	}
 	return "php-fpm" + ver
 }
 
 func (h helperTxn) PHPFPMService(ver string) string {
 	if h.php != nil && h.php.Ver == ver {
 		return h.php.FPMService
+	}
+	for _, p := range h.s.cfg.PHP {
+		if p.Ver == ver {
+			return p.FPMService
+		}
 	}
 	return "php" + ver + "-fpm"
 }

@@ -80,6 +80,14 @@ func (c *Client) SvcTest(ctx context.Context, unit string) (SvcTestResult, error
 	return callResult[SvcTestResult](ctx, c, ActionSvcTest, SvcTestArgs{Unit: unit})
 }
 
+func (c *Client) CreateSite(ctx context.Context, a SiteCreateArgs) (SiteInfo, error) {
+	return callResult[SiteInfo](ctx, c, ActionSiteCreate, a)
+}
+
+func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) error {
+	return c.Call(ctx, ActionSiteRemove, a, nil)
+}
+
 func (c *Client) SiteScan(ctx context.Context) (SiteScanResult, error) {
 	return callResult[SiteScanResult](ctx, c, ActionSiteScan, struct{}{})
 }

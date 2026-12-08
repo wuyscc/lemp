@@ -133,16 +133,16 @@ func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) error        
 - New codes: `CodeIsolationOff` ("run 'sudo meow isolation enable' first"), `CodeSiteFilesExist`, `CodeUserTaken`.
 - `PanelVhostData` replaces `LogDir` with `AccessLog`, `ErrorLog`, and gains `Include` (`<conf.d>/nginx/*.conf`).
 
-- [ ] **Step 1: Failing tests:**
+- [x] **Step 1: Failing tests:**
   - `site.create` on a disabled server returns `CodeIsolationOff`; with files in `public_html` returns `CodeSiteFilesExist` and writes nothing; after emptying the folder it succeeds.
   - `writePool` writes `meow-<domain>.conf` with `user = s_…`, `listen.group = meow-web`, the panel's PM and max children, `open_basedir` under `/meow/<domain>/`; panel ini values override `conf.d/php.ini` ones, and keys `ParseSiteIni` rejects never appear.
   - `writePool` and `writeVhost` for an unregistered domain return `CodeNotFound`.
   - `writeVhost` root is `/meow/<domain>/public_html/<root>`, logs are under `/meow/<domain>/logs/nginx/`.
   - `site.remove` on a disabled site (no vhost, no pool) removes user, entry, logrotate and `lemp-` cron file; a second call returns nil.
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Implement. `writePool` calls `Host.EnsureOPcache` for its version. The helper's `Manager` gets `Accounts: isolation.Remote{...}`, including in tool jobs (`wp_install`, `laravel_new`).
-- [ ] **Step 4:** `go test ./internal/panel/... ./internal/core/stack/site` passes.
-- [ ] **Step 5:** Commit `feat(helper)!: serve panel sites as their own users`.
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Implement. `writePool` calls `Host.EnsureOPcache` for its version. The helper's `Manager` gets `Accounts: isolation.Remote{...}`, including in tool jobs (`wp_install`, `laravel_new`).
+- [x] **Step 4:** `go test ./internal/panel/... ./internal/core/stack/site` passes.
+- [x] **Step 5:** Commit `feat(helper)!: serve panel sites as their own users`.
 
 ### Task 4: Panel server and UI
 

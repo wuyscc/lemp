@@ -50,6 +50,7 @@ type Options struct {
 	NumCPU    func() int
 	DryRun    bool
 	OwnedFile string // optional override for db.OwnedFile when Root == ""
+	Accounts  isolation.Accounts
 
 	// Optional configuration overrides (typically from CLI environment).
 	PMAVersion   string
@@ -347,7 +348,8 @@ func (s *Stack) Site() *site.Manager {
 		DB:      dbProv,
 		DBOwned: dbOwned,
 		Creds:   creds,
-		PMA:     s.PMA(),
+		PMA:      s.PMA(),
+		Accounts: s.opts.Accounts,
 	}
 	// Without a distro there is no PHP-FPM service to name.
 	if s.Distro != nil {

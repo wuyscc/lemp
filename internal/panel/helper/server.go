@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
@@ -62,7 +63,8 @@ type Config struct {
 	Runner        sys.Runner // runs systemctl / nginx / php-fpm / core tools
 	// LookupUser resolves a site user's ids; nil uses the system's accounts.
 	LookupUser func(name string) (uid, gid int, err error)
-	Timeout    time.Duration // per-request action timeout; default 60s
+	Accounts   isolation.Accounts // nil = isolation.Remote
+	Timeout    time.Duration      // per-request action timeout; default 60s
 
 	// OpenTarget and ProbeHostKey connect to remote backup targets; nil uses the
 	// real network (tests inject fakes).
@@ -223,6 +225,8 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionNginxSnippetPreview: s.nginxSnippetPreview,
 		rpc.ActionNginxSnippetApply:   s.nginxSnippetApply,
 		rpc.ActionNginxSnippetRemove:  s.nginxSnippetRemove,
+		rpc.ActionSiteCreate:          s.siteCreate,
+		rpc.ActionSiteRemove:          s.siteRemove,
 		rpc.ActionSiteScan:            s.siteScan,
 		rpc.ActionPHPWritePool:        s.writePool,
 		rpc.ActionPHPDeletePool:       s.deletePool,

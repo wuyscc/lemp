@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"meow/internal/core/sys"
+	"meow/internal/core/isolation"
 	"meow/internal/panel/certtest"
 	"meow/internal/panel/helper/rpc"
 )
@@ -273,7 +274,8 @@ func TestCertIssueViaCertbot(t *testing.T) {
 	f := newCertFix(t)
 	os.WriteFile(filepath.Join(f.base, "state"), []byte("installed=2026-01-01\nacme_email=meow@example.org\n"), 0o644)
 	f.s.cfg.StateFile = filepath.Join(f.base, "state")
-	docroot := filepath.Join(f.www, "example.com") // the vhost's root
+	exPaths, _ := isolation.PathsFor(f.base, "example.com")
+	docroot := exPaths.Code // the vhost's root
 
 	// explicit email wins; webroot is the vhost's doc root; certbot is the only ACME client
 	c := certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "admin@example.org"}))
@@ -350,7 +352,8 @@ func TestCertIssueFailures(t *testing.T) {
 	n := len(f.acme.Argv)
 	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "nosite.com"}), rpc.CodeNoSite)
 	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "no"}), rpc.CodeInvalidArgs)
-	os.RemoveAll(filepath.Join(f.www, "example.com"))
+	exPaths, _ := isolation.PathsFor(f.base, "example.com")
+	os.RemoveAll(exPaths.Code)
 	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeNoDocRoot)
 	if len(f.acme.Argv) != n {
 		t.Fatal(f.acme.Argv[n:])

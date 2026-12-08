@@ -280,7 +280,11 @@ func owner(fi fs.FileInfo) uint32 { return fi.Sys().(*syscall.Stat_t).Uid }
 func (h Host) dropInPath() string { return filepath.Join(h.Layout.VhostDir(), dropInName) }
 
 func (h Host) iniPath(p state.PHP) string {
-	return filepath.Join(sys.NewRoot(h.Root).Path(p.IniDir), opcacheName)
+	dir := p.IniDir
+	if h.Root == "" || !strings.HasPrefix(dir, h.Root+string(filepath.Separator)) {
+		dir = sys.NewRoot(h.Root).Path(dir)
+	}
+	return filepath.Join(dir, opcacheName)
 }
 
 func (h Host) makeHome(ctx context.Context) error {

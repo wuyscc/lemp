@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
@@ -57,15 +58,19 @@ func TestTemplatesGolden(t *testing.T) {
 	for layout, envFile := range map[string]string{"debian": "env.json", "rhel": "env-rhel.json"} {
 		t.Run(layout, func(t *testing.T) {
 			s := layoutServer(t, envFile)
+			exEntry := isolation.Entry{Domain: "example.com", ID: "00112233", User: "s_example_com"}
+			exPaths, _ := isolation.PathsFor("", "example.com")
+			stEntry := isolation.Entry{Domain: "static.example.com", ID: "44556677", User: "s_static_example_com"}
+			stPaths, _ := isolation.PathsFor("", "static.example.com")
 			v, err := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
 				Redirects: []rpc.Redirect{{From: "/old", To: "/new", Code: 301}, {From: "/blog", To: "https://blog.example.org/a?b=1&c=2", Code: 302}},
-				BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}, site.Vhost{}, "", &s.cfg.PHP[0])
+				BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}, site.Vhost{}, "", &s.cfg.PHP[0], exEntry, exPaths)
 			if err != nil {
 				t.Fatal(err)
 			}
 			golden(t, layout+"/vhost-php.conf", v)
 
-			v, err = s.renderVhost(rpc.VhostArgs{Domain: "static.example.com", SSL: true}, site.Vhost{}, "/etc/letsencrypt/live/static.example.com", nil)
+			v, err = s.renderVhost(rpc.VhostArgs{Domain: "static.example.com", SSL: true}, site.Vhost{}, "/etc/letsencrypt/live/static.example.com", nil, stEntry, stPaths)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,7 +78,7 @@ func TestTemplatesGolden(t *testing.T) {
 
 			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", SSL: true,
 				Redirects: []rpc.Redirect{{From: "/old", To: "/new", Code: 301}}, BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}},
-				site.Vhost{}, "/etc/letsencrypt/live/example.com", &s.cfg.PHP[0])
+				site.Vhost{}, "/etc/letsencrypt/live/example.com", &s.cfg.PHP[0], exEntry, exPaths)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +89,7 @@ func TestTemplatesGolden(t *testing.T) {
 			os.MkdirAll(filepath.Join(s.cfg.NginxDir, "snippets"), 0o755)
 			os.WriteFile(filepath.Join(s.cfg.NginxDir, "snippets", "meow-php.conf"), []byte("x"), 0o644)
 			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"},
-				site.Vhost{Meow: true, Type: "wordpress", Names: []string{"example.com", "www.example.com"}}, "", &s.cfg.PHP[0])
+				site.Vhost{Meow: true, Type: "wordpress", Names: []string{"example.com", "www.example.com"}}, "", &s.cfg.PHP[0], exEntry, exPaths)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -92,7 +97,7 @@ func TestTemplatesGolden(t *testing.T) {
 
 			for _, pm := range rpc.PMs {
 				p, err := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: pm, MaxChildren: 10,
-					Ini: map[string]int{"memory_limit": 256, "max_execution_time": 60}}, &s.cfg.PHP[0], s.cfg.WebUser)
+					Ini: map[string]int{"memory_limit": 256, "max_execution_time": 60}}, &s.cfg.PHP[0], exEntry, exPaths)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -123,18 +128,37 @@ func newSiteFix(t *testing.T) *siteFix {
 	f := &siteFix{base: base, nginx: filepath.Join(base, "nginx", "conf.d"), htpasswd: filepath.Join(base, "nginx", "lemp-htpasswd"),
 		www: filepath.Join(base, "www"), pool: filepath.Join(base, "php", "pool.d"), ini: filepath.Join(base, "php", "conf.d"),
 		outside: filepath.Join(base, "outside"), sessions: filepath.Join(base, "sessions")}
-	for _, d := range []string{f.nginx, f.htpasswd, f.www, f.pool, f.ini, f.outside, f.sessions} {
+	for _, d := range []string{f.nginx, f.htpasswd, f.www, f.pool, f.ini, f.outside, f.sessions, filepath.Join(base, "etc/meow-lemp")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	for _, dom := range []string{"example.com", "other.example.com", "static.example.com", "other-site.example.org", "bad.example.com", "new.example.com", "b.example.com", "inst.com", "evil.com", "rel.com", "file.com"} {
+		p, _ := isolation.PathsFor(base, dom)
+		for _, d := range []string{p.Code, p.NginxConf, p.NginxLogs, p.PHPLogs, p.Tmp, p.Sessions} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := isolation.RegistryAt(base).Put(isolation.Entry{
+			Domain: dom, ID: "00112233", User: isolation.DefaultUser(dom),
+			UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opcache := "opcache.validate_permission=1\nopcache.validate_root=1\nopcache.restrict_api=" + isolation.OPcacheAPIDir + "\n"
+	if err := os.WriteFile(filepath.Join(f.ini, "99-meow-isolation.ini"), []byte(opcache), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	f.fx = &fakeExec{out: map[string][]byte{}, fail: map[string]error{}}
 	s, err := New(Config{
+		Root:        base,
 		AllowedUIDs: []uint32{uint32(os.Getuid())},
 		Units:       []string{"nginx", "php8.3-fpm"},
 		Roots:       []string{f.www},
 		NginxDir:    f.nginx, HtpasswdDir: f.htpasswd, CertDir: filepath.Join(base, "nginx", "lemp-certs"),
-		SitesRoot: f.www, SessionDir: f.sessions, WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(),
+		SitesRoot: f.www, SessionDir: f.sessions, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(),
 		PHP:    []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: f.pool, IniDir: f.ini, SockDir: "/run/php"}},
 		Runner: f.fx,
 	})
@@ -166,14 +190,15 @@ func TestWriteVhost(t *testing.T) {
 		t.Fatalf("calls %v", f.fx.calls)
 	}
 	conf := readOr(filepath.Join(f.nginx, "example.com.conf"), "")
-	for _, want := range []string{"root " + f.www + "/example.com/public/web;", "fastcgi_pass unix:/run/php/lemp-example.com-php83.sock;",
-		"auth_basic_user_file " + f.htpasswd + "/example.com;", "access_log /var/log/nginx/example.com.access.log meow_json buffer=32k flush=5s;"} {
+	exPaths, _ := isolation.PathsFor(f.base, "example.com")
+	for _, want := range []string{"root " + exPaths.Code + "/public/web;", "fastcgi_pass unix:/run/php/meow-00112233-83.sock;",
+		"auth_basic_user_file " + f.htpasswd + "/example.com;", "access_log " + filepath.Join(exPaths.NginxLogs, "access.log") + " meow_json buffer=32k flush=5s;"} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("vhost lacks %q:\n%s", want, conf)
 		}
 	}
 	assertFile(t, filepath.Join(f.htpasswd, "example.com"), "admin:"+testHash+"\n", 0o640)
-	if fi, err := os.Stat(filepath.Join(f.www, "example.com", "public", "web")); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o755 {
+	if fi, err := os.Stat(filepath.Join(exPaths.Code, "public", "web")); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o750 {
 		t.Fatalf("doc root: %v %v", fi, err)
 	}
 
@@ -271,8 +296,9 @@ func TestVhostOwnership(t *testing.T) {
 	// adopting an installer vhost re-renders it in the shared format
 	os.WriteFile(conf, []byte(meowConf), 0o644)
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public", Adopt: true}), "")
+	exPaths, _ := isolation.PathsFor(f.base, "example.com")
 	got := readOr(conf, "")
-	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + f.www + "/example.com\n" + site.ManagedMark,
+	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + exPaths.Code + "\n" + site.ManagedMark,
 		"server_name example.com www.example.com;"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)
@@ -302,14 +328,16 @@ func TestVhostHeaderMatchesInstaller(t *testing.T) {
 	head := func(d string) string {
 		return strings.Join(strings.Split(readOr(filepath.Join(f.nginx, d+".conf"), ""), "\n")[:3], "\n")
 	}
-	if want := "# meow-lemp: type=php php=8.3\n# root: " + f.www + "/example.com\n" + site.ManagedMark; !strings.HasPrefix(head("example.com"), want) {
+	exPaths, _ := isolation.PathsFor(f.base, "example.com")
+	stPaths, _ := isolation.PathsFor(f.base, "static.example.com")
+	if want := "# meow-lemp: type=php php=8.3\n# root: " + exPaths.Code + "\n" + site.ManagedMark; !strings.HasPrefix(head("example.com"), want) {
 		t.Fatalf("header:\n%s", head("example.com"))
 	}
-	if !strings.HasPrefix(head("static.example.com"), "# meow-lemp: type=static php=-\n# root: "+f.www+"/static.example.com\n") {
+	if !strings.HasPrefix(head("static.example.com"), "# meow-lemp: type=static php=-\n# root: "+stPaths.Code+"\n") {
 		t.Fatalf("header:\n%s", head("static.example.com"))
 	}
 	v := site.Parse(readOr(filepath.Join(f.nginx, "example.com.conf"), ""))
-	if !v.Meow || !v.Managed || v.Type != "php" || v.PHP != "8.3" || v.Base != f.www+"/example.com" || v.DocRoot != f.www+"/example.com/public" {
+	if !v.Meow || !v.Managed || v.Type != "php" || v.PHP != "8.3" || v.Base != exPaths.Code || v.DocRoot != exPaths.Code+"/public" {
 		t.Fatalf("%+v", v)
 	}
 }
@@ -357,11 +385,12 @@ func TestWritePoolAndRollback(t *testing.T) {
 	if !reflect.DeepEqual(f.fx.calls, fpmOK) {
 		t.Fatalf("calls %v", f.fx.calls)
 	}
-	p := filepath.Join(f.pool, "lemp-example.com.conf")
+	p := filepath.Join(f.pool, "meow-example.com.conf")
+	exPaths, _ := isolation.PathsFor(f.base, "example.com")
 	conf := readOr(p, "")
-	for _, want := range []string{"[lemp-example.com]", "user = nginx", "listen = /run/php/lemp-example.com-php83.sock",
-		"php_admin_value[open_basedir] = " + f.www + "/example.com/:/tmp/:" + f.sessions + "/example.com/",
-		"php_admin_value[session.save_path] = " + f.sessions + "/example.com\n", "php_value[memory_limit] = 128M"} {
+	for _, want := range []string{"[meow-example.com]", "user = s_example_com", "listen = /run/php/meow-00112233-83.sock",
+		"php_admin_value[open_basedir] = " + exPaths.Code + "/:" + exPaths.Tmp + "/:" + exPaths.Sessions + "/",
+		"php_admin_value[session.save_path] = " + exPaths.Sessions + "\n", "php_admin_value[memory_limit] = 128M"} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("pool lacks %q:\n%s", want, conf)
 		}
@@ -452,7 +481,8 @@ func TestVhostRejectsHostileInput(t *testing.T) {
 	if len(ents) != 1 {
 		t.Fatalf("files written for invalid args: %v", ents)
 	}
-	if ents, _ := os.ReadDir(f.www); len(ents) != 1 {
+	exPaths, _ := isolation.PathsFor(f.base, "example.com")
+	if ents, _ := os.ReadDir(exPaths.Code); len(ents) != 0 {
 		t.Fatalf("dirs created for invalid args: %v", ents)
 	}
 }
@@ -500,13 +530,16 @@ func TestPoolAndIniRejectHostileInput(t *testing.T) {
 
 func TestDocRootCannotEscapeSitesRoot(t *testing.T) {
 	f := newSiteFix(t)
-	os.Symlink(f.outside, filepath.Join(f.www, "evil.com"))    // absolute
-	os.Symlink("../outside", filepath.Join(f.www, "rel.com"))  // relative escape
-	os.WriteFile(filepath.Join(f.www, "file.com"), nil, 0o644) // not a dir
+	evilPaths, _ := isolation.PathsFor(f.base, "evil.com")
+	relPaths, _ := isolation.PathsFor(f.base, "rel.com")
+	filePaths, _ := isolation.PathsFor(f.base, "file.com")
+	os.Symlink(f.outside, filepath.Join(evilPaths.Code, "public"))    // absolute
+	os.Symlink("../outside", filepath.Join(relPaths.Code, "public"))  // relative escape
+	os.WriteFile(filepath.Join(filePaths.Code, "public"), nil, 0o644) // not a dir
 	for _, d := range []string{"evil.com", "rel.com"} {
 		wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: d, Root: "public"}), rpc.CodePathEscape)
 	}
-	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "file.com"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "file.com", Root: "public"}), rpc.CodeInvalidArgs)
 	if ents, _ := os.ReadDir(f.outside); len(ents) != 0 {
 		t.Fatalf("created outside sites root: %v", ents)
 	}
@@ -520,7 +553,7 @@ func TestManagedFileSymlinkRefused(t *testing.T) {
 	victim := filepath.Join(f.outside, "victim")
 	os.WriteFile(victim, []byte("orig"), 0o644)
 	os.Symlink(victim, filepath.Join(f.nginx, "example.com.conf"))
-	os.Symlink(victim, filepath.Join(f.pool, "lemp-example.com.conf"))
+	os.Symlink(victim, filepath.Join(f.pool, "meow-example.com.conf"))
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), rpc.CodePathEscape)
 	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), rpc.CodePathEscape)
 	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 2}), rpc.CodePathEscape)
@@ -549,15 +582,17 @@ func TestSocketPerVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b := sockPath(&s.cfg.PHP[0], "example.com"), sockPath(&s.cfg.PHP[1], "example.com")
-	if a == b || a != "/run/php/lemp-example.com-php83.sock" {
+	e := isolation.Entry{Domain: "example.com", ID: "00112233", User: "s_example_com"}
+	paths, _ := isolation.PathsFor("", "example.com")
+	a, b := sockPath(&s.cfg.PHP[0], e.ID), sockPath(&s.cfg.PHP[1], e.ID)
+	if a == b || a != "/run/php/meow-00112233-83.sock" {
 		t.Fatalf("%s %s", a, b)
 	}
 	for _, php := range s.cfg.PHP {
 		ver := php.Ver
-		v, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: ver}, site.Vhost{}, "", &php)
-		p, _ := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1}, &php, s.cfg.WebUser)
-		sock := sockPath(&php, "example.com")
+		v, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: ver}, site.Vhost{}, "", &php, e, paths)
+		p, _ := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1}, &php, e, paths)
+		sock := sockPath(&php, e.ID)
 		if !strings.Contains(v, "fastcgi_pass unix:"+sock+";") || !strings.Contains(p, "listen = "+sock+"\n") {
 			t.Fatalf("vhost/pool socket mismatch for %s", ver)
 		}
@@ -590,43 +625,13 @@ func TestSocketPathLength(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ph := range append(phps, rhel810.PHP...) {
-		if n := len(sockPath(&ph, long)); n > maxSockPath {
+		if n := len(sockPath(&ph, "00112233")); n > maxSockPath {
 			t.Errorf("%s: %d bytes", ph.SockDir, n)
 		}
-	}
-	if n := len(sockPath(&rhel810.PHP[0], long)); n != maxSockPath {
-		t.Errorf("worst case is %d bytes, want exactly %d (MaxDomainLen should be tight)", n, maxSockPath)
 	}
 	// An overridden, too-long sock_dir is refused at startup.
 	_, err = New(Config{Runner: &fakeExec{}, PHP: []state.PHP{{Ver: "8.3", SockDir: "/" + strings.Repeat("s", 40)}}})
 	if err == nil {
 		t.Fatal("accepted sock_dir that overflows the unix socket path")
-	}
-}
-
-func TestPoolSessionDir(t *testing.T) {
-	f := newSiteFix(t)
-	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 2}), "")
-	fi, err := os.Lstat(filepath.Join(f.sessions, "example.com"))
-	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
-		t.Fatalf("session dir: %v %v", fi, err)
-	}
-	// idempotent
-	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 3}), "")
-	// kept on pool delete (version switches delete the old pool after the new one is live)
-	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: "example.com", PHP: "8.3"}), "")
-	if _, err := os.Stat(filepath.Join(f.sessions, "example.com")); err != nil {
-		t.Fatal("session dir removed")
-	}
-
-	// A planted symlink is refused and its target untouched.
-	os.Symlink(f.outside, filepath.Join(f.sessions, "evil.com"))
-	f.fx.calls = nil
-	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "evil.com", PHP: "8.3", PM: "static", MaxChildren: 2}), rpc.CodePathEscape)
-	if fi, _ := os.Stat(f.outside); fi.Mode().Perm() != 0o755 || len(f.fx.calls) != 0 {
-		t.Fatal("followed session dir symlink")
-	}
-	if _, err := os.Stat(filepath.Join(f.pool, "lemp-evil.com.conf")); err == nil {
-		t.Fatal("pool written despite bad session dir")
 	}
 }

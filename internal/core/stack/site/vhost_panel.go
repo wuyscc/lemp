@@ -25,7 +25,9 @@ type PanelVhostData struct {
 	Names        string
 	DocRoot      string
 	Sock         string
-	LogDir       string
+	AccessLog    string
+	ErrorLog     string
+	Include      string
 	CertDir      string
 	BasicAuth    bool
 	Htpasswd     string

@@ -31,6 +31,8 @@ const (
 	ActionNginxSnippetApply   = "nginx.snippet.apply"
 	ActionNginxSnippetRemove  = "nginx.snippet.remove"
 
+	ActionSiteCreate    = "site.create"
+	ActionSiteRemove    = "site.remove"
 	ActionSiteScan      = "site.scan"
 	ActionPHPWritePool  = "php.write_pool"
 	ActionPHPDeletePool = "php.delete_pool"
@@ -113,6 +115,9 @@ const (
 	CodeNoDocRoot       = "no_docroot"
 	CodeNotACME         = "not_acme"
 	CodeNotFound        = "not_found"
+	CodeIsolationOff    = "isolation_off"
+	CodeSiteFilesExist  = "site_files_exist"
+	CodeUserTaken       = "user_taken"
 	CodeExists          = "exists"         // fs.*: the target already exists
 	CodeNotEmpty        = "not_empty"      // fs.delete: directory is not empty and recursive was not set
 	CodeTooLarge        = "too_large"      // fs.*: file over the edit/upload cap
@@ -190,6 +195,24 @@ type WriteAtomicArgs struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
 	Mode    uint32 `json:"mode,omitempty"`
+}
+
+// SiteCreateArgs provisions a new isolated site account and folder tree.
+type SiteCreateArgs struct {
+	Domain string `json:"domain"`
+	User   string `json:"user,omitempty"`
+}
+
+// SiteInfo describes the account and base directory of a site.
+type SiteInfo struct {
+	Domain string `json:"domain"`
+	User   string `json:"user"`
+	Dir    string `json:"dir"`
+}
+
+// SiteRemoveArgs deletes an isolated site's account and managed files.
+type SiteRemoveArgs struct {
+	Domain string `json:"domain"`
 }
 
 // VhostArgs: the helper renders <nginx>/conf.d/<domain>.conf (the installer's

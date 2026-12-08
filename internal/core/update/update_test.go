@@ -7,11 +7,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"meow/internal/core/sys"
@@ -369,6 +371,133 @@ func TestRunCheckOnlyDryRunDecline(t *testing.T) {
 			t.Fatalf("binary modified after decline: %q", got)
 		}
 	})
+}
+
+func TestRunInstallsCheckedReleaseAfterLatestChanges(t *testing.T) {
+	const asset = "meowlemp-cli-linux-amd64.tar.gz"
+	checked, checkedSum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("checked")}})
+	changed, changedSum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("changed")}})
+	var confirmed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest/download/" + asset + ".sha256":
+			if confirmed.Load() {
+				_, _ = w.Write([]byte(changedSum))
+			} else {
+				http.Redirect(w, r, "/releases/download/v1.2.0/"+asset+".sha256", http.StatusFound)
+			}
+		case "/releases/download/v1.2.0/" + asset + ".sha256":
+			http.Redirect(w, r, "/asset-storage/checksum", http.StatusFound)
+		case "/asset-storage/checksum":
+			_, _ = w.Write([]byte(checkedSum))
+		case "/releases/download/v1.2.0/" + asset:
+			_, _ = w.Write(checked)
+		case "/releases/latest/download/" + asset:
+			_, _ = w.Write(changed)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	out, _, _ := newTestUI()
+	up := Updater{
+		HTTP: srv.Client(), UI: out, BaseURL: srv.URL + "/releases/latest/download",
+		Arch: "amd64", BinDir: filepath.Join(root, "bin"), Root: root,
+		Prompter: &ui.Prompter{Getenv: func(string) string {
+			confirmed.Store(true)
+			return "y"
+		}},
+	}
+	if err := up.Run(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(up.BinDir, "meow"))
+	if err != nil || string(got) != "checked" {
+		t.Fatalf("installed binary = %q, %v, want checked", got, err)
+	}
+}
+
+func TestRunRejectsChangedCustomReleaseAfterConfirmation(t *testing.T) {
+	const asset = "meowlemp-cli-linux-amd64.tar.gz"
+	_, checkedSum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("checked")}})
+	changed, changedSum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("changed")}})
+	var confirmed atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mirror/" + asset + ".sha256":
+			sum := checkedSum
+			if confirmed.Load() {
+				sum = changedSum
+			}
+			_, _ = w.Write([]byte(sum))
+		case "/mirror/" + asset:
+			_, _ = w.Write(changed)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	binary := filepath.Join(root, "meow")
+	if err := os.WriteFile(binary, []byte("installed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, _, _ := newTestUI()
+	up := Updater{
+		HTTP: srv.Client(), UI: out, BaseURL: srv.URL + "/mirror",
+		Arch: "amd64", BinDir: root, Root: root, ChecksumPath: filepath.Join(root, "release.sha256"),
+		Prompter: &ui.Prompter{Getenv: func(string) string {
+			confirmed.Store(true)
+			return "y"
+		}},
+	}
+	var checksumErr *ReleaseChecksumError
+	if err := up.Run(context.Background(), false); !errors.As(err, &checksumErr) {
+		t.Fatalf("Run error = %v, want checksum error", err)
+	}
+	got, err := os.ReadFile(binary)
+	if err != nil || string(got) != "installed" {
+		t.Fatalf("installed binary = %q, %v, want installed", got, err)
+	}
+	if _, err := os.Stat(up.ChecksumPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("checksum state changed after rejection: %v", err)
+	}
+}
+
+func TestRunKeepsCustomArchiveURLWhenOnlyChecksumRedirects(t *testing.T) {
+	const asset = "meowlemp-cli-linux-amd64.tar.gz"
+	tgz, sum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("checked")}})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mirror/" + asset + ".sha256":
+			http.Redirect(w, r, "/releases/download/v1.2.0/"+asset+".sha256", http.StatusFound)
+		case "/releases/download/v1.2.0/" + asset + ".sha256":
+			_, _ = w.Write([]byte(sum))
+		case "/mirror/" + asset:
+			_, _ = w.Write(tgz)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	out, _, _ := newTestUI()
+	up := Updater{
+		HTTP: srv.Client(), UI: out, BaseURL: srv.URL + "/mirror",
+		Arch: "amd64", BinDir: filepath.Join(root, "bin"), Root: root,
+		Prompter: &ui.Prompter{Getenv: func(string) string { return "y" }},
+	}
+	if err := up.Run(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(up.BinDir, "meow"))
+	if err != nil || string(got) != "checked" {
+		t.Fatalf("installed binary = %q, %v, want checked", got, err)
+	}
 }
 
 func TestRunInstallCLIAndFull(t *testing.T) {

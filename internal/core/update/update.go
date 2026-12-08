@@ -121,7 +121,7 @@ type CheckResult struct {
 	Edition         string
 	Arch            string
 	Asset           string
-	ReleaseURL      string
+	ReleaseURL      string // download base for the checked release
 	RemoteSHA256    string
 	LocalSHA256     string
 	RemoteVersion   string
@@ -231,7 +231,7 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 		Edition:        target.edition,
 		Arch:           target.arch,
 		Asset:          target.asset,
-		ReleaseURL:     target.releaseURL,
+		ReleaseURL:     checkedReleaseURL(target.releaseURL, target.asset, finalURL),
 		RemoteSHA256:   remoteSum,
 		LocalSHA256:    localSum,
 		RemoteVersion:  remoteVer,
@@ -303,7 +303,7 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	}
 
 	bins := editionBinaries(res.Edition)
-	rel, err := FetchRelease(ctx, u.HTTP, res.ReleaseURL, res.Asset, bins, nil)
+	rel, err := fetchRelease(ctx, u.HTTP, res.ReleaseURL, res.Asset, res.RemoteSHA256, bins, nil)
 	if err != nil {
 		return err
 	}
@@ -385,6 +385,38 @@ func parseRemoteVersion(ref, finalURL string) string {
 	return ""
 }
 
+func checkedReleaseURL(base, asset, checksumURL string) string {
+	source, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	// An arbitrary mirror can redirect its checksum and archive independently.
+	// Resolve tagged siblings only for recognized mutable release paths.
+	sourcePath, ok := strings.CutSuffix(source.EscapedPath(), "/latest/download")
+	if !ok {
+		sourcePath, ok = strings.CutSuffix(source.EscapedPath(), "/permalink/downloads")
+	}
+	if !ok || !strings.HasSuffix(sourcePath, "/releases") {
+		return base
+	}
+	resolved, err := url.Parse(checksumURL)
+	if err != nil || resolved.Scheme != source.Scheme || resolved.Host != source.Host ||
+		resolved.RawQuery != "" || resolved.ForceQuery || resolved.Fragment != "" {
+		return base
+	}
+	tagged, ok := strings.CutSuffix(resolved.EscapedPath(), "/"+asset+".sha256")
+	if !ok || parseRemoteVersion("", tagged) == "" {
+		return base
+	}
+	for _, pattern := range []*regexp.Regexp{githubReleaseTagRe, releaseTagRe} {
+		if match := pattern.FindStringIndex(tagged); match != nil &&
+			match[1] == len(tagged) && tagged[:match[0]]+"/releases" == sourcePath {
+			return strings.TrimSuffix(checksumURL, "/"+asset+".sha256")
+		}
+	}
+	return base
+}
+
 func sameVersion(a, b string) bool {
 	return strings.TrimPrefix(strings.TrimSpace(a), "v") == strings.TrimPrefix(strings.TrimSpace(b), "v")
 }
@@ -417,6 +449,11 @@ func (e *MissingReleaseBinaryError) Error() string {
 // The caller must call Cleanup on success. verified runs after checksum
 // verification and before extraction, if provided.
 func FetchRelease(ctx context.Context, client HTTPDoer, releaseURL, asset string, binaries []string, verified func()) (VerifiedRelease, error) {
+	return fetchRelease(ctx, client, releaseURL, asset, "", binaries, verified)
+}
+
+// A non-empty wantSum pins staging to the checksum retrieved during Check.
+func fetchRelease(ctx context.Context, client HTTPDoer, releaseURL, asset, wantSum string, binaries []string, verified func()) (VerifiedRelease, error) {
 	if !validReleaseName(asset) {
 		return VerifiedRelease{}, fmt.Errorf("invalid release asset name %q", asset)
 	}
@@ -439,9 +476,11 @@ func FetchRelease(ctx context.Context, client HTTPDoer, releaseURL, asset string
 	}()
 
 	assetURL := releaseURL + "/" + asset
-	wantSum, _, err := fetchChecksum(ctx, client, assetURL+".sha256")
-	if err != nil {
-		return VerifiedRelease{}, &ReleaseChecksumError{err: fmt.Errorf("Cannot reach %s: %w", releaseURL, err)}
+	if wantSum == "" {
+		wantSum, _, err = fetchChecksum(ctx, client, assetURL+".sha256")
+		if err != nil {
+			return VerifiedRelease{}, &ReleaseChecksumError{err: fmt.Errorf("Cannot reach %s: %w", releaseURL, err)}
+		}
 	}
 	tgzPath := filepath.Join(tmpDir, asset)
 	if err := downloadToFile(ctx, client, assetURL, tgzPath); err != nil {
@@ -489,7 +528,7 @@ func fetchChecksum(ctx context.Context, client HTTPDoer, url string) (sum, final
 	if resp.Request != nil && resp.Request.URL != nil {
 		finalURL = resp.Request.URL.String()
 		for request := resp.Request; request != nil; request = request.Response.Request {
-			if request.URL != nil && parseRemoteVersion("", request.URL.String()) != "" {
+			if request.URL != nil && parseRemoteVersion("", request.URL.EscapedPath()) != "" {
 				finalURL = request.URL.String()
 				break
 			}

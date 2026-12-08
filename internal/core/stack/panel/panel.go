@@ -62,7 +62,7 @@ type Manager struct {
 	BinPath   string // default /usr/local/bin/lemp-panel
 	DataDir   string // default /var/lib/lemp-panel
 	UnitDir   string // default /etc/systemd/system
-	PanelURL  string // default https://gitlab.com/meow-lemp/meow/-/releases/permalink/latest/downloads
+	PanelURL  string // default GitHub latest release download URL
 	Arch      string // from osinfo.Info.Arch
 	Runner    sys.Runner
 	UI        *ui.UI

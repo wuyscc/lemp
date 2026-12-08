@@ -80,10 +80,10 @@ func TestReleaseURL(t *testing.T) {
 		ref     string
 		want    string
 	}{
-		{"default latest empty ref", "", "", DefaultBaseURL + "/permalink/latest/downloads"},
-		{"default latest explicit", "", "latest", DefaultBaseURL + "/permalink/latest/downloads"},
-		{"tagged ref", "", "v1.2.3", DefaultBaseURL + "/v1.2.3/downloads"},
-		{"tagged ref trimmed", "", " /v2.0.0/ ", DefaultBaseURL + "/v2.0.0/downloads"},
+		{"default latest empty ref", "", "", DefaultBaseURL + "/latest/download"},
+		{"default latest explicit", "", "latest", DefaultBaseURL + "/latest/download"},
+		{"tagged ref", "", "v1.2.3", DefaultBaseURL + "/download/v1.2.3"},
+		{"tagged ref trimmed", "", " /v2.0.0/ ", DefaultBaseURL + "/download/v2.0.0"},
 		{"override base", "https://mirror.example.com/dl", "v1.2.3", "https://mirror.example.com/dl"},
 		{"override base trailing slash", "https://mirror.example.com/dl/", "", "https://mirror.example.com/dl"},
 	}
@@ -154,9 +154,11 @@ func TestCheckAndUpToDate(t *testing.T) {
 			_, _ = w.Write([]byte(sum + "  meowlemp-cli-linux-amd64.tar.gz\n"))
 		case "/meowlemp-cli-linux-amd64.tar.gz":
 			_, _ = w.Write(tgz)
-		case "/releases/permalink/latest/downloads/meowlemp-cli-linux-amd64.tar.gz.sha256":
-			http.Redirect(w, r, "/releases/v1.4.0/downloads/meowlemp-cli-linux-amd64.tar.gz.sha256", http.StatusFound)
-		case "/releases/v1.4.0/downloads/meowlemp-cli-linux-amd64.tar.gz.sha256":
+		case "/releases/latest/download/meowlemp-cli-linux-amd64.tar.gz.sha256":
+			http.Redirect(w, r, "/releases/download/v1.4.0/meowlemp-cli-linux-amd64.tar.gz.sha256", http.StatusFound)
+		case "/releases/download/v1.4.0/meowlemp-cli-linux-amd64.tar.gz.sha256":
+			http.Redirect(w, r, "/assets/checksum", http.StatusFound)
+		case "/assets/checksum":
 			_, _ = w.Write([]byte(sum + "  meowlemp-cli-linux-amd64.tar.gz\n"))
 		default:
 			http.NotFound(w, r)
@@ -201,7 +203,7 @@ func TestCheckAndUpToDate(t *testing.T) {
 		up := &Updater{
 			HTTP:           srv.Client(),
 			UI:             u,
-			BaseURL:        srv.URL + "/releases/permalink/latest/downloads",
+			BaseURL:        srv.URL + "/releases/latest/download",
 			Arch:           "amd64",
 			Edition:        "cli",
 			BinDir:         t.TempDir(),

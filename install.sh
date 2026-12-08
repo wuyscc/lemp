@@ -2,7 +2,7 @@
 # meow installer:  curl -fsSL <url>/install.sh | sudo sh -s -- [meow args...]
 # Env: MEOW_EDITION=cli|full  skip the edition prompt (no TTY => cli)
 #      MEOW_REF=<tag>         release to install (default: latest)
-#      MEOW_BASE_URL=<url>    download base (default: GitLab release assets)
+#      MEOW_BASE_URL=<url>    download base (default: GitHub release assets)
 #      MEOW_NO_EXEC=1         install without running meow
 #      MEOW_BIN_DIR, MEOW_TTY test-only: install dir, prompt device
 set -eu
@@ -18,8 +18,8 @@ case ${MEOW_BASE_URL:-} in
     ;;
 esac
 REF=${MEOW_REF:-latest}
-REL=https://gitlab.com/meow-lemp/meow/-/releases
-[ "$REF" = latest ] && REL=$REL/permalink/latest/downloads || REL=$REL/$REF/downloads
+REL=https://github.com/wuyscc/lemp/releases
+[ "$REF" = latest ] && REL=$REL/latest/download || REL=$REL/download/$REF
 BASE=${MEOW_BASE_URL:-$REL}
 
 c_cyan="" c_green="" c_red="" c_bold="" c_dim="" c_reset=""

@@ -1,7 +1,7 @@
 //lint:file-ignore ST1005 error texts match the bash oracle (init/lib/update.sh)
 
 // Package update implements self-update and binary verification against
-// GitLab release tarballs and .sha256 checksums (port of init/lib/update.sh
+// GitHub release tarballs and .sha256 checksums (port of init/lib/update.sh
 // and init/lib/verify.sh).
 package update
 
@@ -26,8 +26,8 @@ import (
 )
 
 const (
-	// DefaultBaseURL is the GitLab releases base URL for meow-lemp.
-	DefaultBaseURL = "https://gitlab.com/meow-lemp/meow/-/releases"
+	// DefaultBaseURL is the GitHub releases base URL for meow.
+	DefaultBaseURL = "https://github.com/wuyscc/lemp/releases"
 
 	// DefaultBinDir is the default directory containing installed binaries.
 	DefaultBinDir = "/usr/local/bin"
@@ -46,11 +46,12 @@ type HTTPDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
+var githubReleaseTagRe = regexp.MustCompile(`/releases/download/([^/]+)(?:/|$)`)
 var releaseTagRe = regexp.MustCompile(`/releases/([^/]+)/downloads(?:/|$)`)
 
 // ReleaseURL returns the release download base URL. If baseURL is non-empty
 // (for example MEOW_BASE_URL), it is returned with any trailing slash removed.
-// Otherwise, if ref is empty or "latest", the permalink latest downloads URL is
+// Otherwise, if ref is empty or "latest", the latest release download URL is
 // returned; else the tagged release downloads URL is returned.
 func ReleaseURL(baseURL, ref string) string {
 	if baseURL != "" {
@@ -58,9 +59,9 @@ func ReleaseURL(baseURL, ref string) string {
 	}
 	ref = strings.Trim(strings.TrimSpace(ref), "/")
 	if ref == "" || ref == "latest" {
-		return DefaultBaseURL + "/permalink/latest/downloads"
+		return DefaultBaseURL + "/latest/download"
 	}
-	return DefaultBaseURL + "/" + ref + "/downloads"
+	return DefaultBaseURL + "/download/" + ref
 }
 
 // AssetName returns the release tarball filename for edition ("cli" or "full")
@@ -375,6 +376,9 @@ func parseRemoteVersion(ref, finalURL string) string {
 	if ref != "" && ref != "latest" {
 		return ref
 	}
+	if m := githubReleaseTagRe.FindStringSubmatch(finalURL); len(m) == 2 {
+		return m[1]
+	}
 	if m := releaseTagRe.FindStringSubmatch(finalURL); len(m) == 2 && m[1] != "permalink" {
 		return m[1]
 	}
@@ -484,6 +488,15 @@ func fetchChecksum(ctx context.Context, client HTTPDoer, url string) (sum, final
 	}
 	if resp.Request != nil && resp.Request.URL != nil {
 		finalURL = resp.Request.URL.String()
+		for request := resp.Request; request != nil; request = request.Response.Request {
+			if request.URL != nil && parseRemoteVersion("", request.URL.String()) != "" {
+				finalURL = request.URL.String()
+				break
+			}
+			if request.Response == nil {
+				break
+			}
+		}
 	}
 	if fields := strings.Fields(string(b)); len(fields) > 0 {
 		sum = fields[0]

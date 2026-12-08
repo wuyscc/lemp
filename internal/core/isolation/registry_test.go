@@ -175,3 +175,73 @@ func TestRegistryWorksWhileTheInstallLockIsHeld(t *testing.T) {
 		t.Fatal("Put blocked on the install lock")
 	}
 }
+
+// Root acts on what the registry says, so nonsense must never get into it.
+func TestRegistryRefusesAnInvalidEntry(t *testing.T) {
+	for name, spoil := range map[string]func(*Entry){
+		"domain with a path":   func(e *Entry) { e.Domain = "../x" },
+		"empty domain":         func(e *Entry) { e.Domain = "" },
+		"root as user":         func(e *Entry) { e.User = "root" },
+		"empty user":           func(e *Entry) { e.User = "" },
+		"unknown state":        func(e *Entry) { e.State = "done" },
+		"empty state":          func(e *Entry) { e.State = "" },
+		"active without a uid": func(e *Entry) { e.UID = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			e := entry("a.com")
+			spoil(&e)
+			if err := RegistryAt(root).Put(e); err == nil {
+				t.Fatalf("Put accepted %+v", e)
+			}
+			assertEmptyDir(t, root)
+		})
+	}
+}
+
+func TestRegistryAcceptsAProvisioningEntryWithoutAUID(t *testing.T) {
+	e := entry("a.com")
+	e.UID, e.GID, e.State = 0, 0, StateProvisioning
+	if err := RegistryAt(t.TempDir()).Put(e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A host that never opted in must not gain files from a delete.
+func TestRegistryDeleteOfAnUnknownDomainWritesNothing(t *testing.T) {
+	root := t.TempDir()
+	if err := RegistryAt(root).Delete("a.com"); err != nil {
+		t.Fatal(err)
+	}
+	assertEmptyDir(t, root)
+
+	r := RegistryAt(t.TempDir())
+	if err := r.Put(entry("a.com")); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(r.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Delete("b.com"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(r.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Error("registry was rewritten")
+	}
+}
+
+func assertEmptyDir(t *testing.T, dir string) {
+	t.Helper()
+	got, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("%s was written to: %v", dir, got)
+	}
+}

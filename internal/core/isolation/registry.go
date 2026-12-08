@@ -85,6 +85,9 @@ func (r Registry) List() ([]Entry, error) {
 // Put inserts or replaces the entry of e.Domain. It refuses a user that
 // another domain holds, since sharing one would end the isolation.
 func (r Registry) Put(e Entry) error {
+	if err := e.validate(); err != nil {
+		return err
+	}
 	return r.update(func(sites []Entry) ([]Entry, error) {
 		for _, other := range sites {
 			if other.User == e.User && other.Domain != e.Domain {
@@ -95,8 +98,29 @@ func (r Registry) Put(e Entry) error {
 	})
 }
 
-// Delete removes the entry of domain; an unknown domain is not an error.
+// validate keeps out entries that root must not act on. A site still being
+// provisioned has no UID until its account exists.
+func (e Entry) validate() error {
+	if _, err := PathsFor("", e.Domain); err != nil {
+		return err
+	}
+	switch {
+	case !ValidUser(e.User):
+		return fmt.Errorf("invalid user %q", e.User)
+	case e.State != StateProvisioning && e.State != StateActive:
+		return fmt.Errorf("invalid state %q", e.State)
+	case e.State == StateActive && e.UID <= 0:
+		return fmt.Errorf("active site %s has no UID", e.Domain)
+	}
+	return nil
+}
+
+// Delete removes the entry of domain; an unknown domain is not an error and
+// writes nothing, so a host without isolated sites gains no files.
 func (r Registry) Delete(domain string) error {
+	if _, ok, err := r.Get(domain); err != nil || !ok {
+		return err
+	}
 	return r.update(func(sites []Entry) ([]Entry, error) {
 		return without(sites, domain), nil
 	})

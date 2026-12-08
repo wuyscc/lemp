@@ -84,6 +84,77 @@ func (m *Manager) provisioner() isolation.Provisioner {
 	return m.Provisioner()
 }
 
+func (m *Manager) accounts() isolation.Accounts {
+	if m.Accounts != nil {
+		return m.Accounts
+	}
+	return m.Provisioner()
+}
+
+// Prepare creates a site's account, folder tree, starter conf.d/php.ini, and
+// logrotate configuration, then activates the registry entry. It leaves no
+// vhost or PHP pool behind.
+func (m *Manager) Prepare(ctx context.Context, domain, wantUser string) (isolation.Entry, isolation.Paths, error) {
+	if m.Isolation == nil || !m.Isolation.Enabled() {
+		return isolation.Entry{}, isolation.Paths{}, errors.New("Run 'sudo meow isolation enable' first.")
+	}
+	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
+		return isolation.Entry{}, isolation.Paths{}, err
+	}
+	prov := m.Provisioner()
+	acc := m.accounts()
+	e, paths, err := acc.Provision(ctx, domain, wantUser)
+	if err != nil {
+		return isolation.Entry{}, isolation.Paths{}, err
+	}
+	undo := func(cause error) (isolation.Entry, isolation.Paths, error) {
+		uCtx := context.WithoutCancel(ctx)
+		return isolation.Entry{}, isolation.Paths{}, errors.Join(
+			cause,
+			removeIfExists(m.rotateFile(domain)),
+			isolation.EmptyDir(paths.Code),
+			acc.Remove(uCtx, domain),
+		)
+	}
+	if err := ensureSiteIni(paths.PHPIni); err != nil {
+		return undo(err)
+	}
+	if err := prov.Repair(ctx, domain); err != nil {
+		return undo(err)
+	}
+	rotate := m.rotateFile(domain)
+	if err := os.MkdirAll(filepath.Dir(rotate), 0o755); err != nil {
+		return undo(err)
+	}
+	if err := sys.WriteFile(rotate, []byte(LogrotateConf(paths, e.User)), 0o644); err != nil {
+		return undo(err)
+	}
+	if err := prov.Activate(domain); err != nil {
+		return undo(err)
+	}
+	e.State = isolation.StateActive
+	return e, paths, nil
+}
+
+// Release removes a site's PHP pools, vhost (if ours), logrotate config, cron
+// files, and account. It works with no vhost and returns nil for an unknown
+// domain.
+func (m *Manager) Release(ctx context.Context, domain string) error {
+	e, ok, err := isolation.RegistryAt(m.State.Root).Get(domain)
+	if err != nil || !ok {
+		return err
+	}
+	return m.removeIsolated(ctx, e)
+}
+
+func ensureSiteIni(path string) error {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return sys.WriteFile(path, []byte(siteIniStarter), 0o640)
+	} else {
+		return err
+	}
+}
+
 // isolatedPools lists the pool files of the isolated site domain that exist,
 // in the installed PHP versions and in any left by a version removed with
 // --force: nothing runs those, but installing the version again would.
@@ -168,7 +239,8 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		}
 	}
 	prov := m.provisioner()
-	e, _, err := prov.Provision(ctx, domain, opts.User)
+	acc := m.accounts()
+	e, _, err := acc.Provision(ctx, domain, opts.User)
 	if err != nil {
 		return AddResult{}, err
 	}
@@ -190,7 +262,7 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		}
 		// A killed run may have left a logrotate file, which the rollback put
 		// back and which must not outlive the user it names.
-		return AddResult{}, errors.Join(err, removeIfExists(m.rotateFile(domain)), isolation.EmptyDir(paths.Code), prov.Remove(undo, domain))
+		return AddResult{}, errors.Join(err, removeIfExists(m.rotateFile(domain)), isolation.EmptyDir(paths.Code), acc.Remove(undo, domain))
 	}
 	m.summary(s, siteType, opts.PMA)
 	return AddResult{Site: s, Vhost: conf}, nil
@@ -218,11 +290,7 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 		}
 	}
 	// Settings an earlier site of this domain left are kept.
-	if _, err := os.Lstat(paths.PHPIni); errors.Is(err, fs.ErrNotExist) {
-		if err := sys.WriteFile(paths.PHPIni, []byte(siteIniStarter), 0o640); err != nil {
-			return err
-		}
-	} else if err != nil {
+	if err := ensureSiteIni(paths.PHPIni); err != nil {
 		return err
 	}
 	// The files written above are root's until now.
@@ -279,7 +347,7 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 		return errors.Join(err, m.Txn.Rollback())
 	}
 	m.ok("Wrote " + conf)
-	if err := sys.WriteFile(rotate, []byte(logrotateConf(paths, e.User)), 0o644); err != nil {
+	if err := sys.WriteFile(rotate, []byte(LogrotateConf(paths, e.User)), 0o644); err != nil {
 		return errors.Join(err, m.Txn.Rollback())
 	}
 	m.ok("Wrote " + rotate)
@@ -302,12 +370,22 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 	return nil
 }
 
+// IsolatedPoolFile returns the PHP-FPM pool config path for an isolated site.
+func IsolatedPoolFile(poolDir, domain string) string {
+	return filepath.Join(poolDir, "meow-"+domain+".conf")
+}
+
+// IsolatedSock returns the PHP-FPM socket path for an isolated site.
+func IsolatedSock(sockDir, ver, id string) string {
+	return filepath.Join(sockDir, "meow-"+id+"-"+strings.ReplaceAll(ver, ".", "")+".sock")
+}
+
 func (m *Manager) isolatedPoolFile(ver, domain string) string {
-	return filepath.Join(m.poolDir(ver), "meow-"+domain+".conf")
+	return IsolatedPoolFile(m.poolDir(ver), domain)
 }
 
 func (m *Manager) isolatedSock(ver, id string) string {
-	return filepath.Join(m.sockDir(ver), "meow-"+id+"-"+strings.ReplaceAll(ver, ".", "")+".sock")
+	return IsolatedSock(m.sockDir(ver), ver, id)
 }
 
 func (m *Manager) rotateFile(domain string) string {
@@ -329,9 +407,9 @@ func (m *Manager) siteCron(paths isolation.Paths, domain string) (string, error)
 	return cron, nil
 }
 
-// logrotateConf rotates the logs of a site. The site can write to its PHP log
+// LogrotateConf rotates the logs of a site. The site can write to its PHP log
 // directory, so logrotate must work there as that user, never as root.
-func logrotateConf(paths isolation.Paths, user string) string {
+func LogrotateConf(paths isolation.Paths, user string) string {
 	const common = `    daily
     rotate 14
     compress
@@ -410,6 +488,8 @@ func (m *Manager) removeIsolated(ctx context.Context, e isolation.Entry) error {
 	if cron != "" {
 		files = append(files, cron)
 	}
+	panelCron := sys.NewRoot(m.State.Root).Path("etc/cron.d/lemp-" + strings.ReplaceAll(e.Domain, ".", "_"))
+	files = append(files, panelCron)
 
 	if err := m.Txn.Begin(files...); err != nil {
 		return err
@@ -422,7 +502,7 @@ func (m *Manager) removeIsolated(ctx context.Context, e isolation.Entry) error {
 	if err := m.Txn.Commit(ctx, false, targets...); err != nil {
 		return err
 	}
-	if err := m.provisioner().Remove(ctx, e.Domain); err != nil {
+	if err := m.accounts().Remove(ctx, e.Domain); err != nil {
 		// A process of the user may not have gone yet.
 		return fmt.Errorf("%w\n%s is no longer served, but user %s is not removed yet; run 'meow site remove %s' again.", err, e.Domain, e.User, e.Domain)
 	}
@@ -487,6 +567,24 @@ func (e *poolKeptError) Error() string {
 
 func (e *poolKeptError) Unwrap() error { return e.err }
 
+// IsolatedPoolConfig returns the base PoolConfig for an isolated site.
+func IsolatedPoolConfig(e isolation.Entry, p isolation.Paths, sock string) PoolConfig {
+	return PoolConfig{
+		Domain:      e.Domain,
+		Name:        "meow-" + e.Domain,
+		User:        e.User,
+		ListenGroup: isolation.WebUser,
+		Sock:        sock,
+		PM:          "ondemand",
+		MaxChildren: 5,
+		OpenBasedir: p.Code + "/:" + p.Tmp + "/:" + p.Sessions + "/",
+		SessionDir:  p.Sessions,
+		TmpDir:      p.Tmp,
+		ErrorLog:    filepath.Join(p.PHPLogs, "error.log"),
+		AdminIni:    []PoolIni{{Key: "session.gc_probability", Value: "1"}},
+	}
+}
+
 // isolatedPool renders the pool of e. PHP may only open the site's own tree,
 // and keeps its temp files, sessions and errors there.
 func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock string) (string, error) {
@@ -498,22 +596,10 @@ func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock st
 	for _, line := range ignored {
 		m.warn("%s: ignored %q", paths.PHPIni, line)
 	}
+	cfg := IsolatedPoolConfig(e, paths, sock)
 	// Debian's cron cleans only its own session directory.
-	admin := append([]PoolIni{{Key: "session.gc_probability", Value: "1"}}, pairs...)
-	return RenderPool(PoolConfig{
-		Domain:      e.Domain,
-		Name:        "meow-" + e.Domain,
-		User:        e.User,
-		ListenGroup: isolation.WebUser,
-		Sock:        sock,
-		PM:          "ondemand",
-		MaxChildren: 5,
-		OpenBasedir: paths.Code + "/:" + paths.Tmp + "/:" + paths.Sessions + "/",
-		SessionDir:  paths.Sessions,
-		TmpDir:      paths.Tmp,
-		ErrorLog:    filepath.Join(paths.PHPLogs, "error.log"),
-		AdminIni:    admin,
-	}), nil
+	cfg.AdminIni = append(cfg.AdminIni, pairs...)
+	return RenderPool(cfg), nil
 }
 
 // dropConfigs deletes the committed vhost and pool ("" = none) and reloads

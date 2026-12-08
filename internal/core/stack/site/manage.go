@@ -223,6 +223,7 @@ type Manager struct {
 	PMA     PMA
 
 	Isolation *isolation.Host                             // nil: isolated sites are unavailable
+	Accounts  isolation.Accounts                          // nil = the local Provisioner
 	Lookup    func(name string) (uid, gid int, err error) // nil = os/user
 }
 

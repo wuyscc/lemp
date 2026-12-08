@@ -412,3 +412,111 @@ func TestRemoveIsolatedDeletesPoolsOfUninstalledPHP(t *testing.T) {
 		t.Errorf("reloads = %q", te.svc.reloads)
 	}
 }
+
+type stubAccounts struct {
+	inner       isolation.Accounts
+	provisioned int
+	removed     int
+}
+
+func (s *stubAccounts) Provision(ctx context.Context, domain, wantUser string) (isolation.Entry, isolation.Paths, error) {
+	s.provisioned++
+	return s.inner.Provision(ctx, domain, wantUser)
+}
+
+func (s *stubAccounts) Remove(ctx context.Context, domain string) error {
+	s.removed++
+	return s.inner.Remove(ctx, domain)
+}
+
+func TestPrepareLeavesActiveSiteWithoutVhostOrPool(t *testing.T) {
+	te := newTestEnv(t, false)
+	acc := enableIsolation(t, te)
+
+	e, p, err := te.mgr.Prepare(context.Background(), isoDomain, "")
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if e.State != isolation.StateActive {
+		t.Errorf("State = %q, want %q", e.State, isolation.StateActive)
+	}
+	if _, ok := acc.uids[e.User]; !ok {
+		t.Errorf("user %s not created", e.User)
+	}
+	got, ok, err := isolation.RegistryAt(te.tmp).Get(isoDomain)
+	if err != nil || !ok || got.State != isolation.StateActive {
+		t.Errorf("registry = (%+v, %v, %v), want active", got, ok, err)
+	}
+	entries, err := os.ReadDir(p.Code)
+	if err != nil || len(entries) != 0 {
+		t.Errorf("public_html = (%v, %v), want empty", entries, err)
+	}
+	if _, err := os.Lstat(p.PHPIni); err != nil {
+		t.Errorf("php.ini missing: %v", err)
+	}
+	if body := readFile(t, te.rotateFile()); !strings.Contains(body, e.User) {
+		t.Errorf("logrotate missing user %s:\n%s", e.User, body)
+	}
+	assertGone(t,
+		te.mgr.Layout.Vhost(isoDomain),
+		IsolatedPoolFile(te.mgr.poolDir("8.2"), isoDomain),
+	)
+}
+
+func TestPrepareUndoOnLogrotateFailure(t *testing.T) {
+	te := newTestEnv(t, false)
+	acc := enableIsolation(t, te)
+
+	// Block /etc/logrotate.d with a regular file so writing logrotate fails.
+	writeTestFile(t, filepath.Join(te.tmp, "etc/logrotate.d"), "not a dir")
+
+	if _, _, err := te.mgr.Prepare(context.Background(), isoDomain, ""); err == nil {
+		t.Fatal("expected Prepare to fail when logrotate dir is a file")
+	}
+	if _, ok, err := isolation.RegistryAt(te.tmp).Get(isoDomain); err != nil || ok {
+		t.Errorf("registry entry left behind: ok=%v err=%v", ok, err)
+	}
+	if len(acc.uids) != 0 {
+		t.Errorf("users left behind: %v", acc.uids)
+	}
+}
+
+func TestReleaseRemovesPanelCronAndWorksWithoutVhost(t *testing.T) {
+	te := newTestEnv(t, false)
+	acc := enableIsolation(t, te)
+
+	e, _, err := te.mgr.Prepare(context.Background(), isoDomain, "")
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	panelCron := filepath.Join(te.tmp, "etc/cron.d/lemp-a_example_com")
+	writeTestFile(t, panelCron, "* * * * * "+e.User+" /usr/bin/php\n")
+
+	if err := te.mgr.Release(context.Background(), isoDomain); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	assertGone(t, te.rotateFile(), panelCron)
+	if _, ok := acc.uids[e.User]; ok {
+		t.Errorf("user %s still exists", e.User)
+	}
+	if _, ok, err := isolation.RegistryAt(te.tmp).Get(isoDomain); err != nil || ok {
+		t.Errorf("registry entry still exists: ok=%v err=%v", ok, err)
+	}
+	if err := te.mgr.Release(context.Background(), "unknown.example.com"); err != nil {
+		t.Errorf("Release unknown domain: %v", err)
+	}
+}
+
+func TestAddUsesCustomAccounts(t *testing.T) {
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	stub := &stubAccounts{inner: te.mgr.Provisioner()}
+	te.mgr.Accounts = stub
+
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if stub.provisioned != 1 {
+		t.Errorf("provisioned = %d, want 1", stub.provisioned)
+	}
+}

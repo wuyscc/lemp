@@ -107,11 +107,11 @@ func LogrotateConf(p isolation.Paths, user string) string
 ```
 - `Prepare` = provision, starter `conf.d/php.ini` (kept if present), logrotate file, activate. `Release` = today's `removeIsolated`, plus removal of the panel cron file `/etc/cron.d/lemp-<domain with . as _>`; it works with no vhost and returns nil for an unknown domain.
 
-- [ ] **Step 1: Failing tests:** `Prepare` leaves a registry entry in `StateActive`, an empty `public_html`, `/etc/logrotate.d/meow-<domain>` naming the user, and no vhost or pool; a failing logrotate write leaves no entry and no user. `Add` uses `m.Accounts` when set.
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Implement by extracting from `addIsolated` / `removeIsolated`; both keep calling the shared code.
-- [ ] **Step 4:** `go test ./internal/core/stack/site` passes, existing tests unchanged.
-- [ ] **Step 5:** Commit `refactor(site): expose isolated prepare and release`.
+- [x] **Step 1: Failing tests:** `Prepare` leaves a registry entry in `StateActive`, an empty `public_html`, `/etc/logrotate.d/meow-<domain>` naming the user, and no vhost or pool; a failing logrotate write leaves no entry and no user. `Add` uses `m.Accounts` when set.
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Implement by extracting from `addIsolated` / `removeIsolated`; both keep calling the shared code.
+- [x] **Step 4:** `go test ./internal/core/stack/site` passes, existing tests unchanged.
+- [x] **Step 5:** Commit `refactor(site): expose isolated prepare and release`.
 
 ### Task 3: Helper creates, serves and removes isolated sites
 

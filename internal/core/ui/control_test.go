@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"meow/internal/core/sys"
 )
@@ -53,7 +54,7 @@ func TestRunStripsControlCharactersOfUserCommands(t *testing.T) {
 			if !strings.Contains(shown, strings.TrimSuffix(tc.want, "\n")) {
 				t.Errorf("shown = %q", shown)
 			}
-			if tc.user != "" && strings.ContainsAny(shown, "\x1b\x07\x00\x7f\x9b") {
+			if tc.user != "" && (!utf8.ValidString(shown) || strings.ContainsAny(shown, "\x1b\x07\x00\x7f\u009b")) {
 				t.Errorf("control characters shown: %q", shown)
 			}
 		})

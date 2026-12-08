@@ -256,7 +256,8 @@ func TestAddIsolatedPHP(t *testing.T) {
 			t.Errorf("pool lacks %q:\n%s", want, pool)
 		}
 	}
-	if strings.Contains(pool, ":/tmp/") {
+	// Whole entries only: on Linux the test tree itself lives under /tmp.
+	if strings.Contains(pool, ":/tmp/:") || strings.Contains(pool, ":/tmp/\n") {
 		t.Errorf("pool opens /tmp:\n%s", pool)
 	}
 	if _, err := os.Stat(filepath.Join(te.mgr.poolDir("8.3"), isoDomain+".conf")); !errors.Is(err, os.ErrNotExist) {

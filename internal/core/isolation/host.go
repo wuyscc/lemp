@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -37,7 +38,8 @@ type Host struct {
 	Txn        *txn.Txn
 	PHP        []state.PHP // Ver, IniDir
 	PHPService func(ver string) string
-	SitesRoot  string // without the Root prefix
+	SitesRoot  string  // without the Root prefix
+	Labels     Labeler // may be nil
 }
 
 // Enabled reports whether nginx runs as WebUser and refuses foreign symlinks. A
@@ -92,6 +94,17 @@ func (h Host) Enable(ctx context.Context) error {
 		php = append(php, phpChange{p.Ver, change{path: h.iniPath(p), data: []byte(opcacheIni)}})
 	}
 	return h.apply(ctx, ngx, php, nginxUser{from: d.name, to: WebUser, reload: true})
+}
+
+// EnsureOPcache writes the OPcache drop-in of ver if it is missing and restarts
+// that PHP-FPM. Enable only wrote it for the versions installed then.
+func (h Host) EnsureOPcache(ctx context.Context, ver string) error {
+	i := slices.IndexFunc(h.PHP, func(p state.PHP) bool { return p.Ver == ver })
+	if i < 0 {
+		return fmt.Errorf("PHP %s is not installed", ver)
+	}
+	php := []phpChange{{ver, change{path: h.iniPath(h.PHP[i]), data: []byte(opcacheIni)}}}
+	return h.apply(ctx, nil, php, nginxUser{})
 }
 
 // Disable puts nginx back on its own user. The account and Home are kept, as
@@ -187,7 +200,14 @@ func (h Host) makeHome(ctx context.Context) error {
 	if err := sys.Chown(ctx, h.Runner, home, "root", "root"); err != nil {
 		return err
 	}
-	return os.Chmod(home, 0o711) // Mkdir is subject to the umask
+	if err := os.Chmod(home, 0o711); err != nil { // Mkdir is subject to the umask
+		return err
+	}
+	if h.Labels == nil {
+		return nil
+	}
+	// nginx may read what is below; each site labels its own tree on top.
+	return h.Labels.SELinuxPath(ctx, home, "httpd_sys_content_t")
 }
 
 // change is the wanted content of a file; nil data means it must not exist.

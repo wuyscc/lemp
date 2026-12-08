@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/render"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
@@ -161,6 +162,7 @@ type Site struct {
 	DBName  string
 	DBUser  string
 	DBPass  string
+	User    string // the account of an isolated site; empty for others
 }
 
 // AddOptions configures Manager.Add.
@@ -172,6 +174,9 @@ type AddOptions struct {
 	DB      bool
 	PMA     bool
 	AppHook func(ctx context.Context, s Site) error
+
+	Isolated bool   // give the site its own account and tree under /meow
+	User     string // the account of an isolated site; empty picks one
 }
 
 // AddResult is returned by Manager.Add.
@@ -214,6 +219,9 @@ type Manager struct {
 	DBOwned db.Ownership
 	Creds   *secrets.Store
 	PMA     PMA
+
+	Isolation *isolation.Host                             // nil: isolated sites are unavailable
+	Lookup    func(name string) (uid, gid int, err error) // nil = os/user
 }
 
 func (m *Manager) webUser() string {
@@ -395,6 +403,12 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	if !ValidDomain(domain) {
 		return AddResult{}, fmt.Errorf("invalid domain: %q", opts.Domain)
 	}
+	if opts.User != "" && !opts.Isolated {
+		return AddResult{}, errors.New("--user needs --isolated.")
+	}
+	if opts.Isolated && opts.Root != "" {
+		return AddResult{}, errors.New("--isolated sites live under /meow; --root cannot be used with it.")
+	}
 	siteType := opts.Type
 	if siteType == "" {
 		siteType = "php"
@@ -427,6 +441,9 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	if _, err := os.Stat(conf); err == nil {
 		return AddResult{}, fmt.Errorf("%s already exists.", conf)
 	}
+	if opts.Isolated {
+		return m.addIsolated(ctx, opts, domain, siteType, phpv, conf)
+	}
 
 	base := root
 	if base == "" {
@@ -441,37 +458,16 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 
 	m.title("Site " + domain)
 	if opts.DB {
-		if m.DB == nil {
-			return AddResult{}, errors.New("database provisioner is not configured")
-		}
-		dbKey, err := m.resolveDBKey(domain)
-		if err != nil {
+		if err := m.provisionDB(ctx, &s); err != nil {
 			return AddResult{}, err
 		}
-		prov, err := m.DB.Provision(ctx, dbKey)
-		if err != nil {
-			return AddResult{}, err
-		}
-		s.DBName, s.DBUser, s.DBPass = prov.Name, prov.User, prov.Pass
 	}
 
 	if err := os.MkdirAll(docroot, 0o750); err != nil {
 		return AddResult{}, err
 	}
-	if opts.AppHook != nil {
-		if err := opts.AppHook(ctx, s); err != nil {
-			return AddResult{}, err
-		}
-	} else if matches, _ := filepath.Glob(filepath.Join(docroot, "index.*")); len(matches) == 0 {
-		if siteType == "static" {
-			if err := os.WriteFile(filepath.Join(docroot, "index.html"), []byte("meow-lemp OK\n"), 0o644); err != nil {
-				return AddResult{}, err
-			}
-		} else {
-			if err := os.WriteFile(filepath.Join(docroot, "index.php"), []byte("<?php echo 'meow-lemp OK - PHP ' . PHP_VERSION; // delete this test file\n"), 0o644); err != nil {
-				return AddResult{}, err
-			}
-		}
+	if err := writeContent(ctx, opts.AppHook, s, siteType); err != nil {
+		return AddResult{}, err
 	}
 
 	siteUser, err := m.newSiteUser(domain)
@@ -495,18 +491,9 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	if err := m.PHPCfg.EnsureSnippet(m.defaultPHP()); err != nil {
 		return AddResult{}, err
 	}
-	var snip string
-	if opts.PMA {
-		var err error
-		snip, err = m.PMA.EnsureSnippet(phpv)
-		if err != nil {
-			return AddResult{}, err
-		}
-	}
-
-	pmaLine := ""
-	if snip != "" {
-		pmaLine = "    include " + snip + ";"
+	pmaLine, err := m.pmaLine(opts.PMA, phpv)
+	if err != nil {
+		return AddResult{}, err
 	}
 	sock := ""
 	var poolFile string
@@ -516,14 +503,8 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	} else if m.Distro != nil {
 		sock = m.Distro.PHPSock(phpv)
 	}
-	body, err := render.FS(templates.FS, "vhost-"+siteType+".conf", map[string]string{
-		"DOMAIN":   domain,
-		"NAMES":    domain + " www." + domain,
-		"DOCROOT":  docroot,
-		"SOCK":     sock,
-		"PMA":      pmaLine,
-		"SNIPPETS": m.Layout.Snippets(),
-	})
+	body, err := m.renderVhost(siteType, domain, docroot, sock, pmaLine,
+		"/var/log/nginx/"+domain+".access.log", "/var/log/nginx/"+domain+".error.log", "")
 	if err != nil {
 		return AddResult{}, err
 	}
@@ -574,30 +555,91 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 		return AddResult{}, err
 	}
 
-	if m.UI != nil {
-		pmaURL := ""
-		if opts.PMA {
-			pmaURL = "http://" + domain + "/pma/"
-		}
-		credsPath := ""
-		if s.DBName != "" && m.Creds != nil {
-			credsPath = m.Creds.Path
-		}
-		typeDesc := siteType
-		if phpv != "" {
-			typeDesc += ", PHP " + phpv
-		}
-		m.UI.Summary("Site "+domain,
-			"URL", "http://"+domain+"/",
-			"Type", typeDesc,
-			"Files", docroot,
-			"Database", s.DBName,
-			"DB user", s.DBUser,
-			"phpMyAdmin", pmaURL,
-			"Credentials", credsPath,
-		)
-	}
+	m.summary(s, siteType, opts.PMA)
 	return AddResult{Site: s, Vhost: conf}, nil
+}
+
+func (m *Manager) provisionDB(ctx context.Context, s *Site) error {
+	if m.DB == nil {
+		return errors.New("database provisioner is not configured")
+	}
+	dbKey, err := m.resolveDBKey(s.Domain)
+	if err != nil {
+		return err
+	}
+	prov, err := m.DB.Provision(ctx, dbKey)
+	if err != nil {
+		return err
+	}
+	s.DBName, s.DBUser, s.DBPass = prov.Name, prov.User, prov.Pass
+	return nil
+}
+
+// writeContent runs hook, or else puts a test page in an empty docroot.
+func writeContent(ctx context.Context, hook func(context.Context, Site) error, s Site, siteType string) error {
+	if hook != nil {
+		return hook(ctx, s)
+	}
+	if matches, _ := filepath.Glob(filepath.Join(s.DocRoot, "index.*")); len(matches) > 0 {
+		return nil
+	}
+	if siteType == "static" {
+		return os.WriteFile(filepath.Join(s.DocRoot, "index.html"), []byte("meow-lemp OK\n"), 0o644)
+	}
+	return os.WriteFile(filepath.Join(s.DocRoot, "index.php"), []byte("<?php echo 'meow-lemp OK - PHP ' . PHP_VERSION; // delete this test file\n"), 0o644)
+}
+
+func (m *Manager) pmaLine(pma bool, phpv string) (string, error) {
+	if !pma {
+		return "", nil
+	}
+	snip, err := m.PMA.EnsureSnippet(phpv)
+	if err != nil || snip == "" {
+		return "", err
+	}
+	return "    include " + snip + ";", nil
+}
+
+func (m *Manager) renderVhost(siteType, domain, docroot, sock, pmaLine, accessLog, errorLog, custom string) (string, error) {
+	return render.FS(templates.FS, "vhost-"+siteType+".conf", map[string]string{
+		"DOMAIN":    domain,
+		"NAMES":     domain + " www." + domain,
+		"DOCROOT":   docroot,
+		"SOCK":      sock,
+		"PMA":       pmaLine,
+		"SNIPPETS":  m.Layout.Snippets(),
+		"ACCESSLOG": accessLog,
+		"ERRORLOG":  errorLog,
+		"CUSTOM":    custom,
+	})
+}
+
+func (m *Manager) summary(s Site, siteType string, pma bool) {
+	if m.UI == nil {
+		return
+	}
+	pmaURL := ""
+	if pma {
+		pmaURL = "http://" + s.Domain + "/pma/"
+	}
+	credsPath := ""
+	if s.DBName != "" && m.Creds != nil {
+		credsPath = m.Creds.Path
+	}
+	typeDesc := siteType
+	if s.PHP != "" {
+		typeDesc += ", PHP " + s.PHP
+	}
+	m.UI.Summary("Site "+s.Domain,
+		"URL", "http://"+s.Domain+"/",
+		"Type", typeDesc,
+		"Files", s.DocRoot,
+		"User", s.User,
+		"Database", s.DBName,
+		"DB user", s.DBUser,
+		"phpMyAdmin", pmaURL,
+		"Credentials", credsPath,
+	)
 }
 
 // List returns every meow-lemp vhost with its domain, type, PHP version, and root.

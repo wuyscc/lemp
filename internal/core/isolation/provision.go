@@ -163,7 +163,7 @@ func (p Provisioner) setUp(ctx context.Context, e *Entry, paths Paths) error {
 	// An earlier site of this domain may have left files here. The layout has
 	// just checked that these are real directories.
 	for _, dir := range []string{paths.Tmp, paths.Sessions} {
-		if err := emptyDir(dir); err != nil {
+		if err := EmptyDir(dir); err != nil {
 			return err
 		}
 	}
@@ -341,8 +341,8 @@ func (p Provisioner) lookup(name string) (int, int, error) {
 	return uid, gid, err
 }
 
-// emptyDir removes what is in dir. Symlinks are removed, never followed.
-func emptyDir(dir string) error {
+// EmptyDir removes what is in dir. Symlinks are removed, never followed.
+func EmptyDir(dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -374,7 +374,7 @@ func checkNoCode(code string) error {
 	}
 	files, err := os.ReadDir(code)
 	if err == nil && len(files) > 0 {
-		err = fmt.Errorf("%s is not empty; move its files away first", code)
+		err = fmt.Errorf("%s is not empty; move or delete its files first", code)
 	}
 	return err
 }

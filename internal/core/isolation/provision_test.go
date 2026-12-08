@@ -285,8 +285,12 @@ func TestProvisionNeedsAnEmptyCodeDirectory(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.provisioner().Provision(context.Background(), testDomain, ""); err == nil {
+	_, _, err := h.provisioner().Provision(context.Background(), testDomain, "")
+	if err == nil {
 		t.Fatal("Provision took over existing files")
+	}
+	if !strings.Contains(err.Error(), "move or delete") {
+		t.Errorf("error %q does not say what to do", err)
 	}
 	assertLines(t, h.Lines(), []string{})
 	assertNotRegistered(t, h.root)

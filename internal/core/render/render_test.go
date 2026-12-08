@@ -16,6 +16,10 @@ var v = map[string]string{
 	"SOCK":     "/run/php/php8.3-fpm.sock",
 	"SNIPPETS": "/etc/nginx/conf.d/snippets",
 	"PMA":      "",
+
+	"ACCESSLOG": "/var/log/nginx/example.com.access.log",
+	"ERRORLOG":  "/var/log/nginx/example.com.error.log",
+	"CUSTOM":    "",
 }
 
 func with(base map[string]string, kv map[string]string) map[string]string {

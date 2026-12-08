@@ -186,3 +186,24 @@ func TestStackPHPShow(t *testing.T) {
 		t.Error("memory_limit missing from PHPShow output")
 	}
 }
+
+// Site and isolation share one host setup, labelled by the distro.
+func TestStackIsolationWiring(t *testing.T) {
+	tmp := t.TempDir()
+	fake := sys.NewFake()
+	info, d := newTestDistro(t, tmp, fake)
+	stk := New(Options{Root: tmp, Runner: fake, UI: ui.New(ui.Options{Out: &bytes.Buffer{}, Runner: fake})})
+	stk.Info, stk.Distro = info, d
+	stk.Env = &state.Env{SitesRoot: "/var/www", PHP: []state.PHP{{Ver: "8.3"}}}
+
+	host := stk.Isolation()
+	if host.Labels != d {
+		t.Errorf("Labels = %v, want the distro", host.Labels)
+	}
+	if host.Root != tmp || host.SitesRoot != stk.Site().GetRoot() || len(host.PHP) != 1 {
+		t.Errorf("host = %+v", host)
+	}
+	if m := stk.Site(); m.Isolation == nil || m.Isolation.Labels != d {
+		t.Errorf("site manager isolation = %+v", m.Isolation)
+	}
+}

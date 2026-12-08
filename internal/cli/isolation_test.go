@@ -157,3 +157,23 @@ func TestIsolationNeedsRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestSiteAddIsolatedFlags(t *testing.T) {
+	root, r := setupIsolationRoot(t)
+	h := testHost(root, nil, false, r)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"site", "add", "a.example.com", "--user", "alice"}, "--user needs --isolated"},
+		{[]string{"site", "add", "a.example.com", "--isolated"}, "Run 'sudo meow isolation enable' first."},
+	} {
+		code, out, errs := runWith(h, tc.args...)
+		if code == 0 || !strings.Contains(out+errs, tc.want) {
+			t.Errorf("%q: code=%d out=%q err=%q, want %q", tc.args, code, out, errs, tc.want)
+		}
+	}
+	if ran(r, "useradd") {
+		t.Error("an account was created")
+	}
+}

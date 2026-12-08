@@ -481,3 +481,72 @@ func TestRiskyLinks(t *testing.T) {
 		t.Fatalf("symlinked root: got %q, %v, want %q", links, err, want)
 	}
 }
+
+type recordLabels struct{ got []string }
+
+func (l *recordLabels) SELinuxPath(_ context.Context, dir, typ string) error {
+	l.got = append(l.got, dir+"="+typ)
+	return nil
+}
+
+// Sites may serve any file under the home, and their own labels override this
+// one for their tree.
+func TestEnableLabelsTheHome(t *testing.T) {
+	h, _ := newTestHost(t, stockConf)
+	labels := &recordLabels{}
+	h.Labels = labels
+	if err := h.Enable(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(h.Root, "meow") + "=httpd_sys_content_t"}
+	if !slices.Equal(labels.got, want) {
+		t.Errorf("labels = %q, want %q", labels.got, want)
+	}
+}
+
+// A PHP version installed after enable has no OPcache drop-in yet.
+func TestEnsureOPcache(t *testing.T) {
+	h, r := newTestHost(t, stockConf)
+	ctx := context.Background()
+	if err := h.EnsureOPcache(ctx, "8.3"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, h, ini83File); got != opcacheIni {
+		t.Errorf("drop-in = %q", got)
+	}
+	if got := read(t, h, ini84File); got != "<absent>" {
+		t.Errorf("8.4 drop-in written: %q", got)
+	}
+	assertOrder(t, r.Lines(), "php-fpm8.3 -t", "systemctl restart php8.3-fpm")
+	for _, l := range r.Lines() {
+		if strings.Contains(l, "nginx") {
+			t.Errorf("ran %q", l)
+		}
+	}
+
+	n := len(r.Lines())
+	if err := h.EnsureOPcache(ctx, "8.3"); err != nil {
+		t.Fatal(err)
+	}
+	if lines := r.Lines()[n:]; len(lines) != 0 {
+		t.Errorf("second run ran %q", lines)
+	}
+
+	if err := h.EnsureOPcache(ctx, "7.4"); err == nil {
+		t.Error("an unknown version was accepted")
+	}
+}
+
+func TestEnsureOPcacheFailureRemovesTheFile(t *testing.T) {
+	h, r := newTestHost(t, stockConf)
+	fail(r, "php-fpm8.4 -t")
+	if err := h.EnsureOPcache(context.Background(), "8.4"); err == nil {
+		t.Fatal("EnsureOPcache succeeded")
+	}
+	if got := read(t, h, ini84File); got != "<absent>" {
+		t.Errorf("drop-in left behind: %q", got)
+	}
+	if count(r, "systemctl restart php8.4-fpm") != 0 {
+		t.Error("restarted PHP on a rejected config")
+	}
+}

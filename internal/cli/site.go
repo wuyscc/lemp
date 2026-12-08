@@ -27,6 +27,8 @@ func newSiteCmd(h Host) *cobra.Command {
 	withDB := add.Flags().Bool("db", false, "create a database and user for the site")
 	withPMA := add.Flags().Bool("pma", false, "attach phpMyAdmin at /pma")
 	rootPath := add.Flags().String("root", "", "site base directory (default: sites root / DOMAIN)")
+	isolated := add.Flags().Bool("isolated", false, "run the site as its own user with its files under /meow/DOMAIN")
+	siteUser := add.Flags().String("user", "", "account of an --isolated site (default: s_DOMAIN)")
 	add.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
@@ -38,6 +40,9 @@ func newSiteCmd(h Host) *cobra.Command {
 			Root:   *rootPath,
 			DB:     *withDB,
 			PMA:    *withPMA,
+
+			Isolated: *isolated,
+			User:     *siteUser,
 		})
 		return err
 	})

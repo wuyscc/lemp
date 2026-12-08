@@ -99,12 +99,13 @@ type PoolIni struct {
 
 // PoolConfig describes a per-site PHP-FPM pool configuration file.
 type PoolConfig struct {
-	Header     string // leading comment line; defaults to "; Managed by meow-lemp"
-	Domain     string
-	Name       string // pool section name; defaults to Domain
-	User       string // pool process user & group
-	ListenUser string // socket listen.owner & listen.group; defaults to User
-	Sock       string // unix socket path
+	Header      string // leading comment line; defaults to "; Managed by meow-lemp"
+	Domain      string
+	Name        string // pool section name; defaults to Domain
+	User        string // pool process user & group
+	ListenUser  string // socket listen.owner & listen.group; defaults to User
+	ListenGroup string // socket listen.group; defaults to ListenUser
+	Sock        string // unix socket path
 
 	PM                 string // "dynamic" (default), "static", or "ondemand"
 	MaxChildren        int
@@ -114,9 +115,13 @@ type PoolConfig struct {
 	ProcessIdleTimeout string // used when PM == "ondemand"; defaults to "10s"
 	MaxRequests        int    // defaults to 500 when <= 0
 
-	SiteDir    string    // if non-empty with SessionDir, emits open_basedir
-	SessionDir string    // if non-empty, emits session.save_path (and open_basedir if SiteDir is set)
-	Ini        []PoolIni // extra php_value[...] directives
+	SiteDir     string    // if non-empty with SessionDir, emits open_basedir
+	SessionDir  string    // if non-empty, emits session.save_path (and open_basedir if SiteDir is set)
+	OpenBasedir string    // if non-empty, the whole open_basedir, replacing SiteDir's
+	TmpDir      string    // if non-empty, upload, temp and WSDL cache directory
+	ErrorLog    string    // if non-empty, PHP's error_log
+	AdminIni    []PoolIni // extra php_admin_value[...] directives
+	Ini         []PoolIni // extra php_value[...] directives
 }
 
 // RenderPool renders a per-site PHP-FPM pool configuration file.
@@ -143,9 +148,14 @@ func RenderPool(cfg PoolConfig) string {
 		name = cfg.Domain
 	}
 
+	listenGroup := cfg.ListenGroup
+	if listenGroup == "" {
+		listenGroup = listenUser
+	}
+
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n[%s]\nuser = %s\ngroup = %s\nlisten = %s\nlisten.owner = %s\nlisten.group = %s\nlisten.mode = 0660\n\n",
-		header, name, cfg.User, cfg.User, cfg.Sock, listenUser, listenUser)
+		header, name, cfg.User, cfg.User, cfg.Sock, listenUser, listenGroup)
 
 	fmt.Fprintf(&b, "pm = %s\npm.max_children = %d\n", pm, cfg.MaxChildren)
 	switch pm {
@@ -173,14 +183,27 @@ func RenderPool(cfg PoolConfig) string {
 	}
 	fmt.Fprintf(&b, "pm.max_requests = %d", maxReq)
 
-	hasAdmin := cfg.SessionDir != ""
+	hasAdmin := cfg.SessionDir != "" || cfg.OpenBasedir != "" || cfg.TmpDir != "" || cfg.ErrorLog != "" || len(cfg.AdminIni) > 0
 	if hasAdmin || len(cfg.Ini) > 0 {
 		b.WriteByte('\n')
-		if cfg.SiteDir != "" && cfg.SessionDir != "" {
+		if cfg.OpenBasedir != "" {
+			fmt.Fprintf(&b, "\nphp_admin_value[open_basedir] = %s", cfg.OpenBasedir)
+		} else if cfg.SiteDir != "" && cfg.SessionDir != "" {
 			fmt.Fprintf(&b, "\nphp_admin_value[open_basedir] = %s/:/tmp/:%s/", cfg.SiteDir, cfg.SessionDir)
 		}
 		if cfg.SessionDir != "" {
 			fmt.Fprintf(&b, "\nphp_admin_value[session.save_path] = %s", cfg.SessionDir)
+		}
+		if cfg.TmpDir != "" {
+			for _, key := range []string{"upload_tmp_dir", "sys_temp_dir", "soap.wsdl_cache_dir"} {
+				fmt.Fprintf(&b, "\nphp_admin_value[%s] = %s", key, cfg.TmpDir)
+			}
+		}
+		if cfg.ErrorLog != "" {
+			fmt.Fprintf(&b, "\nphp_admin_value[error_log] = %s", cfg.ErrorLog)
+		}
+		for _, kv := range cfg.AdminIni {
+			fmt.Fprintf(&b, "\nphp_admin_value[%s] = %s", kv.Key, kv.Value)
 		}
 		for _, kv := range cfg.Ini {
 			fmt.Fprintf(&b, "\nphp_value[%s] = %s", kv.Key, kv.Value)

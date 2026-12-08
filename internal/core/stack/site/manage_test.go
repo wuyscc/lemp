@@ -44,11 +44,15 @@ func (d *fakeDistro) PHPPoolFile(ver string) string {
 func (d *fakeDistro) PHPIniDir(ver string) string { return "/etc/php/" + ver + "/fpm/conf.d" }
 
 type fakeSvc struct {
-	reloads []string
+	reloads  []string
+	onReload func(svc string)
 }
 
 func (s *fakeSvc) Reload(_ context.Context, svc string) error {
 	s.reloads = append(s.reloads, "reload "+svc)
+	if s.onReload != nil {
+		s.onReload(svc)
+	}
 	return nil
 }
 func (s *fakeSvc) Restart(_ context.Context, svc string) error {

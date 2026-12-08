@@ -297,14 +297,23 @@ func (s *Stack) Certbot() *certbot.Manager {
 // Isolation returns the host setup for isolated sites. EnsureDistro and LoadEnv
 // must have run.
 func (s *Stack) Isolation() isolation.Host {
+	return s.isolationHost(s.Site().GetRoot())
+}
+
+func (s *Stack) isolationHost(sitesRoot string) isolation.Host {
+	var php []state.PHP
+	if s.Env != nil {
+		php = s.Env.PHP
+	}
 	return isolation.Host{
 		Runner:     s.opts.Runner,
 		Root:       s.opts.Root,
 		Layout:     s.Layout,
 		Txn:        s.Txn(),
-		PHP:        s.Env.PHP,
+		PHP:        php,
 		PHPService: s.Distro.PHPFPMService,
-		SitesRoot:  s.Site().GetRoot(),
+		SitesRoot:  sitesRoot,
+		Labels:     s.Distro,
 	}
 }
 
@@ -326,7 +335,7 @@ func (s *Stack) Site() *site.Manager {
 			creds = s.DB.Creds
 		}
 	}
-	return &site.Manager{
+	m := &site.Manager{
 		Runner:  s.opts.Runner,
 		UI:      s.opts.UI,
 		Distro:  s.Distro,
@@ -340,6 +349,12 @@ func (s *Stack) Site() *site.Manager {
 		Creds:   creds,
 		PMA:     s.PMA(),
 	}
+	// Without a distro there is no PHP-FPM service to name.
+	if s.Distro != nil {
+		host := s.isolationHost(m.GetRoot())
+		m.Isolation = &host
+	}
+	return m
 }
 
 // WP returns a WordPress manager.

@@ -45,7 +45,6 @@ func TestGolden(t *testing.T) {
 		{"vhost-wordpress.conf", "vhost-wordpress.conf", v},
 		{"vhost-laravel.conf", "vhost-laravel.conf", v},
 		{"vhost-php-pma.conf", "vhost-php.conf", with(v, map[string]string{"PMA": "    include /etc/nginx/conf.d/snippets/pma.conf;"})},
-		{"pma.conf", "pma.conf", map[string]string{"SOCK": "/var/opt/remi/php83/run/php-fpm/www.sock", "HTPASSWD": "/etc/nginx/.htpasswd-pma"}},
 	}
 	for _, c := range cases {
 		t.Run(c.golden, func(t *testing.T) {
@@ -115,7 +114,7 @@ func TestGoldenPanelFS(t *testing.T) {
 }
 
 func TestSpecialCharacters(t *testing.T) {
-	got, err := File(tpl("pma.conf"), map[string]string{"SOCK": `/a&b\c`, "HTPASSWD": "/x"})
+	got, err := File(tpl("pma-vhost.conf"), map[string]string{"DOMAIN": "pma.test", "DIR": "/usr/share/phpmyadmin", "SOCK": `/a&b\c`, "HTPASSWD": "/x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +124,7 @@ func TestSpecialCharacters(t *testing.T) {
 }
 
 func TestUnsetVariable(t *testing.T) {
-	_, err := File(tpl("pma.conf"), nil)
+	_, err := File(tpl("pma-vhost.conf"), nil)
 	if err == nil || !strings.Contains(err.Error(), "template has an unset variable: @") {
 		t.Fatalf("err = %v", err)
 	}

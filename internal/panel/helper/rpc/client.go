@@ -120,8 +120,12 @@ func (c *Client) PHPList(ctx context.Context) (PHPListResult, error) {
 	return callResult[PHPListResult](ctx, c, ActionPHPList, struct{}{})
 }
 
-func (c *Client) PHPInstall(ctx context.Context, ver string) (ToolRunResult, error) {
-	return callResult[ToolRunResult](ctx, c, ActionPHPInstall, PHPVersionArgs{PHP: ver})
+func (c *Client) PHPLegacy(ctx context.Context) (PHPLegacyResult, error) {
+	return callResult[PHPLegacyResult](ctx, c, ActionPHPLegacy, struct{}{})
+}
+
+func (c *Client) PHPInstall(ctx context.Context, opts PHPInstallArgs) (ToolRunResult, error) {
+	return callResult[ToolRunResult](ctx, c, ActionPHPInstall, opts)
 }
 
 func (c *Client) PHPRemove(ctx context.Context, ver string, force bool) (ToolRunResult, error) {

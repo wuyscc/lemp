@@ -29,6 +29,18 @@ func TestSelectionMenuRequiresAtLeastOneCheckedOption(t *testing.T) {
 	}
 }
 
+func TestSelectionUsesDisplayOrderAndAllowsNoInitialChecks(t *testing.T) {
+	selection := NewSelection(opts, []string{"c", "a"}, true)
+	if selection.Cursor() != 2 || !slices.Equal(selection.Values(), []string{"a", "c"}) {
+		t.Fatalf("restored selection has cursor %d and values %v", selection.Cursor(), selection.Values())
+	}
+	selection = NewSelection(opts, nil, true)
+	menu := newSelectionMenu(opts, -1, true, false)
+	if len(selection.Values()) != 0 || len(menu.Values()) != 0 {
+		t.Fatalf("selection without a default returned %v (wizard) and %v (terminal)", selection.Values(), menu.Values())
+	}
+}
+
 func TestSelectionMenuWrapsAndScrollsToCursor(t *testing.T) {
 	options := make([]Option, 10)
 	options[9].Value = "last"

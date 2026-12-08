@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/stack"
 	"meow/internal/core/stack/php"
 )
 
@@ -137,7 +138,9 @@ func newPHPInstallCmd(h Host) *cobra.Command {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
-			return e.stack.InstallPHP(e.ctx, ver, e.getenv("MEOW_ROLE"), e.dry)
+			return e.stack.InstallPHP(e.ctx, ver, stack.PHPInstallOptions{
+				TuneRole: e.getenv("MEOW_ROLE"), DryRun: e.dry, AllowEOL: e.getenv("MEOW_ALLOW_EOL") == "1",
+			})
 		}),
 	}
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")

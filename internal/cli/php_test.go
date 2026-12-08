@@ -57,12 +57,20 @@ func TestPHPInstallAndDefault(t *testing.T) {
 	root := t.TempDir()
 	setupInstalledRoot(t, root)
 
-	// Prepare pool file for 8.2 and nginx conf dir for tune
-	pool82 := filepath.Join(root, "etc/php/8.2/fpm/pool.d/www.conf")
-	if err := os.MkdirAll(filepath.Dir(pool82), 0o755); err != nil {
+	cache := filepath.Join(root, "var/cache/meow-lemp/php.ubuntu24.rows")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(pool82, []byte("[www]\nuser = www-data\ngroup = www-data\nlisten.owner = www-data\nlisten.group = www-data\npm = dynamic\npm.max_children = 5\n"), 0o644); err != nil {
+	if err := os.WriteFile(cache, []byte("8.4|false|2099-12-31|2024-11-21|y\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Prepare pool file for 8.4 and nginx conf dir for tune
+	pool84 := filepath.Join(root, "etc/php/8.4/fpm/pool.d/www.conf")
+	if err := os.MkdirAll(filepath.Dir(pool84), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pool84, []byte("[www]\nuser = www-data\ngroup = www-data\nlisten.owner = www-data\nlisten.group = www-data\npm = dynamic\npm.max_children = 5\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Provide pool for 8.3 too since runTune tunes all installed PHP versions
@@ -108,10 +116,10 @@ func TestPHPInstallAndDefault(t *testing.T) {
 		t.Fatalf("expected bad version error, got code=%d err=%q", code, errs)
 	}
 
-	// Install 8.2
-	code, _, errs = runWith(h, "php", "install", "8.2")
+	// Install 8.4
+	code, _, errs = runWith(h, "php", "install", "8.4")
 	if code != 0 {
-		t.Fatalf("php install 8.2 failed: code=%d err=%q", code, errs)
+		t.Fatalf("php install 8.4 failed: code=%d err=%q", code, errs)
 	}
 
 	st := state.Store{Root: root}
@@ -119,20 +127,20 @@ func TestPHPInstallAndDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(env.PHP) != 2 || env.PHP[0].Ver != "8.3" || env.PHP[1].Ver != "8.2" {
+	if len(env.PHP) != 2 || env.PHP[0].Ver != "8.3" || env.PHP[1].Ver != "8.4" {
 		t.Fatalf("unexpected env.PHP after install: %+v", env.PHP)
 	}
 
-	// Set default to 8.2
-	code, _, errs = runWith(h, "php", "default", "8.2")
+	// Set default to 8.4
+	code, _, errs = runWith(h, "php", "default", "8.4")
 	if code != 0 {
-		t.Fatalf("php default 8.2 failed: code=%d err=%q", code, errs)
+		t.Fatalf("php default 8.4 failed: code=%d err=%q", code, errs)
 	}
 	env, err = st.LoadEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(env.PHP) != 2 || env.PHP[0].Ver != "8.2" || env.PHP[1].Ver != "8.3" {
+	if len(env.PHP) != 2 || env.PHP[0].Ver != "8.4" || env.PHP[1].Ver != "8.3" {
 		t.Fatalf("unexpected env.PHP after default: %+v", env.PHP)
 	}
 

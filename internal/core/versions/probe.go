@@ -90,14 +90,19 @@ func (f *Finder) sleep(ctx context.Context) error {
 func (f *Finder) repoOK(ctx context.Context, st *probeState, product, v string) bool {
 	if product == "php" {
 		if idx := f.Distro.PHPIndexURL(); idx != "" {
-			if !st.phpTried {
-				st.phpTried = true
-				st.phpIndex = f.fetchPHPIndex(ctx, st, idx)
-			}
+			f.phpIndex(ctx, st, idx)
 			return st.phpIndex["php"+v+"-fpm"]
 		}
 	}
 	return f.headOK(ctx, st, f.Distro.RepoProbeURL(product, v))
+}
+
+func (f *Finder) phpIndex(ctx context.Context, st *probeState, url string) map[string]bool {
+	if !st.phpTried {
+		st.phpTried = true
+		st.phpIndex = f.fetchPHPIndex(ctx, st, url)
+	}
+	return st.phpIndex
 }
 
 // fetchPHPIndex downloads and gunzips the Packages.gz once and returns the

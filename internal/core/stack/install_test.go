@@ -61,6 +61,18 @@ func TestPreflightDB(t *testing.T) {
 	})
 }
 
+func seedSupportedPHPVersions(t *testing.T, root string) {
+	t.Helper()
+	cache := filepath.Join(root, "var/cache/meow-lemp/php.ubuntu24.rows")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rows := "8.4|false|2028-12-31|2024-11-21|y\n8.3|false|2027-12-31|2023-11-23|y\n"
+	if err := os.WriteFile(cache, []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStackInstallDryAndReal(t *testing.T) {
 	seedOS := func(t *testing.T, root string) {
 		t.Helper()
@@ -81,6 +93,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 	t.Run("dry-run populates in-memory Env without writing state", func(t *testing.T) {
 		tmp := t.TempDir()
 		seedOS(t, tmp)
+		seedSupportedPHPVersions(t, tmp)
 
 		fake := sys.NewFake()
 		fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.26.2\n")}, nil)
@@ -154,6 +167,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 	t.Run("failed upgrade stops before base packages", func(t *testing.T) {
 		tmp := t.TempDir()
 		seedOS(t, tmp)
+		seedSupportedPHPVersions(t, tmp)
 		fake := sys.NewFake()
 		fake.On("env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-remove -o Dpkg::Options::=--force-confold", sys.Result{}, errors.New("upgrade failed"))
 		stk := New(Options{
@@ -178,6 +192,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 	t.Run("real install with mariadb writes env.json and state", func(t *testing.T) {
 		tmp := t.TempDir()
 		seedOS(t, tmp)
+		seedSupportedPHPVersions(t, tmp)
 
 		// Pre-create nginx.conf and php pool so nginx/php/tune steps find them in temp root
 		for rel, body := range map[string]string{
@@ -347,6 +362,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 	t.Run("mainline nginx and multiple PHP versions", func(t *testing.T) {
 		tmp := t.TempDir()
 		seedOS(t, tmp)
+		seedSupportedPHPVersions(t, tmp)
 
 		for rel, body := range map[string]string{
 			"etc/nginx/nginx.conf":            "worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
@@ -443,6 +459,28 @@ func TestStackInstallRejectsInvalidPlanBeforeHostChanges(t *testing.T) {
 				t.Errorf("unexpected env file: %v", err)
 			}
 		})
+	}
+}
+
+func TestInstallRejectsUnapprovedLegacyBeforeProvisioning(t *testing.T) {
+	root := t.TempDir()
+	fake := sys.NewFake()
+	info, d := newTestDistro(t, root, fake)
+	stk := New(Options{Root: root, Runner: fake})
+	stk.Info, stk.Distro = info, d
+	plan := InstallPlan{
+		PHPVersions:         []string{"5.6"},
+		AllowEOLPHPVersions: []string{"7.4"},
+		UpgradePackages:     true,
+	}
+	_, err := stk.Install(context.Background(), plan)
+	if err == nil || !strings.Contains(err.Error(), "opt-in") {
+		t.Fatalf("expected legacy opt-in error, got %v", err)
+	}
+	for _, command := range fake.Lines() {
+		if strings.Contains(command, "apt-get") {
+			t.Fatalf("legacy admission happened after package command %q", command)
+		}
 	}
 }
 

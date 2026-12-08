@@ -42,7 +42,10 @@ func (p *Prompter) MultiChooseNamed(name, question, recommended string, options 
 	if p.Present != nil {
 		return p.Present(Question{Name: name, Text: question, Default: recommended, Options: options, Multiple: true})
 	}
-	i := defaultIndex(options, recommended)
+	i := -1
+	if recommended != "" {
+		i = defaultIndex(options, recommended)
+	}
 	if result, used, err := p.selectTerminal(question, options, i, true, false); used {
 		return result, err
 	}
@@ -50,12 +53,16 @@ func (p *Prompter) MultiChooseNamed(name, question, recommended string, options 
 	for j, option := range options {
 		fmt.Fprintf(p.UI.Stdout(), "  %d) %s\n", j+1, option.Label)
 	}
+	prompt := "  Select versions (comma-separated): "
+	if i >= 0 {
+		prompt = fmt.Sprintf("  Select versions (comma-separated) [%d]: ", i+1)
+	}
 	for {
-		line, err := p.read(fmt.Sprintf("  Select versions (comma-separated) [%d]: ", i+1))
+		line, err := p.read(prompt)
 		if err != nil {
 			return nil, err
 		}
-		if line == "" {
+		if line == "" && i >= 0 {
 			return []string{options[i].Value}, nil
 		}
 		values, ok := menuNumbers(line, options)
@@ -82,15 +89,6 @@ func menuNumbers(line string, options []Option) ([]string, bool) {
 	return values, true
 }
 
-func defaultIndex(options []Option, value string) int {
-	for i, option := range options {
-		if option.Value == value {
-			return i
-		}
-	}
-	return 0
-}
-
 type menuKey uint8
 
 const (
@@ -113,19 +111,21 @@ const (
 )
 
 type selectionMenu struct {
-	options []Option
-	checked []bool
-	cursor  int
+	Selection
 	start   int
 	visible int
 	confirm bool
 }
 
 func newSelectionMenu(options []Option, cursor int, multiple, confirm bool) selectionMenu {
-	menu := selectionMenu{options: options, cursor: cursor, visible: min(len(options), 8), confirm: confirm}
-	if multiple {
-		menu.checked = make([]bool, len(options))
-		menu.checked[cursor] = true
+	menu := selectionMenu{
+		Selection: NewSelection(options, nil, multiple),
+		visible:   min(len(options), 8),
+		confirm:   confirm,
+	}
+	if cursor >= 0 {
+		menu.cursor = cursor
+		menu.Toggle()
 	}
 	menu.scroll()
 	return menu
@@ -143,14 +143,14 @@ func (m *selectionMenu) scroll() {
 func (m *selectionMenu) apply(key menuKey) (menuAction, []string) {
 	switch key {
 	case menuUp:
-		m.cursor = (m.cursor + len(m.options) - 1) % len(m.options)
+		m.Move(-1)
 	case menuDown:
-		m.cursor = (m.cursor + 1) % len(m.options)
+		m.Move(1)
 	case menuToggle:
 		if m.checked == nil {
 			return menuWait, nil
 		}
-		m.checked[m.cursor] = !m.checked[m.cursor]
+		m.Toggle()
 	case menuYes, menuNo:
 		if !m.confirm {
 			return menuWait, nil
@@ -160,15 +160,7 @@ func (m *selectionMenu) apply(key menuKey) (menuAction, []string) {
 		}
 		return menuDone, []string{"no"}
 	case menuAccept:
-		if m.checked == nil {
-			return menuDone, []string{m.options[m.cursor].Value}
-		}
-		var values []string
-		for i, checked := range m.checked {
-			if checked {
-				values = append(values, m.options[i].Value)
-			}
-		}
+		values := m.Values()
 		if len(values) == 0 {
 			return menuBell, nil
 		}

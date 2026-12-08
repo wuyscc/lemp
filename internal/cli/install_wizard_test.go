@@ -38,8 +38,8 @@ func TestInstallWizardBackRetainsChoiceAndReviewDefaultsToCancel(t *testing.T) {
 	m.Update(next())
 	_, back := m.Update(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl})
 	m.Update(back())
-	if m.cursor != 1 {
-		t.Fatalf("returning cursor = %d, want panel", m.cursor)
+	if m.selection.Cursor() != 1 {
+		t.Fatalf("returning cursor = %d, want panel", m.selection.Cursor())
 	}
 	_, next = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m.Update(next())
@@ -146,6 +146,7 @@ func TestInstallSessionRebuildsPlanAfterProfileChange(t *testing.T) {
 		t.Fatalf("first prompt = %q, want INSTALL_PROFILE", got)
 	}
 	submit("panel")
+	submit("supported")
 	submit("8.4")
 	if got := s.page.question.Name; got != "PANEL_DOMAIN" {
 		t.Fatalf("panel prompt = %q, want PANEL_DOMAIN", got)
@@ -174,6 +175,7 @@ func TestInstallSessionRebuildsPlanAfterProfileChange(t *testing.T) {
 		s.page = s.back()()
 	}
 	submit("web")
+	submit("supported")
 	submit("8.4")
 	submit("apply")
 	plan, err := s.result()
@@ -317,5 +319,19 @@ func TestInstallReviewEditPreservesUnrelatedAnswers(t *testing.T) {
 	page := next()
 	if page.plan == nil || len(page.path) != 4 || page.path[2].values[0] != "panel.example.com" {
 		t.Fatalf("expected review with prior panel choice, got %#v", page)
+	}
+}
+
+func TestInstallViewCentersWithoutDiscardingScrollback(t *testing.T) {
+	got := centerInstallView("Install\nPHP", 11, 6)
+	if want := "\n\n  Install\n  PHP"; got != want {
+		t.Fatalf("centered view = %q, want %q", got, want)
+	}
+	if got := centerInstallView("PHP\nReview", 4, 1); got != "PHP\nReview" {
+		t.Fatalf("tight layout unexpectedly padded: %q", got)
+	}
+	wizard := &installWizard{session: &installSession{}, busy: true, width: 80, height: 24}
+	if !wizard.View().AltScreen {
+		t.Fatal("wizard should preserve the normal screen in the alternate buffer")
 	}
 }

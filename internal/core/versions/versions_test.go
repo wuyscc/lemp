@@ -35,6 +35,10 @@ func (d fakeDistro) RepoProbeURL(p, v string) string {
 }
 func (d fakeDistro) PHPIndexURL() string { return d.base + "/php/Packages.gz" }
 
+func (d fakeDistro) PHPRequiredPackages(v string) []string {
+	return []string{"php" + v + "-fpm", "php" + v + "-cli"}
+}
+
 type env struct {
 	t        *testing.T
 	srv      *httptest.Server
@@ -426,7 +430,7 @@ func TestPickPresets(t *testing.T) {
 		{"unknown refused", "mariadb", "99.9", false, false},
 		{"php EOL refused", "php", "8.0", false, false},
 		{"php EOL allowed", "php", "8.0", true, true},
-		{"php unknown refused", "php", "5.6", false, false},
+		{"php legacy refused without opt-in", "php", "5.6", false, false},
 	} {
 		v, err := e.pick(map[string]string{"MEOW_V": tc.v}, tc.product, tc.allowEOL)
 		if (err == nil) != tc.ok {
@@ -445,7 +449,7 @@ func TestPickPresets(t *testing.T) {
 		t.Errorf("db text: %v", err)
 	}
 	_, err = e.pick(map[string]string{"MEOW_V": "5.6"}, "php", false)
-	if err == nil || err.Error() != "php 5.6 is not available for debian 12 (see: meow versions)." {
+	if err == nil || err.Error() != "PHP 5.6 reached end-of-life; explicit legacy opt-in is required" {
 		t.Errorf("php unknown text: %v", err)
 	}
 }

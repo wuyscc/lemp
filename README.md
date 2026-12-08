@@ -42,8 +42,13 @@ If the checksum does not match, nothing is installed.
 Run `sudo meow install` to configure a fresh server. Choose recommended
 web stack settings, add the control panel, or pick versions and tuning
 yourself. Every profile lets you pick one or more PHP versions and choose the
-default for new sites. Use Ctrl+B to revisit a choice and Esc to cancel. The final review
-starts on Cancel. Use the shortcuts shown in the review to edit PHP,
+default for new sites. Advanced PHP selection in the installer and panel
+can offer repository-verified older versions, including PHP 5.6 and 7.0–7.3
+where available. End-of-support versions require explicit acknowledgement.
+Unattended PHP presets and `meow php install VERSION` use
+`MEOW_ALLOW_EOL=1` for this opt-in. Use Ctrl+B to revisit a choice and Esc to cancel. The final review
+starts on Cancel. Over SSH, the wizard and review use a centered temporary
+screen and restore terminal scrollback before setup runs. Use the shortcuts shown in the review to edit PHP,
 panel access, or system changes, or press `r` to recheck HTTPS DNS.
 A live progress view shows the current core install phase while keeping
 completed steps in terminal scrollback. Limited terminals use numbered

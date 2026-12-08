@@ -18,7 +18,7 @@ import (
 func setupInstalledStack(t *testing.T, root string, runner sys.Runner) *Stack {
 	t.Helper()
 	u := ui.New(ui.Options{Out: io.Discard, Err: io.Discard, Runner: runner})
-	info := sys.OSInfo{ID: "ubuntu", Version: "24.04", Family: "debian", Arch: "x86_64"}
+	info := sys.OSInfo{ID: "ubuntu", Version: "24.04", Major: 24, Family: "debian", Arch: "x86_64"}
 	d, err := distro.New(distro.Options{Info: info, Root: root, Runner: runner, UI: u})
 	if err != nil {
 		t.Fatalf("distro.New: %v", err)
@@ -110,6 +110,7 @@ func TestListPHP(t *testing.T) {
 
 func TestInstallPHPAndSetDefault(t *testing.T) {
 	tmp := t.TempDir()
+	seedSupportedPHPVersions(t, tmp)
 	// Seed proc/meminfo and pool files for TunePHP
 	if err := os.MkdirAll(filepath.Join(tmp, "proc"), 0o755); err != nil {
 		t.Fatal(err)
@@ -117,7 +118,7 @@ func TestInstallPHPAndSetDefault(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmp, "proc/meminfo"), []byte("MemTotal:        2097152 kB\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, ver := range []string{"8.2", "8.3"} {
+	for _, ver := range []string{"8.4", "8.3"} {
 		pool := filepath.Join(tmp, "etc/php", ver, "fpm/pool.d/www.conf")
 		if err := os.MkdirAll(filepath.Dir(pool), 0o755); err != nil {
 			t.Fatal(err)
@@ -128,19 +129,19 @@ func TestInstallPHPAndSetDefault(t *testing.T) {
 	}
 
 	fake := sys.NewFake()
-	fake.On("apt-cache policy php8.2-fpm", sys.Result{Stdout: []byte("pkg:\n  Candidate: 1.0\n")}, nil)
+	fake.On("apt-cache policy php8.4-fpm", sys.Result{Stdout: []byte("pkg:\n  Candidate: 1.0\n")}, nil)
 
 	stk := setupInstalledStack(t, tmp, fake)
 
-	if err := stk.InstallPHP(context.Background(), "bad", "", false); err == nil || !strings.Contains(err.Error(), "bad PHP version") {
+	if err := stk.InstallPHP(context.Background(), "bad", PHPInstallOptions{}); err == nil || !strings.Contains(err.Error(), "bad PHP version") {
 		t.Fatalf("expected bad version error, got %v", err)
 	}
-	if err := stk.InstallPHP(context.Background(), "8.3", "", false); err == nil || !strings.Contains(err.Error(), "already installed") {
+	if err := stk.InstallPHP(context.Background(), "8.3", PHPInstallOptions{}); err == nil || !strings.Contains(err.Error(), "already installed") {
 		t.Fatalf("expected already installed error, got %v", err)
 	}
 
 	// Dry-run does not update env.json
-	if err := stk.InstallPHP(context.Background(), "8.2", "", true); err != nil {
+	if err := stk.InstallPHP(context.Background(), "8.4", PHPInstallOptions{DryRun: true}); err != nil {
 		t.Fatalf("InstallPHP dry-run: %v", err)
 	}
 	if len(stk.Env.PHP) != 1 {
@@ -148,10 +149,10 @@ func TestInstallPHPAndSetDefault(t *testing.T) {
 	}
 
 	// Real install updates env.json with directory PoolDir and SockDir
-	if err := stk.InstallPHP(context.Background(), "8.2", "shared", false); err != nil {
-		t.Fatalf("InstallPHP 8.2: %v", err)
+	if err := stk.InstallPHP(context.Background(), "8.4", PHPInstallOptions{TuneRole: "shared"}); err != nil {
+		t.Fatalf("InstallPHP 8.4: %v", err)
 	}
-	if len(stk.Env.PHP) != 2 || stk.Env.PHP[1].Ver != "8.2" {
+	if len(stk.Env.PHP) != 2 || stk.Env.PHP[1].Ver != "8.4" {
 		t.Fatalf("unexpected stk.Env.PHP: %+v", stk.Env.PHP)
 	}
 	if !strings.HasSuffix(stk.Env.PHP[1].PoolDir, "pool.d") || !strings.HasSuffix(stk.Env.PHP[1].SockDir, "/run/php") {
@@ -162,11 +163,11 @@ func TestInstallPHPAndSetDefault(t *testing.T) {
 	if err := stk.SetDefaultPHP("8.1"); err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Fatalf("expected not installed error, got %v", err)
 	}
-	if err := stk.SetDefaultPHP("8.2"); err != nil {
-		t.Fatalf("SetDefaultPHP(8.2): %v", err)
+	if err := stk.SetDefaultPHP("8.4"); err != nil {
+		t.Fatalf("SetDefaultPHP(8.4): %v", err)
 	}
-	if stk.DefaultPHP() != "8.2" {
-		t.Errorf("DefaultPHP() = %q, want 8.2", stk.DefaultPHP())
+	if stk.DefaultPHP() != "8.4" {
+		t.Errorf("DefaultPHP() = %q, want 8.4", stk.DefaultPHP())
 	}
 }
 
@@ -254,5 +255,34 @@ func TestPHPConfigAndExtDelegates(t *testing.T) {
 	}
 	if _, err := stk.ListPHPExt(context.Background(), "8.1"); err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Fatalf("expected not installed error, got %v", err)
+	}
+}
+
+func TestInstallPHPLegacyRequiresOptInAndVerifiedRecipe(t *testing.T) {
+	root := t.TempDir()
+	fake := sys.NewFake()
+	stk := setupInstalledStack(t, root, fake)
+	cache := filepath.Join(root, "var/cache/meow-lemp/php-legacy-x86_64-.ubuntu24.rows")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The lifecycle is known, but the cache has no verified package recipe.
+	if err := os.WriteFile(cache, []byte("5.6|false|2018-12-31|2014-08-28|n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		allowEOL bool
+		want     string
+	}{
+		{want: "opt-in"},
+		{allowEOL: true, want: "verified legacy release"},
+	} {
+		err := stk.InstallPHP(context.Background(), "5.6", PHPInstallOptions{AllowEOL: tc.allowEOL})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("PHP 5.6 with opt-in %t: want %q, got %v", tc.allowEOL, tc.want, err)
+		}
+	}
+	if commands := fake.Lines(); len(commands) != 0 {
+		t.Fatalf("legacy admission ran after host commands: %q", commands)
 	}
 }

@@ -3,6 +3,7 @@ package stack
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"meow/internal/core/applog"
@@ -16,12 +17,13 @@ import (
 
 // InstallPlan describes the non-interactive selections for a fresh stack install.
 type InstallPlan struct {
-	NginxTrack      string
-	DBEngine        string
-	DBVersion       string
-	PHPVersions     []string // first selected version is primary
-	TuneRole        string
-	UpgradePackages bool
+	NginxTrack          string
+	DBEngine            string
+	DBVersion           string
+	PHPVersions         []string // first selected version is primary
+	AllowEOLPHPVersions []string // selected versions approved for legacy installation
+	TuneRole            string
+	UpgradePackages     bool
 }
 
 // InstallResult summarizes the installed stack components.
@@ -190,6 +192,15 @@ func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool, 
 	if checkFresh {
 		if err := s.CheckInstallFresh(ctx); err != nil {
 			return InstallResult{}, err
+		}
+	}
+
+	if len(plan.PHPVersions) != 0 {
+		finder := s.VersionsFinder(false)
+		for _, version := range plan.PHPVersions {
+			if err := finder.ValidatePHPInstall(ctx, version, slices.Contains(plan.AllowEOLPHPVersions, version)); err != nil {
+				return InstallResult{}, err
+			}
 		}
 	}
 

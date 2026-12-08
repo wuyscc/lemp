@@ -168,12 +168,19 @@ func (d *debian) PHPRepo(ctx context.Context) error {
 	return d.PkgRefresh(ctx)
 }
 
+func (d *debian) PHPRemiIndexURL() string { return "" }
+
+const debianPHPExtensions = "fpm cli common mysql mbstring xml gd intl bcmath opcache zip soap curl"
+
+func (d *debian) PHPRequiredPackages(version string) []string {
+	return phpPackages("php"+version+"-", debianPHPExtensions, false)
+}
+
 func (d *debian) PHPInstall(ctx context.Context, v string) error {
 	var pkgs []string
-	for _, e := range strings.Fields("fpm cli common mysql mbstring xml gd intl bcmath opcache zip soap curl") {
-		p := "php" + v + "-" + e
+	for _, p := range phpPackages("php"+v+"-", debianPHPExtensions, true) {
 		// opcache is built into core from PHP 8.5, so only add packages that exist
-		if e == "opcache" && !d.PkgExists(ctx, p) {
+		if strings.HasSuffix(p, "-opcache") && !d.PkgExists(ctx, p) {
 			continue
 		}
 		pkgs = append(pkgs, p)

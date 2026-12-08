@@ -3044,12 +3044,77 @@
     }
    }
   },
+  "/php/legacy": {
+   "get": {
+    "tags": [
+     "php"
+    ],
+    "summary": "List verified, uninstalled end-of-upstream-support PHP versions",
+    "responses": {
+     "200": {
+      "description": "Verified versions from this host's PHP repositories",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "required": ["versions"],
+             "properties": {
+              "versions": {
+               "type": "array",
+               "items": {
+                "type": "object",
+                "required": ["version"],
+                "properties": {
+                 "version": {"type": "string"},
+                 "eol": {"type": "string", "description": "End of upstream support date, when known"}
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "502": {"description": "Repository verification failed"}
+    }
+   }
+  },
   "/php/install": {
    "post": {
     "tags": [
      "php"
     ],
     "summary": "Install an additional PHP version (async job)",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": ["version"],
+        "properties": {
+         "version": {"type": "string"},
+         "allow_eol": {"type": "boolean", "description": "Explicit acknowledgement required for a verified end-of-life release"}
+        }
+       }
+      }
+     }
+    },
     "responses": {
      "202": {
       "description": "Job started"

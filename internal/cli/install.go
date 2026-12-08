@@ -214,7 +214,7 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool) (preparedInstallPlan,
 	if interactive {
 		phpPrompter = e.prompter
 	}
-	phpVers, err := e.selectInstallPHP(finder, sectionInstallPrompt(phpPrompter, installSectionPHP), interactive)
+	phpSelection, err := e.selectInstallPHP(finder, sectionInstallPrompt(phpPrompter, installSectionPHP), interactive)
 	if err != nil {
 		return preparedInstallPlan{}, err
 	}
@@ -251,7 +251,7 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool) (preparedInstallPlan,
 	plan := preparedInstallPlan{
 		core: stack.InstallPlan{
 			UpgradePackages: upgrade, NginxTrack: nginxTrack, DBEngine: dbEngine, DBVersion: dbVer,
-			PHPVersions: phpVers, TuneRole: tuneRole,
+			PHPVersions: phpSelection.versions, AllowEOLPHPVersions: phpSelection.allowEOL, TuneRole: tuneRole,
 		},
 		extras: extras,
 	}
@@ -490,13 +490,37 @@ func (e *cliEnv) resumeInstall() error {
 	return nil
 }
 
-func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter, multiple bool) ([]string, error) {
+type installPHPSelection struct {
+	versions []string
+	allowEOL []string
+}
+
+func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter, multiple bool) (installPHPSelection, error) {
 	allowEOL := e.getenv("MEOW_ALLOW_EOL") == "1"
 	if multiple && e.getenv("MEOW_PHP_VERSION") == "" && e.getenv("MEOW_PHP_EXTRA") == "" &&
 		e.getenv("MEOW_PHP_ADD_MORE") == "" && e.getenv("MEOW_PHP_EXTRA_VERSION") == "" {
-		options, recommended, err := finder.PHPOptions(e.ctx)
+		mode, err := choices.Choose("PHP_CATALOG", "Which PHP versions should be shown?", "supported", []ui.Option{
+			{Value: "supported", Label: "Supported PHP versions"},
+			{Value: "advanced", Label: "Advanced: show legacy PHP versions too"},
+		})
 		if err != nil {
-			return nil, err
+			return installPHPSelection{}, err
+		}
+		catalogMode := versions.PHPSupported
+		switch mode {
+		case "supported":
+		case "advanced":
+			catalogMode = versions.PHPAdvanced
+		default:
+			return installPHPSelection{}, fmt.Errorf("invalid PHP catalog %q", mode)
+		}
+		catalog, err := finder.PHPCatalog(e.ctx, catalogMode)
+		if err != nil {
+			return installPHPSelection{}, err
+		}
+		options, recommended := catalog.Options(), catalog.Recommended
+		if len(options) == 0 {
+			return installPHPSelection{}, errors.New("no PHP versions available for this host")
 		}
 		labels := make(map[string]string, len(options))
 		for i := range options {
@@ -505,9 +529,29 @@ func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter,
 			}
 			labels[options[i].Value] = options[i].Label
 		}
-		selected, err := choices.MultiChooseNamed("PHP_VERSIONS", "PHP versions", recommended, options)
-		if err != nil || len(selected) < 2 {
-			return selected, err
+		selected, err := scopedInstallPrompt(choices, mode).MultiChooseNamed("PHP_VERSIONS", "PHP versions", recommended, options)
+		if err != nil {
+			return installPHPSelection{}, err
+		}
+		var selectedLegacy []string
+		for _, entry := range catalog.Entries {
+			if entry.IsLegacy() && slices.Contains(selected, entry.Version) {
+				selectedLegacy = append(selectedLegacy, entry.Version)
+			}
+		}
+		if len(selectedLegacy) != 0 {
+			ack, err := scopedInstallPrompt(choices, strings.Join(selected, ",")).Choose("PHP_EOL_CONFIRM",
+				"Selected legacy PHP has reached end of upstream support. Install it anyway?", "cancel",
+				[]ui.Option{{Value: "cancel", Label: "Cancel"}, {Value: "install", Label: "Install legacy PHP"}})
+			if err != nil {
+				return installPHPSelection{}, err
+			}
+			if ack != "install" {
+				return installPHPSelection{}, ui.ErrPromptCancelled
+			}
+		}
+		if len(selected) < 2 {
+			return installPHPSelection{versions: selected, allowEOL: selectedLegacy}, nil
 		}
 		var selectedOptions []ui.Option
 		for _, version := range selected {
@@ -519,19 +563,27 @@ func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter,
 		}
 		primary, err = scopedInstallPrompt(choices, strings.Join(selected, ",")).Choose("PHP_VERSION", "Default PHP for new sites", primary, selectedOptions)
 		if err != nil {
-			return nil, err
+			return installPHPSelection{}, err
 		}
 		selected = slices.DeleteFunc(selected, func(version string) bool { return version == primary })
-		return append([]string{primary}, selected...), nil
+		return installPHPSelection{versions: append([]string{primary}, selected...), allowEOL: selectedLegacy}, nil
 	}
 	primary, err := finder.Pick(e.ctx, choices, "PHP_VERSION", "php", "PHP version", allowEOL)
 	if err != nil {
-		return nil, err
+		return installPHPSelection{}, err
 	}
+	selected := []string{primary}
 	if e.getenv("MEOW_PHP_EXTRA") != "" || e.getenv("MEOW_PHP_ADD_MORE") != "" || e.getenv("MEOW_PHP_EXTRA_VERSION") != "" {
-		return e.pickExtraPHPVersions(finder, primary, allowEOL)
+		selected, err = e.pickExtraPHPVersions(finder, primary, allowEOL)
+		if err != nil {
+			return installPHPSelection{}, err
+		}
 	}
-	return []string{primary}, nil
+	selection := installPHPSelection{versions: selected}
+	if allowEOL {
+		selection.allowEOL = slices.Clone(selected)
+	}
+	return selection, nil
 }
 
 func (e *cliEnv) pickExtraPHPVersions(finder *versions.Finder, primary string, allowEOL bool) ([]string, error) {
@@ -544,6 +596,9 @@ func (e *cliEnv) pickExtraPHPVersions(finder *versions.Finder, primary string, a
 			}
 			if !php.ValidVersion(v) {
 				return nil, fmt.Errorf("invalid PHP version %q in MEOW_PHP_EXTRA (expected like 8.3)", v)
+			}
+			if err := finder.ValidatePHPInstall(e.ctx, v, allowEOL); err != nil {
+				return nil, fmt.Errorf("MEOW_PHP_EXTRA: %w", err)
 			}
 			phpVers = append(phpVers, v)
 		}

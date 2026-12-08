@@ -3,11 +3,12 @@
 	import { invalidateAll } from '$app/navigation';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import VersionForm from './VersionForm.svelte';
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
-	import { installPhpVersion, removePhpVersion, setDefaultPhpVersion } from '#lib/api/php.js';
+	import { installPhpVersion, listLegacyPhpVersions, removePhpVersion, setDefaultPhpVersion, type LegacyPhpVersion } from '#lib/api/php.js';
 	import { STATE_LABEL } from '#lib/api/tools.js';
 	import { requestError } from '#lib/errors.js';
 	import { createJobPoller, type JobPollResult } from '#lib/jobs.svelte.js';
@@ -21,6 +22,13 @@
 	let toRemove = $state<string | null>(null);
 	let removeError = $state('');
 	let forceTarget = $state<string | null>(null);
+	let legacyOpen = $state(false);
+	let legacyVersions = $state<LegacyPhpVersion[]>([]);
+	let legacyVersion = $state('');
+	let legacyAcknowledged = $state(false);
+	let legacyBusy = $state(false);
+	let legacyError = $state('');
+	let legacyLoad = 0;
 
 	const poller = createJobPoller();
 	const jobState = $derived(poller.job?.state ?? (poller.running ? 'running' : null));
@@ -56,14 +64,42 @@
 		return result;
 	}
 
-	async function handleInstall() {
-		if (!selectedVer || busy) return;
-		const ver = selectedVer;
+	async function loadLegacyVersions() {
+		const request = ++legacyLoad;
+		legacyOpen = true;
+		legacyBusy = true;
+		legacyError = '';
+		legacyVersions = [];
+		legacyVersion = '';
+		legacyAcknowledged = false;
+		try {
+			const versions = await listLegacyPhpVersions();
+			if (request !== legacyLoad) return;
+			legacyVersions = versions;
+		} catch (e) {
+			if (request !== legacyLoad) return;
+			legacyError = requestError(e);
+		} finally {
+			if (request === legacyLoad) legacyBusy = false;
+		}
+	}
+
+	function closeLegacyPicker() {
+		legacyOpen = false;
+		legacyLoad++;
+	}
+
+	async function handleInstall(ver: string, allowEol = false) {
+		if (!ver || busy) return;
+		if (allowEol) {
+			if (!legacyAcknowledged || !legacyVersions.some((v) => v.version === ver)) return;
+			closeLegacyPicker();
+		}
 		busy = true;
 		actionError = '';
 		forceTarget = null;
 		try {
-			const res = await installPhpVersion(ver);
+			const res = await installPhpVersion(ver, allowEol);
 			const result = await pollJob(res.job, `Install PHP ${ver}`);
 			if (result.kind === 'cancelled') return;
 			if (result.kind === 'ok') toast.success(`PHP ${ver} installed`);
@@ -143,10 +179,15 @@
 					<option value={v}>PHP {v}</option>
 				{/each}
 			</NativeSelect>
-			<Button type="button" disabled={busy || !selectedVer} onclick={handleInstall} class="h-9 text-[11px] tracking-[0.14em] uppercase">
+			<Button type="button" disabled={busy || !selectedVer} onclick={() => handleInstall(selectedVer)} class="h-9 text-[11px] tracking-[0.14em] uppercase">
 				<Plus />Install PHP
 			</Button>
 		</div>
+	{/if}
+	{#if !data.error}
+		<Button type="button" variant="outline" disabled={busy} onclick={loadLegacyVersions} class="h-9 text-[11px] tracking-[0.14em] uppercase">
+			Advanced PHP
+		</Button>
 	{/if}
 </PageHeader>
 
@@ -209,6 +250,47 @@
 			{:else}
 				<Button disabled={busy} onclick={() => toRemove && handleRemove(toRemove, false)} class="bg-destructive text-[11px] tracking-[0.14em] text-background uppercase hover:bg-destructive/80">
 					<Trash2 />{busy ? 'Removing…' : 'Remove PHP'}
+				</Button>
+			{/if}
+		</div>
+	</div>
+</Modal>
+
+<Modal bind:open={() => legacyOpen, (open) => { if (!open) closeLegacyPicker(); }} title="Install legacy PHP">
+	<div class="grid gap-4">
+		<p class="text-sm">These versions have reached the end of upstream support. Installing one leaves your current default unchanged.</p>
+		{#if legacyBusy}
+			<p role="status" class="text-sm text-muted-foreground">Checking PHP repositories…</p>
+		{:else if legacyError}
+			<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">Could not check legacy PHP versions. {legacyError}</p>
+		{:else if legacyVersions.length === 0}
+			<p role="status" class="text-sm text-muted-foreground">No uninstalled legacy PHP versions are available from the configured repositories.</p>
+		{:else}
+			<div class="grid gap-2">
+				<label for="legacy-php-ver" class="text-sm">Legacy PHP version</label>
+				<NativeSelect
+					id="legacy-php-ver"
+					value={legacyVersion}
+					onchange={(event) => { legacyVersion = event.currentTarget.value; legacyAcknowledged = false; }}
+				>
+					<option value="" disabled>Select a version</option>
+					{#each legacyVersions as v (v.version)}
+						<option value={v.version}>PHP {v.version} · End of upstream support{v.eol ? ` (${v.eol})` : ''}</option>
+					{/each}
+				</NativeSelect>
+			</div>
+			<label class="flex items-center gap-2 text-sm">
+				<Checkbox bind:checked={legacyAcknowledged} disabled={!legacyVersion} />
+				I understand this version no longer receives upstream security fixes.
+			</label>
+		{/if}
+		<div class="flex flex-wrap justify-end gap-2">
+			<Button type="button" variant="outline" onclick={closeLegacyPicker}>Cancel</Button>
+			{#if legacyError}
+				<Button type="button" onclick={loadLegacyVersions}>Retry</Button>
+			{:else if legacyVersions.length > 0}
+				<Button type="button" disabled={busy || !legacyVersion || !legacyAcknowledged} onclick={() => handleInstall(legacyVersion, true)}>
+					<Plus />Install legacy PHP
 				</Button>
 			{/if}
 		</div>

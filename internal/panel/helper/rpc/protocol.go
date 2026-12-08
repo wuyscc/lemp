@@ -39,6 +39,7 @@ const (
 	ActionPHPExtAdd     = "php.ext.add"
 	ActionPHPExtRemove  = "php.ext.remove"
 	ActionPHPList       = "php.list"
+	ActionPHPLegacy     = "php.legacy"
 	ActionPHPInstall    = "php.install"
 	ActionPHPRemove     = "php.remove"
 	ActionPHPDefault    = "php.default"
@@ -831,6 +832,20 @@ type PHPVersionInfo struct {
 type PHPListResult struct {
 	Versions  []PHPVersionInfo `json:"versions"`
 	Available []string         `json:"available"`
+}
+
+type PHPLegacyVersion struct {
+	Version string `json:"version"`
+	EOL     string `json:"eol,omitempty"`
+}
+
+type PHPLegacyResult struct {
+	Versions []PHPLegacyVersion `json:"versions"`
+}
+
+type PHPInstallArgs struct {
+	PHP      string `json:"php"`
+	AllowEOL bool   `json:"allow_eol,omitempty"`
 }
 
 type PHPVersionArgs struct {

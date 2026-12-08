@@ -225,6 +225,7 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionPHPExtList:          s.phpExtList,
 		rpc.ActionPHPExtAdd:           s.phpExtAdd,
 		rpc.ActionPHPExtRemove:        s.phpExtRemove,
+		rpc.ActionPHPLegacy:           s.phpLegacy,
 		rpc.ActionPHPList:             s.phpList,
 		rpc.ActionPHPInstall:          s.phpInstall,
 		rpc.ActionPHPRemove:           s.phpRemove,

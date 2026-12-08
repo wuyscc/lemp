@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
@@ -70,6 +71,8 @@ type Distro interface {
 	// repo probing: URLs only, HTTP lives in package versions
 	RepoProbeURL(product, version string) string // mariadb|mysql|php; php returns "" on Debian (see PHPIndexURL)
 	PHPIndexURL() string                         // Debian family: the Packages.gz index of Sury/ondrej; EL: ""
+	PHPRemiIndexURL() string                     // EL remi-safe RPM metadata; Debian family: ""
+	PHPRequiredPackages(version string) []string // package names required by PHPInstall
 }
 
 // Options configures New. Root prefixes every file the Go code writes
@@ -128,4 +131,17 @@ var phpExtRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 func validPHPExt(ext string) bool {
 	return phpExtRe.MatchString(ext)
+}
+
+// phpPackages uses the same package names in catalog probes and installation.
+// OPcache is the only optional package in the installation recipe.
+func phpPackages(prefix, extensions string, includeOpcache bool) []string {
+	names := strings.Fields(extensions)
+	var packages []string
+	for _, name := range names {
+		if name != "opcache" || includeOpcache {
+			packages = append(packages, prefix+name)
+		}
+	}
+	return packages
 }

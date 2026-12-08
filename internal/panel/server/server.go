@@ -170,6 +170,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/sites/:id/snippets/:name", ng.disable)
 	v1.Post("/sites/:id/vhost/reset", ng.resetVhost)
 	v1.Get("/php", st.phpInfo)
+	v1.Get("/php/legacy", st.phpLegacy)
 	v1.Post("/php/install", sessionOnly, st.installPHP)
 	v1.Delete("/php/:version", sessionOnly, st.removePHP)
 	v1.Post("/php/:version/default", sessionOnly, st.setDefaultPHP)

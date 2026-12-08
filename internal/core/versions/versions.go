@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,12 +103,12 @@ func (f *Finder) cacheFile(product string) string {
 }
 
 var (
-	phpCycle     = regexp.MustCompile(`^(7\.[4-9]|[89]\.)`)
+	phpCycle     = regexp.MustCompile(`^(5\.6|[789]\.[0-9]+)$`)
 	mariadbCycle = regexp.MustCompile(`^1[0-9]\.`)
 )
 
 // parse is versions_parse: unverified rows for product from endoflife.date JSON.
-// Only LTS for databases (mariadb also needs a 1x. cycle); PHP >= 7.4.
+// Only LTS for databases (mariadb also needs a 1x. cycle); PHP 5.6 and newer.
 func parse(product string, data []byte) ([]Row, error) {
 	var in []struct {
 		Cycle       string          `json:"cycle"`
@@ -137,6 +138,9 @@ func parse(product string, data []byte) ([]Row, error) {
 		}
 		var eol string
 		_ = json.Unmarshal(c.EOL, &eol) // false / null -> ""
+		if string(c.EOL) == "true" {
+			eol = "true"
+		}
 		rows = append(rows, Row{Version: c.Cycle, LTS: lts, EOL: eol, Released: c.ReleaseDate})
 	}
 	return rows, nil
@@ -218,6 +222,10 @@ func writeCache(dir, path string, rows []Row) error {
 
 // Load returns the rows for product (mariadb|mysql|php), newest first.
 func (f *Finder) Load(ctx context.Context, product string) (Result, error) {
+	return f.load(ctx, product, f.fetchJSON, &probeState{})
+}
+
+func (f *Finder) load(ctx context.Context, product string, fetch func(context.Context, string) ([]byte, error), st *probeState) (Result, error) {
 	info := f.Distro.Info()
 	cache := f.cacheFile(product)
 	var rows []Row
@@ -231,13 +239,15 @@ func (f *Finder) Load(ctx context.Context, product string) (Result, error) {
 	}
 	if fresh {
 		rows, src = readCache(cache), "cache"
-	} else if data, err := f.fetchJSON(ctx, product); err == nil && len(data) > 0 {
+	} else if data, err := fetch(ctx, product); err == nil && len(data) > 0 {
 		cands, perr := parse(product, data)
 		if perr != nil {
 			return Result{}, fmt.Errorf("parsing %s version list: %w", product, perr)
 		}
-		st := &probeState{}
 		for _, c := range cands {
+			if product == "php" && cmpVersion(c.Version, "7.4") < 0 {
+				continue // these releases use the verified legacy catalog
+			}
 			if f.repoOK(ctx, st, product, c.Version) {
 				c.Verified = true
 				rows = append(rows, c)
@@ -255,8 +265,10 @@ func (f *Finder) Load(ctx context.Context, product string) (Result, error) {
 		}
 		src = "live"
 		if st.transient {
-			f.UI.Warn("Some repository checks failed on network errors; the %s list may be incomplete (not cached). Try: meow versions --refresh", product)
-		} else if err := writeCache(f.cacheDir(), cache, rows); err != nil {
+			if f.UI != nil {
+				f.UI.Warn("Some repository checks failed on network errors; the %s list may be incomplete (not cached). Try: meow versions --refresh", product)
+			}
+		} else if err := writeCache(f.cacheDir(), cache, rows); err != nil && f.UI != nil {
 			f.UI.Warn("Cannot write version cache %s: %v", cache, err)
 		}
 	}
@@ -300,6 +312,9 @@ func cmpVersion(a, b string) int {
 
 // Status is "supported" | "ends soon" (EOL within 6 months) | "EOL".
 func Status(eol string, today time.Time) string {
+	if eol == "true" {
+		return "EOL"
+	}
 	if eol == "" || eol == "false" {
 		return "supported"
 	}
@@ -327,6 +342,18 @@ func (f *Finder) Pick(ctx context.Context, p *ui.Prompter, name, product, questi
 
 // PickExcluding behaves like Pick but omits any version in exclude from the menu.
 func (f *Finder) PickExcluding(ctx context.Context, p *ui.Prompter, name, product, question string, allowEOL bool, exclude []string) (string, error) {
+	if p.Getenv != nil {
+		preset := p.Getenv("MEOW_" + name)
+		if slices.Contains(exclude, preset) && preset != "" {
+			return "", fmt.Errorf("%s %s has already been selected", product, preset)
+		}
+		if product == "php" && allowEOL && preset != "" {
+			if err := f.ValidatePHPInstall(ctx, preset, allowEOL); err != nil {
+				return "", err
+			}
+			return p.Choose(name, question, "", nil)
+		}
+	}
 	res, err := f.Load(ctx, product)
 	if err != nil {
 		return "", err
@@ -352,32 +379,31 @@ func (f *Finder) PickExcluding(ctx context.Context, p *ui.Prompter, name, produc
 			product, ver, strings.Join(offered, " ")+" ")
 	}
 
-	for _, r := range res.Rows {
-		if r.Version != ver {
-			continue
-		}
-		if Status(r.EOL, today) == "EOL" && !allowEOL {
-			return "", fmt.Errorf("%s %s reached end-of-life (%s). Set MEOW_ALLOW_EOL=1 to install it anyway.", product, ver, r.EOL)
-		}
-		return ver, nil
+	if err := f.validatePHPInstall(ctx, res, ver, allowEOL); err != nil {
+		return "", err
 	}
-	info := f.Distro.Info()
-	return "", fmt.Errorf("%s %s is not available for %s %s (see: meow versions).", product, ver, info.ID, info.Version)
+	return ver, nil
 }
 
-// PHPOptions lists eligible PHP versions and the recommended default.
-func (f *Finder) PHPOptions(ctx context.Context) ([]ui.Option, string, error) {
-	res, err := f.Load(ctx, "php")
-	if err != nil {
-		return nil, "", err
-	}
-	return versionOptions(res.Rows, "php", f.now(), nil)
+func phpEOLPresetError(version, eol string) error {
+	return fmt.Errorf("php %s reached end-of-life (%s). Set MEOW_ALLOW_EOL=1 to install it anyway.", version, eol)
 }
 
 func versionOptions(rows []Row, product string, today time.Time, exclude []string) ([]ui.Option, string, error) {
 	excluded := make(map[string]bool, len(exclude))
 	for _, v := range exclude {
 		excluded[v] = true
+	}
+	if product == "php" {
+		eligible := slices.DeleteFunc(slices.Clone(rows), func(row Row) bool { return excluded[row.Version] })
+		catalog := buildPHPCatalog(Result{Rows: eligible}, nil, today)
+		if len(catalog.Entries) > 0 {
+			return catalog.Options(), catalog.Recommended, nil
+		}
+		if len(exclude) > 0 {
+			return nil, "", ErrNoChoices
+		}
+		return nil, "", fmt.Errorf("Every known %s version is end-of-life.", product)
 	}
 	cutoff := today.AddDate(0, -6, 0).Format("2006-01-02")
 	var opts []ui.Option
@@ -387,7 +413,7 @@ func versionOptions(rows []Row, product string, today time.Time, exclude []strin
 			continue
 		}
 		status := Status(r.EOL, today)
-		if status == "EOL" || (product != "php" && !r.LTS) {
+		if status == "EOL" || !r.LTS {
 			continue
 		}
 		if def == "" && (r.Released == "" || r.Released <= cutoff) {

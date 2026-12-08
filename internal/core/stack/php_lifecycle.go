@@ -72,8 +72,15 @@ func (s *Stack) savePHPList(phps []state.PHP) error {
 	return nil
 }
 
+// PHPInstallOptions configures installation of an additional PHP version.
+type PHPInstallOptions struct {
+	TuneRole string
+	DryRun   bool
+	AllowEOL bool
+}
+
 // InstallPHP installs an additional PHP version, updates env.json, and re-tunes PHP-FPM.
-func (s *Stack) InstallPHP(ctx context.Context, ver, tuneRole string, dry bool) error {
+func (s *Stack) InstallPHP(ctx context.Context, ver string, opts PHPInstallOptions) error {
 	if _, err := s.EnsureDistro(); err != nil {
 		return err
 	}
@@ -86,20 +93,23 @@ func (s *Stack) InstallPHP(ctx context.Context, ver, tuneRole string, dry bool) 
 	if s.HasPHP(ver) {
 		return fmt.Errorf("PHP %s is already installed", ver)
 	}
+	if err := s.VersionsFinder(false).ValidatePHPInstall(ctx, ver, opts.AllowEOL); err != nil {
+		return err
+	}
 	if err := s.PHPInstaller().Install(ctx, ver); err != nil {
 		return err
 	}
-	if dry {
+	if opts.DryRun {
 		return nil
 	}
 	phps := append(append([]state.PHP{}, s.Env.PHP...), s.phpEntry(ver))
 	if err := s.savePHPList(phps); err != nil {
 		return err
 	}
-	if tuneRole == "" {
-		tuneRole = "shared"
+	if opts.TuneRole == "" {
+		opts.TuneRole = "shared"
 	}
-	return s.TunePHP(ctx, TuneOptions{Role: tuneRole})
+	return s.TunePHP(ctx, TuneOptions{Role: opts.TuneRole})
 }
 
 // PHPInUseError reports the sites that reference a PHP version.

@@ -150,21 +150,48 @@ func (s *Server) phpList(ctx context.Context, raw json.RawMessage) (any, error) 
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Version > out[j].Version })
-	now := time.Now()
-	var avail []string
-	for _, r := range versions.FallbackRows("php") {
-		if !installed[r.Version] && versions.Status(r.EOL, now) != "EOL" {
-			avail = append(avail, r.Version)
+	catalog := versions.DefaultPHPCatalog(time.Now())
+	avail := make([]string, 0, len(catalog.Entries))
+	for _, entry := range catalog.Entries {
+		if !installed[entry.Version] {
+			avail = append(avail, entry.Version)
 		}
-	}
-	if avail == nil {
-		avail = []string{}
 	}
 	return rpc.PHPListResult{Versions: out, Available: avail}, nil
 }
 
+func (s *Server) phpLegacy(ctx context.Context, raw json.RawMessage) (any, error) {
+	if _, err := decodeArgs[struct{}](raw); err != nil {
+		return nil, err
+	}
+	inventory, err := s.loadPHPInventory()
+	if err != nil {
+		return nil, err
+	}
+	stk := s.newStack(io.Discard)
+	if _, err := stk.EnsureDistro(); err != nil {
+		return nil, errf(rpc.CodeIO, err.Error())
+	}
+	catalog, err := stk.VersionsFinder(false).PHPCatalog(ctx, versions.PHPLegacy)
+	if err != nil {
+		return nil, errf(rpc.CodeIO, err.Error())
+	}
+	out := make([]rpc.PHPLegacyVersion, 0, len(catalog.Entries))
+	for _, row := range catalog.Entries {
+		if inventory.has(row.Version) {
+			continue
+		}
+		version := rpc.PHPLegacyVersion{Version: row.Version}
+		if _, err := time.Parse(time.DateOnly, row.EOL); err == nil {
+			version.EOL = row.EOL
+		}
+		out = append(out, version)
+	}
+	return rpc.PHPLegacyResult{Versions: out}, nil
+}
+
 func (s *Server) phpInstall(_ context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[rpc.PHPVersionArgs](raw)
+	a, err := decodeArgs[rpc.PHPInstallArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +212,7 @@ func (s *Server) phpInstall(_ context.Context, raw json.RawMessage) (any, error)
 			if _, err := stk.LoadAll(); err != nil {
 				return err
 			}
-			return stk.InstallPHP(ctx, a.PHP, "shared", false)
+			return stk.InstallPHP(ctx, a.PHP, stack.PHPInstallOptions{TuneRole: "shared", AllowEOL: a.AllowEOL})
 		},
 		nil,
 	)

@@ -189,8 +189,23 @@ func (s *sites) deleteExt(c fiber.Ctx) error {
 	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job}})
 }
 
+func (s *sites) phpLegacy(c fiber.Ctx) error {
+	if s.h == nil {
+		return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
+	}
+	res, err := callHelper(helperTimeout, func(err error) error {
+		_ = helperErr(err) // record helper diagnostics without returning them to the browser
+		return api.Err(fiber.StatusBadGateway, "php_legacy_unverified", "could not verify legacy PHP packages for this host; check repository connectivity and retry")
+	}, s.h.PHPLegacy)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, res)
+}
+
 type phpInstallReq struct {
-	Version string `json:"version" validate:"required,max=8"`
+	Version  string `json:"version" validate:"required,max=8"`
+	AllowEOL bool   `json:"allow_eol"`
 }
 
 func (s *sites) installPHP(c fiber.Ctx) error {
@@ -208,7 +223,7 @@ func (s *sites) installPHP(c fiber.Ctx) error {
 		}
 		return asyncJobErr(err)
 	}, func(ctx context.Context) (rpc.ToolRunResult, error) {
-		return s.h.PHPInstall(ctx, in.Version)
+		return s.h.PHPInstall(ctx, rpc.PHPInstallArgs{PHP: in.Version, AllowEOL: in.AllowEOL})
 	})
 	if err != nil {
 		return err

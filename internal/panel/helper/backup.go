@@ -55,9 +55,9 @@ var scryptWorkFactor = 18
 // longRunning actions do not hold the action mutex (see Handle).
 var longRunning = map[string]bool{rpc.ActionBackupRun: true, rpc.ActionBackupRestore: true, rpc.ActionBackupPush: true, rpc.ActionBackupPull: true}
 
-// networkOnly actions touch no helper state, only a remote target; they skip
+// networkOnly actions do not mutate local stack configuration and skip
 // the action mutex (a slow remote must not stall other actions) but keep the default timeout.
-var networkOnly = map[string]bool{rpc.ActionBackupRemoteList: true, rpc.ActionBackupRemoteDelete: true, rpc.ActionBackupTargetTest: true,
+var networkOnly = map[string]bool{rpc.ActionPHPLegacy: true, rpc.ActionBackupRemoteList: true, rpc.ActionBackupRemoteDelete: true, rpc.ActionBackupTargetTest: true,
 	// tools.* keep their own state (toolState) and must answer while a job runs.
 	rpc.ActionToolsRun: true, rpc.ActionToolsStatus: true, rpc.ActionToolsList: true}
 

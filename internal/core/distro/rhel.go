@@ -173,13 +173,22 @@ func (d *rhel) PHPRepo(ctx context.Context) error {
 
 func remiVer(v string) string { return strings.ReplaceAll(v, ".", "") }
 
+const remiPHPExtensions = "fpm cli common mysqlnd mbstring xml gd intl bcmath opcache pecl-zip soap"
+
+func (d *rhel) PHPRequiredPackages(version string) []string {
+	return phpPackages("php"+remiVer(version)+"-php-", remiPHPExtensions, false)
+}
+
+func (d *rhel) PHPRemiIndexURL() string {
+	return fmt.Sprintf("https://rpms.remirepo.net/enterprise/%d/safe/%s/repodata/repomd.xml", d.o.Info.Major, d.arch())
+}
+
 func (d *rhel) PHPInstall(ctx context.Context, v string) error {
 	n := remiVer(v)
 	var pkgs []string
-	for _, e := range strings.Fields("fpm cli common mysqlnd mbstring xml gd intl bcmath opcache pecl-zip soap") {
-		p := "php" + n + "-php-" + e
+	for _, p := range phpPackages("php"+n+"-php-", remiPHPExtensions, true) {
 		// opcache is built into core from PHP 8.5, so only add packages that exist
-		if e == "opcache" && !d.PkgExists(ctx, p) {
+		if strings.HasSuffix(p, "-opcache") && !d.PkgExists(ctx, p) {
 			continue
 		}
 		pkgs = append(pkgs, p)

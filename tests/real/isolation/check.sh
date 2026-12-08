@@ -281,7 +281,9 @@ case $lb in
 esac
 # Not served because of disable_symlinks, not for any other reason.
 expect "nginx refused the link as a symlink (ELOOP in a's error log)" "*link-b.txt*Too many levels of symbolic links*" "$(grep link-b.txt "$A/logs/nginx/error.log" 2>&1)"
-expect "a link to b's file is refused (403)" "403 *" "$lb"
+# try_files turns the refused open into its =404 fallback.
+expect "control: a's own plain file at the same path depth is served" "200 static-a" "$(http a.test /a.txt)"
+expect "a link to b's file answers 404" "404 *" "$lb"
 
 # PHP of old sites runs as nginx (the www pool, panel sites).
 echo "--- user nginx"

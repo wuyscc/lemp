@@ -30,7 +30,7 @@ Not in the default set. Builds an image from `NGINX_IMAGE` plus Debian's `php-fp
 
 Faked: `systemctl` is a shim (`tests/real/isolation/systemctl`) that does what the Debian units do: reload nginx with SIGHUP and PHP-FPM with SIGUSR2, restart by stopping and starting the master. Any other unit or verb fails. There is no database, so `--db`, WordPress and Laravel are not covered.
 
-Last run (arm64): nginx 1.30.8 and 1.31.10, PHP 8.4.28 on Debian 13: 54 pass, 1 fail. The symlink to b's file is refused (nginx logs `Too many levels of symbolic links`) but answers 404, not the expected 403, because the vhost's `try_files $uri $uri/ =404` turns the refusal into its fallback.
+Last run (arm64): nginx 1.30.8 and 1.31.10, PHP 8.4.28 on Debian 13: all pass. The symlink to b's file is refused (nginx logs `Too many levels of symbolic links`) and answers 404, as the vhost's `try_files $uri $uri/ =404` turns the refusal into its fallback.
 
 ## 0. Install
 

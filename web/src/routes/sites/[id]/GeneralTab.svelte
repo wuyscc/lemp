@@ -42,6 +42,14 @@
 	<Field id="g-domain" label="Domain" hint="The domain cannot be changed.">
 		<Input id="g-domain" value={site.domain} readonly aria-describedby="g-domain-hint" />
 	</Field>
+	<div class="grid gap-4 sm:grid-cols-2">
+		<Field id="g-user" label="System user">
+			<Input id="g-user" value={site.user} readonly />
+		</Field>
+		<Field id="g-dir" label="Site folder">
+			<Input id="g-dir" value={site.dir} readonly />
+		</Field>
+	</div>
 	<Field id="g-status" label="Status" error={$errors.status} hint="Disabling a site removes its vhost and PHP pool but keeps the site and its files.">
 		<NativeSelect id="g-status" class="w-full" bind:value={$form.status} aria-describedby="g-status-hint{$errors.status ? ' g-status-err' : ''}">
 			<option value="active">Active</option>

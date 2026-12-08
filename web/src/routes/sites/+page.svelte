@@ -21,7 +21,7 @@
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
 	import { ApiError } from '#lib/api/client.js';
-	import { authBody, createSiteSchema, domainSchema, siteBody, siteFormError } from '#lib/schemas/sites.js';
+	import { authBody, createSiteSchema, domainSchema, siteBody, siteFormError, suggestedUser } from '#lib/schemas/sites.js';
 	import { createSite, getSite, updateSite, type Site } from '#lib/api/sites.js';
 	import { daysText, STATUS_LABEL } from '#lib/api/certs.js';
 	import { CERT_STATUS_DOT } from '#lib/status.js';
@@ -92,6 +92,7 @@
 			try {
 				site = await createSite({
 					domain: d.domain,
+					user: d.user,
 					php_version: preset === 'static' ? '' : selectedPHP,
 					root: d.root,
 					redirects: d.redirects,
@@ -354,6 +355,9 @@
 	<form method="POST" use:enhance novalidate class="grid gap-4">
 		<Field id="domain" label="Domain" error={$errors.domain} hint="Lowercase, up to {siteRules.max_domain_len} characters. It cannot be changed later.">
 			<Input id="domain" bind:value={$form.domain} placeholder="example.com" autocomplete="off" spellcheck="false" aria-invalid={$errors.domain ? 'true' : undefined} aria-describedby="domain-hint{$errors.domain ? ' domain-err' : ''}" />
+		</Field>
+		<Field id="user" label="System user" error={$errors.user} hint="Optional. Leave blank to auto-generate one. Cannot be changed later.">
+			<Input id="user" bind:value={$form.user} placeholder={suggestedUser($form.domain)} autocomplete="off" spellcheck="false" aria-invalid={$errors.user ? 'true' : undefined} aria-describedby="user-hint{$errors.user ? ' user-err' : ''}" />
 		</Field>
 		{#if preset === 'php'}
 		<Field id="php_version" label="PHP version" error={$errors.php_version}>

@@ -86,6 +86,12 @@ func helperErr(err error) error {
 		return api.Err(fiber.StatusConflict, "vhost_conflict", "an nginx config for this domain exists that the panel does not manage; import the site first")
 	case rpc.CodeNoCert:
 		return api.Err(fiber.StatusUnprocessableEntity, "no_certificate", "HTTPS needs an installed certificate for this domain")
+	case rpc.CodeIsolationOff:
+		return api.Err(fiber.StatusUnprocessableEntity, "isolation_off", "isolation is not enabled; run 'sudo meow isolation enable' first")
+	case rpc.CodeSiteFilesExist:
+		return api.FieldErr("domain", "folder in /meow already has files; move or delete them first")
+	case rpc.CodeUserTaken:
+		return api.FieldErr("user", "system user name is already taken")
 	case rpc.CodeInvalidArgs, rpc.CodePathEscape:
 		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")
 	}

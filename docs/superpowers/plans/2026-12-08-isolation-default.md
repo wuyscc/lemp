@@ -152,11 +152,11 @@ func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) error        
 - Consumes: `CreateSite`, `RemoveSite` (Task 3).
 - Produces: `Site.User string` (`json:"user"`), `Site.Dir string` (`json:"dir"`); `siteReq.User` (`json:"user"`, empty or `^[a-z][a-z0-9_-]{2,31}$`, ignored on update).
 
-- [ ] **Step 1: Failing tests:** creating a site calls `site.create`, then pool, then vhost; a failing vhost write calls `site.remove`; deleting a site ends with `site.remove`, also for a disabled or imported one; `CodeSiteFilesExist` and `CodeUserTaken` become field errors on `domain` and `user`.
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Implement. The add dialog gets an optional "System user" input whose placeholder shows the suggested `s_<domain with _>`; the General tab shows user and folder read-only; the delete confirmation says files are kept in `/meow/<domain>/`.
-- [ ] **Step 4:** `go test ./internal/panel/server`, then `cd web && pnpm check && pnpm test && pnpm build`. Add a case to `web/test/site-form-error.test.mjs` for the `user` field error.
-- [ ] **Step 5:** Commit `feat(web)!: pick a system user when adding a site`.
+- [x] **Step 1: Failing tests:** creating a site calls `site.create`, then pool, then vhost; a failing vhost write calls `site.remove`; deleting a site ends with `site.remove`, also for a disabled or imported one; `CodeSiteFilesExist` and `CodeUserTaken` become field errors on `domain` and `user`.
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Implement. The add dialog gets an optional "System user" input whose placeholder shows the suggested `s_<domain with _>`; the General tab shows user and folder read-only; the delete confirmation says files are kept in `/meow/<domain>/`.
+- [x] **Step 4:** `go test ./internal/panel/server`, then `cd web && pnpm check && pnpm test && pnpm build`. Add a case to `web/test/site-form-error.test.mjs` for the `user` field error.
+- [x] **Step 5:** Commit `feat(web)!: pick a system user when adding a site`.
 
 ### Task 5: File manager, backup and restore
 

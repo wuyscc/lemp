@@ -39,8 +39,8 @@
 <Modal bind:open title="Delete site">
 	<div class="grid gap-4">
 		<p class="text-sm">
-			Delete <strong>{site?.domain}</strong>? Its nginx vhost and PHP pool are removed. The site files under
-			<code>{site?.doc_root}</code> are <strong>not</strong> deleted.
+			Delete <strong>{site?.domain}</strong>? Its nginx vhost, PHP pool and system user are removed. The site files under
+			<code>{site?.dir || `/meow/${site?.domain}/`}</code> are <strong>not</strong> deleted.
 		</p>
 		{#if error}<Alert.Root variant="destructive">{error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">

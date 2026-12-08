@@ -63,3 +63,9 @@ test('errors on shown fields only need no alert', () => {
 	assert.equal(siteFormError(f, rejected(badRoot)), '');
 	assert.deepEqual(f.errors.root, ['is invalid']);
 });
+
+test('user field error lands on the user input with no alert', () => {
+	const f = form({ domain: 'a.test', user: 'shop' });
+	assert.equal(siteFormError(f, rejected({ field: 'user', message: 'system user name is already taken' })), '');
+	assert.deepEqual(f.errors.user, ['system user name is already taken']);
+});

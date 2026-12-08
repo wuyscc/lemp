@@ -5,6 +5,8 @@ export type Redirect = { from: string; to: string; code: 301 | 302 };
 export type Site = {
 	id: number;
 	domain: string;
+	user: string;
+	dir: string;
 	status: 'active' | 'disabled';
 	php_version: string;
 	root: string;

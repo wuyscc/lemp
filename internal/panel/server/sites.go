@@ -28,6 +28,8 @@ const helperTimeout = 3 * time.Minute
 type Site struct {
 	ID          int64          `json:"id"`
 	Domain      string         `json:"domain"`
+	User        string         `json:"user"`
+	Dir         string         `json:"dir"`
 	Status      string         `json:"status"`
 	PHPVersion  string         `json:"php_version"`
 	Root        string         `json:"root"`
@@ -72,6 +74,7 @@ type basicAuthReq struct {
 // siteReq is the body of POST /sites and PUT /sites/:id (domain cannot change).
 type siteReq struct {
 	Domain      string         `json:"domain" validate:"required,domain"`
+	User        string         `json:"user" validate:"omitempty,site_user"`
 	Status      string         `json:"status" validate:"omitempty,oneof=active disabled"`
 	PHPVersion  string         `json:"php_version" validate:"max=8"`
 	Root        string         `json:"root" validate:"site_root"`
@@ -93,7 +96,7 @@ type sites struct {
 	mu  sync.Mutex // serialises mutations so DB and helper state stay in step
 }
 
-const siteCols = `id, domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at`
+const siteCols = `id, domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at`
 
 var siteSort = []string{"domain", "status", "php_version", "created_at", "updated_at"}
 
@@ -101,7 +104,7 @@ func (s *sites) scan(row interface{ Scan(...any) error }) (*Site, error) {
 	var st Site
 	var redirects, user, ini, snips string
 	var created, updated int64
-	err := row.Scan(&st.ID, &st.Domain, &st.Status, &st.PHPVersion, &st.Root, &redirects, &user, &st.authHash,
+	err := row.Scan(&st.ID, &st.Domain, &st.User, &st.Dir, &st.Status, &st.PHPVersion, &st.Root, &redirects, &user, &st.authHash,
 		&st.Pool.PM, &st.Pool.MaxChildren, &ini, &st.SSL, &st.Imported, &st.Monitor, &st.MonitorPath, &snips, &created, &updated)
 	if err != nil {
 		return nil, err
@@ -115,7 +118,11 @@ func (s *sites) scan(row interface{ Scan(...any) error }) (*Site, error) {
 	if user != "" {
 		st.BasicAuth = &siteAuth{User: user}
 	}
-	st.DocRoot = path.Join(s.env.SitesRoot, st.Domain, st.Root)
+	base := st.Dir
+	if base == "" {
+		base = path.Join("/meow", st.Domain)
+	}
+	st.DocRoot = path.Join(base, "public_html", st.Root)
 	st.CreatedAt, st.UpdatedAt = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
 	return &st, nil
 }
@@ -204,10 +211,13 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	}
 	if prev != nil {
 		st.ID, st.CreatedAt = prev.ID, prev.CreatedAt
+		st.User, st.Dir = prev.User, prev.Dir
 		st.Snippets = prev.Snippets
 		if in.Domain != prev.Domain {
 			bad = append(bad, api.FieldError{Field: "domain", Message: "cannot be changed"})
 		}
+	} else {
+		st.User = in.User
 	}
 	if st.PHPVersion != "" && !s.hasPHP(st.PHPVersion) {
 		bad = append(bad, api.FieldError{Field: "php_version", Message: "is not installed"})
@@ -299,11 +309,24 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 		}
 		var id int64
 		plan := newStepPlan(ctx, helperErr)
+		plan.call("create site account "+st.Domain,
+			func(ctx context.Context) error {
+				info, err := s.h.CreateSite(ctx, rpc.SiteCreateArgs{Domain: st.Domain, User: st.User})
+				if err != nil {
+					return err
+				}
+				st.User = info.User
+				st.Dir = info.Dir
+				return nil
+			},
+			func(ctx context.Context) error {
+				return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain})
+			})
 		s.planTransition(plan, nil, st)
 		plan.do("insert site row", func() error {
 			now := time.Now().Unix()
-			res, err := s.db.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
+			res, err := s.db.Exec(`INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
 			if err == nil {
 				id, _ = res.LastInsertId()
 			}
@@ -341,7 +364,7 @@ func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
 		plan := newStepPlan(ctx, helperErr)
 		s.planTransition(plan, prev, st)
 		plan.do("update site row", func() error {
-			_, err := s.db.Exec(`UPDATE sites SET domain = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
+			_, err := s.db.Exec(`UPDATE sites SET domain = ?, user = ?, dir = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
 		pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, updated_at = ? WHERE id = ?`, append(s.values(st), time.Now().Unix(), prev.ID)...)
 			return err
 		}, nil)
@@ -437,10 +460,10 @@ func (s *sites) importScanned(domains []string) ([]*Site, error) {
 		now := time.Now().Unix()
 		for _, d := range domains {
 			c := byDomain[d]
-			st := &Site{Domain: d, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
+			st := &Site{Domain: d, Dir: path.Join("/meow", d), Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
 				Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
-			if _, err := tx.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
+			if _, err := tx.Exec(`INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
 				return nil, err
 			}
 		}
@@ -476,6 +499,10 @@ func (s *sites) deleteSite(id string) error {
 		hadCron := cronCount(s.db, prev.ID) > 0
 		plan := newStepPlan(ctx, helperErr)
 		s.planTransition(plan, prev, nil)
+		plan.call("remove site account "+prev.Domain,
+			func(ctx context.Context) error {
+				return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: prev.Domain})
+			}, nil)
 		plan.do("delete site row", func() error {
 			_, err := s.db.Exec(`DELETE FROM sites WHERE id = ?`, prev.ID)
 			return err
@@ -498,7 +525,7 @@ func (s *sites) values(st *Site) []any {
 	if st.BasicAuth != nil {
 		user = st.BasicAuth.User
 	}
-	return []any{st.Domain, st.Status, st.PHPVersion, st.Root, string(r), user, st.authHash, st.Pool.PM, st.Pool.MaxChildren, string(i), st.SSL, st.Imported, st.Monitor, st.MonitorPath, string(sn)}
+	return []any{st.Domain, st.User, st.Dir, st.Status, st.PHPVersion, st.Root, string(r), user, st.authHash, st.Pool.PM, st.Pool.MaxChildren, string(i), st.SSL, st.Imported, st.Monitor, st.MonitorPath, string(sn)}
 }
 
 // files reports what an active site needs: a vhost and maybe a pool. An

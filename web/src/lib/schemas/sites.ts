@@ -80,10 +80,19 @@ export function checkAuth(
 	}
 }
 
+export function suggestedUser(domain: string): string {
+	const d = domain.trim().toLowerCase();
+	if (!d) return 's_example_com';
+	return 's_' + d.replace(/[^a-z0-9]/g, '_');
+}
+
 export function createSiteSchema(r: SiteRules) {
 	return z
 		.object({
 			domain: domainSchema(r),
+			user: z
+				.string()
+				.refine((v) => v === '' || /^[a-z][a-z0-9_-]{2,31}$/.test(v), 'use 3-32 lowercase letters, digits, _ or - (start with a letter)'),
 			php_version: z.string(),
 			root: rootSchema(r),
 			redirects: redirectsSchema(r),

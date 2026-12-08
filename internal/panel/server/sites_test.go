@@ -9,14 +9,17 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
+	"meow/internal/core/sys"
 	"meow/internal/panel/auth"
 	"meow/internal/panel/backups"
 	"meow/internal/panel/certtest"
@@ -88,14 +91,20 @@ func newSiteEnv(t *testing.T) *siteEnv {
 		pool83: filepath.Join(base, "83", "pool.d"), pool82: filepath.Join(base, "82", "pool.d")}
 	ht := filepath.Join(base, "lemp-htpasswd")
 	sess := filepath.Join(base, "sessions")
-	for _, d := range []string{se.nginx, ht, sess, filepath.Join(base, "certs"), filepath.Join(base, "letsencrypt"), se.www, se.pool83, se.pool82, filepath.Join(base, "83", "conf.d"), filepath.Join(base, "82", "conf.d")} {
+	for _, d := range []string{se.nginx, ht, sess, filepath.Join(base, "certs"), filepath.Join(base, "letsencrypt"), se.www, se.pool83, se.pool82, filepath.Join(base, "83", "conf.d"), filepath.Join(base, "82", "conf.d"), filepath.Join(base, "etc/nginx/conf.d"), filepath.Join(base, "etc/meow-lemp")} {
 		os.MkdirAll(d, 0o755)
 	}
+	os.WriteFile(filepath.Join(base, "nginx.conf"), []byte("user "+isolation.WebUser+";\n"), 0o644)
+	os.WriteFile(filepath.Join(se.nginx, "00-meow-isolation.conf"), []byte("disable_symlinks if_not_owner;\n"), 0o644)
+	opcache := "opcache.validate_permission=1\nopcache.validate_root=1\nopcache.restrict_api=" + isolation.OPcacheAPIDir + "\n"
+	os.WriteFile(filepath.Join(base, "83", "conf.d", "99-meow-isolation.ini"), []byte(opcache), 0o644)
+	os.WriteFile(filepath.Join(base, "82", "conf.d", "99-meow-isolation.ini"), []byte(opcache), 0o644)
 	e, err := state.Load("../../../testdata/env.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.SitesRoot = se.www
+	e.WebUser = isolation.WebUser
 	e.PHP = []state.PHP{
 		{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/x", PoolDir: se.pool83, IniDir: filepath.Join(base, "83", "conf.d"), SockDir: "/run/php"},
 		{Ver: "8.2", FPMService: "php8.2-fpm", FPMBin: "/x", PoolDir: se.pool82, IniDir: filepath.Join(base, "82", "conf.d"), SockDir: "/run/php"},
@@ -106,8 +115,20 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	os.MkdirAll(se.logDir, 0o755)
 	se.cronDir = filepath.Join(base, "cron.d")
 	os.MkdirAll(se.cronDir, 0o755)
-	srv, err := helper.New(helper.Config{Units: rpc.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
-		SitesRoot: se.www, SessionDir: sess, CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: "nginx", WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme})
+	users := map[string]int{isolation.WebUser: os.Getuid()}
+	lookup := func(name string) (int, int, error) {
+		if uid, ok := users[name]; ok {
+			return uid, os.Getgid(), nil
+		}
+		return 0, 0, errors.New("no such user")
+	}
+	prov := isolation.Provisioner{
+		Runner: &serverAccountRunner{Fake: sys.NewFake(), users: users},
+		Root:   base,
+		Lookup: lookup,
+	}
+	srv, err := helper.New(helper.Config{Root: base, Units: rpc.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
+		SitesRoot: se.www, SessionDir: sess, CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme, LookupUser: lookup, Accounts: prov})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,13 +209,13 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("create %d %v", code, out)
 	}
-	if want := []string{rpc.ActionPHPList, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	d := out["data"].(map[string]any)
 	id := fmt.Sprint(d["id"])
 	if d["domain"] != "example.com" || d["status"] != "active" || d["php_version"] != "8.3" || d["root"] != "public" ||
-		d["doc_root"] != se.www+"/example.com/public" || d["basic_auth"].(map[string]any)["user"] != "admin" ||
+		d["user"] != "s_example_com" || d["doc_root"] != fmt.Sprint(d["dir"])+"/public_html/public" || d["basic_auth"].(map[string]any)["user"] != "admin" ||
 		d["pool"].(map[string]any)["pm"] != "dynamic" || d["ini"].(map[string]any)["memory_limit"] != 256.0 ||
 		len(d["redirects"].([]any)) != 1 || d["created_at"] == "" {
 		t.Fatalf("site %v", d)
@@ -206,7 +227,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(se.nginx, "example.com.conf")); err != nil {
 		t.Fatal("vhost not written")
 	}
-	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err != nil {
+	if _, err := os.Stat(filepath.Join(se.pool83, "meow-example.com.conf")); err != nil {
 		t.Fatal("pool not written")
 	}
 	htp := filepath.Join(filepath.Dir(se.nginx), "lemp-htpasswd", "example.com")
@@ -228,7 +249,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if want := []string{rpc.ActionPHPList, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
-	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err == nil {
+	if _, err := os.Stat(filepath.Join(se.pool83, "meow-example.com.conf")); err == nil {
 		t.Fatal("old pool left behind")
 	}
 	if now, _ := os.ReadFile(htp); string(now) != string(hash) {
@@ -260,13 +281,13 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code, _ = se.req(t, "DELETE", "/api/v1/sites/"+id, nil); code != 200 {
 		t.Fatalf("delete %d", code)
 	}
-	if want := []string{rpc.ActionNginxDeleteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionNginxDeleteVhost, rpc.ActionPHPDeletePool, rpc.ActionSiteRemove}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if code, _ = se.req(t, "GET", "/api/v1/sites/"+id, nil); code != 404 {
 		t.Fatalf("after delete %d", code)
 	}
-	if _, err := os.Stat(filepath.Join(se.www, "example.com", "public")); err != nil {
+	if _, err := os.Stat(filepath.Join(fmt.Sprint(d["dir"]), "public_html", "public")); err != nil {
 		t.Fatal("site files must survive delete")
 	}
 	for _, u := range []string{"/api/v1/sites/999", "/api/v1/sites/abc"} {
@@ -343,11 +364,11 @@ func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 	if code != 422 || c != "nginx_test_failed" || strings.Contains(msg, "emerg") || strings.Contains(msg, "/etc") {
 		t.Fatalf("%d %v", code, out)
 	}
-	// stepPlan removed the pool that had already been written
-	if want := []string{rpc.ActionPHPList, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	// stepPlan removed the pool and site account that had already been written
+	if want := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool, rpc.ActionSiteRemove}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
-	if _, err := os.Stat(filepath.Join(se.pool83, "lemp-example.com.conf")); err == nil {
+	if _, err := os.Stat(filepath.Join(se.pool83, "meow-example.com.conf")); err == nil {
 		t.Fatal("pool left after failed create")
 	}
 	if _, out := se.req(t, "GET", "/api/v1/sites", nil); out["meta"].(map[string]any)["total"] != 0.0 {
@@ -641,4 +662,146 @@ func TestPHPRemovedAtRuntime(t *testing.T) {
 	if code, out := se.req(t, "PUT", "/api/v1/php/8.3/ini", map[string]any{"ini": map[string]any{}}); code != 404 {
 		t.Fatalf("expected 404 when all PHPs removed, got %d %v", code, out)
 	}
+}
+
+func TestSiteCreateOrderAndRollbackCallsSiteRemove(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.srv = nil
+	se.h.on = func(action string, args any) (any, bool) {
+		switch action {
+		case rpc.ActionPHPList:
+			return rpc.PHPListResult{Versions: []rpc.PHPVersionInfo{{Version: "8.3"}}}, true
+		case rpc.ActionSiteCreate:
+			a := args.(rpc.SiteCreateArgs)
+			return rpc.SiteInfo{Domain: a.Domain, User: "s_shop_test", Dir: "/meow/" + a.Domain}, true
+		}
+		return nil, false
+	}
+
+	code, body := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "shop.test", "php_version": "8.3"})
+	if code != 201 {
+		t.Fatalf("create %d %v", code, body)
+	}
+	wantPrefix := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost}
+	if len(se.h.calls) < len(wantPrefix) || !reflect.DeepEqual(se.h.calls[:len(wantPrefix)], wantPrefix) {
+		t.Fatalf("calls = %v, want prefix %v", se.h.calls, wantPrefix)
+	}
+	data := body["data"].(map[string]any)
+	if data["user"] != "s_shop_test" || data["dir"] != "/meow/shop.test" {
+		t.Fatalf("site data = %v", data)
+	}
+
+	// A failing vhost write calls site.remove.
+	se.h.calls = nil
+	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "bad"}
+	code, _ = se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "fail.test", "php_version": "8.3"})
+	if code != 422 {
+		t.Fatalf("expected 422, got %d", code)
+	}
+	if !slices.Contains(se.h.calls, rpc.ActionSiteRemove) {
+		t.Fatalf("expected site.remove on vhost failure, calls = %v", se.h.calls)
+	}
+}
+
+func TestSiteDeleteCallsSiteRemoveForDisabledAndImported(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.srv = nil
+	se.h.on = func(action string, args any) (any, bool) {
+		switch action {
+		case rpc.ActionPHPList:
+			return rpc.PHPListResult{Versions: []rpc.PHPVersionInfo{{Version: "8.3"}}}, true
+		case rpc.ActionSiteCreate:
+			a := args.(rpc.SiteCreateArgs)
+			return rpc.SiteInfo{Domain: a.Domain, User: "s_dis_test", Dir: "/meow/" + a.Domain}, true
+		}
+		return nil, false
+	}
+
+	code, body := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "dis.test", "status": "disabled"})
+	if code != 201 {
+		t.Fatalf("create disabled %d %v", code, body)
+	}
+	id := body["data"].(map[string]any)["id"]
+	se.h.calls = nil
+	code, _ = se.req(t, "DELETE", fmt.Sprintf("/api/v1/sites/%v", id), nil)
+	if code != 200 {
+		t.Fatalf("delete disabled %d", code)
+	}
+	if len(se.h.calls) == 0 || se.h.calls[len(se.h.calls)-1] != rpc.ActionSiteRemove {
+		t.Fatalf("expected delete disabled to end with site.remove, calls = %v", se.h.calls)
+	}
+
+	// Imported site also ends with site.remove.
+	res, err := se.db.Exec(`INSERT INTO sites (domain, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
+		VALUES ('imp.test', 'active', '8.3', '', '[]', '', '', 'ondemand', 5, '{}', 0, 1, 0, '/', '[]', 0, 0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	impID, _ := res.LastInsertId()
+	se.h.calls = nil
+	code, _ = se.req(t, "DELETE", fmt.Sprintf("/api/v1/sites/%d", impID), nil)
+	if code != 200 {
+		t.Fatalf("delete imported %d", code)
+	}
+	if len(se.h.calls) == 0 || se.h.calls[len(se.h.calls)-1] != rpc.ActionSiteRemove {
+		t.Fatalf("expected delete imported to end with site.remove, calls = %v", se.h.calls)
+	}
+}
+
+func TestSiteCreateHelperFieldErrors(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.srv = nil
+	se.h.on = func(action string, args any) (any, bool) {
+		if action == rpc.ActionPHPList {
+			return rpc.PHPListResult{Versions: []rpc.PHPVersionInfo{{Version: "8.3"}}}, true
+		}
+		return nil, false
+	}
+
+	se.h.fail[rpc.ActionSiteCreate] = &rpc.Error{Code: rpc.CodeSiteFilesExist, Field: "domain", Message: "not empty"}
+	code, body := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "files.test"})
+	if code != 422 {
+		t.Fatalf("expected 422, got %d %v", code, body)
+	}
+	fields := body["error"].(map[string]any)["fields"].([]any)
+	if fields[0].(map[string]any)["field"] != "domain" {
+		t.Fatalf("expected domain field error, got %v", fields)
+	}
+
+	se.h.fail[rpc.ActionSiteCreate] = &rpc.Error{Code: rpc.CodeUserTaken, Field: "user", Message: "taken"}
+	code, body = se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "taken.test", "user": "shop"})
+	if code != 422 {
+		t.Fatalf("expected 422, got %d %v", code, body)
+	}
+	fields = body["error"].(map[string]any)["fields"].([]any)
+	if fields[0].(map[string]any)["field"] != "user" {
+		t.Fatalf("expected user field error, got %v", fields)
+	}
+}
+
+type serverAccountRunner struct {
+	*sys.Fake
+	users map[string]int
+}
+
+func (r *serverAccountRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+	res, err := r.Fake.Run(ctx, c)
+	if err != nil {
+		return res, err
+	}
+	name := ""
+	if len(c.Args) > 0 {
+		name = c.Args[len(c.Args)-1]
+	}
+	switch c.Name {
+	case "id", "getent":
+		if _, ok := r.users[name]; !ok {
+			return res, &sys.ExitError{Cmd: c, Code: 1}
+		}
+	case "useradd":
+		r.users[name] = os.Getuid()
+	case "userdel":
+		delete(r.users, name)
+	}
+	return res, nil
 }

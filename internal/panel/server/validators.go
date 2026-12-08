@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/panel/api"
@@ -34,6 +35,7 @@ func newValidator() *api.Validator {
 	v.Register("acme_email", rpc.ValidEmail, "must be a valid email address")
 
 	v.Register("domain", rpc.ValidDomain, fmt.Sprintf("must be a lowercase domain name (at most %d chars)", rpc.MaxDomainLen))
+	v.Register("site_user", isolation.ValidUser, "must be 3-32 lowercase letters, digits, '_' or '-', start with a letter, and not be a reserved name")
 	v.Register("site_root", rpc.ValidRelDocRoot, "must be a relative path of letters, digits, '.', '_' and '-' segments")
 	v.Register("redirect_from", rpc.ValidRedirectFrom, "must be an absolute path like /old-page")
 	v.Register("redirect_to", rpc.ValidRedirectTo, "must be an absolute path or an http(s) URL")

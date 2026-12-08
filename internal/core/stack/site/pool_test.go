@@ -1,6 +1,9 @@
 package site
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPoolPaths(t *testing.T) {
 	if got, want := PoolSockPath("/run/php", "8.3", "example.com"), "/run/php/php8.3-fpm-example.com.sock"; got != want {
@@ -10,14 +13,20 @@ func TestPoolPaths(t *testing.T) {
 		t.Errorf("PoolConfPath = %q, want %q", got, want)
 	}
 
-	if got, want := PanelPoolSpec.SockPath("/run/php", "8.3", "example.com"), "/run/php/lemp-example.com-php83.sock"; got != want {
-		t.Errorf("PanelPoolSpec.SockPath = %q, want %q", got, want)
+	panelSpec := PoolSpec{
+		SockName: func(phpVer, domain string) string {
+			return "lemp-" + domain + "-php" + strings.ReplaceAll(phpVer, ".", "") + ".sock"
+		},
+		ConfName: func(domain string) string { return "lemp-" + domain + ".conf" },
 	}
-	if got, want := PanelPoolSpec.ConfPath("/etc/php/8.3/fpm/pool.d", "example.com"), "/etc/php/8.3/fpm/pool.d/lemp-example.com.conf"; got != want {
-		t.Errorf("PanelPoolSpec.ConfPath = %q, want %q", got, want)
+	if got, want := panelSpec.SockPath("/run/php", "8.3", "example.com"), "/run/php/lemp-example.com-php83.sock"; got != want {
+		t.Errorf("panelSpec.SockPath = %q, want %q", got, want)
 	}
-	if got, want := PanelPoolSpec.ConfFile("example.com"), "lemp-example.com.conf"; got != want {
-		t.Errorf("PanelPoolSpec.ConfFile = %q, want %q", got, want)
+	if got, want := panelSpec.ConfPath("/etc/php/8.3/fpm/pool.d", "example.com"), "/etc/php/8.3/fpm/pool.d/lemp-example.com.conf"; got != want {
+		t.Errorf("panelSpec.ConfPath = %q, want %q", got, want)
+	}
+	if got, want := panelSpec.ConfFile("example.com"), "lemp-example.com.conf"; got != want {
+		t.Errorf("panelSpec.ConfFile = %q, want %q", got, want)
 	}
 
 	var zero PoolSpec
@@ -72,7 +81,7 @@ func TestRenderPoolPanelModes(t *testing.T) {
 		{
 			name: "dynamic-defaults",
 			cfg: PoolConfig{
-				Header:      PanelPoolSpec.Header,
+				Header:      "; Managed by meow-panel; manual edits are overwritten.",
 				Domain:      "example.com",
 				User:        "www-data",
 				Sock:        "/run/php/lemp-example.com-php83.sock",
@@ -110,7 +119,7 @@ php_value[memory_limit] = 256M
 		{
 			name: "ondemand",
 			cfg: PoolConfig{
-				Header:      PanelPoolSpec.Header,
+				Header:      "; Managed by meow-panel; manual edits are overwritten.",
 				Domain:      "example.com",
 				User:        "nginx",
 				Sock:        "/run/php/lemp-example.com-php83.sock",

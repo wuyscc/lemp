@@ -35,7 +35,6 @@ func (s *Stack) publishInstallEnv(in state.EnvInput, plan InstallPlan, dry bool)
 			Family:       in.Family,
 			OS:           in.OSID + " " + in.OSVersion,
 			NginxConfDir: in.NginxDir,
-			SitesRoot:    s.opts.State.SitesRoot(),
 			WebUser:      in.WebUser,
 			PHP:          in.PHP,
 			DB:           state.DB{Engine: in.DBEngine, Service: in.DBService},

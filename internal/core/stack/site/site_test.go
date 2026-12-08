@@ -139,73 +139,6 @@ func TestMayReplaceAndMayDelete(t *testing.T) {
 	}
 }
 
-func TestScanImportable(t *testing.T) {
-	const sitesRoot = "/var/www"
-	hasPHP := func(v string) bool { return v == "8.3" }
-
-	cases := []struct {
-		name   string
-		domain string
-		v      Vhost
-		want   ImportCandidate
-	}{
-		{
-			name:   "static default base",
-			domain: "old.example.com",
-			v:      Vhost{Meow: true, Type: "static", DocRoot: "/var/www/old.example.com/public"},
-			want:   ImportCandidate{Domain: "old.example.com", Type: "static", Root: "public", Importable: true},
-		},
-		{
-			name:   "wordpress with ssl and explicit base",
-			domain: "wp.example.com",
-			v:      Vhost{Meow: true, Type: "wordpress", PHP: "8.3", Base: "/var/www/wp.example.com", DocRoot: "/var/www/wp.example.com/public", SSL: true},
-			want:   ImportCandidate{Domain: "wp.example.com", Type: "wordpress", PHP: "8.3", Root: "public", SSL: true, Importable: true},
-		},
-		{
-			name:   "docroot equals base",
-			domain: "root.example.com",
-			v:      Vhost{Meow: true, Type: "static", DocRoot: "/var/www/root.example.com"},
-			want:   ImportCandidate{Domain: "root.example.com", Type: "static", Root: "", Importable: true},
-		},
-		{
-			name:   "base outside sitesRoot",
-			domain: "custom.example.com",
-			v:      Vhost{Meow: true, Type: "php", PHP: "8.3", Base: "/srv/custom", DocRoot: "/srv/custom/public"},
-			want:   ImportCandidate{Domain: "custom.example.com", Type: "php", PHP: "8.3", Reason: "site directory is outside the site folder"},
-		},
-		{
-			name:   "docroot outside site dir",
-			domain: "odd.example.com",
-			v:      Vhost{Meow: true, Type: "php", PHP: "8.3", DocRoot: "/var/elsewhere"},
-			want:   ImportCandidate{Domain: "odd.example.com", Type: "php", PHP: "8.3", Reason: "document root is outside the site directory"},
-		},
-		{
-			name:   "unsupported relative docroot",
-			domain: "dot.example.com",
-			v:      Vhost{Meow: true, Type: "static", DocRoot: "/var/www/dot.example.com/.hidden"},
-			want:   ImportCandidate{Domain: "dot.example.com", Type: "static", Reason: "unsupported document root"},
-		},
-		{
-			name:   "php not installed",
-			domain: "oldphp.example.com",
-			v:      Vhost{Meow: true, Type: "php", PHP: "7.4", DocRoot: "/var/www/oldphp.example.com/public"},
-			want:   ImportCandidate{Domain: "oldphp.example.com", Type: "php", PHP: "7.4", Reason: "PHP 7.4 is not installed"},
-		},
-		{
-			name:   "php site missing php version",
-			domain: "nophp.example.com",
-			v:      Vhost{Meow: true, Type: "wordpress", DocRoot: "/var/www/nophp.example.com/public"},
-			want:   ImportCandidate{Domain: "nophp.example.com", Type: "wordpress", Reason: "PHP site without a PHP version"},
-		},
-	}
-
-	for _, tc := range cases {
-		if got := ScanImportable(tc.domain, tc.v, sitesRoot, hasPHP); !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
-		}
-	}
-}
-
 func TestValidRelDocRootAndAbsBaseDir(t *testing.T) {
 	for _, good := range []string{"", "public", "web/public", "a_b/c-1.0"} {
 		if !ValidRelDocRoot(good) {
@@ -217,7 +150,7 @@ func TestValidRelDocRootAndAbsBaseDir(t *testing.T) {
 			t.Errorf("ValidRelDocRoot(%q) = true, want false", bad)
 		}
 	}
-	for _, good := range []string{"/var/www", "/srv/sites/a.com"} {
+	for _, good := range []string{"/srv/www", "/srv/sites/a.com"} {
 		if !ValidAbsBaseDir(good) {
 			t.Errorf("ValidAbsBaseDir(%q) = false, want true", good)
 		}

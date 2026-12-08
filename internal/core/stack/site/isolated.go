@@ -17,10 +17,6 @@ import (
 	"meow/internal/core/sys"
 )
 
-// pmaIsolatedRefusal explains why an isolated site gets no /pma: its code
-// would share phpMyAdmin's origin and could act in a logged-in session.
-const pmaIsolatedRefusal = "--pma cannot be used with --isolated: phpMyAdmin under the site's domain shares its origin with the site's own code, which could then read and drive a logged-in phpMyAdmin session. Reach phpMyAdmin through an ordinary site instead."
-
 // siteIniKeys are the settings a site's conf.d/php.ini may change. Anything
 // else, open_basedir above all, would undo the isolation.
 var siteIniKeys = []string{
@@ -144,7 +140,7 @@ func (m *Manager) Release(ctx context.Context, domain string) error {
 	if err != nil || !ok {
 		return err
 	}
-	return m.removeIsolated(ctx, e)
+	return m.remove(ctx, e)
 }
 
 func ensureSiteIni(path string) error {
@@ -183,10 +179,10 @@ func (m *Manager) isolatedPools(domain string) ([]string, error) {
 	return files, nil
 }
 
-// addIsolated creates a site with its own account and folder tree. A failure
+// add creates a site with its own account and folder tree. A failure
 // after the account exists removes it again, with the files this run put in
 // public_html, so the same command can be run again.
-func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, siteType, phpv, conf string) (AddResult, error) {
+func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, phpv, conf string) (AddResult, error) {
 	if m.Isolation == nil || !m.Isolation.Enabled() {
 		return AddResult{}, errors.New("Run 'sudo meow install' first.")
 	}
@@ -219,7 +215,7 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return AddResult{}, err
 	}
-	if m.drySkip(fmt.Sprintf("isolated site %s: type=%s php=%s db=%v pma=%v -> %s, %s", domain, siteType, phpv, opts.DB, opts.PMA, docroot, conf)) {
+	if m.drySkip(fmt.Sprintf("site %s: type=%s php=%s db=%v -> %s, %s", domain, siteType, phpv, opts.DB, docroot, conf)) {
 		return AddResult{Site: s, Vhost: conf}, nil
 	}
 
@@ -245,7 +241,7 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		return AddResult{}, err
 	}
 	s.User = e.User
-	if err := m.fillIsolated(ctx, opts, prov, e, paths, &s, siteType, conf); err != nil {
+	if err := m.fill(ctx, opts, prov, e, paths, &s, siteType, conf); err != nil {
 		// Provision left public_html empty, so all that is in it now is ours.
 		// Still undo when the failure is the user pressing Ctrl-C.
 		undo := context.WithoutCancel(ctx)
@@ -264,13 +260,13 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		// back and which must not outlive the user it names.
 		return AddResult{}, errors.Join(err, removeIfExists(m.rotateFile(domain)), isolation.EmptyDir(paths.Code), acc.Remove(undo, domain))
 	}
-	m.summary(s, siteType, opts.PMA)
+	m.summary(s, siteType, false)
 	return AddResult{Site: s, Vhost: conf}, nil
 }
 
-// fillIsolated is everything after Provision. It leaves no vhost or pool
+// fill is everything after Provision. It leaves no vhost or pool
 // behind when it fails.
-func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolation.Provisioner, e isolation.Entry, paths isolation.Paths, s *Site, siteType, conf string) error {
+func (m *Manager) fill(ctx context.Context, opts AddOptions, prov isolation.Provisioner, e isolation.Entry, paths isolation.Paths, s *Site, siteType, conf string) error {
 	if opts.DB {
 		if err := m.provisionDB(ctx, s); err != nil {
 			return err
@@ -300,23 +296,20 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 	if err := m.PHPCfg.EnsureSnippet(m.defaultPHP()); err != nil {
 		return err
 	}
-	pmaLine, err := m.pmaLine(opts.PMA, s.PHP)
-	if err != nil {
-		return err
-	}
 
 	var sock, poolFile, poolBody string
 	targets := []string{"nginx"}
 	if siteType != "static" {
 		sock = m.isolatedSock(s.PHP, e.ID)
 		poolFile = m.isolatedPoolFile(s.PHP, s.Domain)
+		var err error
 		poolBody, err = m.isolatedPool(e, paths, sock)
 		if err != nil {
 			return err
 		}
 		targets = []string{"php-fpm:" + s.PHP, "nginx"}
 	}
-	body, err := m.renderVhost(siteType, s.Domain, s.DocRoot, sock, pmaLine,
+	body, err := m.renderVhost(siteType, s.Domain, s.DocRoot, sock, "",
 		filepath.Join(paths.NginxLogs, "access.log"), filepath.Join(paths.NginxLogs, "error.log"),
 		"    include "+paths.NginxConf+"/*.conf;\n")
 	if err != nil {
@@ -453,9 +446,9 @@ func IsolatedSite(root string, vh Vhosts, domain string) (isolation.Entry, bool,
 	return e, true, nil
 }
 
-// removeIsolated takes out everything that names the site's user and only then
+// remove takes out everything that names the site's user and only then
 // the account: a PHP pool of a missing user stops every site on its version.
-func (m *Manager) removeIsolated(ctx context.Context, e isolation.Entry) error {
+func (m *Manager) remove(ctx context.Context, e isolation.Entry) error {
 	if m.Txn == nil {
 		return errors.New("transaction manager is required")
 	}
@@ -510,10 +503,9 @@ func (m *Manager) removeIsolated(ctx context.Context, e isolation.Entry) error {
 	return nil
 }
 
-// fixIsolated re-applies the layout of a site and renders its pool again, which
-// picks up conf.d/php.ini. It must not use FixPermissions, which would give the
-// files to root and the shared web group.
-func (m *Manager) fixIsolated(ctx context.Context, site Entry) error {
+// fix re-applies the layout of a site and renders its pool again, which
+// picks up conf.d/php.ini.
+func (m *Manager) fix(ctx context.Context, site Entry) error {
 	e, ok, err := m.isolatedSite(site.Domain)
 	if err != nil {
 		return err

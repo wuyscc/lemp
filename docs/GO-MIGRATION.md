@@ -50,10 +50,10 @@ Inputs: `meow help`, the dispatcher in `init/meow`, and `panel/docs/INIT-CONTRAC
 | `install` | no args; driven by prompts or `MEOW_*` presets |
 | `tune [--show]` | `--show` previews only |
 | `php show [--php VER]`, `php set KEY=VALUE... [--php VER]` | key allowlist and value rules from `phpcfg.sh` |
-| `site add DOMAIN [--type php\|static\|wordpress\|laravel] [--php VER] [--db] [--pma] [--root PATH]` | |
-| `site list`, `site remove DOMAIN`, `site fix [DOMAIN]`, `site root [PATH]` | |
+| `site add DOMAIN [--type php\|static\|wordpress\|laravel] [--php VER] [--db] [--user NAME]` | |
+| `site list`, `site remove DOMAIN`, `site fix [DOMAIN]` | |
 | `pma install\|remove\|attach DOMAIN`, `composer install` | |
-| `wp install DOMAIN [--php VER] [--pma]`, `laravel new DOMAIN [--php VER] [--db] [--pma]` | |
+| `wp install DOMAIN [--php VER] [--user NAME]`, `laravel new DOMAIN [--php VER] [--db] [--user NAME]` | |
 | `ssl DOMAIN [--www]` | |
 | `panel install --domain D [--binary PATH]`, `panel remove`, `panel passwd` | |
 | `versions [--refresh]`, `update [--check]`, `verify`, `status` | |
@@ -62,13 +62,13 @@ Inputs: `meow help`, the dispatcher in `init/meow`, and `panel/docs/INIT-CONTRAC
 | Class | Variables | Contract? |
 |---|---|---|
 | Behaviour | `MEOW_YES`, `MEOW_DRY_RUN`, `MEOW_ALLOW_EOL`, `MEOW_REMOVE`, `MEOW_REF`, `MEOW_BASE_URL`, `MEOW_PANEL_URL` | yes |
-| Install presets | `MEOW_DB_ENGINE`, `MEOW_DB_VERSION`, `MEOW_PHP_VERSION`, `MEOW_EXTRAS`, `MEOW_WP_DOMAIN`, `MEOW_LARAVEL_DOMAIN`, `MEOW_PANEL_DOMAIN`, `MEOW_SITES_ROOT` | yes |
+| Install presets | `MEOW_DB_ENGINE`, `MEOW_DB_VERSION`, `MEOW_PHP_VERSION`, `MEOW_EXTRAS`, `MEOW_WP_DOMAIN`, `MEOW_LARAVEL_DOMAIN`, `MEOW_PANEL_DOMAIN` | yes |
 | Tuning | `MEOW_ROLE`, `MEOW_AVG_MB`, `MEOW_RAM_MB`, `MEOW_CPUS` | yes |
 | App and cert | `MEOW_WP_ADMIN_USER`, `MEOW_WP_ADMIN_EMAIL`, `MEOW_WP_ADMIN_PASSWORD`, `MEOW_WP_TITLE`, `MEOW_SSL_EMAIL`, `MEOW_ACME_STAGING` | yes |
 | Other prompt presets | `MEOW_UPDATE`, `MEOW_START_INSTALL`, `MEOW_SSL_CONTINUE`, `MEOW_LARAVEL_CRON`, `MEOW_FIX`, `MEOW_WP_CORE` | yes (the panel already sets `MEOW_YES`, `MEOW_REMOVE`, `MEOW_WP_*`) |
 | Paths, logs, cache, test hooks | `MEOW_HOME`, `MEOW_DIR`, `MEOW_CREDS`, `MEOW_NGINX_DIR`, `MEOW_UNIT_DIR`, `MEOW_PANEL_DIR`, `MEOW_TEST_ROOT`, `MEOW_LOG`, `MEOW_CACHE`, `MEOW_DEBUG_*`, `MEOW_EOL_URL`, `MEOW_VERSIONS_TTL`, `MEOW_PMA_VERSION`, `MEOW_WP_CLI_BIN`, `MEOW_COMPOSER_BIN`, `MEOW_SSL_HOOK`, `MEOW_REFRESH`, `MEOW_SHOW_ONLY`, `MEOW_TODAY`, `MEOW_FAILED_CMD`, `MEOW_FAILED_RC` | no: Go replaces them with injected config |
 
-**On-disk formats:** vhost header (`# meow-lemp: type=T php=V|-`, line 2 `# root: BASE`; types `php static wordpress laravel`, plus `panel` for the panel's own vhost; a panel-added `# managed-by:` line is ignored), `/etc/lemp/env.json` schema (`family os nginx_conf_dir sites_root web_user php[] db`), `/etc/meow-lemp/state` keys (`installed version sites_root acme_email`), ownership policy (root:nginx, 640/750, writable dirs), SELinux labels, `99-meow-user.ini` / `meow-php.conf` snippets, htpasswd paths (`/etc/nginx/.htpasswd-<name>`, e.g. `-pma`, `-panel`), certbot deploy hook `renewal-hooks/deploy/meow-lemp-nginx.sh`, credentials file `key=value` names the panel reads (`<d>_db_name|_db_user|_db_password`, `wp_<d>_admin_password`, `pma_htpasswd_user|_password`) until the panel switches to the core packages.
+**On-disk formats:** vhost header (`# meow-lemp: type=T php=V|-`, line 2 `# root: BASE`; types `php static wordpress laravel`, plus `panel` for the panel's own vhost; a panel-added `# managed-by:` line is ignored), `/etc/lemp/env.json` schema (`family os nginx_conf_dir web_user php[] db`), `/etc/meow-lemp/state` keys (`installed version acme_email`), ownership policy (site user:meow-web, 640/2750 under `/meow/<domain>`), SELinux labels, `99-meow-user.ini` / `meow-php.conf` snippets, htpasswd paths (`/etc/nginx/.htpasswd-<name>`, e.g. `-pma`, `-panel`), certbot deploy hook `renewal-hooks/deploy/meow-lemp-nginx.sh`, credentials file `key=value` names the panel reads (`<d>_db_name|_db_user|_db_password`, `wp_<d>_admin_password`, `pma_htpasswd_user|_password`) until the panel switches to the core packages.
 
 **Output rules:** ASCII and no colour when not a TTY or `NO_COLOR`; spinner and summary on a TTY; masked debug report on failure; dry-run (`MEOW_DRY_RUN=1`) previews every change.
 

@@ -109,7 +109,7 @@ func TestInstallWordPressIsolated(t *testing.T) {
 	m, hc, _, dir := setupWP(t, env)
 	h, log := enableIsolation(t, m, dir)
 
-	res, err := m.Install(context.Background(), site.AddOptions{Domain: "blog.example.com", Isolated: true})
+	res, err := m.Install(context.Background(), site.AddOptions{Domain: "blog.example.com"})
 	if err != nil {
 		t.Fatalf("Install: %v", err)
 	}

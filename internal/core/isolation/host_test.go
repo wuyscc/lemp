@@ -66,7 +66,6 @@ func newTestHost(t *testing.T, conf string) (Host, *sys.Fake) {
 		Txn:        txn.New(r, nil, txnDistro{}, svc.Manager{UI: u, Runner: r}),
 		PHP:        []state.PHP{{Ver: "8.3", IniDir: "/etc/php/8.3/fpm/conf.d"}, {Ver: "8.4", IniDir: "/etc/php/8.4/fpm/conf.d"}},
 		PHPService: txnDistro{}.PHPFPMService,
-		SitesRoot:  "/var/www",
 	}, r
 }
 

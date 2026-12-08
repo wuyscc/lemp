@@ -35,6 +35,7 @@ type Host struct {
 	ForceTTY *bool
 	NumCPU   func() int
 	LookPath func(string) (string, error)
+	Lookup   func(string) (int, int, error)
 
 	onOpen func(*cliEnv) // test-only hook within package cli
 }
@@ -150,9 +151,8 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 		return nil, err
 	}
 	st := state.Store{
-		Root:         root,
-		SitesRootEnv: getenv("MEOW_SITES_ROOT"),
-		Version:      Version,
+		Root:    root,
+		Version: Version,
 	}
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	prompter := &ui.Prompter{UI: u, In: in, Getenv: getenv}
@@ -165,6 +165,7 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 		State:        st,
 		Creds:        creds,
 		LookPath:     h.LookPath,
+		Lookup:       h.Lookup,
 		Getenv:       getenv,
 		NumCPU:       h.NumCPU,
 		DryRun:       dry,

@@ -51,7 +51,7 @@ type dashboardStatus struct {
 }
 
 func readDashboard(ctx context.Context, h Host) dashboardStatus {
-	store := state.Store{Root: h.Root, SitesRootEnv: h.Getenv("MEOW_SITES_ROOT")}
+	store := state.Store{Root: h.Root}
 	// The usual CLI entry may migrate legacy configuration as root.
 	stk := stack.New(stack.Options{Root: h.Root, State: store, Runner: h.Runner, LookPath: h.LookPath})
 	report, err := stk.CollectStatus(ctx)

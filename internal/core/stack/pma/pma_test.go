@@ -141,7 +141,7 @@ func setupPMA(t *testing.T, env map[string]string, runner *fakeRunner, httpClien
 		Prompter:   p,
 		Distro:     fakeDistro{},
 		Layout:     layout,
-		Vhosts:     site.Vhosts{Dir: layout.VhostDir(), SitesRoot: filepath.Join(dir, "var/www")},
+		Vhosts:     site.Vhosts{Dir: layout.VhostDir()},
 		Txn:        tx,
 		Login:      &login.Manager{Layout: layout, Store: store},
 		DefaultPHP: "8.3",

@@ -221,12 +221,12 @@ location ^~ /.well-known/acme-challenge/ { auth_basic off; root /var/lib/meow-le
 
 **Files:** Modify `internal/core/stack/site/{manage,site,user,vhost,pool}.go`, `internal/cli/{site,apps,install,runtime,dashboard}.go`, `internal/core/state/{state,env}.go`, `internal/core/stack/{stack,install}.go`, `nginx/nginx.go`, `internal/panel/helper/{server,sites}.go`, `rpc/protocol.go`
 
-- [ ] **Step 1: Failing tests:** `meow site add a.test` with no flags registers an isolated site; `--isolated`, `--root`, `--pma` and `meow site root` are rejected as unknown; `wp install` and `laravel new` isolate; `meow site list` shows the user column from the registry, including disabled panel sites; `env.json` has no `sites_root` and an old one containing it still loads.
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Delete: the non-isolated branch of `Add`/`Remove`/`Fix`, `AddOptions.{Isolated,Root,PMA}`, `site_*` user creation and `ExistingUser`, `sites_root` / `MEOW_SITES_ROOT`, `SessionDir`, `ToolRunArgs.PMA`, `VhostArgs.Adopt` handling for installer pools, and `PanelPoolSpec`. Rename `addIsolated` and friends to `add`, `remove`, `fix`.
-- [ ] **Step 4:** Tests pass. `grep -rnE 'sites_root|SitesRoot|/var/www|site_[a-z]+_com' --include='*.go' --include='*.conf' internal templates` prints nothing.
-- [ ] **Step 5:** Update `GLOSSARY.md` (create if missing: site, site user, registry), `docs/INIT-CONTRACT.md`, `docs/GO-MIGRATION.md`, `docs/VM-TEST.md`, `tests/parity` and `tests/smoke.sh`. Run `sh tests/smoke.sh` and the parity tests.
-- [ ] **Step 6:** Commit `feat(cli)!: make isolation the only site mode` with a `BREAKING CHANGE:` body saying servers must be reinstalled.
+- [x] **Step 1: Failing tests:** `meow site add a.test` with no flags registers an isolated site; `--isolated`, `--root`, `--pma` and `meow site root` are rejected as unknown; `wp install` and `laravel new` isolate; `meow site list` shows the user column from the registry, including disabled panel sites; `env.json` has no `sites_root` and an old one containing it still loads.
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Delete: the non-isolated branch of `Add`/`Remove`/`Fix`, `AddOptions.{Isolated,Root,PMA}`, `site_*` user creation and `ExistingUser`, `sites_root` / `MEOW_SITES_ROOT`, `SessionDir`, `ToolRunArgs.PMA`, `VhostArgs.Adopt` handling for installer pools, and `PanelPoolSpec`. Rename `addIsolated` and friends to `add`, `remove`, `fix`.
+- [x] **Step 4:** Tests pass. `grep -rnE 'sites_root|SitesRoot|/var/www|site_[a-z]+_com' --include='*.go' --include='*.conf' internal templates` prints nothing.
+- [x] **Step 5:** Update `GLOSSARY.md` (create if missing: site, site user, registry), `docs/INIT-CONTRACT.md`, `docs/GO-MIGRATION.md`, `docs/VM-TEST.md`, `tests/parity` and `tests/smoke.sh`. Run `sh tests/smoke.sh` and the parity tests.
+- [x] **Step 6:** Commit `feat(cli)!: make isolation the only site mode` with a `BREAKING CHANGE:` body saying servers must be reinstalled.
 
 ---
 

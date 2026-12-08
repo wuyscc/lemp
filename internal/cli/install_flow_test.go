@@ -125,6 +125,10 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 			}
 			if tc.existing {
 				setupInstalledRoot(t, root)
+				files["etc/nginx/nginx.conf"] = "user meow-web;\n"
+				files["etc/nginx/conf.d/00-meow-isolation.conf"] = "disable_symlinks if_not_owner;\n"
+				files["etc/php/8.3/fpm/conf.d/.keep"] = ""
+				files["etc/php/8.4/fpm/conf.d/.keep"] = ""
 				args = append(args, "--extras-only")
 			} else {
 				files["etc/os-release"] = "ID=ubuntu\nVERSION_ID=\"24.04\"\n"
@@ -137,7 +141,6 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 				env["MEOW_DB_ENGINE"] = "none"
 				env["MEOW_PHP_VERSION"] = tc.php
 				env["MEOW_PHP_EXTRA"] = "8.3"
-				env["MEOW_SITES_ROOT"] = filepath.Join(root, "var/www")
 			}
 			for name, body := range files {
 				path := filepath.Join(root, name)
@@ -150,7 +153,18 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 			}
 			const domain = "laravel.example.com"
 			var projectPHP string
+			uids := map[string]bool{}
 			runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+				switch c.Name {
+				case "id", "getent":
+					if len(c.Args) > 0 && !uids[c.Args[len(c.Args)-1]] {
+						return sys.Result{}, &sys.ExitError{Cmd: c, Code: 1}
+					}
+				case "useradd", "meow":
+					for _, a := range c.Args {
+						uids[a] = true
+					}
+				}
 				if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
 					return sys.Result{}, errors.New("inactive")
 				}
@@ -165,6 +179,12 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 			}}
 			var out, stderr bytes.Buffer
 			h := testHost(root, env, true, runner)
+			h.Lookup = func(u string) (int, int, error) {
+				if u == "meow-web" || uids[u] {
+					return 1000, 1000, nil
+				}
+				return 0, 0, os.ErrNotExist
+			}
 			getenv := h.Getenv
 			h.Getenv = func(name string) string {
 				if name == "MEOW_LARAVEL_CRON" {

@@ -81,8 +81,6 @@ func newIsoFixture(t *testing.T, enabled bool) *isoFixture {
 		NginxDir:    nginx,
 		HtpasswdDir: filepath.Join(root, "etc/nginx/lemp-htpasswd"),
 		CertDir:     filepath.Join(root, "etc/nginx/lemp-certs"),
-		SitesRoot:   www,
-		SessionDir:  sess,
 		CronDir:     cronDir,
 		WebUser:     isolation.WebUser,
 		WebUID:      os.Getuid(),

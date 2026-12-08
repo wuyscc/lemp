@@ -124,14 +124,12 @@ func newTestEnv(t *testing.T, dryRun bool) *testEnv {
 		t.Fatal(err)
 	}
 	st := state.Store{
-		Root:         tmp,
-		SitesRootEnv: filepath.Join(tmp, "www"),
+		Root: tmp,
 	}
 	tx := txn.New(runner, u, d, sv)
 	env := state.Env{
-		Family:    "debian",
-		WebUser:   "nginx",
-		SitesRoot: filepath.Join(tmp, "www"),
+		Family:  "debian",
+		WebUser: "nginx",
 		PHP: []state.PHP{
 			{Ver: "8.3", FPMService: "php8.3-fpm", IniDir: filepath.Join(tmp, "etc/php/8.3/fpm/conf.d")},
 			{Ver: "8.2", FPMService: "php8.2-fpm", IniDir: filepath.Join(tmp, "etc/php/8.2/fpm/conf.d")},
@@ -156,7 +154,7 @@ func newTestEnv(t *testing.T, dryRun bool) *testEnv {
 	return te
 }
 
-func TestValidDomainAndRoot(t *testing.T) {
+func TestValidDomain(t *testing.T) {
 	for _, good := range []string{"example.com", "a.b.example.com", "my-site1.org"} {
 		if !ValidDomain(good) {
 			t.Errorf("ValidDomain(%q) = false, want true", good)
@@ -167,20 +165,11 @@ func TestValidDomainAndRoot(t *testing.T) {
 			t.Errorf("ValidDomain(%q) = true, want false", bad)
 		}
 	}
-	for _, good := range []string{"/var/www", "/srv/sites/app1", "/etc2/www", "/opt/apps"} {
-		if !ValidRoot(good) {
-			t.Errorf("ValidRoot(%q) = false, want true", good)
-		}
-	}
-	for _, bad := range []string{"", "relative/path", "/", "///", "/etc", "/etc/x", "/root", "/root/a", "/usr/share/x", "/opt/meow-lemp", "/opt/meow-lemp/y", "/a/../b", "/with space"} {
-		if ValidRoot(bad) {
-			t.Errorf("ValidRoot(%q) = true, want false", bad)
-		}
-	}
 }
 
 func TestAddRejections(t *testing.T) {
 	te := newTestEnv(t, false)
+	enableIsolation(t, te)
 	ctx := context.Background()
 
 	cases := []struct {
@@ -191,29 +180,26 @@ func TestAddRejections(t *testing.T) {
 		{"unknown type", AddOptions{Domain: "a.example.com", Type: "nope"}},
 		{"php not installed", AddOptions{Domain: "a.example.com", PHP: "7.4"}},
 		{"--db without db", AddOptions{Domain: "a.example.com", DB: true}},
-		{"--pma without pma", AddOptions{Domain: "a.example.com", PMA: true}},
 	}
 	for _, tc := range cases {
 		if _, err := te.mgr.Add(ctx, tc.opts); err == nil {
 			t.Errorf("%s: expected error, got nil", tc.name)
 		}
 	}
-	for _, badRoot := range []string{"relative/path", "/etc/x", "/root", "/usr/share/x", "/opt/meow-lemp/y", "/", "/a/../b", "/with space"} {
-		if _, err := te.mgr.Add(ctx, AddOptions{Domain: "r.example.com", Root: badRoot}); err == nil {
-			t.Errorf("--root %q: expected error, got nil", badRoot)
-		}
-	}
 	ents, err := os.ReadDir(te.mgr.Layout.VhostDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ents) != 0 {
-		t.Errorf("expected no vhosts written on rejection, got %d", len(ents))
+	for _, ent := range ents {
+		if ent.Name() != "00-meow-isolation.conf" {
+			t.Errorf("unexpected vhost %q written on rejection", ent.Name())
+		}
 	}
 }
 
 func TestAddLifecycleListRemove(t *testing.T) {
 	te := newTestEnv(t, false)
+	enableIsolation(t, te)
 	ctx := context.Background()
 
 	// 1. Add PHP site (upper-case domain is lowercased)
@@ -233,10 +219,10 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	if !strings.HasPrefix(sraw, "# meow-lemp: type=php php=8.3\n") {
 		t.Errorf("unexpected vhost header:\n%s", sraw)
 	}
-	if !strings.Contains(sraw, "unix:/run/php/php8.3-fpm-a.example.com.sock") {
+	if !strings.Contains(sraw, "/run/php/meow-") {
 		t.Errorf("missing per-site php socket in vhost:\n%s", sraw)
 	}
-	poolPath := filepath.Join(te.tmp, "etc/php/8.3/fpm/pool.d/a.example.com.conf")
+	poolPath := filepath.Join(te.tmp, "etc/php/8.3/fpm/pool.d/meow-a.example.com.conf")
 	if _, err := os.Stat(poolPath); err != nil {
 		t.Errorf("per-site php-fpm pool missing: %v", err)
 	}
@@ -246,7 +232,7 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	if _, err := os.Stat(te.mgr.Layout.PHPSnippet()); err != nil {
 		t.Errorf("php snippet not created: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(te.tmp, "www/a.example.com/public/index.php")); err != nil {
+	if _, err := os.Stat(filepath.Join(te.tmp, "meow/a.example.com/public_html/index.php")); err != nil {
 		t.Errorf("placeholder index.php missing: %v", err)
 	}
 	wantReloads := []string{"reload php8.3-fpm", "reload nginx"}
@@ -270,7 +256,7 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	if strings.Contains(string(sConf), "fastcgi") {
 		t.Errorf("static vhost should not contain fastcgi")
 	}
-	if _, err := os.Stat(filepath.Join(te.tmp, "www/s.example.com/public/index.html")); err != nil {
+	if _, err := os.Stat(filepath.Join(te.tmp, "meow/s.example.com/public_html/index.html")); err != nil {
 		t.Errorf("static index.html missing: %v", err)
 	}
 
@@ -289,27 +275,11 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	if hookSite.Domain != "w.example.com" || hookSite.PHP != "8.3" {
 		t.Errorf("unexpected hook Site: %+v", hookSite)
 	}
-	if _, err := os.Stat(filepath.Join(te.tmp, "www/w.example.com/public/index.php")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(te.tmp, "meow/w.example.com/public_html/index.php")); !os.IsNotExist(err) {
 		t.Errorf("expected no placeholder index.php when AppHook is set")
 	}
-	if _, err := os.Stat(filepath.Join(te.tmp, "www/w.example.com/wp-content")); err != nil {
-		t.Errorf("expected wp-content writable dir created: %v", err)
-	}
 
-	// 4. --pma
-	te.pma.installed = true
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "p.example.com", PMA: true}); err != nil {
-		t.Fatalf("Add --pma site: %v", err)
-	}
-	pConf, err := os.ReadFile(te.mgr.Layout.Vhost("p.example.com"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(pConf), "snippets/pma.conf;") {
-		t.Errorf("expected snippets/pma.conf include in vhost:\n%s", string(pConf))
-	}
-
-	// 5. nginx -t failure rolls back vhost
+	// 4. nginx -t failure rolls back vhost
 	te.runner.On("nginx -t", sys.Result{Stderr: []byte("bad config")}, errors.New("exit 1"))
 	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "bad.example.com"}); err == nil {
 		t.Fatalf("expected Add to fail when nginx -t fails")
@@ -319,13 +289,13 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	}
 	te.runner.On("nginx -t", sys.Result{}, nil)
 
-	// 6. List
+	// 5. List
 	entries, err := te.mgr.List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	if len(entries) != 4 {
-		t.Fatalf("List count = %d, want 4: %+v", len(entries), entries)
+	if len(entries) != 3 {
+		t.Fatalf("List count = %d, want 3: %+v", len(entries), entries)
 	}
 	var sEntry Entry
 	for _, e := range entries {
@@ -333,11 +303,11 @@ func TestAddLifecycleListRemove(t *testing.T) {
 			sEntry = e
 		}
 	}
-	if sEntry.Type != "static" || sEntry.PHP != "8.2" || sEntry.Root != filepath.Join(te.tmp, "www/s.example.com") {
+	if sEntry.Type != "static" || sEntry.PHP != "8.2" || sEntry.Root != filepath.Join(te.tmp, "meow/s.example.com/public_html") {
 		t.Errorf("unexpected s.example.com entry: %+v", sEntry)
 	}
 
-	// 7. Remove: foreign refused, declined kept, accepted removes vhost only
+	// 6. Remove: foreign refused, declined kept, accepted removes vhost only
 	foreign := te.mgr.Layout.Vhost("foreign.example.com")
 	if err := os.WriteFile(foreign, []byte("# foreign\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -368,64 +338,14 @@ func TestAddLifecycleListRemove(t *testing.T) {
 	if _, err := os.Stat(poolPath); !os.IsNotExist(err) {
 		t.Errorf("php-fpm pool should be gone after accepted Remove")
 	}
-	if _, err := os.Stat(filepath.Join(te.tmp, "www/a.example.com/public")); err != nil {
+	if _, err := os.Stat(filepath.Join(te.tmp, "meow/a.example.com/public_html")); err != nil {
 		t.Errorf("files should remain after Remove: %v", err)
-	}
-}
-
-func TestCustomRootAndSetRoot(t *testing.T) {
-	te := newTestEnv(t, false)
-	ctx := context.Background()
-
-	customBase := filepath.Join(te.tmp, "custom/r")
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "r.example.com", Root: customBase + "/"}); err != nil {
-		t.Fatalf("Add with --root: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(customBase, "public/index.php")); err != nil {
-		t.Errorf("custom docroot missing: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(te.tmp, "www/r.example.com")); !os.IsNotExist(err) {
-		t.Errorf("nothing should be created under default root")
-	}
-	vh := te.mgr.vhosts()
-	gotRoot, err := vh.Get("r.example.com", "root")
-	if err != nil || gotRoot != customBase {
-		t.Errorf("vhost root = %q (err=%v), want %q", gotRoot, err, customBase)
-	}
-	if !slices.Contains(te.distro.selinux, customBase+" httpd_sys_content_t") {
-		t.Errorf("expected custom root SELinux httpd_sys_content_t, got %v", te.distro.selinux)
-	}
-
-	// SetRoot
-	te.mgr.State.SitesRootEnv = ""
-	if err := te.mgr.SetRoot(ctx, "/etc/www"); err == nil {
-		t.Errorf("SetRoot(/etc/www) should fail")
-	}
-	www2 := filepath.Join(te.tmp, "www2")
-	if err := te.mgr.SetRoot(ctx, www2); err != nil {
-		t.Fatalf("SetRoot: %v", err)
-	}
-	if got := te.mgr.GetRoot(); got != www2 {
-		t.Errorf("GetRoot() = %q, want %q", got, www2)
-	}
-	if _, err := os.Stat(www2); err != nil {
-		t.Errorf("new default dir not created: %v", err)
-	}
-	te.distro.selinux = nil
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "n.example.com"}); err != nil {
-		t.Fatalf("Add under new root: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(www2, "n.example.com/public/index.php")); err != nil {
-		t.Errorf("new site not under new default: %v", err)
-	}
-	wantSE := filepath.Join(www2, "n.example.com")
-	if !slices.Contains(te.distro.selinux, wantSE) {
-		t.Errorf("expected default SELinux call for %q, got %v", wantSE, te.distro.selinux)
 	}
 }
 
 func TestFix(t *testing.T) {
 	te := newTestEnv(t, false)
+	enableIsolation(t, te)
 	ctx := context.Background()
 
 	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "f.example.com"}); err != nil {
@@ -457,15 +377,13 @@ func TestFix(t *testing.T) {
 		t.Errorf("declined Fix should not run commands")
 	}
 
-	// Accepted Fix runs chown and find on laravel (with storage and bootstrap/cache)
+	// Accepted Fix runs chown on laravel
 	before = len(te.runner.Calls())
 	if err := te.mgr.Fix(ctx, "l.example.com", FixOptions{Yes: true}); err != nil {
 		t.Fatalf("Fix laravel: %v", err)
 	}
 	lines := strings.Join(te.runner.Lines()[before:], "\n")
-	if !strings.Contains(lines, "chown -R root:nginx") ||
-		!strings.Contains(lines, "storage") ||
-		!strings.Contains(lines, "bootstrap/cache") {
+	if !strings.Contains(lines, "chown -R s_l_example_com:meow-web") {
 		t.Errorf("unexpected Fix commands:\n%s", lines)
 	}
 
@@ -482,6 +400,7 @@ func TestFix(t *testing.T) {
 
 func TestDBCollision32Char(t *testing.T) {
 	te := newTestEnv(t, false)
+	enableIsolation(t, te)
 	ctx := context.Background()
 	te.mgr.Env.DB = state.DB{Engine: "mariadb", Service: "mariadb"}
 
@@ -540,6 +459,7 @@ func TestDryRun(t *testing.T) {
 
 	// Seed one existing site in non-dry-run first so Remove and Fix have a target.
 	seed := newTestEnv(t, false)
+	enableIsolation(t, seed)
 	if _, err := seed.mgr.Add(ctx, AddOptions{Domain: "live.example.com"}); err != nil {
 		t.Fatal(err)
 	}
@@ -557,14 +477,17 @@ func TestDryRun(t *testing.T) {
 		DryRun: true,
 	})
 	dryMgr := &Manager{
-		Runner: dryRunner,
-		UI:     dryUI,
-		Distro: dryDistro,
-		Layout: seed.mgr.Layout,
-		State:  seed.mgr.State,
-		Txn:    txn.New(dryRunner, dryUI, dryDistro, drySvc),
-		Env:    seed.mgr.Env,
-		PHPCfg: seed.mgr.PHPCfg,
+		Runner:    dryRunner,
+		UI:        dryUI,
+		Distro:    dryDistro,
+		Layout:    seed.mgr.Layout,
+		State:     seed.mgr.State,
+		Txn:       txn.New(dryRunner, dryUI, dryDistro, drySvc),
+		Env:       seed.mgr.Env,
+		PHPCfg:    seed.mgr.PHPCfg,
+		Isolation: seed.mgr.Isolation,
+		Accounts:  seed.mgr.Accounts,
+		Lookup:    seed.mgr.Lookup,
 	}
 
 	// 1. Add (dry-run): preview printed, no vhost or docroot created.
@@ -574,7 +497,7 @@ func TestDryRun(t *testing.T) {
 	if _, err := os.Stat(seed.mgr.Layout.Vhost("dry.example.com")); !os.IsNotExist(err) {
 		t.Errorf("dry Add should not write vhost")
 	}
-	if _, err := os.Stat(filepath.Join(seed.tmp, "www/dry.example.com")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(seed.tmp, "meow/dry.example.com")); !os.IsNotExist(err) {
 		t.Errorf("dry Add should not create site dir")
 	}
 
@@ -586,20 +509,7 @@ func TestDryRun(t *testing.T) {
 		t.Errorf("dry Remove should keep vhost: %v", err)
 	}
 
-	// 3. SetRoot (dry-run): preview printed, dir not created, state unchanged.
-	dryMgr.State.SitesRootEnv = ""
-	newRoot := filepath.Join(seed.tmp, "www-dry")
-	if err := dryMgr.SetRoot(ctx, newRoot); err != nil {
-		t.Fatalf("dry SetRoot: %v", err)
-	}
-	if _, err := os.Stat(newRoot); !os.IsNotExist(err) {
-		t.Errorf("dry SetRoot should not create directory")
-	}
-	if got := dryMgr.State.Get("sites_root"); got != "" {
-		t.Errorf("dry SetRoot should not persist sites_root, got %q", got)
-	}
-
-	// 4. Fix (dry-run): preview printed, no commands executed.
+	// 3. Fix (dry-run): preview printed, no commands executed.
 	if err := dryMgr.Fix(ctx, "live.example.com", FixOptions{Yes: true}); err != nil {
 		t.Fatalf("dry Fix: %v", err)
 	}
@@ -611,160 +521,10 @@ func TestDryRun(t *testing.T) {
 	for _, want := range []string{
 		"[dry-run] site dry.example.com:",
 		"[dry-run] remove " + liveConf,
-		"[dry-run] default site root -> " + newRoot,
-		"[dry-run] reset owners (group nginx)",
+		"[dry-run] reset owners (group meow-web)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in dry-run output:\n%s", want, out)
 		}
-	}
-}
-
-func TestFixPermissionsCustomRootWritable(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("wordpress", func(t *testing.T) {
-		te := newTestEnv(t, false)
-		customBase := filepath.Join(te.tmp, "custom/wp")
-		if err := os.MkdirAll(filepath.Join(customBase, "public"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := te.mgr.FixPermissions(ctx, customBase, "wordpress"); err != nil {
-			t.Fatalf("FixPermissions wordpress: %v", err)
-		}
-		wantSE := []string{
-			customBase + " httpd_sys_content_t",
-			filepath.Join(customBase, "wp-content"),
-		}
-		if !slices.Equal(te.distro.selinux, wantSE) {
-			t.Errorf("selinux = %v, want %v", te.distro.selinux, wantSE)
-		}
-	})
-
-	t.Run("laravel", func(t *testing.T) {
-		te := newTestEnv(t, false)
-		customBase := filepath.Join(te.tmp, "custom/laravel")
-		if err := os.MkdirAll(filepath.Join(customBase, "public"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := te.mgr.FixPermissions(ctx, customBase, "laravel"); err != nil {
-			t.Fatalf("FixPermissions laravel: %v", err)
-		}
-		wantSE := []string{
-			customBase + " httpd_sys_content_t",
-			filepath.Join(customBase, "storage"),
-			filepath.Join(customBase, "bootstrap/cache"),
-		}
-		if !slices.Equal(te.distro.selinux, wantSE) {
-			t.Errorf("selinux = %v, want %v", te.distro.selinux, wantSE)
-		}
-	})
-}
-
-func TestSiteUser(t *testing.T) {
-	if got := SiteUser("Example.COM"); got != "site_example_com" {
-		t.Errorf("SiteUser(Example.COM) = %q, want site_example_com", got)
-	}
-	if got := SiteUser("a-b.example.com"); got != "site_a_b_example_com" {
-		t.Errorf("SiteUser(a-b.example.com) = %q, want site_a_b_example_com", got)
-	}
-
-	d1 := "very-long-domain-prefix-one.example.com"
-	d2 := "very-long-domain-prefix-two.example.com"
-	u1 := SiteUser(d1)
-	u2 := SiteUser(d2)
-	if len(u1) > 32 || len(u2) > 32 {
-		t.Fatalf("SiteUser exceeded 32 chars: %q (%d), %q (%d)", u1, len(u1), u2, len(u2))
-	}
-	if u1 == u2 {
-		t.Errorf("long domains collided: both produced %q", u1)
-	}
-	if u1 != SiteUser(d1) {
-		t.Errorf("SiteUser is not deterministic: %q != %q", u1, SiteUser(d1))
-	}
-}
-
-func TestPoolIsolationAndOwnership(t *testing.T) {
-	te := newTestEnv(t, false)
-	ctx := context.Background()
-	domain := "iso.example.com"
-	user := SiteUser(domain)
-
-	// Simulate missing system user so useradd is invoked.
-	te.runner.On("id "+user, sys.Result{}, errors.New("no such user"))
-
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: domain, Type: "wordpress"}); err != nil {
-		t.Fatalf("Add: %v", err)
-	}
-
-	lines := strings.Join(te.runner.Lines(), "\n")
-	wantUseradd := "useradd --system --user-group --no-create-home --shell /usr/sbin/nologin " + user
-	if !strings.Contains(lines, wantUseradd) {
-		t.Errorf("missing useradd in:\n%s", lines)
-	}
-	base := filepath.Join(te.tmp, "www", domain)
-	docroot := filepath.Join(base, "public")
-	if !strings.Contains(lines, "chown -R "+user+":nginx "+base) {
-		t.Errorf("missing isolated chown in:\n%s", lines)
-	}
-	if !strings.Contains(lines, "chmod 0750 "+docroot) {
-		t.Errorf("missing docroot chmod 0750 in:\n%s", lines)
-	}
-	if !strings.Contains(lines, "php-fpm8.3 -t") {
-		t.Errorf("missing php-fpm8.3 -t in:\n%s", lines)
-	}
-
-	poolPath := filepath.Join(te.tmp, "etc/php/8.3/fpm/pool.d", domain+".conf")
-	poolBytes, err := os.ReadFile(poolPath)
-	if err != nil {
-		t.Fatalf("read pool config: %v", err)
-	}
-	pool := string(poolBytes)
-	for _, want := range []string{
-		"[" + domain + "]",
-		"user = " + user,
-		"group = " + user,
-		"listen = /run/php/php8.3-fpm-" + domain + ".sock",
-		"listen.owner = nginx",
-		"listen.group = nginx",
-		"listen.mode = 0660",
-		"pm = dynamic",
-	} {
-		if !strings.Contains(pool, want) {
-			t.Errorf("pool config missing %q:\n%s", want, pool)
-		}
-	}
-
-	// php-fpm -t failure rolls back both pool file and vhost.
-	failDomain := "failfpm.example.com"
-	te.runner.On("php-fpm8.3 -t", sys.Result{Stderr: []byte("bad pool")}, errors.New("exit 1"))
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: failDomain}); err == nil {
-		t.Fatalf("expected Add to fail when php-fpm8.3 -t fails")
-	}
-	if _, err := os.Stat(filepath.Join(te.tmp, "etc/php/8.3/fpm/pool.d", failDomain+".conf")); !os.IsNotExist(err) {
-		t.Errorf("expected failed pool file rolled back")
-	}
-	if _, err := os.Stat(te.mgr.Layout.Vhost(failDomain)); !os.IsNotExist(err) {
-		t.Errorf("expected failed vhost rolled back")
-	}
-	te.runner.On("php-fpm8.3 -t", sys.Result{}, nil)
-
-	// Remove deletes pool file, reloads php8.3-fpm + nginx, and deletes user.
-	te.runner.On("id "+user, sys.Result{Stdout: []byte("uid=999\n")}, nil)
-	before := len(te.runner.Calls())
-	te.svc.reloads = nil
-	if err := te.mgr.Remove(ctx, domain, RemoveOptions{Yes: true}); err != nil {
-		t.Fatalf("Remove: %v", err)
-	}
-	if _, err := os.Stat(poolPath); !os.IsNotExist(err) {
-		t.Errorf("pool file still exists after Remove")
-	}
-	wantReloads := []string{"reload php8.3-fpm", "reload nginx"}
-	if !slices.Equal(te.svc.reloads, wantReloads) {
-		t.Errorf("Remove reloads = %v, want %v", te.svc.reloads, wantReloads)
-	}
-	remLines := strings.Join(te.runner.Lines()[before:], "\n")
-	if !strings.Contains(remLines, "userdel "+user) {
-		t.Errorf("missing userdel in Remove:\n%s", remLines)
 	}
 }

@@ -12,7 +12,7 @@ import (
 
 func TestPHPInventoryUsesPersistedChanges(t *testing.T) {
 	root := t.TempDir()
-	store := state.Store{Root: root, SitesRootEnv: "/srv/www"}
+	store := state.Store{Root: root}
 	old := state.PHP{Ver: "8.3", FPMService: "php8.3-fpm"}
 	if err := store.WriteEnv(state.EnvInput{
 		Family: "debian", OSID: "ubuntu", OSVersion: "24.04",
@@ -83,7 +83,7 @@ func TestPHPInventoryFollowsConfiguredEnvFile(t *testing.T) {
 	writeEnv := func(phps ...state.PHP) {
 		t.Helper()
 		data, err := json.Marshal(state.Env{
-			Family: "debian", NginxConfDir: "/etc/nginx", SitesRoot: "/srv/www",
+			Family: "debian", NginxConfDir: "/etc/nginx",
 			WebUser: "www-data", PHP: phps,
 		})
 		if err != nil {

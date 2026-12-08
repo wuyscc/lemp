@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
@@ -105,9 +106,9 @@ func (e *cliEnv) runDoctor(jsonOut bool) error {
 
 	root := sys.NewRoot(e.root)
 	e.checkDisk(rep, root.String(), "/")
-	wwwPath := root.Path("var/www")
-	if _, err := os.Stat(wwwPath); err == nil {
-		e.checkDisk(rep, wwwPath, "/var/www")
+	meowHome := isolation.Home(e.root)
+	if _, err := os.Stat(meowHome); err == nil {
+		e.checkDisk(rep, meowHome, isolation.Home(""))
 	}
 
 	if _, err := os.Stat(e.state.File()); err != nil {

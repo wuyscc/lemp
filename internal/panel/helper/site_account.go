@@ -85,7 +85,6 @@ func (s *Server) isolationHost() isolation.Host {
 		Txn:        s.txn(),
 		PHP:        s.cfg.PHP,
 		PHPService: s.phpService,
-		SitesRoot:  s.cfg.SitesRoot,
 		Labels:     helperDistro{s: s},
 	}
 }
@@ -98,7 +97,7 @@ func (s *Server) siteManager() *site.Manager {
 		Layout:    host.Layout,
 		State:     state.Store{Root: s.cfg.Root},
 		Txn:       host.Txn,
-		Env:       state.Env{PHP: s.cfg.PHP, WebUser: s.cfg.WebUser, SitesRoot: s.cfg.SitesRoot},
+		Env:       state.Env{PHP: s.cfg.PHP, WebUser: s.cfg.WebUser},
 		Isolation: &host,
 		Accounts:  s.accounts(),
 		Lookup:    s.cfg.LookupUser,

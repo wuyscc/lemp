@@ -228,11 +228,9 @@ func ValidSetting(key, val string) bool {
 // ErrNotRegular is returned by Read when the vhost is not a regular file.
 var ErrNotRegular = errors.New("vhost is not a regular file")
 
-// Vhosts is a vhost directory (conf.d). SitesRoot is the default base dir
-// returned by Get(domain, "root") when a vhost has no "# root:" header line.
+// Vhosts is a vhost directory (conf.d).
 type Vhosts struct {
-	Dir       string
-	SitesRoot string
+	Dir string
 }
 
 // In is the vhost directory of an nginx layout.
@@ -358,13 +356,6 @@ type ImportCandidate struct {
 	SSL        bool
 	Importable bool
 	Reason     string
-}
-
-// ScanImportable classifies an installer vhost as importable by the panel or
-// explains why it cannot be imported. The panel supports sites whose base dir
-// is <sitesRoot>/<domain> and whose doc root is inside it.
-func ScanImportable(domain string, v Vhost, sitesRoot string, hasPHP func(string) bool) ImportCandidate {
-	return ScanImportableAt(domain, v, path.Join(sitesRoot, domain), hasPHP)
 }
 
 // ScanImportableAt classifies a vhost whose files live under siteBase.

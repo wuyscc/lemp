@@ -12,8 +12,8 @@ import (
 // laravel_new create a new site and refuse an existing vhost, so they require
 // the domain to be free; the panel imports the site afterwards (site.scan).
 var toolCatalog = []ToolSpec{
-	{ID: ToolWPInstall, Domain: "new", PHP: true, PMA: true, Admin: true},
-	{ID: ToolLaravelNew, Domain: "new", PHP: true, DB: true, PMA: true},
+	{ID: ToolWPInstall, Domain: "new", PHP: true, Admin: true},
+	{ID: ToolLaravelNew, Domain: "new", PHP: true, DB: true},
 	{ID: ToolPMAInstall},
 	{ID: ToolPMAAttach, Domain: "site"},
 	{ID: ToolPMARemove},
@@ -91,8 +91,6 @@ func CheckToolRunArgs(a ToolRunArgs) *Error {
 		return toolFieldErr("php", "not used by this tool")
 	case !sp.DB && a.DB:
 		return toolFieldErr("db", "not used by this tool")
-	case !sp.PMA && a.PMA:
-		return toolFieldErr("pma", "not used by this tool")
 	case !sp.Admin && a.Admin != nil:
 		return toolFieldErr("admin", "not used by this tool")
 	case !sp.Settings && a.Settings != nil:

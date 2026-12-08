@@ -104,7 +104,6 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.SitesRoot = se.www
 	e.WebUser = isolation.WebUser
 	e.PHP = []state.PHP{
 		{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/x", PoolDir: se.pool83, IniDir: filepath.Join(base, "83", "conf.d"), SockDir: "/run/php"},
@@ -130,7 +129,7 @@ func newSiteEnv(t *testing.T) *siteEnv {
 		Lookup: lookup,
 	}
 	srv, err := helper.New(helper.Config{Root: base, Units: rpc.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
-		SitesRoot: se.www, SessionDir: sess, CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme, LookupUser: lookup, Accounts: prov})
+		CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme, LookupUser: lookup, Accounts: prov})
 	if err != nil {
 		t.Fatal(err)
 	}

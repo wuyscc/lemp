@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/php"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
@@ -34,6 +35,9 @@ func TestStackStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(confDir, "site.example.conf"), []byte("# meow-lemp: type=php php=8.3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := isolation.RegistryAt(tmp).Put(isolation.Entry{Domain: "site.example", User: "s_site_example", ID: "s1", UID: 1000, State: isolation.StateActive}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -61,9 +65,8 @@ func TestStackStatus(t *testing.T) {
 	stk.Info = info
 	stk.Distro = d
 	stk.Env = &state.Env{
-		SitesRoot: "/var/www",
-		DB:        state.DB{Engine: "mariadb", Service: "mariadb"},
-		PHP:       []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}},
+		DB:  state.DB{Engine: "mariadb", Service: "mariadb"},
+		PHP: []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}},
 	}
 
 	if err := stk.Status(context.Background()); err != nil {
@@ -194,13 +197,13 @@ func TestStackIsolationWiring(t *testing.T) {
 	info, d := newTestDistro(t, tmp, fake)
 	stk := New(Options{Root: tmp, Runner: fake, UI: ui.New(ui.Options{Out: &bytes.Buffer{}, Runner: fake})})
 	stk.Info, stk.Distro = info, d
-	stk.Env = &state.Env{SitesRoot: "/var/www", PHP: []state.PHP{{Ver: "8.3"}}}
+	stk.Env = &state.Env{PHP: []state.PHP{{Ver: "8.3"}}}
 
 	host := stk.Isolation()
 	if host.Labels != d {
 		t.Errorf("Labels = %v, want the distro", host.Labels)
 	}
-	if host.Root != tmp || host.SitesRoot != stk.Site().GetRoot() || len(host.PHP) != 1 {
+	if host.Root != tmp || len(host.PHP) != 1 {
 		t.Errorf("host = %+v", host)
 	}
 	if m := stk.Site(); m.Isolation == nil || m.Isolation.Labels != d {

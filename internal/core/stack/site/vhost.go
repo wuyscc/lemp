@@ -51,7 +51,7 @@ func (d Vhosts) List() ([]string, error) {
 
 // Get reads a header value ("type", "php", or "root") from domain's vhost.
 // For "php", "-" is returned as "". For "root", if "# root:" is absent, it
-// defaults to filepath.Join(SitesRoot, domain) (with SitesRoot defaulting to "/var/www").
+// defaults to /meow/<domain>/public_html.
 func (d Vhosts) Get(domain, key string) (string, error) {
 	s, err := d.readOurs(domain)
 	if err != nil {
@@ -67,11 +67,7 @@ func (d Vhosts) Get(domain, key string) (string, error) {
 		if v.Base != "" {
 			return v.Base, nil
 		}
-		root := d.SitesRoot
-		if root == "" {
-			root = "/var/www"
-		}
-		return filepath.Join(root, domain), nil
+		return filepath.Join("/meow", domain, "public_html"), nil
 	default:
 		return "", fmt.Errorf("unknown vhost key %q", key)
 	}

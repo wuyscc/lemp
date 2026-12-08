@@ -102,7 +102,7 @@ const (
 )
 
 func isoOptions() site.AddOptions {
-	return site.AddOptions{Domain: isoDomain, Isolated: true, DB: true}
+	return site.AddOptions{Domain: isoDomain, DB: true}
 }
 
 func TestNewLaravelIsolated(t *testing.T) {

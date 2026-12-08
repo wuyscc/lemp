@@ -68,15 +68,17 @@ func TestIsolationNeedsRoot(t *testing.T) {
 	}
 }
 
-func TestSiteAddIsolatedFlags(t *testing.T) {
+func TestSiteAddRemovedFlags(t *testing.T) {
 	root, r := setupIsolationRoot(t)
 	h := testHost(root, nil, false, r)
 	for _, tc := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"site", "add", "a.example.com", "--user", "alice"}, "--user needs --isolated"},
-		{[]string{"site", "add", "a.example.com", "--isolated"}, "Run 'sudo meow install' first."},
+		{[]string{"site", "add", "a.example.com", "--isolated"}, "unknown flag: --isolated"},
+		{[]string{"site", "add", "a.example.com", "--root", "/srv/a"}, "unknown flag: --root"},
+		{[]string{"site", "add", "a.example.com", "--pma"}, "unknown flag: --pma"},
+		{[]string{"site", "add", "a.example.com", "--user", "alice"}, "Run 'sudo meow install' first."},
 	} {
 		code, out, errs := runWith(h, tc.args...)
 		if code == 0 || !strings.Contains(out+errs, tc.want) {
@@ -88,7 +90,7 @@ func TestSiteAddIsolatedFlags(t *testing.T) {
 	}
 }
 
-func TestAppInstallIsolatedFlags(t *testing.T) {
+func TestAppInstallRemovedFlags(t *testing.T) {
 	root, r := setupIsolationRoot(t)
 	h := testHost(root, nil, false, r)
 	for _, app := range [][]string{{"wp", "install"}, {"laravel", "new"}} {
@@ -96,8 +98,9 @@ func TestAppInstallIsolatedFlags(t *testing.T) {
 			args []string
 			want string
 		}{
-			{[]string{"--user", "alice"}, "--user needs --isolated"},
-			{[]string{"--isolated"}, "Run 'sudo meow install' first."},
+			{[]string{"--isolated"}, "unknown flag: --isolated"},
+			{[]string{"--pma"}, "unknown flag: --pma"},
+			{[]string{"--user", "alice"}, "Run 'sudo meow install' first."},
 		} {
 			args := append(append(slices.Clone(app), "a.example.com"), tc.args...)
 			code, out, errs := runWith(h, args...)

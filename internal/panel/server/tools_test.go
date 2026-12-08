@@ -82,12 +82,12 @@ func TestToolsRunProxy(t *testing.T) {
 		return nil, false
 	}
 	pw := "Sup3r-secret-pw"
-	code, out := se.req(t, "POST", "/api/v1/tools/wp_install/run", map[string]any{"domain": "wp.example.com", "php": "8.3", "pma": true,
+	code, out := se.req(t, "POST", "/api/v1/tools/wp_install/run", map[string]any{"domain": "wp.example.com", "php": "8.3",
 		"admin": map[string]any{"user": "admin", "email": "a@example.com", "password": pw, "title": "Blog"}})
 	if code != 202 || out["data"].(map[string]any)["job"] != "0123456789abcdef" {
 		t.Fatalf("%d %v", code, out)
 	}
-	if got.Tool != rpc.ToolWPInstall || got.Domain != "wp.example.com" || got.PHP != "8.3" || !got.PMA || got.Admin == nil || got.Admin.Password != pw {
+	if got.Tool != rpc.ToolWPInstall || got.Domain != "wp.example.com" || got.PHP != "8.3" || got.Admin == nil || got.Admin.Password != pw {
 		t.Fatalf("args %+v", got)
 	}
 	// audit: who and which tool, never the body

@@ -11,7 +11,7 @@ func TestLoadSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Family != "debian" || e.NginxConfDir != "/etc/nginx" || e.SitesRoot != "/var/www" || e.WebUser != "www-data" ||
+	if e.Family != "debian" || e.NginxConfDir != "/etc/nginx" || e.WebUser != "www-data" ||
 		len(e.PHP) != 1 || e.PHP[0].Ver != "8.3" || e.PHP[0].FPMService != "php8.3-fpm" || e.DB.Engine != "mariadb" || e.DB.Service != "mariadb" {
 		t.Errorf("%+v", e)
 	}
@@ -37,7 +37,7 @@ func TestLoadDefaultsRHEL(t *testing.T) {
 
 func TestLoadDefaultsDebian(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "e.json")
-	os.WriteFile(p, []byte(`{"family":"debian","nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","web_user":"nginx",
+	os.WriteFile(p, []byte(`{"family":"debian","nginx_conf_dir":"/etc/nginx","web_user":"nginx",
 		"php":[{"ver":"8.1","fpm_service":"php8.1-fpm"}]}`), 0o600)
 	e, err := Load(p)
 	if err != nil {
@@ -52,14 +52,12 @@ func TestLoadDefaultsDebian(t *testing.T) {
 
 func TestLoadRejects(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "e.json")
-	base := `"nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","web_user":"nginx"`
+	base := `"nginx_conf_dir":"/etc/nginx","web_user":"nginx"`
 	for _, body := range []string{
 		`{"family":"bsd",` + base + `}`,
-		`{"family":"debian","nginx_conf_dir":"/etc/nginx","sites_root":"var/www","web_user":"nginx"}`,
-		`{"family":"debian","nginx_conf_dir":"/etc/nginx","sites_root":"/","web_user":"nginx"}`,
-		`{"family":"debian","nginx_conf_dir":"/etc/nginx/","sites_root":"/var/www","web_user":"nginx"}`,
-		`{"family":"debian","nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","web_user":"ng inx"}`,
-		`{"family":"debian","nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","web_user":"nginx\nuser=root"}`,
+		`{"family":"debian","nginx_conf_dir":"/etc/nginx/","web_user":"nginx"}`,
+		`{"family":"debian","nginx_conf_dir":"/etc/nginx","web_user":"ng inx"}`,
+		`{"family":"debian","nginx_conf_dir":"/etc/nginx","web_user":"nginx\nuser=root"}`,
 		`{"family":"debian",` + base + `,"php":[{"ver":"8.3;x","fpm_service":"php8.3-fpm"}]}`,
 		`{"family":"debian",` + base + `,"php":[{"ver":"8.3","fpm_service":"php8.3-fpm","sock_dir":"run/php"}]}`,
 		`{"family":"debian",` + base + `,"php":[{"ver":"8.3","fpm_service":"php8.3-fpm","pool_dir":"/etc/php/../x"}]}`,
@@ -112,7 +110,7 @@ func TestLoadDBDefaults(t *testing.T) {
 }
 
 func TestLoadRejectsBadDB(t *testing.T) {
-	base := `{"family":"debian","nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","web_user":"nginx","db":`
+	base := `{"family":"debian","nginx_conf_dir":"/etc/nginx","web_user":"nginx","db":`
 	for _, db := range []string{
 		`{"engine":"postgres","service":"postgresql"}`,
 		`{"engine":"mysql","service":"mysql","socket":"run/mysqld.sock"}`,

@@ -82,11 +82,11 @@ func setupInstalledRoot(t *testing.T, root string) {
 		"family":         "debian",
 		"os":             "ubuntu 24.04",
 		"nginx_conf_dir": filepath.Join(root, "etc/nginx"),
-		"sites_root":     filepath.Join(root, "var/www"),
 		"web_user":       "nginx",
 		"php": []map[string]any{{
 			"ver":         "8.3",
 			"fpm_service": "php8.3-fpm",
+			"ini_dir":     filepath.Join(root, "etc/php/8.3/fpm/conf.d"),
 		}},
 		"db": map[string]any{
 			"engine":  "mariadb",

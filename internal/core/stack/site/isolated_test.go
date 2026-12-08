@@ -200,7 +200,6 @@ func TestAddIsolatedPHP(t *testing.T) {
 	hookAt := -1
 	res, err := te.mgr.Add(context.Background(), AddOptions{
 		Domain:   isoDomain,
-		Isolated: true,
 		AppHook: func(_ context.Context, s Site) error {
 			hookAt = len(te.runner.Lines())
 			if s.Base != p.Code || s.DocRoot != p.Code || s.User != "s_a_example_com" {
@@ -301,7 +300,7 @@ func TestAddIsolatedDefaultIndexAndChosenUser(t *testing.T) {
 	te := newTestEnv(t, false)
 	enableIsolation(t, te)
 	p := isoPaths(t, te)
-	res, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, User: "alice", PHP: "8.2"})
+	res, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, User: "alice", PHP: "8.2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +319,7 @@ func TestAddIsolatedLaravelServesPublic(t *testing.T) {
 	te := newTestEnv(t, false)
 	enableIsolation(t, te)
 	p := isoPaths(t, te)
-	res, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, Type: "laravel"})
+	res, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Type: "laravel"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +336,7 @@ func TestAddIsolatedStaticHasNoPool(t *testing.T) {
 	te := newTestEnv(t, false)
 	enableIsolation(t, te)
 	p := isoPaths(t, te)
-	res, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, Type: "static"})
+	res, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Type: "static"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +371,7 @@ func TestAddIsolatedReadsSiteIni(t *testing.T) {
 	if err := os.WriteFile(p.PHPIni, []byte("memory_limit = 256M\nopen_basedir = /\n"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain}); err != nil {
 		t.Fatal(err)
 	}
 	pool := readFile(t, isoPoolFile(te, "8.3"))
@@ -395,11 +394,7 @@ func TestAddIsolatedRejections(t *testing.T) {
 		opts AddOptions
 		want string
 	}{
-		{"user without isolated", AddOptions{Domain: isoDomain, User: "alice"}, "--user needs --isolated"},
-		{"isolated with root", AddOptions{Domain: isoDomain, Isolated: true, Root: filepath.Join(te.tmp, "srv")}, "--root"},
-		// The site's code would run on phpMyAdmin's origin.
-		{"isolated with pma", AddOptions{Domain: isoDomain, Isolated: true, PMA: true}, "--pma cannot be used with --isolated"},
-		{"not enabled", AddOptions{Domain: isoDomain, Isolated: true}, "Run 'sudo meow install' first."},
+		{"not enabled", AddOptions{Domain: isoDomain}, "Run 'sudo meow install' first."},
 	}
 	for _, tc := range cases {
 		_, err := te.mgr.Add(ctx, tc.opts)
@@ -413,7 +408,7 @@ func TestAddIsolatedRejections(t *testing.T) {
 	if err := os.WriteFile(te.mgr.Layout.MainConf(), []byte("user nginx;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true}); err == nil || !strings.Contains(err.Error(), "sudo meow install") {
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain}); err == nil || !strings.Contains(err.Error(), "sudo meow install") {
 		t.Errorf("reverted nginx.conf: err = %v", err)
 	}
 	if lines := te.runner.Lines(); len(lines) != 0 {
@@ -430,7 +425,7 @@ func TestAddIsolatedRejections(t *testing.T) {
 func TestAddIsolatedDryRunChangesNothing(t *testing.T) {
 	te := newTestEnv(t, true)
 	enableIsolation(t, te)
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain}); err != nil {
 		t.Fatal(err)
 	}
 	if lines := te.runner.Lines(); len(lines) != 0 {
@@ -472,7 +467,7 @@ func TestAddIsolatedFailureLeavesNothing(t *testing.T) {
 				}
 				return nil
 			}
-			if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, AppHook: hook}); err == nil {
+			if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, AppHook: hook}); err == nil {
 				t.Fatal("Add succeeded")
 			}
 			if e, ok, err := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || err != nil {
@@ -494,7 +489,7 @@ func TestAddIsolatedFailureLeavesNothing(t *testing.T) {
 			}
 
 			te.runner.On(step, sys.Result{}, nil)
-			if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+			if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain}); err != nil {
 				t.Fatalf("retry: %v", err)
 			}
 		})
@@ -525,7 +520,7 @@ func TestAddIsolatedActivateFailureDropsTheConfig(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { _ = os.Chmod(regDir, 0o755) })
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err == nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain}); err == nil {
 		t.Fatal("Add succeeded")
 	}
 	if nginxReloads != 2 {
@@ -541,87 +536,6 @@ func TestAddIsolatedActivateFailureDropsTheConfig(t *testing.T) {
 	}
 }
 
-// An ordinary site named meow-<d> has the pool file and section of the
-// isolated site <d>, so neither may be added over the other.
-func TestIsolatedAndOrdinaryPoolsNeverCollide(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("isolated after ordinary", func(t *testing.T) {
-		te := newTestEnv(t, false)
-		acc := enableIsolation(t, te)
-		if _, err := te.mgr.Add(ctx, AddOptions{Domain: "meow-" + isoDomain, PHP: "8.2"}); err != nil {
-			t.Fatal(err)
-		}
-		pool := isoPoolFile(te, "8.2")
-		before := readFile(t, pool)
-		n := len(te.runner.Lines())
-		_, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true})
-		if err == nil || !strings.Contains(err.Error(), pool) {
-			t.Fatalf("err = %v, want it to name %s", err, pool)
-		}
-		if got := readFile(t, pool); got != before {
-			t.Errorf("pool overwritten:\n%s", got)
-		}
-		if lines := te.runner.Lines()[n:]; len(lines) != 0 {
-			t.Errorf("ran %q", lines)
-		}
-		if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || acc.uids["s_a_example_com"] != 0 {
-			t.Errorf("registered=%v accounts=%v", ok, acc.uids)
-		}
-		if _, err := os.Stat(isolation.Home(te.tmp)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("home created: %v", err)
-		}
-	})
-
-	t.Run("ordinary after isolated", func(t *testing.T) {
-		te := newTestEnv(t, false)
-		enableIsolation(t, te)
-		if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
-			t.Fatal(err)
-		}
-		pool := isoPoolFile(te, "8.3")
-		before := readFile(t, pool)
-		for _, ver := range []string{"8.3", "8.2"} {
-			_, err := te.mgr.Add(ctx, AddOptions{Domain: "meow-" + isoDomain, PHP: ver})
-			if err == nil || !strings.Contains(err.Error(), isoDomain) {
-				t.Errorf("PHP %s: err = %v", ver, err)
-			}
-		}
-		if got := readFile(t, pool); got != before {
-			t.Errorf("pool overwritten:\n%s", got)
-		}
-		if _, err := os.Stat(te.mgr.Layout.Vhost("meow-" + isoDomain)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("vhost written: %v", err)
-		}
-	})
-}
-
-// A static or panel site meow-<d> has no pool of its own, but removing it
-// takes out meow-<d>.conf in every PHP version, which is the pool of <d>.
-func TestRemovingMeowNamedSiteKeepsTheIsolatedPool(t *testing.T) {
-	ctx := context.Background()
-	te := newTestEnv(t, false)
-	enableIsolation(t, te)
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
-		t.Fatal(err)
-	}
-	pool := isoPoolFile(te, "8.3")
-	before := readFile(t, pool)
-	other := "meow-" + isoDomain
-	if err := te.mgr.vhosts().Write(other, "panel", "8.3", filepath.Join(te.tmp, "var/www", other), "server {\n    server_name "+other+";\n}\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := te.mgr.Remove(ctx, other, RemoveOptions{Yes: true}); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, pool); got != before {
-		t.Errorf("pool changed:\n%s", got)
-	}
-	if _, err := os.Stat(te.mgr.Layout.Vhost(other)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("vhost of %s kept: %v", other, err)
-	}
-}
-
 // The other order: a static site meow-<d> has no pool to collide with, but
 // removing it later would delete the pool of <d>.
 func TestAddIsolatedRefusesWhenAMeowNamedVhostExists(t *testing.T) {
@@ -631,7 +545,7 @@ func TestAddIsolatedRefusesWhenAMeowNamedVhostExists(t *testing.T) {
 	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "meow-" + isoDomain, Type: "static"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true})
+	_, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain})
 	if err == nil || !strings.Contains(err.Error(), te.mgr.Layout.Vhost("meow-"+isoDomain)) {
 		t.Fatalf("err = %v", err)
 	}
@@ -646,7 +560,7 @@ func TestIsolatedAddAndFixNeedProtectedHardlinks(t *testing.T) {
 	ctx := context.Background()
 	te := newTestEnv(t, false)
 	enableIsolation(t, te)
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain}); err != nil {
 		t.Fatal(err)
 	}
 	f := filepath.Join(te.tmp, "proc/sys/fs/protected_hardlinks")
@@ -657,7 +571,7 @@ func TestIsolatedAddAndFixNeedProtectedHardlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := len(te.runner.Lines())
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "b.example.com", Isolated: true}); err == nil || !strings.Contains(err.Error(), "protected_hardlinks") {
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "b.example.com"}); err == nil || !strings.Contains(err.Error(), "protected_hardlinks") {
 		t.Errorf("add: err = %v", err)
 	}
 	if err := te.mgr.Fix(ctx, isoDomain, FixOptions{Yes: true}); err == nil || !strings.Contains(err.Error(), "protected_hardlinks") {
@@ -675,7 +589,7 @@ func TestAddIsolatedWarnsAboutAPCu(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(te.tmp, "etc/php/8.3/fpm/conf.d/20-apcu.ini"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain}); err != nil {
 		t.Fatal(err)
 	}
 	if out := te.out.String() + te.errOut.String(); !strings.Contains(out, "APCu") || !strings.Contains(out, "8.3") {
@@ -702,7 +616,7 @@ func TestAddIsolatedDropSticksWhenTheCheckFails(t *testing.T) {
 			te.runner.On("php-fpm8.3 -t", sys.Result{}, errors.New("another pool is broken"))
 		}
 	}
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err == nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain}); err == nil {
 		t.Fatal("Add succeeded")
 	}
 	for _, f := range []string{te.mgr.Layout.Vhost(isoDomain), isoPoolFile(te, "8.3")} {
@@ -739,7 +653,7 @@ func TestAddIsolatedKeepsTheAccountOfAPoolLeftBehind(t *testing.T) {
 			}
 		}
 	}
-	_, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true})
+	_, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain})
 	if err == nil || !strings.Contains(err.Error(), isoPoolFile(te, "8.3")) || !strings.Contains(err.Error(), "is kept") {
 		t.Fatalf("err = %v", err)
 	}
@@ -774,7 +688,7 @@ func TestAddIsolatedKillsWhatTheAppHookLeft(t *testing.T) {
 		hookAt = len(te.runner.Calls())
 		return nil
 	}
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, AppHook: hook}); err != nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, AppHook: hook}); err != nil {
 		t.Fatal(err)
 	}
 	after := te.runner.Calls()[hookAt:]
@@ -815,7 +729,7 @@ func TestAddIsolatedFailureKillsBeforeUserdel(t *testing.T) {
 	te := newTestEnv(t, false)
 	enableIsolation(t, te)
 	hook := func(context.Context, Site) error { return errors.New("composer failed") }
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, AppHook: hook}); err == nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, AppHook: hook}); err == nil {
 		t.Fatal("expected an error")
 	}
 	calls := te.runner.Calls()

@@ -11,11 +11,10 @@ import (
 func TestVhostHeaderWriteReadAndList(t *testing.T) {
 	tmp := t.TempDir()
 	confDir := filepath.Join(tmp, "nginx", "conf.d")
-	sitesRoot := filepath.Join(tmp, "www")
 	if err := os.MkdirAll(confDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	v := Vhosts{Dir: confDir, SitesRoot: sitesRoot}
+	v := Vhosts{Dir: confDir}
 
 	bodyA := "server {\n    server_name a.example.com www.a.example.com;\n    error_log /x;\n}\n"
 	if err := v.Write("a.example.com", "php", "8.3", "/srv/a", bodyA); err != nil {
@@ -78,10 +77,6 @@ func TestVhostHeaderWriteReadAndList(t *testing.T) {
 	phpVer, err := v.Get("old.example.com", "php")
 	if err != nil || phpVer != "8.2" {
 		t.Fatalf("old php = %q, %v", phpVer, err)
-	}
-	root, err := v.Get("old.example.com", "root")
-	if err != nil || root != filepath.Join(sitesRoot, "old.example.com") {
-		t.Fatalf("old root = %q, %v", root, err)
 	}
 
 	// foreign and missing refusal

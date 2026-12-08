@@ -65,7 +65,6 @@ type Host struct {
 	Txn        *txn.Txn
 	PHP        []state.PHP // Ver, IniDir
 	PHPService func(ver string) string
-	SitesRoot  string  // without the Root prefix
 	Labels     Labeler // may be nil
 }
 

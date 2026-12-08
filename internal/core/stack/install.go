@@ -272,9 +272,6 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress
 		}
 		phpEntries = append(phpEntries, s.phpEntry(ver))
 	}
-	if err := d.SELinux(ctx, s.opts.State.SitesRoot()); err != nil {
-		return state.EnvInput{}, fmt.Errorf("configuring SELinux: %w", err)
-	}
 
 	return state.EnvInput{
 		Family:    s.Info.Family,
@@ -315,7 +312,6 @@ func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool, p
 			return InstallResult{}, fmt.Errorf("marking the stack installed: %w", err)
 		}
 		store := s.opts.State
-		store.SitesRootEnv = s.Env.SitesRoot
 		if err := store.WriteInstalled(false); err != nil {
 			return InstallResult{}, fmt.Errorf("marking the stack installed: %w", err)
 		}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/pma"
 	"meow/internal/core/stack/site"
@@ -43,6 +44,9 @@ func TestShowOracleParity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(confDir, "a.example.com.conf"), []byte(vhost), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := isolation.RegistryAt(tmp).Put(isolation.Entry{Domain: "a.example.com", User: "s_a_example_com", ID: "s1", UID: 1000, State: isolation.StateActive}); err != nil {
+		t.Fatal(err)
+	}
 
 	fake := sys.NewFake()
 	fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.26.2\n")}, nil)
@@ -60,7 +64,7 @@ func TestShowOracleParity(t *testing.T) {
 	layout := nginx.At(tmp)
 	siteMgr := &site.Manager{
 		Layout: layout,
-		Env:    state.Env{SitesRoot: "/var/www"},
+		State:  state.Store{Root: tmp},
 	}
 	pmaMgr := &pma.Manager{Root: tmp, Layout: layout}
 

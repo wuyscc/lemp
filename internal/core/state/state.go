@@ -16,11 +16,10 @@ import (
 // Store is meow's installed state: the key=value state file and the env.json
 // contract the panel reads. Port of init/lib/state.sh.
 type Store struct {
-	Root         string           // prefixes default paths (tests); "" = real /
-	EnvPath      string           // explicit env.json path; bypasses Root
-	SitesRootEnv string           // value of MEOW_SITES_ROOT, passed in by the caller
-	Version      string           // recorded by WriteInstalled
-	Now          func() time.Time // nil = time.Now
+	Root    string           // prefixes default paths (tests); "" = real /
+	EnvPath string           // explicit env.json path; bypasses Root
+	Version string           // recorded by WriteInstalled
+	Now     func() time.Time // nil = time.Now
 }
 
 func (s Store) File() string { return sys.NewRoot(s.Root).Path("etc/meow-lemp/state") }
@@ -47,14 +46,8 @@ func (s Store) Get(key string) string {
 	return val
 }
 
-// Set replaces or appends key in the state file. sites_root is also mirrored
-// into an existing env.json (added if absent), leaving every other byte of it
-// untouched. An env.json that is not a valid JSON object is an error, where
-// bash would silently skip it.
+// Set replaces or appends key in the state file.
 func (s Store) Set(key, value string) error {
-	if key == "sites_root" && !cleanPath(value) {
-		return fmt.Errorf("sites_root %q must be a clean absolute path of plain characters", value)
-	}
 	var keep []string
 	if b, err := os.ReadFile(s.File()); err == nil {
 		for _, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
@@ -64,32 +57,7 @@ func (s Store) Set(key, value string) error {
 		}
 	}
 	keep = append(keep, key+"="+value)
-	if err := writeAtomic(s.File(), []byte(strings.Join(keep, "\n")+"\n")); err != nil {
-		return err
-	}
-	if key != "sites_root" {
-		return nil
-	}
-	b, err := os.ReadFile(s.EnvFile())
-	if err != nil {
-		return nil // no env.json (or unreadable): nothing to mirror
-	}
-	nb, err := setTopLevelString(b, "sites_root", value)
-	if err != nil {
-		return fmt.Errorf("update %s: %w", s.EnvFile(), err)
-	}
-	return writeAtomic(s.EnvFile(), nb)
-}
-
-// SitesRoot is the default base dir for new sites.
-func (s Store) SitesRoot() string {
-	if s.SitesRootEnv != "" {
-		return s.SitesRootEnv
-	}
-	if r := s.Get("sites_root"); r != "" {
-		return r
-	}
-	return "/var/www"
+	return writeAtomic(s.File(), []byte(strings.Join(keep, "\n")+"\n"))
 }
 
 // WriteInstalled starts the state file at the end of an install; no-op when dry.
@@ -101,7 +69,7 @@ func (s Store) WriteInstalled(dry bool) error {
 	if s.Now != nil {
 		now = s.Now
 	}
-	out := fmt.Sprintf("installed=%s\nversion=%s\nsites_root=%s\n", now().Format("2006-01-02"), s.Version, s.SitesRoot())
+	out := fmt.Sprintf("installed=%s\nversion=%s\n", now().Format("2006-01-02"), s.Version)
 	return writeAtomic(s.File(), []byte(out))
 }
 
@@ -130,7 +98,6 @@ type envOut struct {
 	Family       string   `json:"family"`
 	OS           string   `json:"os"`
 	NginxConfDir string   `json:"nginx_conf_dir"`
-	SitesRoot    string   `json:"sites_root"`
 	WebUser      string   `json:"web_user"`
 	PHP          []envPHP `json:"php"`
 	DB           *envDB   `json:"db"`
@@ -148,7 +115,7 @@ func (s Store) WriteEnv(in EnvInput) error {
 func (s Store) encodeEnv(in EnvInput) ([]byte, error) {
 	o := envOut{
 		Family: in.Family, OS: in.OSID + " " + in.OSVersion, NginxConfDir: in.NginxDir,
-		SitesRoot: s.SitesRoot(), WebUser: in.WebUser, PHP: []envPHP{},
+		WebUser: in.WebUser, PHP: []envPHP{},
 	}
 	for _, p := range in.PHP {
 		// An entry without a version is the bash loop's empty-string artifact
@@ -211,9 +178,6 @@ func (s Store) UpdatePHP(env *Env, phps []PHP) error {
 	}
 	in := env.ToInput()
 	in.PHP = phps
-	if s.SitesRootEnv == "" && s.Get("sites_root") == "" && env.SitesRoot != "" {
-		s.SitesRootEnv = env.SitesRoot
-	}
 	if err := s.WriteEnv(in); err != nil {
 		return err
 	}
@@ -221,55 +185,6 @@ func (s Store) UpdatePHP(env *Env, phps []PHP) error {
 	copy(cp, phps)
 	env.PHP = cp
 	return nil
-}
-
-// setTopLevelString sets a top-level string key in a JSON object (like jq
-// '.key = $v'), splicing bytes so every other byte is preserved. An existing
-// key's value is replaced in place; a missing key is appended as the last key.
-// Input that is not a valid JSON object is an error (bash silently skips it).
-func setTopLevelString(b []byte, key, value string) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(value); err != nil {
-		return nil, err
-	}
-	val := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
-	splice := func(start, end int, ins []byte) []byte {
-		out := append([]byte{}, b[:start]...)
-		out = append(out, ins...)
-		return append(out, b[end:]...)
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return nil, errors.New("not a JSON object")
-	}
-	lastEnd, n := int(dec.InputOffset()), 0
-	for dec.More() {
-		kt, err := dec.Token()
-		if err != nil {
-			return nil, err
-		}
-		var raw json.RawMessage
-		if err := dec.Decode(&raw); err != nil {
-			return nil, err
-		}
-		end := int(dec.InputOffset())
-		if kt.(string) == key {
-			return splice(end-len(raw), end, val), nil
-		}
-		lastEnd = end
-		n++
-	}
-	if _, err := dec.Token(); err != nil {
-		return nil, err
-	}
-	kv, _ := json.Marshal(key)
-	ins := append(append(kv, ':'), val...)
-	if n > 0 {
-		ins = append([]byte{','}, ins...)
-	}
-	return splice(lastEnd, lastEnd, ins), nil
 }
 
 // writeAtomic writes data to path via a temp file and rename, creating the

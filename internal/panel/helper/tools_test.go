@@ -139,7 +139,7 @@ func TestToolsDispatch(t *testing.T) {
 		a     rpc.ToolRunArgs
 		vhost bool
 	}{
-		{rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "wp.example.com", PHP: "8.2", PMA: true}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "wp.example.com", PHP: "8.2"}, false},
 		{rpc.ToolRunArgs{Tool: rpc.ToolLaravelNew, Domain: "app.example.com", DB: true}, false},
 		{rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall}, false},
 		{rpc.ToolRunArgs{Tool: rpc.ToolPMARemove}, false},
@@ -173,7 +173,7 @@ func TestToolsDirectCoreExecution(t *testing.T) {
 	if err := os.MkdirAll(envDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	envJSON := `{"os":"ubuntu","family":"debian","version":"24.04","web_user":"www-data","nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","php":[{"ver":"8.3","ini_dir":"/etc/php/8.3/fpm/conf.d","pool_dir":"/etc/php/8.3/fpm/pool.d","sock_dir":"/run/php","fpm_service":"php8.3-fpm"}]}`
+	envJSON := `{"os":"ubuntu","family":"debian","version":"24.04","web_user":"www-data","nginx_conf_dir":"/etc/nginx","php":[{"ver":"8.3","ini_dir":"/etc/php/8.3/fpm/conf.d","pool_dir":"/etc/php/8.3/fpm/pool.d","sock_dir":"/run/php","fpm_service":"php8.3-fpm"}]}`
 	if err := os.WriteFile(filepath.Join(envDir, "env.json"), []byte(envJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,6 @@ func TestToolsValidation(t *testing.T) {
 		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{}},
 		{Tool: rpc.ToolPMAInstall, Domain: "a.example.com"},
 		{Tool: rpc.ToolPMAInstall, PHP: "8.3"},
-		{Tool: rpc.ToolStatus, PMA: true},
 		{Tool: rpc.ToolPMAAttach},
 		{Tool: rpc.ToolPHPSet},
 		{Tool: rpc.ToolPHPSet, Settings: map[string]string{}},

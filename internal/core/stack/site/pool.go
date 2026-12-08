@@ -34,28 +34,12 @@ var DefaultPoolSpec = PoolSpec{
 	ConfName: defaultConfName,
 }
 
-// PanelPoolSpec is the meow-panel helper's per-site PHP-FPM pool layout
-// (<sockDir>/lemp-<domain>-php<XY>.sock, <poolDir>/lemp-<domain>.conf).
-var PanelPoolSpec = PoolSpec{
-	Header:   panelPoolHeader,
-	SockName: panelSockName,
-	ConfName: panelConfName,
-}
-
 func defaultSockName(phpVer, domain string) string {
 	return fmt.Sprintf("php%s-fpm-%s.sock", phpVer, domain)
 }
 
 func defaultConfName(domain string) string {
 	return domain + ".conf"
-}
-
-func panelSockName(phpVer, domain string) string {
-	return "lemp-" + domain + "-php" + strings.ReplaceAll(phpVer, ".", "") + ".sock"
-}
-
-func panelConfName(domain string) string {
-	return "lemp-" + domain + ".conf"
 }
 
 // SockPath returns the full unix socket path for phpVer and domain under sockDir.

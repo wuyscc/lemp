@@ -433,8 +433,6 @@ func TestNewRejectsOverlappingManagedDirs(t *testing.T) {
 		{Roots: []string{"/etc/opt/remi/php83/php.d"}, PHP: []state.PHP{{Ver: "8.3", IniDir: "/etc/opt/remi/php83/php.d"}}},
 		{Roots: []string{"/etc/nginx"}, HtpasswdDir: "/etc/nginx/lemp-htpasswd"},
 		{WebUser: "www-data\nuser = root"},
-		{SitesRoot: "/var/w w w"},
-		{Roots: []string{"/var/lib/lemp"}, SessionDir: "/var/lib/lemp/sessions"},
 		{Roots: []string{"/etc/letsencrypt/live"}, LEDir: "/etc/letsencrypt"},
 		{LEDir: "relative"},
 	} {

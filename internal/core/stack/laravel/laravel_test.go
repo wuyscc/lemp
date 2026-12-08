@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/composer"
 	"meow/internal/core/stack/db"
@@ -46,10 +47,24 @@ func (fakeDB) Provision(_ context.Context, name string) (db.Provisioned, error) 
 
 type fakeRunner struct {
 	cmds []sys.Cmd
+	uids map[string]bool
 }
 
 func (f *fakeRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 	f.cmds = append(f.cmds, c)
+	if f.uids == nil {
+		f.uids = map[string]bool{}
+	}
+	switch c.Name {
+	case "id", "getent":
+		if len(c.Args) > 0 && !f.uids[c.Args[len(c.Args)-1]] {
+			return sys.Result{}, &sys.ExitError{Cmd: c, Code: 1}
+		}
+	case "useradd", "meow":
+		if len(c.Args) > 0 {
+			f.uids[c.Args[len(c.Args)-1]] = true
+		}
+	}
 	if len(c.Args) >= 3 && c.Args[1] == "create-project" {
 		base := c.Args[3]
 		_ = os.MkdirAll(filepath.Join(base, "public"), 0o755)
@@ -75,8 +90,20 @@ func setupLaravel(t *testing.T, env map[string]string) (*Manager, string) {
 		Getenv: func(k string) string { return env[k] },
 	}
 	st := state.Store{
-		Root:         dir,
-		SitesRootEnv: filepath.Join(dir, "www"),
+		Root: dir,
+	}
+	ini := "/etc/php/8.3/fpm/conf.d"
+	for path, data := range map[string]string{
+		layout.MainConf(): "user meow-web;\n",
+		filepath.Join(layout.VhostDir(), "00-meow-isolation.conf"): "disable_symlinks if_not_owner;\n",
+		filepath.Join(ini, ".keep"):                               "",
+	} {
+		if path != filepath.Join(ini, ".keep") {
+			_ = os.MkdirAll(filepath.Dir(path), 0o755)
+			_ = os.WriteFile(path, []byte(data), 0o644)
+		} else {
+			_ = os.MkdirAll(filepath.Join(dir, ini), 0o755)
+		}
 	}
 	sMgr := &site.Manager{
 		Runner:   runner,
@@ -86,14 +113,27 @@ func setupLaravel(t *testing.T, env map[string]string) (*Manager, string) {
 		State:    st,
 		Txn:      tx,
 		Env: state.Env{
-			PHP:       []state.PHP{{Ver: "8.3"}},
-			DB:        state.DB{Engine: "mariadb"},
-			WebUser:   "nginx",
-			SitesRoot: filepath.Join(dir, "www"),
+			PHP:     []state.PHP{{Ver: "8.3"}},
+			DB:      state.DB{Engine: "mariadb"},
+			WebUser: "nginx",
 		},
 		PHPCfg: php.Cfg{Ini: php.Ini{D: fakeDistro{}, Root: dir}, Layout: layout},
 		DB:     fakeDB{},
 		Creds:  store,
+		Lookup: func(u string) (int, int, error) {
+			if runner.uids[u] {
+				return 1000, 1000, nil
+			}
+			return 0, 0, os.ErrNotExist
+		},
+		Isolation: &isolation.Host{
+			Runner:     runner,
+			Root:       dir,
+			Layout:     layout,
+			Txn:        tx,
+			PHP:        []state.PHP{{Ver: "8.3", IniDir: ini}},
+			PHPService: fakeDistro{}.PHPFPMService,
+		},
 	}
 
 	compBin := filepath.Join(dir, "composer")

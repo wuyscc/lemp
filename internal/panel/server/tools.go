@@ -107,7 +107,6 @@ func toolCatalog(ctx context.Context, e *state.Env, h *rpc.Client) []toolDef {
 		vers = append(vers, p.Version)
 	}
 	phpArg := toolArg{Name: "php", Type: "php", Label: "PHP version", Help: "Default: the installer's first PHP.", Options: vers}
-	pmaArg := toolArg{Name: "pma", Type: "bool", Label: "Enable phpMyAdmin on this site", Help: "Needs phpMyAdmin installed."}
 	hasDB := e.DB.Engine != ""
 
 	specs := rpc.ToolSpecs()
@@ -130,9 +129,6 @@ func toolCatalog(ctx context.Context, e *state.Env, h *rpc.Client) []toolDef {
 		}
 		if sp.DB && hasDB {
 			args = append(args, toolArg{Name: "db", Type: "bool", Label: "Create a database and user"})
-		}
-		if sp.PMA {
-			args = append(args, pmaArg)
 		}
 		if sp.Admin {
 			args = append(args, toolArg{Name: "admin", Type: "wp_admin", Label: "Create the admin account now", Help: "Leave the password empty to have one generated and shown once."})
@@ -167,7 +163,6 @@ type toolRunReq struct {
 	Domain   string            `json:"domain" validate:"omitempty,domain"`
 	PHP      string            `json:"php" validate:"max=8"`
 	DB       bool              `json:"db"`
-	PMA      bool              `json:"pma"`
 	Admin    *toolAdminReq     `json:"admin" validate:"omitempty"`
 	Settings map[string]string `json:"settings" validate:"max=32,dive,keys,max=64,endkeys,max=256"`
 }
@@ -194,7 +189,7 @@ func (t *tools) run(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	a := rpc.ToolRunArgs{Tool: id, Domain: in.Domain, PHP: in.PHP, DB: in.DB, PMA: in.PMA, Settings: in.Settings}
+	a := rpc.ToolRunArgs{Tool: id, Domain: in.Domain, PHP: in.PHP, DB: in.DB, Settings: in.Settings}
 	if in.Admin != nil {
 		a.Admin = &rpc.WPAdmin{User: in.Admin.User, Email: in.Admin.Email, Password: in.Admin.Password, Title: in.Admin.Title}
 	}

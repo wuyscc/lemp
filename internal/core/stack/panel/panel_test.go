@@ -116,7 +116,7 @@ func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
 		Prompter:  p,
 		Distro:    d,
 		Layout:    layout,
-		Vhosts:    site.Vhosts{Dir: layout.VhostDir(), SitesRoot: filepath.Join(root, "www")},
+		Vhosts:    site.Vhosts{Dir: layout.VhostDir()},
 		Txn:       tx,
 		Svc:       svcs,
 		Login:     &login.Manager{Layout: layout, Store: creds},

@@ -274,14 +274,14 @@ func (s *Server) runCoreTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writ
 		} else {
 			wpMgr.SkipCoreInstall = true
 		}
-		_, err := wpMgr.Install(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, PMA: a.PMA})
+		_, err := wpMgr.Install(ctx, site.AddOptions{Domain: a.Domain, PHP: ver})
 		return err
 	case rpc.ToolLaravelNew:
 		ver := a.PHP
 		if ver == "" {
 			ver = stk.DefaultPHP()
 		}
-		_, err := stk.Laravel().New(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, DB: a.DB, PMA: a.PMA})
+		_, err := stk.Laravel().New(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, DB: a.DB})
 		return err
 	default:
 		return fmt.Errorf("unknown tool %q", a.Tool)

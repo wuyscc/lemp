@@ -51,6 +51,7 @@ type Options struct {
 	DryRun    bool
 	OwnedFile string // optional override for db.OwnedFile when Root == ""
 	Accounts  isolation.Accounts
+	Lookup    func(string) (int, int, error)
 
 	// Optional configuration overrides (typically from CLI environment).
 	PMAVersion   string
@@ -298,10 +299,10 @@ func (s *Stack) Certbot() *certbot.Manager {
 // Isolation returns the host setup for isolated sites. EnsureDistro and LoadEnv
 // must have run.
 func (s *Stack) Isolation() isolation.Host {
-	return s.isolationHost(s.Site().GetRoot())
+	return s.isolationHost()
 }
 
-func (s *Stack) isolationHost(sitesRoot string) isolation.Host {
+func (s *Stack) isolationHost() isolation.Host {
 	var php []state.PHP
 	if s.Env != nil {
 		php = s.Env.PHP
@@ -313,7 +314,6 @@ func (s *Stack) isolationHost(sitesRoot string) isolation.Host {
 		Txn:        s.Txn(),
 		PHP:        php,
 		PHPService: s.Distro.PHPFPMService,
-		SitesRoot:  sitesRoot,
 		Labels:     s.Distro,
 	}
 }
@@ -350,10 +350,11 @@ func (s *Stack) Site() *site.Manager {
 		Creds:   creds,
 		PMA:      s.PMA(),
 		Accounts: s.opts.Accounts,
+		Lookup:   s.opts.Lookup,
 	}
 	// Without a distro there is no PHP-FPM service to name.
 	if s.Distro != nil {
-		host := s.isolationHost(m.GetRoot())
+		host := s.isolationHost()
 		m.Isolation = &host
 	}
 	return m

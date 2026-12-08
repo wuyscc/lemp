@@ -158,7 +158,7 @@ func newSiteFix(t *testing.T) *siteFix {
 		Units:       []string{"nginx", "php8.3-fpm"},
 		Roots:       []string{f.www},
 		NginxDir:    f.nginx, HtpasswdDir: f.htpasswd, CertDir: filepath.Join(base, "nginx", "lemp-certs"),
-		SitesRoot: f.www, SessionDir: f.sessions, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(),
+		WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(),
 		PHP:    []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: f.pool, IniDir: f.ini, SockDir: "/run/php"}},
 		Runner: f.fx,
 	})
@@ -596,7 +596,7 @@ func TestWriteAtomicRefusesManagedDirs(t *testing.T) {
 // --- sockets and sessions ---
 
 func TestSocketPerVersion(t *testing.T) {
-	s, err := New(Config{Runner: &fakeExec{}, SitesRoot: "/var/www", SessionDir: "/var/lib/lemp/sessions", WebUser: "nginx", PHP: []state.PHP{
+	s, err := New(Config{Runner: &fakeExec{}, WebUser: "nginx", PHP: []state.PHP{
 		{Ver: "8.3", SockDir: "/run/php"}, {Ver: "8.2", SockDir: "/run/php"}}})
 	if err != nil {
 		t.Fatal(err)

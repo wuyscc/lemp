@@ -11,6 +11,7 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/recover"
 	"github.com/gofiber/fiber/v3/middleware/requestid"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/panel/api"
@@ -199,7 +200,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Post("/certificates/:domain/renew", ce.renew)
 	v1.Delete("/certificates/:domain", ce.remove)
 	v1.Get("/search", search(db))
-	v1.Get("/system/metrics", metrics(sysinfo.New(e.SitesRoot)))
+	v1.Get("/system/metrics", metrics(sysinfo.New(isolation.Home(""))))
 	sv := &services{env: e, h: h}
 	v1.Get("/services", sv.list)
 	v1.Post("/services/:unit/test", sv.testConfig)

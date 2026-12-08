@@ -36,7 +36,7 @@ func newFileFix(t *testing.T) *fileFix {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Config{Root: base, AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, SitesRoot: f.www,
+	s, err := New(Config{Root: base, AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www},
 		WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), CronDir: filepath.Join(base, "cron.d"), Runner: &fakeExec{}})
 	if err != nil {
 		t.Fatal(err)

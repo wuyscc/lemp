@@ -162,18 +162,16 @@ func runHelper() {
 		Sealer: &secrets.Sealer{Path: secrets.DefaultKeyPath},
 	}
 	// Vhosts are written to <nginx_conf_dir>/conf.d, which the installer's nginx.conf includes.
-	// /var/lib/lemp holds the sessions dir and the DB ownership file (root-owned, 0755).
-	for _, d := range []string{filepath.Dir(cfg.SessionDir), filepath.Dir(cfg.OwnedFile)} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			log.Fatal(err)
-		}
+	// /var/lib/lemp holds the DB ownership file (root-owned, 0755).
+	if err := os.MkdirAll(filepath.Dir(cfg.OwnedFile), 0o755); err != nil {
+		log.Fatal(err)
 	}
 	// The backup dir itself (root-only, 0700) is created by the helper on first use;
 	// best-effort here since ProtectSystem=strict may make /var read-only.
 	if err := os.MkdirAll(filepath.Dir(cfg.BackupDir), 0o755); err != nil {
 		log.Printf("helper: create backup parent dir: %v", err)
 	}
-	for _, d := range []string{cfg.NginxDir, cfg.HtpasswdDir, cfg.SessionDir, cfg.CertDir} {
+	for _, d := range []string{cfg.NginxDir, cfg.HtpasswdDir, cfg.CertDir} {
 		if err := helper.EnsureDir(d, 0, 0); err != nil {
 			log.Fatal(err)
 		}

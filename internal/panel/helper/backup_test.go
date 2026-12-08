@@ -74,7 +74,7 @@ func newBkFix(t *testing.T) *bkFix {
 	owned := filepath.Join(base, "db-owned.json")
 	b, _ := json.Marshal(defaultOwned)
 	os.WriteFile(owned, b, 0o600)
-	s, err := New(Config{Root: base, AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, SitesRoot: f.www, WebUser: isolation.WebUser,
+	s, err := New(Config{Root: base, AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, WebUser: isolation.WebUser,
 		WebUID: os.Getuid(), WebGID: os.Getgid(), DB: mariadbDB, OwnedFile: owned, BackupDir: f.dir, Runner: f.x})
 	if err != nil {
 		t.Fatal(err)

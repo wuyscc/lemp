@@ -68,17 +68,6 @@ func ValidAbsBaseDir(p string) bool {
 // Deprecated: Use ValidAbsBaseDir.
 func ValidRoot(p string) bool { return ValidAbsBaseDir(p) }
 
-func trimRoot(p string) string {
-	if p == "" {
-		return ""
-	}
-	t := strings.TrimRight(p, "/")
-	if t == "" {
-		return "/"
-	}
-	return t
-}
-
 func (m *Manager) sockDir(ver string) string {
 	if m.Distro != nil {
 		return filepath.Dir(m.Distro.PHPSock(ver))
@@ -112,28 +101,6 @@ func (m *Manager) poolDir(ver string) string {
 		}
 	}
 	return filepath.Join(m.State.Root, dir)
-}
-
-func (m *Manager) sitePHPSock(ver, domain string) string {
-	return PoolSockPath(m.sockDir(ver), ver, domain)
-}
-
-func (m *Manager) sitePoolFile(ver, domain string) string {
-	return PoolConfPath(m.poolDir(ver), domain)
-}
-
-func (m *Manager) ensureSiteUser(ctx context.Context, siteUser string) error {
-	if m.drySkip("Creating system user " + siteUser) {
-		return nil
-	}
-	return sys.EnsureSystemUser(ctx, m.runner(), siteUser, "")
-}
-
-func (m *Manager) removeSiteUser(ctx context.Context, siteUser string) error {
-	if m.drySkip("Removing system user " + siteUser) {
-		return nil
-	}
-	return sys.RemoveSystemUser(ctx, m.runner(), siteUser)
 }
 
 // Distro is what site management needs from the distro adapter.
@@ -171,13 +138,9 @@ type AddOptions struct {
 	Domain  string
 	Type    string
 	PHP     string
-	Root    string
 	DB      bool
-	PMA     bool
+	User    string // the account of the site; empty picks one
 	AppHook func(ctx context.Context, s Site) error
-
-	Isolated bool   // give the site its own account and tree under /meow
-	User     string // the account of an isolated site; empty picks one
 }
 
 // AddResult is returned by Manager.Add.
@@ -227,15 +190,8 @@ type Manager struct {
 	Lookup    func(name string) (uid, gid int, err error) // nil = os/user
 }
 
-func (m *Manager) webUser() string {
-	if m.Env.WebUser != "" {
-		return m.Env.WebUser
-	}
-	return nginx.WebUser
-}
-
 func (m *Manager) vhosts() Vhosts {
-	return Vhosts{Dir: m.Layout.VhostDir(), SitesRoot: m.GetRoot()}
+	return Vhosts{Dir: m.Layout.VhostDir()}
 }
 
 func (m *Manager) hasPHP(ver string) bool {
@@ -292,28 +248,6 @@ func (m *Manager) runner() sys.Runner {
 	return sys.Exec{}
 }
 
-func (m *Manager) run(ctx context.Context, desc string, c sys.Cmd) error {
-	if m.drySkip(fmt.Sprintf("%s: %s", desc, c)) {
-		return nil
-	}
-	m.info("%s", desc)
-	_, err := m.runner().Run(ctx, c)
-	return err
-}
-
-func (m *Manager) cmdRunner(desc string) sys.Runner {
-	return sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
-		return sys.Result{}, m.run(ctx, desc, c)
-	})
-}
-
-func (m *Manager) mkdirAll(dir string, mode os.FileMode) error {
-	if m.UI != nil {
-		return m.UI.MkdirAll(dir, mode)
-	}
-	return os.MkdirAll(dir, mode)
-}
-
 // resolveDBKey returns the identifier to pass to DB.Provision for domain.
 // If the 32-char truncated sanitized name is already owned by a different
 // domain, it appends a deterministic 4-hex-char SHA-256 suffix (<27>_<4hex>).
@@ -347,79 +281,13 @@ func (m *Manager) resolveDBKey(domain string) (string, error) {
 	return short + "_" + suffix, nil
 }
 
-// within reports whether path is dir or below it.
-func within(path, dir string) bool {
-	rel, err := filepath.Rel(dir, path)
-	return err == nil && filepath.IsLocal(rel)
-}
-
-func writableDirs(siteType string) []string {
-	switch siteType {
-	case "laravel":
-		return []string{"storage", "bootstrap/cache"}
-	case "wordpress":
-		return []string{"wp-content"}
-	default:
-		return nil
-	}
-}
-
-// FixPermissions applies meow-lemp's ownership, file/dir modes, and SELinux
-// contexts to base for siteType.
-func (m *Manager) FixPermissions(ctx context.Context, base, siteType string) error {
-	webUser := m.webUser()
-	if err := sys.SetWebTreePerms(ctx, m.cmdRunner("Setting permissions on "+base), base, "root", webUser, "750", "640"); err != nil {
-		return err
-	}
-	writable := writableDirs(siteType)
-	for _, d := range writable {
-		dir := filepath.Join(base, d)
-		if err := m.mkdirAll(dir, 0o750); err != nil {
-			return err
-		}
-		if err := sys.ChownR(ctx, m.cmdRunner("Setting writable ownership on "+dir), dir, webUser, webUser); err != nil {
-			return err
-		}
-		if err := m.run(ctx, "Setting writable permissions on "+dir, sys.Cmd{
-			Name: "chmod", Args: []string{"-R", "u=rwX,g=rwX,o=", dir},
-		}); err != nil {
-			return err
-		}
-	}
-	if m.Distro == nil {
-		return nil
-	}
-	sitesRoot := strings.TrimRight(m.GetRoot(), "/")
-	if sitesRoot != "" && strings.HasPrefix(base, sitesRoot+"/") {
-		return m.Distro.SELinuxPath(ctx, base, "")
-	}
-	if err := m.Distro.SELinuxPath(ctx, base, "httpd_sys_content_t"); err != nil {
-		return err
-	}
-	for _, d := range writable {
-		if err := m.Distro.SELinuxPath(ctx, filepath.Join(base, d), ""); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Add validates options, creates the docroot, optionally provisions a DB and
-// runs AppHook, ensures snippets, writes the vhost inside a transaction, and
-// reloads nginx.
+// Add validates options, creates the site account and folder tree, optionally
+// provisions a DB and runs AppHook, ensures snippets, writes the vhost and
+// pool inside a transaction, and reloads nginx and PHP-FPM.
 func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	domain := strings.ToLower(strings.TrimSpace(opts.Domain))
 	if !ValidDomain(domain) {
 		return AddResult{}, fmt.Errorf("invalid domain: %q", opts.Domain)
-	}
-	if opts.User != "" && !opts.Isolated {
-		return AddResult{}, errors.New("--user needs --isolated.")
-	}
-	if opts.Isolated && opts.Root != "" {
-		return AddResult{}, errors.New("--isolated sites live under /meow; --root cannot be used with it.")
-	}
-	if opts.Isolated && opts.PMA {
-		return AddResult{}, errors.New(pmaIsolatedRefusal)
 	}
 	siteType := opts.Type
 	if siteType == "" {
@@ -427,10 +295,6 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	}
 	if !Types[siteType] {
 		return AddResult{}, fmt.Errorf("Unknown site type: %s (use: php static wordpress laravel)", siteType)
-	}
-	root := trimRoot(opts.Root)
-	if root != "" && !ValidAbsBaseDir(root) {
-		return AddResult{}, errors.New("--root must be an absolute path without '..', not / and not under /etc, /root, /usr or /opt/meow-lemp.")
 	}
 	phpv := opts.PHP
 	if phpv == "" {
@@ -446,136 +310,11 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	if opts.DB && m.Env.DB.Engine == "" {
 		return AddResult{}, errors.New("--db needs a database; none was installed.")
 	}
-	if opts.PMA && (m.PMA == nil || !m.PMA.Installed()) {
-		return AddResult{}, errors.New("phpMyAdmin is not installed. Run 'meow pma install' first.")
-	}
 	conf := m.Layout.Vhost(domain)
 	if _, err := os.Stat(conf); err == nil {
 		return AddResult{}, fmt.Errorf("%s already exists.", conf)
 	}
-	if opts.Isolated {
-		return m.addIsolated(ctx, opts, domain, siteType, phpv, conf)
-	}
-	// The isolated site <d> has the pool file and section meow-<d>, in any
-	// PHP version.
-	if d, isolated, err := isolation.RegistryAt(m.State.Root).PoolHolder(domain); err != nil {
-		return AddResult{}, err
-	} else if isolated {
-		return AddResult{}, fmt.Errorf("%s would share the PHP pool of the isolated site %s; choose another name.", domain, d)
-	}
-
-	base := root
-	if base == "" {
-		base = filepath.Join(m.GetRoot(), domain)
-	}
-	docroot := filepath.Join(base, "public")
-	s := Site{Domain: domain, Base: base, DocRoot: docroot, PHP: phpv}
-
-	if m.drySkip(fmt.Sprintf("site %s: type=%s php=%s db=%v pma=%v -> %s, %s", domain, siteType, phpv, opts.DB, opts.PMA, docroot, conf)) {
-		return AddResult{Site: s, Vhost: conf}, nil
-	}
-
-	m.title("Site " + domain)
-	if opts.DB {
-		if err := m.provisionDB(ctx, &s); err != nil {
-			return AddResult{}, err
-		}
-	}
-
-	if err := os.MkdirAll(docroot, 0o750); err != nil {
-		return AddResult{}, err
-	}
-	if err := writeContent(ctx, opts.AppHook, s, siteType); err != nil {
-		return AddResult{}, err
-	}
-
-	siteUser, err := m.newSiteUser(domain)
-	if err != nil {
-		return AddResult{}, err
-	}
-	if err := m.ensureSiteUser(ctx, siteUser); err != nil {
-		return AddResult{}, err
-	}
-	if err := m.FixPermissions(ctx, base, siteType); err != nil {
-		return AddResult{}, err
-	}
-	if err := sys.ChownR(ctx, m.cmdRunner("Setting isolated ownership on "+base), base, siteUser, m.webUser()); err != nil {
-		return AddResult{}, err
-	}
-	if err := m.run(ctx, "Setting docroot permissions on "+docroot, sys.Cmd{
-		Name: "chmod", Args: []string{"0750", docroot},
-	}); err != nil {
-		return AddResult{}, err
-	}
-	if err := m.PHPCfg.EnsureSnippet(m.defaultPHP()); err != nil {
-		return AddResult{}, err
-	}
-	pmaLine, err := m.pmaLine(opts.PMA, phpv)
-	if err != nil {
-		return AddResult{}, err
-	}
-	sock := ""
-	var poolFile string
-	if siteType != "static" {
-		sock = m.sitePHPSock(phpv, domain)
-		poolFile = m.sitePoolFile(phpv, domain)
-	} else if m.Distro != nil {
-		sock = m.Distro.PHPSock(phpv)
-	}
-	body, err := m.renderVhost(siteType, domain, docroot, sock, pmaLine,
-		"/var/log/nginx/"+domain+".access.log", "/var/log/nginx/"+domain+".error.log", "")
-	if err != nil {
-		return AddResult{}, err
-	}
-
-	if m.Txn == nil {
-		return AddResult{}, errors.New("transaction manager is required")
-	}
-	var txnFiles []string
-	var commitTargets []string
-	if poolFile != "" {
-		if err := os.MkdirAll(filepath.Dir(poolFile), 0o755); err != nil {
-			return AddResult{}, err
-		}
-		txnFiles = []string{poolFile, conf}
-		commitTargets = []string{"php-fpm:" + phpv, "nginx"}
-	} else {
-		txnFiles = []string{conf}
-		commitTargets = []string{"nginx"}
-	}
-	if err := m.Txn.Begin(txnFiles...); err != nil {
-		return AddResult{}, err
-	}
-	if poolFile != "" {
-		poolBody := RenderPool(PoolConfig{
-			Domain:          domain,
-			User:            siteUser,
-			ListenUser:      m.webUser(),
-			Sock:            sock,
-			PM:              "dynamic",
-			MaxChildren:     5,
-			StartServers:    2,
-			MinSpareServers: 1,
-			MaxSpareServers: 3,
-			MaxRequests:     500,
-		})
-		if err := sys.WriteFile(poolFile, []byte(poolBody), 0o644); err != nil {
-			_ = m.Txn.Rollback()
-			return AddResult{}, err
-		}
-		m.ok("Wrote " + poolFile)
-	}
-	if err := m.vhosts().Write(domain, siteType, phpv, base, body); err != nil {
-		_ = m.Txn.Rollback()
-		return AddResult{}, err
-	}
-	m.ok("Wrote " + conf)
-	if err := m.Txn.Commit(ctx, false, commitTargets...); err != nil {
-		return AddResult{}, err
-	}
-
-	m.summary(s, siteType, opts.PMA)
-	return AddResult{Site: s, Vhost: conf}, nil
+	return m.add(ctx, opts, domain, siteType, phpv, conf)
 }
 
 func (m *Manager) provisionDB(ctx context.Context, s *Site) error {
@@ -606,17 +345,6 @@ func writeContent(ctx context.Context, hook func(context.Context, Site) error, s
 		return os.WriteFile(filepath.Join(s.DocRoot, "index.html"), []byte("meow-lemp OK\n"), 0o644)
 	}
 	return os.WriteFile(filepath.Join(s.DocRoot, "index.php"), []byte("<?php echo 'meow-lemp OK - PHP ' . PHP_VERSION; // delete this test file\n"), 0o644)
-}
-
-func (m *Manager) pmaLine(pma bool, phpv string) (string, error) {
-	if !pma {
-		return "", nil
-	}
-	snip, err := m.PMA.EnsureSnippet(phpv)
-	if err != nil || snip == "" {
-		return "", err
-	}
-	return "    include " + snip + ";", nil
 }
 
 func (m *Manager) renderVhost(siteType, domain, docroot, sock, pmaLine, accessLog, errorLog, custom string) (string, error) {
@@ -661,56 +389,91 @@ func (m *Manager) summary(s Site, siteType string, pma bool) {
 	)
 }
 
-// List returns every meow-lemp vhost with its domain, type, PHP version, and root.
+// List returns every site from the registry (including disabled sites with no
+// vhost), falling back to vhosts if the registry is unreadable.
 func (m *Manager) List() ([]Entry, error) {
 	vh := m.vhosts()
-	domains, err := vh.List()
+	reg, err := isolation.RegistryAt(m.State.Root).List()
 	if err != nil {
-		return nil, err
+		if !errors.Is(err, fs.ErrPermission) {
+			return nil, err
+		}
+		domains, err := vh.List()
+		if err != nil {
+			return nil, err
+		}
+		entries := make([]Entry, 0, len(domains))
+		for _, d := range domains {
+			typ, err := vh.Get(d, "type")
+			if err != nil {
+				return nil, err
+			}
+			phpVer, err := vh.Get(d, "php")
+			if err != nil {
+				return nil, err
+			}
+			root, err := vh.Get(d, "root")
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, Entry{Domain: d, Type: typ, PHP: phpVer, Root: root})
+		}
+		return entries, nil
 	}
-	entries := make([]Entry, 0, len(domains))
-	for _, d := range domains {
-		typ, err := vh.Get(d, "type")
+	entries := make([]Entry, 0, len(reg))
+	seen := make(map[string]bool, len(reg))
+	for _, iso := range reg {
+		seen[iso.Domain] = true
+		paths, err := isolation.PathsFor(m.State.Root, iso.Domain)
 		if err != nil {
 			return nil, err
 		}
-		phpVer, err := vh.Get(d, "php")
-		if err != nil {
-			return nil, err
-		}
-		root, err := vh.Get(d, "root")
-		if err != nil {
-			return nil, err
-		}
-		// The registry is root's alone; others see the list without the users.
-		iso, _, err := m.isolatedSite(d)
-		if err != nil && !errors.Is(err, fs.ErrPermission) {
-			return nil, err
+		typ, phpVer, root := "-", "-", paths.Code
+		if vh.IsOurs(iso.Domain) {
+			if t, err := vh.Get(iso.Domain, "type"); err == nil && t != "" {
+				typ = t
+			}
+			if p, err := vh.Get(iso.Domain, "php"); err == nil && p != "" {
+				phpVer = p
+			}
+			if r, err := vh.Get(iso.Domain, "root"); err == nil && r != "" {
+				root = r
+			}
 		}
 		entries = append(entries, Entry{
-			Domain: d,
+			Domain: iso.Domain,
 			Type:   typ,
 			PHP:    phpVer,
 			Root:   root,
 			User:   iso.User,
 		})
 	}
+	if domains, err := vh.List(); err == nil {
+		for _, d := range domains {
+			if seen[d] {
+				continue
+			}
+			if typ, err := vh.Get(d, "type"); err == nil && typ == "panel" {
+				root, _ := vh.Get(d, "root")
+				entries = append(entries, Entry{Domain: d, Type: typ, PHP: "-", Root: root})
+			}
+		}
+	}
 	return entries, nil
 }
 
-// Remove deletes domain's nginx vhost inside a transaction (files and DBs stay).
+// Remove deletes domain's nginx vhost, PHP pools, cron, logrotate, and account
+// (files under /meow/<domain>/ stay).
 func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions) error {
 	d := strings.ToLower(strings.TrimSpace(domain))
 	if !ValidDomain(d) {
 		return fmt.Errorf("invalid domain: %q", domain)
 	}
-	vh := m.vhosts()
 	iso, isolated, err := m.isolatedSite(d)
 	if err != nil {
 		return err
 	}
-	// An isolated site whose vhost is already gone can still be removed.
-	if !isolated && !vh.IsOurs(d) {
+	if !isolated {
 		return fmt.Errorf("%s is not a meow-lemp site.", d)
 	}
 	if !opts.Yes {
@@ -730,100 +493,7 @@ func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions)
 	if m.drySkip("remove " + conf) {
 		return nil
 	}
-	if isolated {
-		return m.removeIsolated(ctx, iso)
-	}
-	base, _ := vh.Get(d, "root")
-	siteUser := m.userOf(d)
-	shared, err := m.userTaken(siteUser, d)
-	if err != nil {
-		return err
-	}
-	// meow-<d>.conf is the pool of the isolated site <d>, never this site's:
-	// Add refuses the name, but the panel does not.
-	specs := []PoolSpec{DefaultPoolSpec, PanelPoolSpec}
-	if holder, isolated, err := isolation.RegistryAt(m.State.Root).PoolHolder(d); err != nil {
-		return err
-	} else if isolated {
-		m.warn("%s is the PHP pool of the isolated site %s; it is kept", DefaultPoolSpec.ConfFile(d), holder)
-		specs = []PoolSpec{PanelPoolSpec}
-	}
-	// Installer and panel pools both name the user, so both must go with it.
-	var pools, commitTargets []string
-	for _, p := range m.Env.PHP {
-		found := false
-		for _, spec := range specs {
-			file := filepath.Join(m.poolDir(p.Ver), spec.ConfFile(d))
-			if _, err := os.Stat(file); err == nil {
-				pools, found = append(pools, file), true
-			}
-		}
-		if found {
-			commitTargets = append(commitTargets, "php-fpm:"+p.Ver)
-		}
-	}
-	commitTargets = append(commitTargets, "nginx")
-	if m.Txn == nil {
-		return errors.New("transaction manager is required")
-	}
-	txnFiles := append(pools, conf)
-	if err := m.Txn.Begin(txnFiles...); err != nil {
-		return err
-	}
-	for _, file := range txnFiles {
-		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
-			_ = m.Txn.Rollback()
-			return err
-		}
-	}
-	if err := m.Txn.Commit(ctx, false, commitTargets...); err != nil {
-		return err
-	}
-	if !shared {
-		if err := m.removeSiteUser(ctx, siteUser); err != nil {
-			return err
-		}
-	}
-	m.ok(fmt.Sprintf("Removed %s. Files remain in %s", d, base))
-	return nil
-}
-
-// GetRoot returns the default base directory for new sites.
-func (m *Manager) GetRoot() string {
-	if m.State.SitesRootEnv != "" {
-		return m.State.SitesRootEnv
-	}
-	if r := m.State.Get("sites_root"); r != "" {
-		return r
-	}
-	if m.Env.SitesRoot != "" {
-		return m.Env.SitesRoot
-	}
-	return "/var/www"
-}
-
-// SetRoot validates newPath, creates it, persists sites_root, and updates SELinux labels.
-func (m *Manager) SetRoot(ctx context.Context, newPath string) error {
-	p := trimRoot(newPath)
-	if !ValidAbsBaseDir(p) {
-		return errors.New("The root must be an absolute path without '..', not / and not under /etc, /root, /usr or /opt/meow-lemp.")
-	}
-	if m.drySkip("default site root -> " + p) {
-		return nil
-	}
-	if err := os.MkdirAll(p, 0o755); err != nil {
-		return err
-	}
-	if err := m.State.Set("sites_root", p); err != nil {
-		return err
-	}
-	if m.Distro != nil {
-		if err := m.Distro.SELinuxPath(ctx, p, ""); err != nil {
-			return err
-		}
-	}
-	m.ok(fmt.Sprintf("New sites go under %s/DOMAIN (existing sites are unchanged)", p))
-	return nil
+	return m.remove(ctx, iso)
 }
 
 // Fix re-applies ownership, permissions, and SELinux labels on domain (or all
@@ -831,67 +501,35 @@ func (m *Manager) SetRoot(ctx context.Context, newPath string) error {
 func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error {
 	only := strings.ToLower(strings.TrimSpace(domain))
 	vh := m.vhosts()
-	if only != "" && (!ValidDomain(only) || !vh.IsOurs(only)) {
+	if only != "" && !ValidDomain(only) {
 		return fmt.Errorf("%s is not a meow-lemp site.", only)
-	}
-	var candidates []string
-	if only != "" {
-		candidates = []string{only}
-	} else {
-		var err error
-		candidates, err = vh.List()
-		if err != nil {
-			return err
-		}
 	}
 	registered, err := isolation.RegistryAt(m.State.Root).List()
 	if err != nil {
 		return err
 	}
 	var todo []Entry
-	for _, d := range candidates {
-		siteType, err := vh.Get(d, "type")
-		if err != nil {
+	for _, iso := range registered {
+		if only != "" && iso.Domain != only {
 			continue
 		}
-		if !Types[siteType] {
-			if only != "" {
-				return fmt.Errorf("%s is a %s vhost, not a site.", d, siteType)
-			}
-			continue
-		}
-		iso, isolated, err := m.isolatedSite(d)
+		paths, err := isolation.PathsFor(m.State.Root, iso.Domain)
 		if err != nil {
 			return err
 		}
-		if isolated {
-			paths, err := isolation.PathsFor(m.State.Root, d)
-			if err != nil {
-				return err
+		siteType, phpVer := "php", ""
+		if vh.IsOurs(iso.Domain) {
+			if t, err := vh.Get(iso.Domain, "type"); err == nil && t != "" {
+				siteType = t
 			}
-			phpVer, err := vh.Get(d, "php")
-			if err != nil {
-				return err
+			if p, err := vh.Get(iso.Domain, "php"); err == nil {
+				phpVer = p
 			}
-			todo = append(todo, Entry{Domain: d, Type: siteType, PHP: phpVer, Root: paths.Code, User: iso.User})
-			continue
 		}
-		base, err := vh.Get(d, "root")
-		if err != nil || !ValidAbsBaseDir(base) {
-			m.warn("%s: root '%s' is not a valid site path; skipped", d, base)
-			continue
-		}
-		st, err := os.Stat(base)
-		if err != nil || !st.IsDir() {
-			m.warn("%s: %s does not exist; skipped", d, base)
-			continue
-		}
-		// The reset below is recursive and would take over isolated sites.
-		if home := isolation.Home(m.State.Root); len(registered) > 0 && (within(base, home) || within(home, base)) {
-			m.warn("%s: %s overlaps the isolated sites in %s; skipped", d, base, home)
-			continue
-		}
-		todo = append(todo, Entry{Domain: d, Type: siteType, Root: base})
+		todo = append(todo, Entry{Domain: iso.Domain, Type: siteType, PHP: phpVer, Root: paths.Code, User: iso.User})
+	}
+	if only != "" && len(todo) == 0 {
+		return fmt.Errorf("%s is not a meow-lemp site.", only)
 	}
 	if len(todo) == 0 {
 		m.info("No sites to fix.")
@@ -900,7 +538,7 @@ func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error
 	for _, e := range todo {
 		m.info("%s: %s (%s)", e.Domain, e.Root, e.Type)
 	}
-	if m.drySkip(fmt.Sprintf("reset owners (group %s), files 640, directories 750 on %d site(s)", m.webUser(), len(todo))) {
+	if m.drySkip(fmt.Sprintf("reset owners (group %s), files 640, directories 2750 on %d site(s)", isolation.WebUser, len(todo))) {
 		return nil
 	}
 	if !opts.Yes {
@@ -917,22 +555,8 @@ func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error
 		}
 	}
 	for _, e := range todo {
-		if e.User != "" {
-			if err := m.fixIsolated(ctx, e); err != nil {
-				return err
-			}
-			m.ok("Fixed " + e.Domain)
-			continue
-		}
-		// Read before FixPermissions resets the owner it may be derived from.
-		siteUser := ExistingUser(m.poolDirs(), e.Domain, e.Root)
-		if err := m.FixPermissions(ctx, e.Root, e.Type); err != nil {
+		if err := m.fix(ctx, e); err != nil {
 			return err
-		}
-		if siteUser != "" {
-			if err := sys.ChownR(ctx, m.cmdRunner("Setting isolated ownership on "+e.Root), e.Root, siteUser, m.webUser()); err != nil {
-				return err
-			}
 		}
 		m.ok("Fixed " + e.Domain)
 	}

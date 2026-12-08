@@ -41,9 +41,9 @@ func TestLookupToolSpec(t *testing.T) {
 
 func TestCheckToolRunArgs(t *testing.T) {
 	good := []ToolRunArgs{
-		{Tool: ToolWPInstall, Domain: "wp.example.com", PHP: "8.3", PMA: true, Admin: &WPAdmin{User: "admin", Email: "a@example.com", Password: "good-password", Title: "Blog"}},
+		{Tool: ToolWPInstall, Domain: "wp.example.com", PHP: "8.3", Admin: &WPAdmin{User: "admin", Email: "a@example.com", Password: "good-password", Title: "Blog"}},
 		{Tool: ToolWPInstall, Domain: "wp.example.com"},
-		{Tool: ToolLaravelNew, Domain: "app.example.com", PHP: "8.3", DB: true, PMA: true},
+		{Tool: ToolLaravelNew, Domain: "app.example.com", PHP: "8.3", DB: true},
 		{Tool: ToolPMAAttach, Domain: "a.example.com"},
 		{Tool: ToolPHPSet, PHP: "8.3", Settings: map[string]string{"memory_limit": "128M"}},
 		{Tool: ToolStatus},
@@ -64,7 +64,6 @@ func TestCheckToolRunArgs(t *testing.T) {
 		{ToolRunArgs{Tool: ToolPMAInstall, Domain: "a.example.com"}, "domain"},
 		{ToolRunArgs{Tool: ToolPMAInstall, PHP: "8.3"}, "php"},
 		{ToolRunArgs{Tool: ToolWPInstall, Domain: "a.example.com", DB: true}, "db"},
-		{ToolRunArgs{Tool: ToolStatus, PMA: true}, "pma"},
 		{ToolRunArgs{Tool: ToolStatus, Admin: &WPAdmin{User: "admin"}}, "admin"},
 		{ToolRunArgs{Tool: ToolWPInstall, Domain: "a.example.com", Settings: map[string]string{"memory_limit": "128M"}}, "settings"},
 		{ToolRunArgs{Tool: ToolPHPSet}, "settings"},

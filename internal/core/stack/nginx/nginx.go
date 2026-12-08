@@ -151,9 +151,6 @@ func (i Installer) Install(ctx context.Context) error {
 	if err := i.UI.WriteFile(l.DefaultVhost(), []byte(DefaultVhostConf(HasIPv6())), 0o644); err != nil {
 		return fmt.Errorf("write default vhost: %w", err)
 	}
-	if err := i.UI.MkdirAll(filepath.Join(i.State.Root, i.State.SitesRoot()), 0o755); err != nil {
-		return fmt.Errorf("create sites root: %w", err)
-	}
 	if err := i.D.FirewallOpen(ctx); err != nil {
 		return fmt.Errorf("open firewall: %w", err)
 	}

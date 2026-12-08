@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/isolation"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
@@ -196,7 +197,10 @@ func TestRemovePHP(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(vhost), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(vhost, []byte("# meow-lemp: type=php php=8.2\n# root: /var/www/example.com\nserver {\n    server_name example.com;\n}\n"), 0o644); err != nil {
+	if err := os.WriteFile(vhost, []byte("# meow-lemp: type=php php=8.2\n# root: /meow/example.com/public_html\nserver {\n    server_name example.com;\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := isolation.RegistryAt(tmp).Put(isolation.Entry{Domain: "example.com", User: "s_example_com", ID: "s1", UID: 1000, State: isolation.StateActive}); err != nil {
 		t.Fatal(err)
 	}
 

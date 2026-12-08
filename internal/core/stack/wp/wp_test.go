@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
@@ -63,12 +64,26 @@ func (f *fakeHTTP) Do(req *http.Request) (*http.Response, error) {
 
 type fakeRunner struct {
 	cmds []sys.Cmd
+	uids map[string]bool
 }
 
 func (f *fakeRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 	f.cmds = append(f.cmds, c)
+	if f.uids == nil {
+		f.uids = map[string]bool{}
+	}
+	switch c.Name {
+	case "id", "getent":
+		if len(c.Args) > 0 && !f.uids[c.Args[len(c.Args)-1]] {
+			return sys.Result{}, &sys.ExitError{Cmd: c, Code: 1}
+		}
+	case "useradd", "meow":
+		if len(c.Args) > 0 {
+			f.uids[c.Args[len(c.Args)-1]] = true
+		}
+	}
 	if c.Name == "tar" {
-		var dest string
+		dest := c.Dir
 		for i := 0; i < len(c.Args)-1; i++ {
 			if c.Args[i] == "-C" {
 				dest = c.Args[i+1]
@@ -121,9 +136,14 @@ func setupWP(t *testing.T, env map[string]string) (*Manager, *fakeHTTP, *fakeRun
 		Getenv: func(k string) string { return env[k] },
 	}
 	st := state.Store{
-		Root:         dir,
-		SitesRootEnv: filepath.Join(dir, "www"),
+		Root: dir,
 	}
+
+	ini := "/etc/php/8.3/fpm/conf.d"
+	_ = os.MkdirAll(filepath.Join(dir, ini), 0o755)
+	_ = os.MkdirAll(layout.VhostDir(), 0o755)
+	_ = os.WriteFile(layout.MainConf(), []byte("user meow-web;\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(layout.VhostDir(), "00-meow-isolation.conf"), []byte("disable_symlinks if_not_owner;\n"), 0o644)
 
 	sMgr := &site.Manager{
 		Runner:   runner,
@@ -133,14 +153,27 @@ func setupWP(t *testing.T, env map[string]string) (*Manager, *fakeHTTP, *fakeRun
 		State:    st,
 		Txn:      tx,
 		Env: state.Env{
-			PHP:       []state.PHP{{Ver: "8.3"}},
-			DB:        state.DB{Engine: "mariadb"},
-			WebUser:   "nginx",
-			SitesRoot: filepath.Join(dir, "www"),
+			PHP:     []state.PHP{{Ver: "8.3"}},
+			DB:      state.DB{Engine: "mariadb"},
+			WebUser: "nginx",
 		},
 		PHPCfg: php.Cfg{Ini: php.Ini{D: fakeDistro{}, Root: dir}, Layout: layout},
 		DB:     fakeDB{},
 		Creds:  store,
+		Lookup: func(u string) (int, int, error) {
+			if runner.uids[u] {
+				return 1000, 1000, nil
+			}
+			return 0, 0, os.ErrNotExist
+		},
+		Isolation: &isolation.Host{
+			Runner:     runner,
+			Root:       dir,
+			Layout:     layout,
+			Txn:        tx,
+			PHP:        []state.PHP{{Ver: "8.3", IniDir: ini}},
+			PHPService: fakeDistro{}.PHPFPMService,
+		},
 	}
 
 	wpTgz, wpSha1 := makeWPTarGz(t)
@@ -182,7 +215,7 @@ func TestInstallWordPress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	docroot := filepath.Join(dir, "www/blog.example.com/public")
+	docroot := filepath.Join(dir, "meow/blog.example.com/public_html")
 	if res.Site.DocRoot != docroot {
 		t.Fatalf("DocRoot = %q, want %q", res.Site.DocRoot, docroot)
 	}
@@ -206,7 +239,7 @@ func TestInstallWordPress(t *testing.T) {
 
 	foundCoreInstall := false
 	for _, c := range runner.cmds {
-		if c.Name == "php8.3" && strings.Contains(strings.Join(c.Args, " "), "core install --url=http://blog.example.com --title=blog.example.com --admin_user=boss --admin_password=pw123") {
+		if c.Name == "php8.3" && strings.Contains(strings.Join(c.Args, " "), "core install --url=http://blog.example.com --title=blog.example.com --admin_user=boss --prompt=admin_password") {
 			foundCoreInstall = true
 			break
 		}
@@ -254,7 +287,7 @@ func TestInstallWordPressStructuredAdminAndSkip(t *testing.T) {
 	}
 	found := false
 	for _, c := range runner.cmds {
-		if c.Name == "php8.3" && strings.Contains(strings.Join(c.Args, " "), "core install --url=http://structured.example.com --title=Chief Blog --admin_user=chief --admin_password=secret-password --admin_email=chief@example.com") {
+		if c.Name == "php8.3" && strings.Contains(strings.Join(c.Args, " "), "core install --url=http://structured.example.com --title=Chief Blog --admin_user=chief --prompt=admin_password --admin_email=chief@example.com") {
 			found = true
 			break
 		}

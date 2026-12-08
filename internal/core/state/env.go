@@ -35,7 +35,6 @@ type Env struct {
 	Family       string `json:"family"` // debian | rhel
 	OS           string `json:"os"`
 	NginxConfDir string `json:"nginx_conf_dir"`
-	SitesRoot    string `json:"sites_root"`
 	WebUser      string `json:"web_user"`
 	PHP          []PHP  `json:"php"`
 	DB           DB     `json:"db"`
@@ -71,8 +70,8 @@ func (e *Env) validate() error {
 	if e.Family != "debian" && e.Family != "rhel" {
 		return fmt.Errorf("family must be debian or rhel, got %q", e.Family)
 	}
-	if !cleanPath(e.NginxConfDir) || !cleanPath(e.SitesRoot) {
-		return fmt.Errorf("nginx_conf_dir and sites_root must be clean absolute paths")
+	if !cleanPath(e.NginxConfDir) {
+		return fmt.Errorf("nginx_conf_dir must be a clean absolute path")
 	}
 	if !userRe.MatchString(e.WebUser) {
 		return fmt.Errorf("invalid web_user %q", e.WebUser)

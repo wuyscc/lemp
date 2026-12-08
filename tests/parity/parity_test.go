@@ -92,7 +92,6 @@ func initRootFiles(t *testing.T, root string) {
 		"family":         "debian",
 		"os":             "ubuntu 24.04",
 		"nginx_conf_dir": filepath.Join(root, "etc/nginx"),
-		"sites_root":     filepath.Join(root, "var/www"),
 		"web_user":       "nginx",
 		"php": []map[string]any{{
 			"ver":         "8.3",
@@ -132,7 +131,6 @@ func (e *parityEnv) runBash(cmdCall string) (int, string, string) {
 export MEOW_HOME=%q
 export MEOW_TEST_ROOT=%q
 export MEOW_NGINX_DIR=%q
-export MEOW_SITES_ROOT=%q
 export MEOW_CREDS=%q
 export MEOW_LOG=/dev/null
 export NO_COLOR=1
@@ -156,7 +154,6 @@ state_load
 		e.initDir,
 		e.bashRoot,
 		filepath.Join(e.bashRoot, "etc/nginx"),
-		filepath.Join(e.bashRoot, "var/www"),
 		filepath.Join(e.bashRoot, "root/.meow-lemp/credentials"),
 		e.bashBin,
 		e.bashRoot,

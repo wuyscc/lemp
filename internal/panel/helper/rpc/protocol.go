@@ -787,7 +787,6 @@ type ToolSpec struct {
 	Domain   string
 	PHP      bool
 	DB       bool
-	PMA      bool
 	Admin    bool
 	Settings bool
 }
@@ -801,8 +800,7 @@ type ToolRunArgs struct {
 	Tool     string            `json:"tool"`
 	Domain   string            `json:"domain,omitempty"`
 	PHP      string            `json:"php,omitempty"`
-	DB       bool              `json:"db,omitempty"`  // laravel_new
-	PMA      bool              `json:"pma,omitempty"` // wp_install, laravel_new
+	DB       bool              `json:"db,omitempty"` // laravel_new
 	Admin    *WPAdmin          `json:"admin,omitempty"`
 	Settings map[string]string `json:"settings,omitempty"` // php_set
 }

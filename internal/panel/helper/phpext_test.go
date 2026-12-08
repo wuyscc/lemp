@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
 )
@@ -151,7 +152,7 @@ func TestParseCurrentIni(t *testing.T) {
 
 func TestPHPRemoveJobStatus(t *testing.T) {
 	s, fx := newPHPExtServer(t)
-	store := state.Store{Root: s.cfg.Root, SitesRootEnv: "/srv/www"}
+	store := state.Store{Root: s.cfg.Root}
 	env := state.EnvInput{
 		Family: "debian", OSID: "ubuntu", OSVersion: "24.04",
 		NginxDir: "/etc/nginx", WebUser: "www-data",
@@ -189,7 +190,10 @@ func TestPHPRemoveJobStatus(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(vhost), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(vhost, []byte("# meow-lemp: type=php php=8.2\n# root: /var/www/example.com\nserver {\n    server_name example.com;\n}\n"), 0o644); err != nil {
+	if err := os.WriteFile(vhost, []byte("# meow-lemp: type=php php=8.2\n# root: /meow/example.com/public_html\nserver {\n    server_name example.com;\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := isolation.RegistryAt(s.cfg.Root).Put(isolation.Entry{Domain: "example.com", User: "s_example_com", ID: "s1", UID: 1000, State: isolation.StateActive}); err != nil {
 		t.Fatal(err)
 	}
 

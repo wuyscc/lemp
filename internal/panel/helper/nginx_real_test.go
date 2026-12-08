@@ -58,7 +58,7 @@ func realNginxServer(t *testing.T) *Server {
 	s, err := New(Config{
 		AllowedUIDs: []uint32{0}, Units: []string{"nginx"}, Roots: []string{"/var/www"},
 		NginxDir: "/etc/nginx/conf.d", HtpasswdDir: "/etc/nginx/lemp-htpasswd", CertDir: "/etc/nginx/lemp-certs",
-		SitesRoot: "/var/www", SessionDir: "/var/lib/lemp/sessions", WebUser: "nginx", WebUID: 0, WebGID: 0,
+		WebUser: "nginx", WebUID: 0, WebGID: 0,
 		PHP:    []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: t.TempDir(), IniDir: t.TempDir(), SockDir: "/run/php"}},
 		Runner: realNginxExec{},
 	})

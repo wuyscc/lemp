@@ -35,10 +35,10 @@ sed -i -e 's/^;\{0,1\}[[:space:]]*user[[:space:]]*=.*/user = nginx/' \
   -e 's/^;\{0,1\}[[:space:]]*listen\.owner[[:space:]]*=.*/listen.owner = nginx/' \
   -e 's/^;\{0,1\}[[:space:]]*listen\.group[[:space:]]*=.*/listen.group = nginx/' \
   "/etc/php/$V/fpm/pool.d/www.conf"
-mkdir -p /etc/lemp /etc/meow-lemp /var/www
-printf 'installed=%s\nversion=dev\nsites_root=/var/www\n' "$(date +%F)" >/etc/meow-lemp/state
+mkdir -p /etc/lemp /etc/meow-lemp
+printf 'installed=%s\nversion=dev\n' "$(date +%F)" >/etc/meow-lemp/state
 cat >/etc/lemp/env.json <<EOF
-{"family":"debian","os":"debian $(. /etc/os-release && echo "$VERSION_ID")","nginx_conf_dir":"/etc/nginx","sites_root":"/var/www","web_user":"nginx","php":[{"ver":"$V","fpm_service":"php$V-fpm"}],"db":null}
+{"family":"debian","os":"debian $(. /etc/os-release && echo "$VERSION_ID")","nginx_conf_dir":"/etc/nginx","web_user":"nginx","php":[{"ver":"$V","fpm_service":"php$V-fpm"}],"db":null}
 EOF
 systemctl start nginx "php$V-fpm" || die "cannot start nginx and PHP-FPM"
 
@@ -72,9 +72,8 @@ run() {
   reloads meow "$@" || die "meow $* failed"
 }
 run tune
-run isolation enable
-run site add --isolated a.test
-run site add --isolated b.test
+run site add a.test
+run site add b.test
 # OPcache answers its API only to scripts under the restrict_api prefix, so
 # the checks that need it use a pool of their own, run as b, whose script is
 # there. Made before anything is cached: a PHP-FPM reload empties OPcache.
@@ -478,8 +477,8 @@ left=$(temps "$UID_B")
 
 # The same name, which cron matches the old crontab to; and the next site,
 # which useradd gives the lowest free system UID, b's.
-run site add --isolated --user "$UB" c.test
-run site add --isolated d.test
+run site add --user "$UB" c.test
+run site add d.test
 UD=$(reg d.test user)
 echo "--- c.test runs as $UB with UID $(id -u "$UB"), d.test as $UD with UID $(id -u "$UD") (b had $UID_B)"
 expect "control: d's account got b's UID" "$UID_B" "$(id -u "$UD")"

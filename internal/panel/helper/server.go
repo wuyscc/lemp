@@ -42,8 +42,6 @@ type Config struct {
 	EnvFile       string        // env.json override; defaults to the store under Root
 	StateFile     string        // the installer's state file (acme_email); optional
 	ACMETimeout   time.Duration // bound on one certbot run; default 150s
-	SitesRoot     string        // doc roots live in <SitesRoot>/<domain>
-	SessionDir    string        // per-site PHP session dirs <SessionDir>/<domain>
 	WebUser       string        // PHP-FPM pools run as this user
 	WebUID        int           // owner of created doc root dirs
 	WebGID        int           // group of doc root dirs and htpasswd files
@@ -77,14 +75,12 @@ type Config struct {
 func ConfigFor(e *state.Env) Config {
 	return Config{
 		Units:       rpc.Units(e),
-		Roots:       []string{e.SitesRoot},
+		Roots:       []string{isolation.Home("")},
 		NginxDir:    filepath.Join(e.NginxConfDir, "conf.d"),
 		HtpasswdDir: filepath.Join(e.NginxConfDir, "lemp-htpasswd"),
 		CertDir:     filepath.Join(e.NginxConfDir, "lemp-certs"),
 		LEDir:       LetsEncryptDir,
 		StateFile:   StateFile,
-		SitesRoot:   e.SitesRoot,
-		SessionDir:  "/var/lib/lemp/sessions",
 		WebUser:     e.WebUser,
 		PHP:         e.PHP,
 		DB:          e.DB,
@@ -149,7 +145,7 @@ func New(cfg Config) (*Server, error) {
 		s.units[u] = true
 		s.staticUnits[u] = true
 	}
-	managed := []string{cfg.NginxDir, cfg.HtpasswdDir, cfg.CertDir, cfg.SessionDir, cfg.OwnedFile, cfg.LEDir, cfg.CronDir, cfg.BackupDir}
+	managed := []string{cfg.NginxDir, cfg.HtpasswdDir, cfg.CertDir, cfg.OwnedFile, cfg.LEDir, cfg.CronDir, cfg.BackupDir}
 	cfg.PHP = slices.Clone(cfg.PHP)
 	s.cfg.PHP = cfg.PHP
 	for _, p := range cfg.PHP {
@@ -168,12 +164,12 @@ func New(cfg Config) (*Server, error) {
 	if cfg.LogDir != "" && !cleanAbs(cfg.LogDir) {
 		return nil, fmt.Errorf("helper: invalid LogDir %q", cfg.LogDir)
 	}
-	for _, d := range append(managed, cfg.SitesRoot) {
+	for _, d := range managed {
 		if d != "" && (!filepath.IsAbs(d) || filepath.Clean(d) != d || d == "/") {
 			return nil, fmt.Errorf("helper: managed dir must be a clean absolute path other than /: %q", d)
 		}
 	}
-	for _, v := range []string{cfg.WebUser, cfg.SitesRoot, cfg.CertDir, cfg.HtpasswdDir, cfg.SessionDir} {
+	for _, v := range []string{cfg.WebUser, cfg.CertDir, cfg.HtpasswdDir} {
 		if !safeRe.MatchString(v) {
 			return nil, fmt.Errorf("helper: unsafe config value %q", v)
 		}

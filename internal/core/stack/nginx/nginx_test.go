@@ -70,7 +70,7 @@ func setup(t *testing.T, dry bool) (Installer, *sys.Fake, string, *bytes.Buffer)
 		D:     stubDistro{u: u},
 		S:     svc.Manager{UI: u, Runner: f},
 		UI:    u,
-		State: state.Store{Root: root, SitesRootEnv: "/srv/sites"},
+		State: state.Store{Root: root},
 	}, f, root, out
 }
 
@@ -130,9 +130,6 @@ func TestInstall(t *testing.T) {
 		if !strings.Contains(string(b), wantSub) {
 			t.Errorf("00-default.conf missing %q:\n%s", wantSub, b)
 		}
-	}
-	if fi, err := os.Stat(filepath.Join(root, "/srv/sites")); err != nil || !fi.IsDir() {
-		t.Fatalf("sites root not created: %v", err)
 	}
 	if !bytes.Contains(out.Bytes(), []byte("nginx")) {
 		t.Fatalf("no title in output: %q", out.String())

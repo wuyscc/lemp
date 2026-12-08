@@ -18,7 +18,7 @@ func addIsolatedSite(t *testing.T, opts AddOptions) (*testEnv, *accounts, isolat
 	t.Helper()
 	te := newTestEnv(t, false)
 	acc := enableIsolation(t, te)
-	opts.Domain, opts.Isolated = isoDomain, true
+	opts.Domain = isoDomain
 	if _, err := te.mgr.Add(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
@@ -87,16 +87,6 @@ func TestAddIsolatedWritesLogrotate(t *testing.T) {
 	}
 }
 
-func TestAddOrdinaryWritesNoLogrotate(t *testing.T) {
-	te := newTestEnv(t, false)
-	writeTestFile(t, filepath.Join(te.tmp, "etc/fail2ban/jail.d/meow-isolation.local"), "x\n")
-	addSites(t, te, isoDomain)
-	assertGone(t, te.rotateFile())
-	if slices.Contains(te.runner.Lines(), "fail2ban-client reload") {
-		t.Error("an ordinary add reloaded fail2ban")
-	}
-}
-
 func TestAddIsolatedReloadsFail2ban(t *testing.T) {
 	te, _, _ := addIsolatedSite(t, AddOptions{})
 	if slices.Contains(te.runner.Lines(), "fail2ban-client reload") {
@@ -107,7 +97,7 @@ func TestAddIsolatedReloadsFail2ban(t *testing.T) {
 	enableIsolation(t, te)
 	writeTestFile(t, filepath.Join(te.tmp, "etc/fail2ban/jail.d/meow-isolation.local"), "x\n")
 	te.runner.On("fail2ban-client reload", sys.Result{}, errors.New("not running"))
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, Type: "static"}); err != nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Type: "static"}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(te.runner.Lines(), "fail2ban-client reload") {
@@ -125,7 +115,7 @@ func TestAddIsolatedFailureLeavesNoLogrotate(t *testing.T) {
 		te.runner.On("nginx -t", sys.Result{}, errors.New("rejected"))
 		return nil
 	}
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true, AppHook: hook}); err == nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, AppHook: hook}); err == nil {
 		t.Fatal("Add succeeded")
 	}
 	assertGone(t, te.rotateFile())
@@ -225,28 +215,6 @@ func TestRemoveIsolatedKeepsAnotherSitesCron(t *testing.T) {
 	}
 }
 
-// An interrupted isolated add leaves an entry; an ordinary site added under the
-// name afterwards stays an ordinary site.
-func TestOrdinarySiteWithALeftoverEntry(t *testing.T) {
-	te := newTestEnv(t, false)
-	if err := isolation.RegistryAt(te.tmp).Put(isolation.Entry{Domain: isoDomain, ID: "0123abcd", User: "s_a_example_com", State: isolation.StateProvisioning}); err != nil {
-		t.Fatal(err)
-	}
-	addSites(t, te, isoDomain)
-	list, err := te.mgr.List()
-	if err != nil || len(list) != 1 || list[0].User != "" {
-		t.Fatalf("list = %+v %v", list, err)
-	}
-	n := len(te.runner.Lines())
-	if err := te.mgr.Remove(context.Background(), isoDomain, RemoveOptions{Yes: true}); err != nil {
-		t.Fatal(err)
-	}
-	assertGone(t, te.pool(isoDomain))
-	if !strings.Contains(te.ran(n), "userdel site_a_example_com") {
-		t.Errorf("ran %s", te.ran(n))
-	}
-}
-
 func TestFixIsolated(t *testing.T) {
 	te, _, p := addIsolatedSite(t, AddOptions{PHP: "8.2"})
 	writeTestFile(t, p.PHPIni, "memory_limit = 384M\nopen_basedir = /\n")
@@ -308,88 +276,15 @@ func TestFixIsolatedStatic(t *testing.T) {
 	}
 }
 
-// Fixing all sites treats each kind its own way, and never lets the ordinary
-// reset reach into an isolated tree.
-func TestFixAllMixedSites(t *testing.T) {
-	te, _, p := addIsolatedSite(t, AddOptions{})
-	ctx := context.Background()
-	addSites(t, te, "plain.example.com")
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "inside.example.com", Root: p.Code}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "above.example.com", Root: isolation.Home(te.tmp)}); err != nil {
-		t.Fatal(err)
-	}
-	n := len(te.runner.Lines())
-	if err := te.mgr.Fix(ctx, "", FixOptions{Yes: true}); err != nil {
-		t.Fatal(err)
-	}
-	ran := te.ran(n)
-	plain := filepath.Join(te.mgr.GetRoot(), "plain.example.com")
-	for _, want := range []string{"chown -R root:nginx " + plain + "\n", "chown -R site_plain_example_com:nginx " + plain} {
-		if !strings.Contains(ran+"\n", want) {
-			t.Errorf("ordinary fix lacks %q:\n%s", want, ran)
-		}
-	}
-	for _, bad := range []string{
-		"root:nginx " + p.Code, "site_inside_example_com", "root:nginx " + isolation.Home(te.tmp) + "\n", "site_above_example_com",
-	} {
-		if strings.Contains(ran+"\n", bad) {
-			t.Errorf("reached an isolated tree with %q:\n%s", bad, ran)
-		}
-	}
-}
-
 func TestListShowsTheUserOfIsolatedSites(t *testing.T) {
 	te, _, _ := addIsolatedSite(t, AddOptions{})
-	addSites(t, te, "plain.example.com")
 	list, err := te.mgr.List()
 	if err != nil {
 		t.Fatal(err)
 	}
-	users := map[string]string{}
-	for _, e := range list {
-		users[e.Domain] = e.User
+	if len(list) != 1 || list[0].Domain != isoDomain || list[0].User != "s_a_example_com" {
+		t.Errorf("list = %+v", list)
 	}
-	if users[isoDomain] != "s_a_example_com" || users["plain.example.com"] != "" || len(users) != 2 {
-		t.Errorf("users = %v", users)
-	}
-}
-
-// An ordinary site must neither adopt the account of an isolated site nor keep
-// its own because of one that runs as someone else.
-func TestOrdinaryUsersAndIsolatedAccounts(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("name is taken", func(t *testing.T) {
-		// site_ names are the ordinary sites', so an isolated site cannot take
-		// the one b.example.com will want.
-		te := newTestEnv(t, false)
-		enableIsolation(t, te)
-		_, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true, User: "site_b_example_com"})
-		if err == nil || !strings.Contains(err.Error(), "invalid user name") {
-			t.Fatalf("err = %v", err)
-		}
-		addSites(t, te, "b.example.com")
-		if got := poolUser(t, te.pool("b.example.com")); got != "site_b_example_com" {
-			t.Errorf("user = %q", got)
-		}
-	})
-
-	t.Run("name is not in use", func(t *testing.T) {
-		te, _, _ := addIsolatedSite(t, AddOptions{})
-		addSites(t, te, "a-example.com")
-		if got := poolUser(t, te.pool("a-example.com")); got != "site_a_example_com" {
-			t.Fatalf("user = %q", got)
-		}
-		n := len(te.runner.Lines())
-		if err := te.mgr.Remove(ctx, "a-example.com", RemoveOptions{Yes: true}); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(te.ran(n), "userdel site_a_example_com") {
-			t.Errorf("ran %s", te.ran(n))
-		}
-	})
 }
 
 // "meow php remove --force" leaves the pool files behind, and installing the
@@ -513,7 +408,7 @@ func TestAddUsesCustomAccounts(t *testing.T) {
 	stub := &stubAccounts{inner: te.mgr.Provisioner()}
 	te.mgr.Accounts = stub
 
-	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain}); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	if stub.provisioned != 1 {

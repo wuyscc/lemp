@@ -89,9 +89,7 @@ func newWPCmd(h Host) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 	}
 	phpVer := install.Flags().String("php", "", "PHP version (default: installed PHP)")
-	withPMA := install.Flags().Bool("pma", false, "attach phpMyAdmin at /pma")
-	isolated := install.Flags().Bool("isolated", false, "run the site as its own user with its files under /meow/DOMAIN")
-	siteUser := install.Flags().String("user", "", "account of an --isolated site (default: s_DOMAIN)")
+	siteUser := install.Flags().String("user", "", "account for the site (default: s_DOMAIN)")
 	install.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
@@ -101,10 +99,7 @@ func newWPCmd(h Host) *cobra.Command {
 		_, err := e.stack.WP().Install(e.ctx, site.AddOptions{
 			Domain: args[0],
 			PHP:    ver,
-			PMA:    *withPMA,
-
-			Isolated: *isolated,
-			User:     *siteUser,
+			User:   *siteUser,
 		})
 		return err
 	})
@@ -127,9 +122,7 @@ func newLaravelCmd(h Host) *cobra.Command {
 	}
 	phpVer := newCmd.Flags().String("php", "", "PHP version (default: installed PHP)")
 	withDB := newCmd.Flags().Bool("db", false, "create a database and user for the site")
-	withPMA := newCmd.Flags().Bool("pma", false, "attach phpMyAdmin at /pma")
-	isolated := newCmd.Flags().Bool("isolated", false, "run the site as its own user with its files under /meow/DOMAIN")
-	siteUser := newCmd.Flags().String("user", "", "account of an --isolated site (default: s_DOMAIN)")
+	siteUser := newCmd.Flags().String("user", "", "account for the site (default: s_DOMAIN)")
 	newCmd.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
@@ -140,10 +133,7 @@ func newLaravelCmd(h Host) *cobra.Command {
 			Domain: args[0],
 			PHP:    ver,
 			DB:     *withDB,
-			PMA:    *withPMA,
-
-			Isolated: *isolated,
-			User:     *siteUser,
+			User:   *siteUser,
 		})
 		return err
 	})

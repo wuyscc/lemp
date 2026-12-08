@@ -188,7 +188,7 @@ func TestShowPropagatesErrors(t *testing.T) {
 func TestCollectStatus(t *testing.T) {
 	fake := sys.NewFake()
 	fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.26.2\n")}, nil)
-	fake.On("systemctl is-active lemp-panel", sys.Result{Stdout: []byte("active\n")}, nil)
+	fake.On("systemctl is-active meow-panel", sys.Result{Stdout: []byte("active\n")}, nil)
 	fake.On("systemctl is-active nginx", sys.Result{Stdout: []byte("active\n")}, nil)
 	fake.On("systemctl is-active mariadb", sys.Result{Stdout: []byte("active\n")}, nil)
 	fake.On("systemctl is-active php8.3-fpm", sys.Result{Stdout: []byte("inactive\n"), ExitCode: 3}, &sys.ExitError{Code: 3})

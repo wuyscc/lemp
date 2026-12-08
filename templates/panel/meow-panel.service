@@ -1,7 +1,7 @@
 [Unit]
 Description=meow-lemp panel
-After=network.target lemp-panel-helper.service
-Requires=lemp-panel-helper.service
+After=network.target meow-helper.service
+Requires=meow-helper.service
 
 [Service]
 LogsDirectory=meow-lemp/panel
@@ -18,7 +18,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
-ReadWritePaths=/var/lib/lemp-panel
+ReadWritePaths=/var/lib/meow-panel
 
 [Install]
 WantedBy=multi-user.target

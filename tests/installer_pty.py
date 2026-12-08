@@ -142,7 +142,7 @@ class ShellBootstrap(unittest.TestCase):
         cls.addClassCleanup(releases.cleanup)
         cls.releases = Path(releases.name)
         for arch in ("amd64", "arm64"):
-            for prefix, binaries in (("cli-", ("meow",)), ("", ("meow", "lemp-panel"))):
+            for prefix, binaries in (("cli-", ("meow",)), ("", ("meow", "meow-panel"))):
                 archive = cls.releases / f"meowlemp-{prefix}linux-{arch}.tar.gz"
                 with tarfile.open(archive, "w:gz") as output:
                     script = b"#!/bin/sh\nexit 0\n"
@@ -180,7 +180,7 @@ class ShellBootstrap(unittest.TestCase):
                 tty.send(keys)
                 tty.wait()
                 self.assertTrue((binary_dir / "meow").is_file())
-                self.assertEqual((binary_dir / "lemp-panel").is_file(), full)
+                self.assertEqual((binary_dir / "meow-panel").is_file(), full)
 
     def test_escape_and_control_keys_restore_terminal(self):
         for keys in (b"\x1b", b"\x03", b"\x04"):
@@ -205,7 +205,7 @@ class ShellBootstrap(unittest.TestCase):
         tty.wait_for(b"Edition [1]")
         tty.send(b"2\n")
         tty.wait()
-        self.assertTrue((binary_dir / "lemp-panel").is_file())
+        self.assertTrue((binary_dir / "meow-panel").is_file())
 
 
 if __name__ == "__main__":

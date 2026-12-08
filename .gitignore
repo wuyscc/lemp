@@ -9,7 +9,7 @@
 web/node_modules/
 web/dist/*
 !web/dist/.gitkeep
-/lemp-panel
+/meow-panel
 /dist/
 /.dev/
 

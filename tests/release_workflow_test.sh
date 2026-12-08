@@ -59,10 +59,10 @@ test -z "$(git ls-remote --tags origin)"
 test -z "$(grep '^release create' "$GH_LOG" || true)"
 
 mkdir payload
-touch payload/meow payload/lemp-panel
+touch payload/meow payload/meow-panel
 for arch in amd64 arm64; do
   tar -czf "$ASSETS/meowlemp-cli-linux-$arch.tar.gz" -C payload meow
-  tar -czf "$ASSETS/meowlemp-linux-$arch.tar.gz" -C payload meow lemp-panel
+  tar -czf "$ASSETS/meowlemp-linux-$arch.tar.gz" -C payload meow meow-panel
 done
 (cd "$ASSETS"; for archive in *.tar.gz; do sha256sum "$archive" > "$archive.sha256"; done)
 bash "$release" verify_assets "$ASSETS"

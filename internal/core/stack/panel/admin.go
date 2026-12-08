@@ -30,7 +30,7 @@ func (m *Manager) initializeAdmin(ctx context.Context, username, password string
 		Stdin: strings.NewReader(password),
 	})
 	if err != nil {
-		return setup, fmt.Errorf("configuring panel administrator (install a lemp-panel binary from the same release as meow): %w", err)
+		return setup, fmt.Errorf("configuring panel administrator (install a meow-panel binary from the same release as meow): %w", err)
 	}
 	if err := json.Unmarshal(res.Stdout, &setup.SetupResult); err != nil {
 		return adminSetup{}, errors.New("could not read the panel administrator setup result")

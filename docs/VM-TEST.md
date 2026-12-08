@@ -4,7 +4,7 @@ Apart from the container checks in "Real-server checks" (nginx config staging, s
 
 Prerequisites: a public IP, a domain whose A record points at the VM (for HTTPS and certificates), a second throwaway domain for a site, root SSH. For backups: an S3-compatible bucket (or local MinIO) and an SFTP account you can destroy.
 
-Legend: **expect** = what a pass looks like. If it fails, note the exact output and the journal (`journalctl -u lemp-panel-helper -u lemp-panel --since "5 min ago"`).
+Legend: **expect** = what a pass looks like. If it fails, note the exact output and the journal (`journalctl -u meow-helper -u meow-panel --since "5 min ago"`).
 
 ## Real-server checks (containers, before the VM)
 
@@ -24,17 +24,17 @@ Still needs the VM: systemd units and `systemctl reload` (the containers run `ng
 ## 0. Install
 
 - [ ] `curl -fsSL <init>/install.sh | sudo bash` then `meow install` (pick pma, wp, certbot; `MEOW_YES=1` is fine). **expect** nginx, DB, PHP running; `/etc/lemp/env.json` exists with the right family, sites_root, web_user, php list, db engine.
-- [ ] `meow panel install --domain panel.example.com`. **expect** units `lemp-panel` and `lemp-panel-helper` active, vhost in `conf.d`, HTTPS issued, basic-auth login printed (also in `/root/.meow-lemp/credentials`).
-- [ ] Note the first-run admin password: `journalctl -u lemp-panel --no-pager | head -n 30`.
-- [ ] `ls -l /run/lemp/helper.sock`. **expect** mode 0660, group `lemp-panel`; `systemctl show lemp-panel-helper -p ProtectHome` is not `yes`.
+- [ ] `meow panel install --domain panel.example.com`. **expect** units `meow-panel` and `meow-helper` active, vhost in `conf.d`, HTTPS issued, basic-auth login printed (also in `/root/.meow-lemp/credentials`).
+- [ ] Note the first-run admin password: `journalctl -u meow-panel --no-pager | head -n 30`.
+- [ ] `ls -l /run/lemp/helper.sock`. **expect** mode 0660, group `meow-panel`; `systemctl show meow-helper -p ProtectHome` is not `yes`.
 - [ ] `/var/lib/lemp/{acme,acme-challenge}`, `<nginx>/lemp-certs`, `/var/backups/lemp` exist with the intended modes (account dir 0700, backups root-only).
 
 ## 1. Helper and auth (highest risk: privilege boundary)
 
 - [ ] Browse to the panel: nginx basic auth prompt, then the panel login, then forced password change.
 - [ ] Dashboard shows live CPU, RAM, disk, load, uptime (not dashes). Services panel shows nginx, php-fpm, db as active.
-- [ ] As an unprivileged user other than `lemp-panel`, `socat - UNIX-CONNECT:/run/lemp/helper.sock` is refused (peer-credential check).
-- [ ] Panel process runs as `lemp-panel`, helper as root: `ps -o user,cmd -C lemp-panel`.
+- [ ] As an unprivileged user other than `meow-panel`, `socat - UNIX-CONNECT:/run/lemp/helper.sock` is refused (peer-credential check).
+- [ ] Panel process runs as `meow-panel`, helper as root: `ps -o user,cmd -C meow-panel`.
 - [ ] 2FA: enable TOTP with a real authenticator, log out/in, recovery code works once, reuse of the same code within 30 s is rejected.
 - [ ] API token: create read token, `curl -H "Authorization: Bearer ..." https://<panel>/api/v1/sites` works once `/api/` is exempt from nginx basic auth (see README); write with a read token gets 403.
 - [ ] Audit log shows the login, 2FA and token actions, with no secrets in any row.
@@ -43,7 +43,7 @@ Still needs the VM: systemd units and `systemctl reload` (the containers run `ng
 ## 2. Sites and vhosts (installer interop)
 
 - [ ] **Existing meow site**: `meow site add old.example.com --type php --php <ver>` before opening the panel. Sites page offers "Import existing sites"; import it; vhost file is unchanged until you save.
-- [ ] Edit and save the imported site: vhost is re-rendered with the `# managed-by: meow-lemp-panel` line, `nginx -t` passes, site still serves, a per-site pool exists.
+- [ ] Edit and save the imported site: vhost is re-rendered with the `# managed-by: meow-meow-panel` line, `nginx -t` passes, site still serves, a per-site pool exists.
 - [ ] Create a new static site and a PHP site from the panel. **expect** `conf.d/<domain>.conf`, docroot `/var/www/<domain>/public` (or sites_root), correct ownership (root:web group, 640/750), `meow site list` shows them.
 - [ ] Break a vhost on purpose (invalid redirect target via API) and confirm rollback: `nginx -t` fails, old file restored, nginx still running.
 - [ ] Panel refuses to overwrite a meow vhost it did not import (409 `vhost_conflict`).
@@ -73,7 +73,7 @@ Still needs the VM: systemd units and `systemctl reload` (the containers run `ng
 ## 3. PHP config
 
 - [ ] `/php` shows installed versions. Change `upload_max_filesize`, save; `php-fpm -t` passes; `php -i | grep upload_max` via a test script reflects it; reloading does not break other sites.
-- [ ] Setting a key both here and with `meow php set`: the panel's file `zz-lemp-panel.ini` wins (documented).
+- [ ] Setting a key both here and with `meow php set`: the panel's file `zz-meow-panel.ini` wins (documented).
 
 ## 4. Certificates (certbot)
 
@@ -139,7 +139,7 @@ Still needs the VM: systemd units and `systemctl reload` (the containers run `ng
 
 ## 11. Hardening and operations
 
-- [ ] `systemd-analyze security lemp-panel lemp-panel-helper`: record the scores; look for anything surprising.
+- [ ] `systemd-analyze security meow-panel meow-helper`: record the scores; look for anything surprising.
 - [ ] `ss -ltnp`: panel listens on 127.0.0.1:8443 only.
 - [ ] Reboot: both units come back, sessions invalidated as designed, schedules resume, no duplicate scheduler runs.
 - [ ] Upgrade path: replace the binary with a rebuilt one, run migrations over an existing DB, confirm no data loss.

@@ -387,7 +387,7 @@ func (m *Monitor) probeSite(ctx context.Context, p probeSite) string {
 	if err != nil {
 		return "bad_request"
 	}
-	req.Header.Set("User-Agent", "lemp-panel-monitor")
+	req.Header.Set("User-Agent", "meow-panel-monitor")
 	res, err := m.probe.Do(req)
 	if err != nil {
 		var ce *tls.CertificateVerificationError

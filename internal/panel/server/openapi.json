@@ -3,7 +3,7 @@
  "info": {
   "title": "meow-lemp panel API",
   "version": "1.0.0",
-  "description": "JSON API of the meow-lemp panel, mounted at /api/v1.\n\nAuthentication: a session cookie (`lemp_session`, set by POST /auth/login) or an API token (`Authorization: Bearer <token>`, created under Security). Every route except GET /health, POST /auth/login and POST /auth/login/2fa requires one of them. This document itself is served behind authentication.\n\nCSRF: with cookie auth every non-GET request must send `X-Requested-With: lemp-panel`. Bearer-token requests do not need it, except the two login routes. Read-scope tokens can only use GET; routes marked session-only reject tokens.\n\nAll responses use the Envelope shape. Lists accept page, per_page (max 100), q, sort and filter[...] query parameters and return meta."
+  "description": "JSON API of the meow-lemp panel, mounted at /api/v1.\n\nAuthentication: a session cookie (`lemp_session`, set by POST /auth/login) or an API token (`Authorization: Bearer <token>`, created under Security). Every route except GET /health, POST /auth/login and POST /auth/login/2fa requires one of them. This document itself is served behind authentication.\n\nCSRF: with cookie auth every non-GET request must send `X-Requested-With: meow-panel`. Bearer-token requests do not need it, except the two login routes. Read-scope tokens can only use GET; routes marked session-only reject tokens.\n\nAll responses use the Envelope shape. Lists accept page, per_page (max 100), q, sort and filter[...] query parameters and return meta."
  },
  "servers": [
   {
@@ -7270,7 +7270,7 @@
     "type": "apiKey",
     "in": "cookie",
     "name": "lemp_session",
-    "description": "HttpOnly session cookie from POST /auth/login. Non-GET requests also need X-Requested-With: lemp-panel."
+    "description": "HttpOnly session cookie from POST /auth/login. Non-GET requests also need X-Requested-With: meow-panel."
    },
    "bearerAuth": {
     "type": "http",
@@ -7310,20 +7310,20 @@
     "name": "X-Requested-With",
     "in": "header",
     "required": false,
-    "description": "Must be `lemp-panel` with cookie auth; not needed with a bearer token.",
+    "description": "Must be `meow-panel` with cookie auth; not needed with a bearer token.",
     "schema": {
      "type": "string",
-     "const": "lemp-panel"
+     "const": "meow-panel"
     }
    },
    "CsrfHeaderRequired": {
     "name": "X-Requested-With",
     "in": "header",
     "required": true,
-    "description": "Must be `lemp-panel` (also with a bearer token).",
+    "description": "Must be `meow-panel` (also with a bearer token).",
     "schema": {
      "type": "string",
-     "const": "lemp-panel"
+     "const": "meow-panel"
     }
    }
   },

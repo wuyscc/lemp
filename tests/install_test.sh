@@ -14,11 +14,11 @@ sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasu
 
 mkdir "$T/stub" "$T/rel"
 printf '#!/bin/sh\necho "fake-meow $*"\n' >"$T/meow"
-printf '#!/bin/sh\necho panel\n' >"$T/lemp-panel"
-chmod +x "$T/meow" "$T/lemp-panel"
+printf '#!/bin/sh\necho panel\n' >"$T/meow-panel"
+chmod +x "$T/meow" "$T/meow-panel"
 for arch in amd64 arm64; do
   tar -C "$T" -czf "$T/rel/meowlemp-cli-linux-$arch.tar.gz" meow
-  tar -C "$T" -czf "$T/rel/meowlemp-linux-$arch.tar.gz" meow lemp-panel
+  tar -C "$T" -czf "$T/rel/meowlemp-linux-$arch.tar.gz" meow meow-panel
   for n in cli- ""; do
     f="meowlemp-${n}linux-$arch.tar.gz"
     (cd "$T/rel" && sha "$f" >"$f.sha256")
@@ -52,23 +52,23 @@ has() { [ -x "$T/bin/$1" ]; }
 contains() { printf '%s' "$OUT" | grep -q "$1"; }
 
 run MEOW_EDITION=cli "$SH" "$ROOT/install.sh" site add x.com
-check "a cli installs meow only and execs" '[ $RC = 0 ] && has meow && ! has lemp-panel && contains "fake-meow site add x.com"'
+check "a cli installs meow only and execs" '[ $RC = 0 ] && has meow && ! has meow-panel && contains "fake-meow site add x.com"'
 
 run MEOW_EDITION=full "$SH" "$ROOT/install.sh" v
-check "b full installs meow and lemp-panel" '[ $RC = 0 ] && has meow && has lemp-panel'
+check "b full installs meow and meow-panel" '[ $RC = 0 ] && has meow && has meow-panel'
 
 run "$SH" "$ROOT/install.sh" v
-check "c no tty defaults to cli" '[ $RC = 0 ] && has meow && ! has lemp-panel'
+check "c no tty defaults to cli" '[ $RC = 0 ] && has meow && ! has meow-panel'
 
 echo 2 >"$T/tty"
 run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
-check "d tty 2 picks full" '[ $RC = 0 ] && has lemp-panel'
+check "d tty 2 picks full" '[ $RC = 0 ] && has meow-panel'
 echo 1 >"$T/tty"
 run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
-check "d tty 1 picks cli" '[ $RC = 0 ] && has meow && ! has lemp-panel'
+check "d tty 1 picks cli" '[ $RC = 0 ] && has meow && ! has meow-panel'
 echo full >"$T/tty"
 run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
-check "d tty full picks full" '[ $RC = 0 ] && has lemp-panel'
+check "d tty full picks full" '[ $RC = 0 ] && has meow-panel'
 echo bogus >"$T/tty"
 run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
 check "d tty bogus fails" '[ $RC != 0 ] && contains "unknown choice" && [ -z "$(ls -A "$T/bin")" ]'
@@ -96,11 +96,11 @@ check "h aarch64 selects arm64 asset" '[ $RC = 0 ] && contains arm64-meow'
 run MEOW_EDITION=full "$SH" "$ROOT/install.sh" v
 check "i success leaves no tmp dir" '[ $RC = 0 ] && [ -z "$(ls -A "$T/tmp")" ]'
 
-# bad archives: full tarball lacking lemp-panel, extra file, symlink meow
+# bad archives: full tarball lacking meow-panel, extra file, symlink meow
 mkdir "$T/bad1"; cp "$T/meow" "$T/bad1/"
 swap_rel meowlemp-linux-amd64 "$T/bad1"
 SEED=1; run MEOW_EDITION=full "$SH" "$ROOT/install.sh" v
-check "j full missing lemp-panel: bad archive, old meow untouched" '[ $RC != 0 ] && contains "bad archive" && sentinel && [ "$(ls -A "$T/bin")" = meow ] && [ -z "$(ls -A "$T/tmp")" ]'
+check "j full missing meow-panel: bad archive, old meow untouched" '[ $RC != 0 ] && contains "bad archive" && sentinel && [ "$(ls -A "$T/bin")" = meow ] && [ -z "$(ls -A "$T/tmp")" ]'
 
 mkdir "$T/bad2"; cp "$T/meow" "$T/bad2/"; echo junk >"$T/bad2/evil"
 swap_rel meowlemp-cli-linux-amd64 "$T/bad2"

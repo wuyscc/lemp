@@ -69,14 +69,14 @@ func listDeps(t *testing.T, pkg string) []string {
 func TestNoPanelDeps(t *testing.T) {
 	// Control: the panel must pull in fiber, proving the check can detect it.
 	found := false
-	for _, d := range listDeps(t, "../../cmd/lemp-panel") {
+	for _, d := range listDeps(t, "../../cmd/meow-panel") {
 		if strings.HasPrefix(d, "github.com/gofiber/fiber") {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatal("cmd/lemp-panel does not depend on github.com/gofiber/fiber; detection is not proven")
+		t.Fatal("cmd/meow-panel does not depend on github.com/gofiber/fiber; detection is not proven")
 	}
 
 	for _, d := range listDeps(t, "../../cmd/meow") {

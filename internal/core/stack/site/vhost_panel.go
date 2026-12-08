@@ -18,7 +18,7 @@ type PanelVhostRedirect struct {
 	Code int
 }
 
-// PanelVhostData holds the template inputs for rendering a lemp-panel nginx vhost.
+// PanelVhostData holds the template inputs for rendering a meow-panel nginx vhost.
 type PanelVhostData struct {
 	Header       string
 	Domain       string
@@ -36,7 +36,7 @@ type PanelVhostData struct {
 	DisableIPv6  bool
 }
 
-// RenderPanelVhost renders a lemp-panel nginx vhost configuration.
+// RenderPanelVhost renders a meow-panel nginx vhost configuration.
 func RenderPanelVhost(data PanelVhostData) (string, error) {
 	var b bytes.Buffer
 	if err := panelVhostTmpl.Execute(&b, data); err != nil {

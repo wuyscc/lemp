@@ -1,6 +1,6 @@
 //lint:file-ignore ST1005 error texts match the bash oracle (init/modules/panel.sh)
 
-// Package panel manages the lemp-panel web UI behind nginx basic auth and HTTPS
+// Package panel manages the meow-panel web UI behind nginx basic auth and HTTPS
 // (port of init/modules/panel.sh).
 package panel
 
@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	defaultBinPath = "/usr/local/bin/lemp-panel"
-	defaultDataDir = "/var/lib/lemp-panel"
+	defaultBinPath = "/usr/local/bin/meow-panel"
+	defaultDataDir = "/var/lib/meow-panel"
 	defaultUnitDir = "/etc/systemd/system"
 	panelSysUser   = "lemp"
 )
@@ -60,10 +60,10 @@ type InstallOptions struct {
 	ACMEmail      string // ACME contact collected before confirmation
 }
 
-// Manager installs, removes, and rotates credentials for lemp-panel.
+// Manager installs, removes, and rotates credentials for meow-panel.
 type Manager struct {
-	BinPath   string // default /usr/local/bin/lemp-panel
-	DataDir   string // default /var/lib/lemp-panel
+	BinPath   string // default /usr/local/bin/meow-panel
+	DataDir   string // default /var/lib/meow-panel
 	UnitDir   string // default /etc/systemd/system
 	PanelURL  string // default GitHub latest release download URL
 	Arch      string // from osinfo.Info.Arch
@@ -197,7 +197,7 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 	unitDir := m.unitDir()
 	ht := m.Layout.Htpasswd("panel")
 
-	if u.DrySkip(fmt.Sprintf("install the panel to %s, units lemp-panel + lemp-panel-helper, vhost %s, htpasswd %s, access via %s", binPath, conf, ht, accessPlan.mode)) {
+	if u.DrySkip(fmt.Sprintf("install the panel to %s, units meow-panel + meow-helper, vhost %s, htpasswd %s, access via %s", binPath, conf, ht, accessPlan.mode)) {
 		return nil
 	}
 
@@ -234,7 +234,7 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 		return err
 	}
 	vars := map[string]string{"BIN": binPath}
-	for _, unit := range []string{"lemp-panel-helper.service", "lemp-panel.service"} {
+	for _, unit := range []string{"meow-helper.service", "meow-panel.service"} {
 		body, err := render.FS(templates.FS, "panel/"+unit, vars)
 		if err != nil {
 			return err
@@ -289,21 +289,21 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 		}
 	}
 
-	helperActive := m.Svc.Active(ctx, "lemp-panel-helper")
-	panelActive := m.Svc.Active(ctx, "lemp-panel")
-	if err := m.Svc.Enable(ctx, "lemp-panel-helper"); err != nil {
+	helperActive := m.Svc.Active(ctx, "meow-helper")
+	panelActive := m.Svc.Active(ctx, "meow-panel")
+	if err := m.Svc.Enable(ctx, "meow-helper"); err != nil {
 		return err
 	}
 	if helperActive {
-		if err := m.Svc.Restart(ctx, "lemp-panel-helper"); err != nil {
+		if err := m.Svc.Restart(ctx, "meow-helper"); err != nil {
 			return err
 		}
 	}
-	if err := m.Svc.Enable(ctx, "lemp-panel"); err != nil {
+	if err := m.Svc.Enable(ctx, "meow-panel"); err != nil {
 		return err
 	}
 	if panelActive {
-		if err := m.Svc.Restart(ctx, "lemp-panel"); err != nil {
+		if err := m.Svc.Restart(ctx, "meow-panel"); err != nil {
 			return err
 		}
 	}
@@ -440,7 +440,7 @@ func (m *Manager) fetchBinary(ctx context.Context, dst string) error {
 
 	u := m.ui()
 	u.Info("Downloading the panel")
-	rel, err := update.FetchRelease(ctx, m.HTTP, update.ReleaseURL(m.PanelURL, ""), asset, []string{"lemp-panel"}, func() {
+	rel, err := update.FetchRelease(ctx, m.HTTP, update.ReleaseURL(m.PanelURL, ""), asset, []string{"meow-panel"}, func() {
 		u.OK("Panel checksum verified")
 	})
 	if err != nil {
@@ -450,13 +450,13 @@ func (m *Manager) fetchBinary(ctx context.Context, dst string) error {
 		case errors.As(err, &checksumErr):
 			return errors.New("Panel checksum mismatch - not installing.")
 		case errors.As(err, &missingErr):
-			return errors.New("The tarball has no lemp-panel binary.")
+			return errors.New("The tarball has no meow-panel binary.")
 		default:
 			return err
 		}
 	}
 	defer rel.Cleanup()
-	return copyFile(filepath.Join(rel.Dir, "lemp-panel"), dst, 0o755)
+	return copyFile(filepath.Join(rel.Dir, "meow-panel"), dst, 0o755)
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {
@@ -518,12 +518,12 @@ func (m *Manager) Remove(ctx context.Context) error {
 	}
 
 	if m.Runner != nil {
-		_, _ = m.Runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"disable", "--now", "lemp-panel", "lemp-panel-helper"}})
+		_, _ = m.Runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"disable", "--now", "meow-panel", "meow-helper"}})
 	}
 	unitDir := m.unitDir()
 	for _, p := range []string{
-		filepath.Join(unitDir, "lemp-panel.service"),
-		filepath.Join(unitDir, "lemp-panel-helper.service"),
+		filepath.Join(unitDir, "meow-panel.service"),
+		filepath.Join(unitDir, "meow-helper.service"),
 		m.binPath(),
 	} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {

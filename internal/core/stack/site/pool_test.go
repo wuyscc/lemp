@@ -85,7 +85,7 @@ func TestRenderPoolPanelModes(t *testing.T) {
 					{Key: "memory_limit", Value: "256M"},
 				},
 			},
-			want: `; Managed by lemp-panel; manual edits are overwritten.
+			want: `; Managed by meow-panel; manual edits are overwritten.
 [example.com]
 user = www-data
 group = www-data
@@ -117,7 +117,7 @@ php_value[memory_limit] = 256M
 				PM:          "ondemand",
 				MaxChildren: 5,
 			},
-			want: `; Managed by lemp-panel; manual edits are overwritten.
+			want: `; Managed by meow-panel; manual edits are overwritten.
 [example.com]
 user = nginx
 group = nginx

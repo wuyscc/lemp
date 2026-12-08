@@ -64,7 +64,7 @@ verify_assets() (
     fi
     expected=meow
     if [[ "$archive" == meowlemp-linux-* ]]; then
-      expected=$'lemp-panel\nmeow'
+      expected=$'meow-panel\nmeow'
     fi
     members=$(tar -tzf "$archive" | LC_ALL=C sort)
     test "$members" = "$expected"

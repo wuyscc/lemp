@@ -142,9 +142,9 @@ func (e *cliEnv) runDoctor(jsonOut bool) error {
 					rep.warn("nginx_fallback_vhost", "%s fallback vhost is missing; run 'meow update' to create it", ngxLayout.DefaultVhost())
 				}
 			}
-			if _, err := os.Stat(root.Path("etc/systemd/system/lemp-panel.service")); err == nil {
-				e.checkServiceActive(rep, "lemp-panel-helper")
-				e.checkServiceActive(rep, "lemp-panel")
+			if _, err := os.Stat(root.Path("etc/systemd/system/meow-panel.service")); err == nil {
+				e.checkServiceActive(rep, "meow-helper")
+				e.checkServiceActive(rep, "meow-panel")
 				sockPath := root.Path("run/lemp/helper.sock")
 				if fi, err := os.Stat(sockPath); err != nil || fi.Mode()&os.ModeSocket == 0 {
 					rep.fail("helper_socket", fmt.Errorf("helper socket %s is not available", sockPath))

@@ -128,7 +128,7 @@ func TestImportAdoptsWithoutRewritingThenFirstSaveRerenders(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	got, _ := os.ReadFile(conf("wp.example.com"))
-	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + se.www + "/wp.example.com\n# managed-by: meow-lemp-panel",
+	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + se.www + "/wp.example.com\n# managed-by: meow-meow-panel",
 		"server_name wp.example.com www.wp.example.com;", "listen 443 ssl;", "/letsencrypt/live/wp.example.com/fullchain.pem"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("missing %q in\n%s", want, got)

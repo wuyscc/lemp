@@ -79,7 +79,7 @@ type VerifyOptions struct {
 	ChecksumFile string            // optional path to local "<sha256>  <name>" checksum file
 }
 
-// VerifyBinary compares the installed meow binary (and lemp-panel for full)
+// VerifyBinary compares the installed meow binary (and meow-panel for full)
 // SHA-256 against the published release tarball .sha256 or local checksums.
 func VerifyBinary(ctx context.Context, opts VerifyOptions) error {
 	u := defaultUI(opts.UI, false)

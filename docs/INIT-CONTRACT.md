@@ -13,9 +13,9 @@ The panel adopts the installer's layout: sites made by either tool appear in bot
 | `<nginx>/.htpasswd-pma`, `.htpasswd-panel` | installer | the panel's per-site basic auth is separate: `<nginx>/lemp-htpasswd/DOMAIN` (panel-owned) |
 | `<sites_root>/DOMAIN/` ("base"), docroot `base/public` | created by whoever adds the site | `meow site add` makes `base/public`; the panel keeps `Root` relative to base (default blank = base itself, `public` for installer sites) |
 | `/etc/letsencrypt/` | certbot | `live/DOMAIN/{fullchain,privkey}.pem` (symlinks into `archive/`), `renewal/`, `renewal-hooks/deploy/meow-lemp-nginx.sh` |
-| PHP ini `99-lemp.ini` (install), `99-meow-user.ini` (`meow php set`), `98-lemp-tuning.ini` | installer | the panel's `/php` page writes `zz-lemp-panel.ini`, which loads last and therefore wins over `meow php set` for the keys both set |
+| PHP ini `99-lemp.ini` (install), `99-meow-user.ini` (`meow php set`), `98-lemp-tuning.ini` | installer | the panel's `/php` page writes `zz-meow-panel.ini`, which loads last and therefore wins over `meow php set` for the keys both set |
 | PHP-FPM pools | installer: the distro's shared `www` pool (`distro_php_sock`) | panel: one pool per site `lemp-DOMAIN.conf` with socket `<sock_dir>/lemp-DOMAIN-phpNN.sock` |
-| `/var/lib/lemp-panel/panel.db`, `<nginx>/lemp-certs/`, `/var/lib/lemp/*` | panel | sites table, uploaded certificates, sessions, DB ownership |
+| `/var/lib/meow-panel/panel.db`, `<nginx>/lemp-certs/`, `/var/lib/lemp/*` | panel | sites table, uploaded certificates, sessions, DB ownership |
 
 ## Vhost file format (`conf.d/DOMAIN.conf`)
 
@@ -38,7 +38,7 @@ Panel-rendered vhosts keep the installer's header and add one comment line the i
 ```
 # meow-lemp: type=php php=8.3
 # root: /var/www/example.com
-# managed-by: meow-lemp-panel; saving the site in the panel overwrites this file
+# managed-by: meow-meow-panel; saving the site in the panel overwrites this file
 server { ... }
 ```
 
@@ -51,12 +51,12 @@ server { ... }
 | Existing `conf.d/DOMAIN.conf` | `nginx.write_vhost` / `nginx.delete_vhost` |
 |---|---|
 | absent | write |
-| has `# managed-by: meow-lemp-panel` | write / delete |
-| has `# managed-by: meow-lemp-panel; user-edited` | write refused (`conflict`, also with `adopt`) unless the request has `reset_edited` (the user chose "reset to template"); delete allowed |
+| has `# managed-by: meow-meow-panel` | write / delete |
+| has `# managed-by: meow-meow-panel; user-edited` | write refused (`conflict`, also with `adopt`) unless the request has `reset_edited` (the user chose "reset to template"); delete allowed |
 | installer header, no panel marker | refused (`conflict`, HTTP 409 `vhost_conflict`) unless the request has `adopt` (set by the panel only for sites the user imported and that were not yet saved) |
 | anything else (no `# meow-lemp:` line 1) | always refused |
 
-The `user-edited` mark is set by `nginx.file.save` (the raw editor) when the file it saves was panel-managed: the editor replaces the managed line with `# managed-by: meow-lemp-panel; user-edited`, so a later site save in the panel does not overwrite the hand edits. The installer ignores the line like the other header comments. The editor also keeps the `# meow-lemp:` header of a managed file (it refuses a save that drops it). Installer vhosts edited through the editor stay installer vhosts (no mark). `nginx.file.*` reads and writes only `conf.d/*.conf` and `conf.d/snippets/*.conf` (not `00-lemp.conf`, not the panel's own `type=panel` vhost), at most 1 MiB, never through a symlink, and tests the result in a copy of the nginx tree (`nginx -t -c`) before touching the live file.
+The `user-edited` mark is set by `nginx.file.save` (the raw editor) when the file it saves was panel-managed: the editor replaces the managed line with `# managed-by: meow-meow-panel; user-edited`, so a later site save in the panel does not overwrite the hand edits. The installer ignores the line like the other header comments. The editor also keeps the `# meow-lemp:` header of a managed file (it refuses a save that drops it). Installer vhosts edited through the editor stay installer vhosts (no mark). `nginx.file.*` reads and writes only `conf.d/*.conf` and `conf.d/snippets/*.conf` (not `00-lemp.conf`, not the panel's own `type=panel` vhost), at most 1 MiB, never through a symlink, and tests the result in a copy of the nginx tree (`nginx -t -c`) before touching the live file.
 
 Apart from that editor, the panel never touches other files in `conf.d` (`00-lemp.conf`, snippets, the panel's own `type=panel` vhost). The panel's `nginx -t` + reload + rollback behaviour is unchanged.
 
@@ -102,7 +102,7 @@ The helper runs `meow` as root for the Tools page: `<meow-bin> <argv...>` with `
 
 ## Needs a change in `../init` (not done here)
 
-0. (Done in ../init: `templates/panel/lemp-panel-helper.service` no longer sets `ProtectHome=yes`, which hid `/root` and stopped Tools jobs writing meow's credentials; it now matches `deploy/lemp-panel-helper.service`.) `meow panel install` needs no new flag: the helper default for `-meow-bin` is `/opt/meow-lemp/meow`.
+0. (Done in ../init: `templates/panel/meow-helper.service` no longer sets `ProtectHome=yes`, which hid `/root` and stopped Tools jobs writing meow's credentials; it now matches `deploy/meow-helper.service`.) `meow panel install` needs no new flag: the helper default for `-meow-bin` is `/opt/meow-lemp/meow`.
 
 1. Optional: install certbot and enable its timer at install time (or a `meow ssl --issue-only`/`meow certbot install` entry point), so the panel can issue on a host where `meow ssl` was never run.
 2. Optional: `meow pma` could re-add its include after a panel save (or the panel can later preserve `include .../snippets/pma*.conf;` lines); today a panel save drops it.

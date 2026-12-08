@@ -2,8 +2,8 @@ root = "."
 tmp_dir = ".dev/tmp"
 
 [build]
-  cmd = "go build -o .dev/tmp/lemp-panel ./cmd/lemp-panel"
-  bin = ".dev/tmp/lemp-panel"
+  cmd = "go build -o .dev/tmp/meow-panel ./cmd/meow-panel"
+  bin = ".dev/tmp/meow-panel"
   args_bin = ["serve", "-listen", "127.0.0.1:8443", "-data", ".dev/data", "-env", "testdata/env.json"]
   include_ext = ["go", "tmpl", "sql", "json"]
   exclude_dir = ["web", ".dev", "dist", "docs"]

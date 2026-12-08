@@ -54,7 +54,7 @@ func csrfGuard(c fiber.Ctx) error {
 	if _, ok := bearer(c); ok && !strings.HasPrefix(c.Path(), "/api/v1/auth/login") {
 		return c.Next()
 	}
-	if c.Get("X-Requested-With") != "lemp-panel" {
+	if c.Get("X-Requested-With") != "meow-panel" {
 		return api.Err(fiber.StatusForbidden, "csrf", "missing X-Requested-With header")
 	}
 	return c.Next()

@@ -51,16 +51,16 @@ func main() {
 }
 
 func usage() {
-	log.Fatal("usage: lemp-panel serve [-listen addr] [-data dir] [-env file] [-helper-socket path]\n" +
-		"       lemp-panel helper [-socket path] [-env file] [-group name] [-panel-user name]\n" +
-		"       lemp-panel init-admin [-data dir] [-user name] [-pass pw]\n" +
-		"       lemp-panel setup-admin|reset-password [-data dir] [-user name]")
+	log.Fatal("usage: meow-panel serve [-listen addr] [-data dir] [-env file] [-helper-socket path]\n" +
+		"       meow-panel helper [-socket path] [-env file] [-group name] [-panel-user name]\n" +
+		"       meow-panel init-admin [-data dir] [-user name] [-pass pw]\n" +
+		"       meow-panel setup-admin|reset-password [-data dir] [-user name]")
 }
 
 func serve() {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	listen := fs.String("listen", "127.0.0.1:8443", "listen address")
-	data := fs.String("data", "/var/lib/lemp-panel", "data directory")
+	data := fs.String("data", "/var/lib/meow-panel", "data directory")
 	envPath := fs.String("env", "/etc/lemp/env.json", "path to env.json")
 	helperSock := fs.String("helper-socket", "/run/lemp/helper.sock", "root helper unix socket")
 	fs.Parse(os.Args[2:])
@@ -102,7 +102,7 @@ func serve() {
 // stdout with must_change=true.
 func initAdmin() {
 	fs := flag.NewFlagSet("init-admin", flag.ExitOnError)
-	data := fs.String("data", "/var/lib/lemp-panel", "data directory")
+	data := fs.String("data", "/var/lib/meow-panel", "data directory")
 	username := fs.String("user", "admin", "admin username")
 	password := fs.String("pass", "", "admin password (generated if empty)")
 	fs.Parse(os.Args[2:])

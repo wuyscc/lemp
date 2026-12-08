@@ -23,7 +23,7 @@ func adminCommand(reset bool) {
 		name = "reset-password"
 	}
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
-	data := fs.String("data", "/var/lib/lemp-panel", "data directory")
+	data := fs.String("data", "/var/lib/meow-panel", "data directory")
 	username := fs.String("user", "", "panel username")
 	fs.Parse(os.Args[2:])
 	if fs.NArg() != 0 || *username == "" {

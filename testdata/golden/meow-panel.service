@@ -1,14 +1,14 @@
 [Unit]
 Description=meow-lemp panel
-After=network.target lemp-panel-helper.service
-Requires=lemp-panel-helper.service
+After=network.target meow-helper.service
+Requires=meow-helper.service
 
 [Service]
 LogsDirectory=meow-lemp/panel
 LogsDirectoryMode=0700
 User=lemp
 Group=lemp
-ExecStart=/opt/meow-lemp/panel/lemp-panel serve -listen 127.0.0.1:8443
+ExecStart=/opt/meow-lemp/panel/meow-panel serve -listen 127.0.0.1:8443
 Restart=on-failure
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -18,7 +18,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
-ReadWritePaths=/var/lib/lemp-panel
+ReadWritePaths=/var/lib/meow-panel
 
 [Install]
 WantedBy=multi-user.target

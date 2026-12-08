@@ -388,7 +388,7 @@ func TestWriteIni(t *testing.T) {
 	f := newSiteFix(t)
 	p := filepath.Join(f.ini, IniFile)
 	wantCode(t, do(f.s, rpc.ActionPHPWriteIni, rpc.IniArgs{PHP: "8.3", Ini: map[string]int{"post_max_size": 72, "memory_limit": 512}}), "")
-	assertFile(t, p, "; Managed by lemp-panel; manual edits are overwritten.\nmemory_limit = 512M\npost_max_size = 72M\n", 0o644)
+	assertFile(t, p, "; Managed by meow-panel; manual edits are overwritten.\nmemory_limit = 512M\npost_max_size = 72M\n", 0o644)
 	wantCode(t, do(f.s, rpc.ActionPHPWriteIni, rpc.IniArgs{PHP: "8.3"}), "")
 	if _, err := os.Stat(p); err == nil {
 		t.Fatal("empty ini should remove the drop-in")

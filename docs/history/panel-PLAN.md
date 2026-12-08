@@ -7,10 +7,10 @@ Decisions: rewrite from scratch · unprivileged panel + root helper · v1 scope 
 
 ## Architecture
 ```
-browser ──HTTPS──> nginx ──> panel (fiber v3, user lemp-panel, 127.0.0.1:8443)
+browser ──HTTPS──> nginx ──> panel (fiber v3, user meow-panel, 127.0.0.1:8443)
                                   │ unix socket /run/lemp/helper.sock (SO_PEERCRED check)
                                   ▼
-                      lemp-helper (root, one binary, `lemp-panel helper` subcommand)
+                      lemp-helper (root, one binary, `meow-panel helper` subcommand)
                       whitelisted typed actions only: nginx.write_vhost, nginx.test_reload,
                       db.exec, cert.issue, php.write_pool, svc.control, cron.write, fs.* (jailed)
 ```
@@ -20,7 +20,7 @@ browser ──HTTPS──> nginx ──> panel (fiber v3, user lemp-panel, 127.0
 
 ## Backend layout (Go, `github.com/gofiber/fiber/v3`)
 ```
-cmd/lemp-panel/        main: serve | helper
+cmd/meow-panel/        main: serve | helper
 internal/config, env/  env.json loader (reuse idea from old env pkg)
 internal/http/         router, middleware (requestid, recover, secure headers, CSRF header, rate-limit, auth, audit)
 internal/http/v1/      handlers per module: auth, sites, databases, certs, php, services, logs, backups, cron, files, security, system
@@ -45,26 +45,26 @@ Resources (all CRUD + paginated list unless noted): `sites` (vhost, php version,
 - **Design (from the reference screenshot, a dashboard with boxed top tabs)**: terminal-flavoured, sharp edges (radius 0–2px override of shadcn tokens), 1px bordered panels on neutral charcoal (dark `#1c1c1c`, cards `#242424`, borders `#363636`) / light `#f6f6f4`, **IBM Plex Mono** everywhere (self-hosted woff2, 400/500/600), **copper accent** `#d4833f` (default scheme `copper`; indigo, emerald, amber, rose, slate stay selectable). Top bar made of boxed cells separated by 1px borders: logo cell, tab cells (active = inverted light fill), icon-button cells (search/command palette, theme, settings, logout) and a filled primary-action cell (`+ ADD`) at the far right. Content: page header (big title, muted subtitle, accent `Open … →` link), segmented sub-tabs, stat-card grid with joined borders (uppercase label, icon chip top-right, big mono numeral + small unit, muted caption, thin accent `Meter`), section panels with uppercase header bar and count/link at right, bordered `Chip` tags, status badges (square dot + label). Uppercase tracking on tab bar, card labels, section headers and buttons; sentence case for content. Motion: none except state feedback. Responsive: tab bar collapses to a menu < 768px; tables become stacked rows.
 
 ## More ideas worth considering (not yet in scope)
-Site templates (WordPress/Laravel/static one-click), staging clone, WAF/ModSecurity toggles, per-site resource limits (cgroups), DNS check before cert issue, uptime monitor + notifications (email/Telegram/webhook), multi-user roles (admin/read-only), CLI `lemp-panelctl`, update checker for the panel, i18n.
+Site templates (WordPress/Laravel/static one-click), staging clone, WAF/ModSecurity toggles, per-site resource limits (cgroups), DNS check before cert issue, uptime monitor + notifications (email/Telegram/webhook), multi-user roles (admin/read-only), CLI `meow-panelctl`, update checker for the panel, i18n.
 
 ## Global Constraints
-- Go 1.27, `github.com/gofiber/fiber/v3` v3.7.0, module `lemp-panel`. Pure-Go deps only (no cgo): `modernc.org/sqlite`.
+- Go 1.27, `github.com/gofiber/fiber/v3` v3.7.0, module `meow-panel`. Pure-Go deps only (no cgo): `modernc.org/sqlite`.
 - Every API route lives under `/api/v1`, returns `api.Envelope` (see `internal/api`), uses `api.Bind[T]` for bodies and `api.ParseList` for lists. Never write ad-hoc JSON.
 - No shell strings anywhere: `exec.Command` with argv only; all identifiers (domains, db names, paths) validated by allowlist regex before use.
 - Frontend: SvelteKit (Svelte 5, `adapter-static`, SPA), shadcn-svelte, lucide-svelte, zod, IBM Plex Mono self-hosted; style per the Design paragraph above.
 - TDD for Go logic; `go vet ./... && go test ./...` and (frontend) `pnpm check && pnpm build` must pass before each commit.
-- Already done: `internal/api` (envelope, ListQuery, Bind), `internal/server` (Fiber app, `/api/v1/health`), `cmd/lemp-panel/main.go`. Old scaffold (chi) was discarded; `testdata/env.json` is the env.json shape to support.
+- Already done: `internal/api` (envelope, ListQuery, Bind), `internal/server` (Fiber app, `/api/v1/health`), `cmd/meow-panel/main.go`. Old scaffold (chi) was discarded; `testdata/env.json` is the env.json shape to support.
 
 ## Tasks
 
 ### Task 1: Store and auth backend  _(done)_
-Create `internal/store` (modernc sqlite, WAL, embedded SQL migrations, `Open(path)`), `internal/env` (load `/etc/lemp/env.json`; shape as `testdata/env.json`: family debian|rhel, nginx_conf_dir, sites_root, web_user, php[{ver,fpm_service,...}], db{engine,service}), and `internal/auth` (users table, argon2id via `golang.org/x/crypto/argon2`, random session tokens stored hashed (sha256), 12h TTL, login lockout after 5 failures per IP+user for 15 min, first-run admin creation printed once to stdout, `must_change` flag). Add Fiber handlers in `internal/server`: `POST /api/v1/auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/password`, plus `requireAuth` middleware (cookie `lemp_session` HttpOnly Secure SameSite=Strict) and a CSRF guard requiring header `X-Requested-With: lemp-panel` on non-GET. `GET /api/v1/system/env` (auth) returns os/family/db/php versions. Wire into `cmd/lemp-panel` (`serve -listen -data -env` flags). Tests: hashing, session expiry, lockout, handlers via `app.Test`.
+Create `internal/store` (modernc sqlite, WAL, embedded SQL migrations, `Open(path)`), `internal/env` (load `/etc/lemp/env.json`; shape as `testdata/env.json`: family debian|rhel, nginx_conf_dir, sites_root, web_user, php[{ver,fpm_service,...}], db{engine,service}), and `internal/auth` (users table, argon2id via `golang.org/x/crypto/argon2`, random session tokens stored hashed (sha256), 12h TTL, login lockout after 5 failures per IP+user for 15 min, first-run admin creation printed once to stdout, `must_change` flag). Add Fiber handlers in `internal/server`: `POST /api/v1/auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/password`, plus `requireAuth` middleware (cookie `lemp_session` HttpOnly Secure SameSite=Strict) and a CSRF guard requiring header `X-Requested-With: meow-panel` on non-GET. `GET /api/v1/system/env` (auth) returns os/family/db/php versions. Wire into `cmd/meow-panel` (`serve -listen -data -env` flags). Tests: hashing, session expiry, lockout, handlers via `app.Test`.
 
 ### Task 2: SvelteKit shell, theme system, login  _(done)_
 Create `web/` SvelteKit app (pnpm, Svelte 5, Tailwind v4, adapter-static SPA with fallback `index.html`, `ssr=false`), init shadcn-svelte, lucide-svelte, zod, sveltekit-superforms, mode-watcher. Self-host IBM Plex Mono (400/500/600) as the only font. Theme: CSS variables, mode light/dark/system plus color schemes via `data-scheme` (indigo default, emerald, amber, rose, slate), persisted in localStorage and applied pre-hydration in `app.html`; radius 0-2px override; dark `#0a0a0c`, light `#f6f6f4`, 1px bordered panels. Layout: top tab-bar nav (uppercase tracked tab labels, active tab filled), header with theme/scheme switcher, collapses to a menu <768px. `lib/api.ts` fetch wrapper (adds `X-Requested-With`, unwraps envelope, throws typed `ApiError` with `fields`). Pages: `/login` (zod form calling `/api/v1/auth/login`), `/` placeholder dashboard, auth guard redirecting to `/login`. `web/embed.go` embeds `web/build`; `internal/server` serves it with SPA fallback for non-`/api` paths. Verify `pnpm check && pnpm build`, `go build ./...`.
 
 ### Task 3: Root helper daemon  _(done)_
-Create `internal/helper`: typed request/response structs, unix-socket server (`/run/lemp/helper.sock`, mode 0660, group lemp-panel, SO_PEERCRED uid check), client used by the panel, and `lemp-panel helper` subcommand. Action registry with per-action validation; implement first actions `svc.control` (start|stop|restart|reload|status for allowlisted units from env.json), `nginx.test_reload`, and `fs.write_atomic` (path jailed under allowed roots, rejects symlink escapes). Executor is an interface so tests use a fake. Tests: validation, jail escape attempts, unknown action, peer-cred rejection.
+Create `internal/helper`: typed request/response structs, unix-socket server (`/run/lemp/helper.sock`, mode 0660, group meow-panel, SO_PEERCRED uid check), client used by the panel, and `meow-panel helper` subcommand. Action registry with per-action validation; implement first actions `svc.control` (start|stop|restart|reload|status for allowlisted units from env.json), `nginx.test_reload`, and `fs.write_atomic` (path jailed under allowed roots, rejects symlink escapes). Executor is an interface so tests use a fake. Tests: validation, jail escape attempts, unknown action, peer-cred rejection.
 
 ### Task 4: Sites (vhosts) and PHP config  _(done)_
 Backend + UI. `sites` table; nginx vhost + PHP-FPM pool templates (`text/template`, golden-file tests) for debian and rhel layouts; helper actions `nginx.write_vhost` (write, `nginx -t`, reload, roll back on failure) and `php.write_pool`/`php.write_ini`. API: CRUD `/api/v1/sites` (paginated, `q`, sort), per-site php version, root, redirects, basic auth, open_basedir; `/api/v1/php` (versions, ini overrides, pool tuning). UI pages `/sites`, `/sites/[id]`, `/php` with zod schemas mirroring validator rules.
@@ -90,13 +90,13 @@ Cron and jailed file manager: **done**. Backups (decided):
 Audit log (all mutating requests, paginated `/api/v1/security/audit`), TOTP 2FA (RFC 6238, recovery codes), API bearer tokens (hashed, scoped, revocable), fail2ban/firewall status read-only. UI `/security`.
 
 ### Task 10: Packaging  _(done)_
-systemd units for panel (user lemp-panel, sandboxed) and helper (root), `deploy/` files, README with install/usage, `Makefile` (build web then Go), openapi.json served at `/api/v1/openapi.json`.
+systemd units for panel (user meow-panel, sandboxed) and helper (root), `deploy/` files, README with install/usage, `Makefile` (build web then Go), openapi.json served at `/api/v1/openapi.json`.
 
 ### Task 11: Restyle to the reference look (do first; unblocks Task 6–9 UIs)
 Tokens in `web/src/routes/layout.css` (charcoal dark, copper default scheme, keep other schemes; `app.html` pre-hydration default `copper`). Rebuild the top bar in `+layout.svelte` as boxed cells with inverted active tab, icon cells and a primary `+ ADD` cell. Add shared components `PageHeader`, `StatCard`, `Meter`, `Panel`, `SegTabs`, `Chip` under `web/src/lib/components/`; restyle the dashboard `/` as stat grid + Services / Certificates / Needs attention / Recent activity panels (data from Task 7/9 endpoints, placeholders until then). API untouched. Verify `pnpm check && pnpm build`, accent contrast >= 4.5:1 in all schemes/modes.
 
 ### Task 12a: Adopt the installer's layout  _(done)_
-Decision: the panel adopts `../init`'s conventions instead of its own `lemp-sites` dir (which the installer never included). Vhosts are written to `<nginx>/conf.d/DOMAIN.conf` with the installer's header plus a `# managed-by: meow-lemp-panel` line; the helper refuses to touch a vhost it does not own (`conflict`), except an installer vhost the user imported. `site.scan` + `GET /sites/importable` + `POST /sites/import` + the import banner on `/sites` adopt installer sites without rewriting them until their first save. Certificates: certbot is the only ACME client (lego removed): `certbot certonly --webroot` via the helper, certificates read from `/etc/letsencrypt/live`, renewals by certbot (timer plus the panel scheduler calling `certbot renew`). Sites API gained `ssl` and `imported`. Contract: `docs/INIT-CONTRACT.md`.
+Decision: the panel adopts `../init`'s conventions instead of its own `lemp-sites` dir (which the installer never included). Vhosts are written to `<nginx>/conf.d/DOMAIN.conf` with the installer's header plus a `# managed-by: meow-meow-panel` line; the helper refuses to touch a vhost it does not own (`conflict`), except an installer vhost the user imported. `site.scan` + `GET /sites/importable` + `POST /sites/import` + the import banner on `/sites` adopt installer sites without rewriting them until their first save. Certificates: certbot is the only ACME client (lego removed): `certbot certonly --webroot` via the helper, certificates read from `/etc/letsencrypt/live`, renewals by certbot (timer plus the panel scheduler calling `certbot renew`). Sites API gained `ssl` and `imported`. Contract: `docs/INIT-CONTRACT.md`.
 
 ### Task 12: Installer parity (wraps the init `meow` CLI)
 12b (Tools) is **done**: helper actions `tools.run|status|list` (fixed tool enum, typed validated args, argv by `meow` only, minimal env, one job at a time, 30 min, in-memory output with offsets and secret masking, generated credentials surfaced once from the credentials file), `/api/v1/tools` (session-only), `/tools` and `/tools/jobs/[id]`, site presets on `/sites` (WordPress/Laravel run the installer instead of the panel create, then import). Contract: `docs/INIT-CONTRACT.md`. Original scope:

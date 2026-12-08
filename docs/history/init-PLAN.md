@@ -19,7 +19,7 @@ Turn the modular `lemp` CLI in `/Users/meow/prj/lemp/init` into the **meow-lemp*
 | Panel `Makefile` (`make release`) and `deploy/` units | Done in `../panel` (commit 4a9b1e6) |
 | Linux verification (`versions_test.sh`, shellcheck, Docker smoke tests), VM pass | Remaining |
 
-The panel (Go, Fiber, SvelteKit) listens on `127.0.0.1:8443` as user `lemp-panel`. It talks to a root helper over `/run/lemp/helper.sock`. It reads `/etc/lemp/env.json`.
+The panel (Go, Fiber, SvelteKit) listens on `127.0.0.1:8443` as user `meow-panel`. It talks to a root helper over `/run/lemp/helper.sock`. It reads `/etc/lemp/env.json`.
 
 ## Decisions already made
 - Rename the project to `meow-lemp`, with the command `meow`. Port the needed legacy features, then delete `legacy/`.
@@ -38,10 +38,10 @@ The panel (Go, Fiber, SvelteKit) listens on `127.0.0.1:8443` as user `lemp-panel
 > - The cache moves to `/var/cache/meow-lemp`.
 > - The env vars change from `LEMP_*` to `MEOW_*` (short, matching the command).
 >
-> **Open question:** `/etc/lemp/env.json` is the contract with the panel, whose Go code hardcodes that path and `lemp-panel` names. I propose to keep `/etc/lemp/env.json` and the `lemp-panel` unit and user names, so the panel needs no change. Say so if you want them renamed too, because that means editing `../panel`.
+> **Open question:** `/etc/lemp/env.json` is the contract with the panel, whose Go code hardcodes that path and `meow-panel` names. I propose to keep `/etc/lemp/env.json` and the `meow-panel` unit and user names, so the panel needs no change. Say so if you want them renamed too, because that means editing `../panel`.
 
 > [!WARNING]
-> **Panel release URL.** The panel has no CI or release artifacts yet. `panel install` will take `MEOW_PANEL_URL`, which points to `lemp-panel-linux-{amd64,arm64}.tar.gz` plus a `.sha256` file. I will add a `Makefile` target in `../panel` (cross-compile with the embedded web build). Please confirm where you will host releases (GitLab: gitlab.com/meow_cc/lemp/panel releases). Until then, a local `--binary PATH` option allows testing.
+> **Panel release URL.** The panel has no CI or release artifacts yet. `panel install` will take `MEOW_PANEL_URL`, which points to `meow-panel-linux-{amd64,arm64}.tar.gz` plus a `.sha256` file. I will add a `Makefile` target in `../panel` (cross-compile with the embedded web build). Please confirm where you will host releases (GitLab: gitlab.com/meow_cc/lemp/panel releases). Until then, a local `--binary PATH` option allows testing.
 
 > [!NOTE]
 > **Fresh-server guard** (`meow install` only). It aborts if any of these is true:
@@ -109,13 +109,13 @@ meow status
 
 ### 7. Panel install — `[NEW]` `modules/panel.sh`, `templates/panel/*`
 `meow panel install --domain panel.example.com [--binary PATH]`:
-1. Check that `env.json` exists (the stack is installed). Create the `lemp-panel` user and the `/var/lib/lemp-panel` dir.
-2. Download the release for this arch and verify its sha256. Put it at `/opt/meow-lemp/panel/lemp-panel`.
-3. Install the units `lemp-panel.service` (user `lemp-panel`, sandboxed, `serve`) and `lemp-panel-helper.service` (root, `helper`). Enable and start both.
+1. Check that `env.json` exists (the stack is installed). Create the `meow-panel` user and the `/var/lib/meow-panel` dir.
+2. Download the release for this arch and verify its sha256. Put it at `/opt/meow-lemp/panel/meow-panel`.
+3. Install the units `meow-panel.service` (user `meow-panel`, sandboxed, `serve`) and `meow-helper.service` (root, `helper`). Enable and start both.
 4. Write the vhost for `DOMAIN` that proxies to `127.0.0.1:8443`. It has `auth_basic` with `/etc/nginx/.htpasswd-panel`, WebSocket/SSE headers, and security headers.
 5. Generate the htpasswd user and password and save them to the credentials file. `panel passwd` rotates them.
 6. Run `ssl DOMAIN` through certbot. `auth_basic` is applied before any content is served.
-7. Print the URL, the htpasswd login, and how to read the one-time admin password the panel prints on first start (`journalctl -u lemp-panel`).
+7. Print the URL, the htpasswd login, and how to read the one-time admin password the panel prints on first start (`journalctl -u meow-panel`).
 
 Panel changes in `../panel` (small):
 - A `Makefile` with `make release`, which builds the web app and then cross-compiles linux/amd64 and linux/arm64 and writes sha256 files.

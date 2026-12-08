@@ -42,7 +42,7 @@ func do(t *testing.T, app *fiber.App, method, url, body, cookie string, csrf boo
 	req := httptest.NewRequest(method, url, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if csrf {
-		req.Header.Set("X-Requested-With", "lemp-panel")
+		req.Header.Set("X-Requested-With", "meow-panel")
 	}
 	if cookie != "" {
 		req.Header.Set("Cookie", "lemp_session="+cookie)
@@ -118,7 +118,7 @@ func TestLoginCookieAndMe(t *testing.T) {
 
 	req := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(`{"username":"bob","password":"secret-password"}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Requested-With", "lemp-panel")
+	req.Header.Set("X-Requested-With", "meow-panel")
 	req.Header.Set("X-Forwarded-Proto", "https")
 	httpsRes, err := app.Test(req)
 	if err != nil {
@@ -220,7 +220,7 @@ func loginStatus(t *testing.T, send func(*http.Request) (*http.Response, error),
 	t.Helper()
 	req, _ := http.NewRequest("POST", url+"/api/v1/auth/login", strings.NewReader(`{"username":"bob","password":"`+pw+`"}`))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Requested-With", "lemp-panel")
+	req.Header.Set("X-Requested-With", "meow-panel")
 	req.Header.Set("X-Real-IP", ip)
 	res, err := send(req)
 	if err != nil {

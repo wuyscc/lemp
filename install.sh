@@ -70,7 +70,7 @@ draw_editions() {
     cli) cli_mark='>' ;;
     full) full_mark='>' ;;
   esac
-  printf '%s cli   - meow command-line tool only\n%s full  - meow plus the lemp-panel web UI\n' \
+  printf '%s cli   - meow command-line tool only\n%s full  - meow plus the meow-panel web UI\n' \
     "$cli_mark" "$full_mark" >&2
 }
 
@@ -132,7 +132,7 @@ choose_edition() {
 
 ed=${MEOW_EDITION:-}
 if [ -z "$ed" ] && [ "$bridge" -eq 1 ]; then
-  if [ -e /opt/meow-lemp/panel/lemp-panel ]; then
+  if [ -e /opt/meow-lemp/panel/meow-panel ]; then
     ed=full
   else
     ed=cli
@@ -143,7 +143,7 @@ elif [ -z "$ed" ] && ( : <"$TTY" ) 2>/dev/null; then
   if ! choose_edition; then
     printf '%s\n' "Choose an edition:" \
       "  1) cli   - meow command-line tool only" \
-      "  2) full  - meow plus the lemp-panel web UI" >&2
+      "  2) full  - meow plus the meow-panel web UI" >&2
     printf 'Edition [1]: ' >&2
     read -r choice <&3 || choice=
     case $choice in
@@ -156,7 +156,7 @@ elif [ -z "$ed" ] && ( : <"$TTY" ) 2>/dev/null; then
 fi
 case ${ed:-cli} in
   cli) name=meowlemp-cli-linux-$arch files=meow ;;
-  full) name=meowlemp-linux-$arch files="meow lemp-panel" ;;
+  full) name=meowlemp-linux-$arch files="meow meow-panel" ;;
   *) die "unknown edition '$ed' (use cli or full)" ;;
 esac
 

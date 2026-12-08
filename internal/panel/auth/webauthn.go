@@ -12,7 +12,7 @@ import (
 const (
 	webauthnChallengeTTL = 5 * time.Minute
 	webauthnTimeoutMS    = 300000
-	webauthnRPName       = "lemp-panel"
+	webauthnRPName       = "meow-panel"
 )
 
 // PasskeyInfo describes a registered passkey without exposing its public key.

@@ -36,7 +36,7 @@
 
 **Files:**
 - Move: `internal/seal/` to `internal/core/secrets/` (package `secrets`), `internal/env/` to `internal/core/state/` (package `state`)
-- Modify: every importer (`cmd/lemp-panel/main.go`, `internal/{auth,server,helper}/**`); `internal/cli/deps_test.go` only if it names these paths
+- Modify: every importer (`cmd/meow-panel/main.go`, `internal/{auth,server,helper}/**`); `internal/cli/deps_test.go` only if it names these paths
 
 **Interfaces:**
 - Produces: `meow/internal/core/secrets` with the unchanged `Sealer`, `ErrNoKey`; `meow/internal/core/state` with the unchanged `Env`, `PHP`, `DB`, `Load`. Callers change `seal.` to `secrets.` and `env.` to `state.`. No behaviour or signature changes.

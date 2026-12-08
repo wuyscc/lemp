@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Module is `meow`; `go 1.27.4` in `go.mod`.
-- Editions: `meowlemp-cli` (only `meow`) and `meowlemp` (`meow` + `lemp-panel`). Assets: `meowlemp-cli-linux-{amd64,arm64}.tar.gz` and `meowlemp-linux-{amd64,arm64}.tar.gz`, each with a `.sha256` beside it.
+- Editions: `meowlemp-cli` (only `meow`) and `meowlemp` (`meow` + `meow-panel`). Assets: `meowlemp-cli-linux-{amd64,arm64}.tar.gz` and `meowlemp-linux-{amd64,arm64}.tar.gz`, each with a `.sha256` beside it.
 - Builds: `CGO_ENABLED=0 GOOS=linux`, `-trimpath -ldflags "-s -w"`.
 - `./cmd/meow` must not depend on `github.com/gofiber/fiber`, `modernc.org/sqlite`, `filippo.io/age`, `github.com/minio/minio-go`, `github.com/pkg/sftp`.
 - `install.sh`: POSIX sh, about 40 lines, installs to `/usr/local/bin`, then `exec meow "$@"`. `MEOW_BASE_URL` and `MEOW_REF` keep working. `MEOW_EDITION=cli|full` skips the edition prompt. With a TTY it asks (read from `/dev/tty`). With no TTY and no `MEOW_EDITION` it installs `cli`.
@@ -54,7 +54,7 @@
 **Interfaces:**
 - Consumes: `cmd/meow` from Task 1.
 
-- [ ] **Step 1: Write the test** `TestNoPanelDeps` in `internal/cli/deps_test.go`: run `go list -deps ../../cmd/meow` via `os/exec`, fail if any output line has a prefix in the forbidden list from Global Constraints. Assert also that the same command for `../../cmd/lemp-panel` does contain `github.com/gofiber/fiber`, so the test proves it can detect them.
+- [ ] **Step 1: Write the test** `TestNoPanelDeps` in `internal/cli/deps_test.go`: run `go list -deps ../../cmd/meow` via `os/exec`, fail if any output line has a prefix in the forbidden list from Global Constraints. Assert also that the same command for `../../cmd/meow-panel` does contain `github.com/gofiber/fiber`, so the test proves it can detect them.
 - [ ] **Step 2:** Run `go test ./internal/cli -run TestNoPanelDeps -v` and expect PASS.
 - [ ] **Step 3:** Temporarily add `import _ "modernc.org/sqlite"` to `cmd/meow/main.go`, rerun and expect FAIL naming `modernc.org/sqlite`, then remove the import.
 - [ ] **Step 4:** Add the `depguard` Makefile target and run `make depguard` (expect PASS).
@@ -67,11 +67,11 @@
 - Create: `tests/release_test.sh`
 
 **Interfaces:**
-- Produces: `make release-cli` and `make release-full` writing into `dist/`; `make release` runs both. Tarball roots hold bare files: `meow` (cli), `meow` and `lemp-panel` (full). Each tarball has `<name>.tar.gz.sha256` in `sha256sum` format (`<hash>  <name>.tar.gz`). `VERSION` defaults to `git describe --tags --always --dirty` and is injected into `meow/internal/cli.Version`.
+- Produces: `make release-cli` and `make release-full` writing into `dist/`; `make release` runs both. Tarball roots hold bare files: `meow` (cli), `meow` and `meow-panel` (full). Each tarball has `<name>.tar.gz.sha256` in `sha256sum` format (`<hash>  <name>.tar.gz`). `VERSION` defaults to `git describe --tags --always --dirty` and is injected into `meow/internal/cli.Version`.
 
-- [ ] **Step 1: Write `tests/release_test.sh`** (POSIX sh, `set -eu`): run `make release-cli release-full VERSION=t1`, then assert the four tarballs and four `.sha256` files exist with the exact names from Global Constraints; the cli tarball lists exactly `meow`; the full tarball lists exactly `lemp-panel` and `meow`; `tar -xzOf` of `meowlemp-cli-linux-amd64.tar.gz meow` has an ELF header (`head -c4` equals `\177ELF`); the recorded hash matches (`shasum -a 256 -c` or `sha256sum -c` from inside `dist/`). Print `ok` per check, exit 1 on the first failure.
+- [ ] **Step 1: Write `tests/release_test.sh`** (POSIX sh, `set -eu`): run `make release-cli release-full VERSION=t1`, then assert the four tarballs and four `.sha256` files exist with the exact names from Global Constraints; the cli tarball lists exactly `meow`; the full tarball lists exactly `meow-panel` and `meow`; `tar -xzOf` of `meowlemp-cli-linux-amd64.tar.gz meow` has an ELF header (`head -c4` equals `\177ELF`); the recorded hash matches (`shasum -a 256 -c` or `sha256sum -c` from inside `dist/`). Print `ok` per check, exit 1 on the first failure.
 - [ ] **Step 2:** Run `sh tests/release_test.sh` and expect FAIL (targets missing).
-- [ ] **Step 3:** Implement the targets in `Makefile`. `release-full` depends on the existing `web` target. Keep `release-full`'s `lemp-panel` build line identical in flags to the existing one. Remove the old `lemp-panel-linux-*` outputs (the bridge release publishes those separately).
+- [ ] **Step 3:** Implement the targets in `Makefile`. `release-full` depends on the existing `web` target. Keep `release-full`'s `meow-panel` build line identical in flags to the existing one. Remove the old `meow-panel-linux-*` outputs (the bridge release publishes those separately).
 - [ ] **Step 4:** Run `sh tests/release_test.sh` and expect all `ok`.
 - [ ] **Step 5:** Add `dist/` to `.gitignore` if it is not there; **Commit** `build: release targets for cli and full editions`.
 
@@ -84,7 +84,7 @@
 - Consumes: the tarball layout and names from Task 3.
 - Produces: env knobs for tests only: `MEOW_BIN_DIR` (default `/usr/local/bin`), `MEOW_TTY` (default `/dev/tty`; the prompt reads from it).
 
-- [ ] **Step 1: Write `tests/install_test.sh`.** It builds fake release assets in a temp dir (a tiny shell script named `meow` that prints `fake-meow $*`, tarred per edition and arch with `.sha256`), serves them via `MEOW_BASE_URL=file://<tmp>`, uses `MEOW_BIN_DIR=<tmp>/bin`, and fakes `uname -m` by putting a stub `uname` first on `PATH`. Cases, each asserting exit code, files and output: (a) `MEOW_EDITION=cli` installs only `meow` and `exec`s it with the args (`fake-meow site add x.com`); (b) `MEOW_EDITION=full` installs `meow` and `lemp-panel`; (c) no TTY (`MEOW_TTY=/nonexistent`) and no `MEOW_EDITION` installs cli; (d) `MEOW_TTY` pointing at a file containing `2` picks full, `1` picks cli; (e) bad checksum: exit non-zero, `MEOW_BIN_DIR` stays empty (the Review Focus cases); (f) arch `armv7l`: non-zero with "unsupported architecture"; (g) `MEOW_EDITION=bogus`: non-zero; (h) arm64 `uname -m` of `aarch64` selects the `arm64` asset.
+- [ ] **Step 1: Write `tests/install_test.sh`.** It builds fake release assets in a temp dir (a tiny shell script named `meow` that prints `fake-meow $*`, tarred per edition and arch with `.sha256`), serves them via `MEOW_BASE_URL=file://<tmp>`, uses `MEOW_BIN_DIR=<tmp>/bin`, and fakes `uname -m` by putting a stub `uname` first on `PATH`. Cases, each asserting exit code, files and output: (a) `MEOW_EDITION=cli` installs only `meow` and `exec`s it with the args (`fake-meow site add x.com`); (b) `MEOW_EDITION=full` installs `meow` and `meow-panel`; (c) no TTY (`MEOW_TTY=/nonexistent`) and no `MEOW_EDITION` installs cli; (d) `MEOW_TTY` pointing at a file containing `2` picks full, `1` picks cli; (e) bad checksum: exit non-zero, `MEOW_BIN_DIR` stays empty (the Review Focus cases); (f) arch `armv7l`: non-zero with "unsupported architecture"; (g) `MEOW_EDITION=bogus`: non-zero; (h) arm64 `uname -m` of `aarch64` selects the `arm64` asset.
 - [ ] **Step 2:** Run `sh tests/install_test.sh` and expect FAIL (`install.sh` missing).
 - [ ] **Step 3:** Implement `install.sh`: `#!/bin/sh`, `set -eu`; require root unless `MEOW_BIN_DIR` is set; `curl` required; map `uname -m` (`x86_64`/`amd64` to amd64, `aarch64`/`arm64` to arm64, otherwise exit 1); choose edition per Global Constraints (prompt text lists both with one-line descriptions, default `1` on empty input); download tarball and `.sha256` into a `mktemp -d`, verify (`sha256sum` or `shasum -a 256`), extract, install each binary via `install -m 0755` to a temp name in the destination dir then `mv` into place; `exec meow "$@"` from `MEOW_BIN_DIR`. Header comment documents the `curl ... | sudo sh` usage and the env knobs.
 - [ ] **Step 4:** Run `sh tests/install_test.sh` (expect all cases `ok`) and `sh -n install.sh`. If `shellcheck` is installed run `shellcheck install.sh` and expect no findings.

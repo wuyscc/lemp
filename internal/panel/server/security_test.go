@@ -27,7 +27,7 @@ func (se *siteEnv) bearerReq(t *testing.T, token, method, url, body string, csrf
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	if csrf {
-		req.Header.Set("X-Requested-With", "lemp-panel")
+		req.Header.Set("X-Requested-With", "meow-panel")
 	}
 	res, err := se.app.Test(req)
 	if err != nil {

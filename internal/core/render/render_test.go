@@ -73,14 +73,14 @@ func TestGoldenPanelFS(t *testing.T) {
 		vars        map[string]string
 	}{
 		{
-			"lemp-panel.service",
-			"panel/lemp-panel.service",
-			map[string]string{"BIN": "/opt/meow-lemp/panel/lemp-panel"},
+			"meow-panel.service",
+			"panel/meow-panel.service",
+			map[string]string{"BIN": "/opt/meow-lemp/panel/meow-panel"},
 		},
 		{
-			"lemp-panel-helper.service",
-			"panel/lemp-panel-helper.service",
-			map[string]string{"BIN": "/opt/meow-lemp/panel/lemp-panel"},
+			"meow-helper.service",
+			"panel/meow-helper.service",
+			map[string]string{"BIN": "/opt/meow-lemp/panel/meow-panel"},
 		},
 		{
 			"panel-vhost.conf",

@@ -8,7 +8,7 @@ import (
 
 const (
 	defaultPoolHeader = "; Managed by meow-lemp"
-	panelPoolHeader   = "; Managed by lemp-panel; manual edits are overwritten."
+	panelPoolHeader   = "; Managed by meow-panel; manual edits are overwritten."
 )
 
 // PoolSpec defines the file and socket naming layout for per-site PHP-FPM pools.
@@ -34,7 +34,7 @@ var DefaultPoolSpec = PoolSpec{
 	ConfName: defaultConfName,
 }
 
-// PanelPoolSpec is the lemp-panel helper's per-site PHP-FPM pool layout
+// PanelPoolSpec is the meow-panel helper's per-site PHP-FPM pool layout
 // (<sockDir>/lemp-<domain>-php<XY>.sock, <poolDir>/lemp-<domain>.conf).
 var PanelPoolSpec = PoolSpec{
 	Header:   panelPoolHeader,

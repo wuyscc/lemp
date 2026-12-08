@@ -27,7 +27,7 @@ const LogDir = "/var/log/nginx"
 
 // IniFile is the panel's per-version drop-in; "zz-" sorts it after the
 // installer's 99-lemp.ini.
-const IniFile = "zz-lemp-panel.ini"
+const IniFile = "zz-meow-panel.ini"
 
 //go:embed templates/*.tmpl
 var tmplFS embed.FS

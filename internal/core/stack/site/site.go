@@ -25,7 +25,7 @@ import (
 const (
 	rootPrefix = "# root: "
 	// ManagedMark marks a vhost the panel rendered and may overwrite.
-	ManagedMark = "# managed-by: meow-lemp-panel"
+	ManagedMark = "# managed-by: meow-meow-panel"
 	managedLine = ManagedMark + "; saving the site in the panel overwrites this file"
 	// UserEditedMark replaces the managed line once a person edited the file
 	// by hand: the panel must not re-render it.

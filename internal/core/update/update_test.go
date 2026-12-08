@@ -129,20 +129,20 @@ func TestDetectEdition(t *testing.T) {
 	if got := DetectEdition(dir); got != EditionCLI {
 		t.Fatalf("empty dir: got %q, want %q", got, EditionCLI)
 	}
-	if err := os.Mkdir(filepath.Join(dir, "lemp-panel"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "meow-panel"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := DetectEdition(dir); got != EditionCLI {
-		t.Fatalf("directory named lemp-panel: got %q, want %q", got, EditionCLI)
+		t.Fatalf("directory named meow-panel: got %q, want %q", got, EditionCLI)
 	}
-	if err := os.Remove(filepath.Join(dir, "lemp-panel")); err != nil {
+	if err := os.Remove(filepath.Join(dir, "meow-panel")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "lemp-panel"), []byte("panel"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "meow-panel"), []byte("panel"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if got := DetectEdition(dir); got != EditionFull {
-		t.Fatalf("with lemp-panel binary: got %q, want %q", got, EditionFull)
+		t.Fatalf("with meow-panel binary: got %q, want %q", got, EditionFull)
 	}
 }
 
@@ -505,7 +505,7 @@ func TestRunInstallCLIAndFull(t *testing.T) {
 	cliTgz, cliSum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("new-cli-bin"), mode: 0o644}})
 	fullTgz, fullSum := buildTarGz(t, []tarEntry{
 		{name: "meow", body: []byte("new-full-meow"), mode: 0o644},
-		{name: "lemp-panel", body: []byte("new-full-panel"), mode: 0o644},
+		{name: "meow-panel", body: []byte("new-full-panel"), mode: 0o644},
 	})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -592,12 +592,12 @@ func TestRunInstallCLIAndFull(t *testing.T) {
 		}
 	})
 
-	t.Run("full edition auto-detected from lemp-panel", func(t *testing.T) {
+	t.Run("full edition auto-detected from meow-panel", func(t *testing.T) {
 		binDir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(binDir, "meow"), []byte("old-meow"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(binDir, "lemp-panel"), []byte("old-panel"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(binDir, "meow-panel"), []byte("old-panel"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		u, _, _ := newTestUI()
@@ -618,7 +618,7 @@ func TestRunInstallCLIAndFull(t *testing.T) {
 		}
 		for name, want := range map[string]string{
 			"meow":       "new-full-meow",
-			"lemp-panel": "new-full-panel",
+			"meow-panel": "new-full-panel",
 		} {
 			p := filepath.Join(binDir, name)
 			info, err := os.Stat(p)
@@ -757,7 +757,7 @@ func TestUpdaterRunFullRefreshesAndRestartsPanelUnits(t *testing.T) {
 	ctx := context.Background()
 	tgz, sum := buildTarGz(t, []tarEntry{
 		{name: "meow", body: []byte("new-meow")},
-		{name: "lemp-panel", body: []byte("new-panel")},
+		{name: "meow-panel", body: []byte("new-panel")},
 	})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -780,7 +780,7 @@ func TestUpdaterRunFullRefreshesAndRestartsPanelUnits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, "meow"), []byte("old-meow"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(binDir, "lemp-panel"), []byte("old-panel"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "meow-panel"), []byte("old-panel"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -789,10 +789,10 @@ func TestUpdaterRunFullRefreshesAndRestartsPanelUnits(t *testing.T) {
 	if err := os.MkdirAll(unitDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(unitDir, "lemp-panel.service"), []byte("ExecStart=/old/lemp-panel\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(unitDir, "meow-panel.service"), []byte("ExecStart=/old/meow-panel\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(unitDir, "lemp-panel-helper.service"), []byte("ExecStart=/old/lemp-panel helper\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(unitDir, "meow-helper.service"), []byte("ExecStart=/old/meow-panel helper\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -817,8 +817,8 @@ func TestUpdaterRunFullRefreshesAndRestartsPanelUnits(t *testing.T) {
 		t.Fatalf("Updater.Run failed: %v", err)
 	}
 
-	wantExec := "ExecStart=" + filepath.Join(binDir, "lemp-panel")
-	for _, unit := range []string{"lemp-panel.service", "lemp-panel-helper.service"} {
+	wantExec := "ExecStart=" + filepath.Join(binDir, "meow-panel")
+	for _, unit := range []string{"meow-panel.service", "meow-helper.service"} {
 		b, err := os.ReadFile(filepath.Join(unitDir, unit))
 		if err != nil {
 			t.Fatalf("read %s: %v", unit, err)
@@ -829,7 +829,7 @@ func TestUpdaterRunFullRefreshesAndRestartsPanelUnits(t *testing.T) {
 	}
 
 	lines := strings.Join(runner.Lines(), "\n")
-	for _, want := range []string{"systemctl daemon-reload", "systemctl restart lemp-panel-helper lemp-panel"} {
+	for _, want := range []string{"systemctl daemon-reload", "systemctl restart meow-helper meow-panel"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("expected %q in runner calls:\n%s", want, lines)
 		}

@@ -34,14 +34,14 @@ release-cli:
 		rm -rf $$d; \
 	done
 
-# meowlemp: meow + lemp-panel (embeds the built web UI).
+# meowlemp: meow + meow-panel (embeds the built web UI).
 release-full: web
 	mkdir -p dist
 	set -e; for a in $(ARCHES); do \
 		d=dist/full-$$a; rm -rf $$d; mkdir -p $$d; \
 		GOARCH=$$a $(GOBUILD) -o $$d/meow ./cmd/meow; \
-		GOARCH=$$a $(GOBUILD) -o $$d/lemp-panel ./cmd/lemp-panel; \
-		tar -czf dist/meowlemp-linux-$$a.tar.gz -C $$d meow lemp-panel; \
+		GOARCH=$$a $(GOBUILD) -o $$d/meow-panel ./cmd/meow-panel; \
+		tar -czf dist/meowlemp-linux-$$a.tar.gz -C $$d meow meow-panel; \
 		(cd dist && if command -v sha256sum >/dev/null; then sha256sum meowlemp-linux-$$a.tar.gz; else shasum -a 256 meowlemp-linux-$$a.tar.gz; fi) > dist/meowlemp-linux-$$a.tar.gz.sha256; \
 		rm -rf $$d; \
 	done

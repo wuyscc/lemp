@@ -41,7 +41,7 @@ async function request<T>(
 	const res = await f(`/api/v1/${path}`, {
 		method,
 		headers: {
-			'X-Requested-With': 'lemp-panel',
+			'X-Requested-With': 'meow-panel',
 			...(body === undefined || form ? {} : { 'Content-Type': 'application/json' })
 		},
 		body: body === undefined ? undefined : form ? body : JSON.stringify(body)

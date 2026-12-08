@@ -156,7 +156,7 @@ func TestDashboardLeavesEntryMigrationToStatusCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &fakeRunner{fn: func(cmd sys.Cmd) (sys.Result, error) {
-		if cmd.Name == "systemctl" && strings.Join(cmd.Args, " ") == "is-active lemp-panel" {
+		if cmd.Name == "systemctl" && strings.Join(cmd.Args, " ") == "is-active meow-panel" {
 			return sys.Result{Stdout: []byte("active\n")}, nil
 		}
 		return sys.Result{}, nil

@@ -107,11 +107,11 @@ func TestMigrateServerFullPanelRelocation(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(legacyDir, "panel"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "panel/lemp-panel"), []byte("old-panel -meow-bin"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(legacyDir, "panel/meow-panel"), []byte("old-panel -meow-bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Full edition already installed the new core-integrated lemp-panel.
-	panelBin := filepath.Join(binDir, "lemp-panel")
+	// Full edition already installed the new core-integrated meow-panel.
+	panelBin := filepath.Join(binDir, "meow-panel")
 	if err := os.WriteFile(panelBin, []byte("new-panel"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestMigrateServerFullPanelRelocation(t *testing.T) {
 
 	fr := &fakeRunner{
 		outputs: map[string]sys.Result{
-			panelBin + " helper -h": {Stderr: []byte("usage: lemp-panel helper [-socket path] [-env file]")},
+			panelBin + " helper -h": {Stderr: []byte("usage: meow-panel helper [-socket path] [-env file]")},
 		},
 	}
 	u, out, _ := newMigrateTestUI()
@@ -165,7 +165,7 @@ func TestMigrateServerFullPanelRelocation(t *testing.T) {
 	}
 
 	// Units must be re-rendered with BIN=panelBin.
-	for _, unit := range []string{"lemp-panel.service", "lemp-panel-helper.service"} {
+	for _, unit := range []string{"meow-panel.service", "meow-helper.service"} {
 		b, err := os.ReadFile(filepath.Join(unitDir, unit))
 		if err != nil {
 			t.Fatalf("read %s: %v", unit, err)
@@ -178,7 +178,7 @@ func TestMigrateServerFullPanelRelocation(t *testing.T) {
 	// systemctl daemon-reload and restart must be called.
 	joined := strings.Join(fr.calls, "\n")
 	if !strings.Contains(joined, "systemctl daemon-reload") ||
-		!strings.Contains(joined, "systemctl restart lemp-panel-helper lemp-panel") {
+		!strings.Contains(joined, "systemctl restart meow-helper meow-panel") {
 		t.Fatalf("missing systemctl calls: %v", fr.calls)
 	}
 	if out.Len() == 0 {
@@ -208,19 +208,19 @@ func TestMigrateServerCLIPanelRelocationAndBridge(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(legacyDir, "lib.sh"), []byte("# legacy"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "panel/lemp-panel"), []byte("old-panel -meow-bin"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(legacyDir, "panel/meow-panel"), []byte("old-panel -meow-bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	meowBin := filepath.Join(binDir, "meow")
 	if err := os.WriteFile(meowBin, []byte("go-meow"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	panelBin := filepath.Join(binDir, "lemp-panel")
+	panelBin := filepath.Join(binDir, "meow-panel")
 
 	fr := &fakeRunner{
 		outputs: map[string]sys.Result{
 			panelBin + " helper -h": {
-				Stderr: []byte("usage: lemp-panel helper [-meow-bin path]"),
+				Stderr: []byte("usage: meow-panel helper [-meow-bin path]"),
 			},
 		},
 	}
@@ -266,11 +266,11 @@ func TestMigrateServerCLIPanelRelocationAndBridge(t *testing.T) {
 		t.Fatalf("bridge symlink disappeared: %v", err)
 	}
 
-	// After meow panel install replaces lemp-panel with new binary, bridge is removed.
+	// After meow panel install replaces meow-panel with new binary, bridge is removed.
 	if err := os.WriteFile(panelBin, []byte("new-core-panel"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fr.outputs[panelBin+" helper -h"] = sys.Result{Stderr: []byte("usage: lemp-panel helper [-socket path]")}
+	fr.outputs[panelBin+" helper -h"] = sys.Result{Stderr: []byte("usage: meow-panel helper [-socket path]")}
 	res3, err := MigrateServer(ctx, MigrateOptions{Root: root, Runner: fr, UI: u})
 	if err != nil {
 		t.Fatalf("third MigrateServer: %v", err)
@@ -328,7 +328,7 @@ func TestMigrateCredentialsConditional(t *testing.T) {
 		if err := os.MkdirAll(binDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		panelBin := filepath.Join(binDir, "lemp-panel")
+		panelBin := filepath.Join(binDir, "meow-panel")
 		if err := os.WriteFile(panelBin, []byte("old"), 0o755); err != nil {
 			t.Fatal(err)
 		}

@@ -72,7 +72,7 @@ var toolCatalogMeta = map[string]toolMeta{
 	},
 	rpc.ToolPHPSet: {
 		Label: "Change PHP settings", Group: "php",
-		Description: "meow php set: values kept across meow tune. The panel's own PHP page (zz-lemp-panel.ini) loads later and wins for the keys both set.",
+		Description: "meow php set: values kept across meow tune. The panel's own PHP page (zz-meow-panel.ini) loads later and wins for the keys both set.",
 	},
 	rpc.ToolPHPShow: {
 		Label: "Show PHP settings", Group: "php",

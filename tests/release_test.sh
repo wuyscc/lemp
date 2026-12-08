@@ -20,9 +20,9 @@ done
 [ "$(tar -tzf dist/meowlemp-cli-linux-amd64.tar.gz | sort)" = "meow" ] || fail "cli tarball contents"
 ok "cli tarball lists exactly meow"
 
-want="$(printf 'lemp-panel\nmeow')"
+want="$(printf 'meow-panel\nmeow')"
 [ "$(tar -tzf dist/meowlemp-linux-amd64.tar.gz | sort)" = "$want" ] || fail "full tarball contents"
-ok "full tarball lists lemp-panel and meow"
+ok "full tarball lists meow-panel and meow"
 
 magic="$(tar -xzOf dist/meowlemp-cli-linux-amd64.tar.gz meow 2>/dev/null | head -c4)"
 [ "$magic" = "$(printf '\177ELF')" ] || fail "meow is not ELF"

@@ -2,7 +2,7 @@
 
 Set up and manage a LEMP server (nginx, MariaDB/MySQL, PHP-FPM) from one command, with an optional web panel.
 
-> **Status:** the Go rewrite of the bash `meow` is feature-complete (milestones 1-5 of 6 done; milestone 6 live-server verification in progress). All CLI commands and `lemp-panel` are wired to the core Go packages. Plan and details: [docs/GO-MIGRATION.md](docs/GO-MIGRATION.md).
+> **Status:** the Go rewrite of the bash `meow` is feature-complete (milestones 1-5 of 6 done; milestone 6 live-server verification in progress). All CLI commands and `meow-panel` are wired to the core Go packages. Plan and details: [docs/GO-MIGRATION.md](docs/GO-MIGRATION.md).
 
 ## Requirements
 
@@ -24,7 +24,7 @@ On a terminal, use Up or Down and Enter to choose an edition. With plain-text in
 ```
 Choose an edition:
   1) cli   - meow command-line tool only
-  2) full  - meow plus the lemp-panel web UI
+  2) full  - meow plus the meow-panel web UI
 ```
 
 Press Enter or type `1` for the CLI, or type `2` for the full edition. Without a terminal (CI, cloud-init) and without `MEOW_EDITION`, it installs the CLI edition.
@@ -119,7 +119,7 @@ meow version
 | Edition | Release asset | Installs |
 |---|---|---|
 | `meowlemp-cli` | `meowlemp-cli-linux-{amd64,arm64}.tar.gz` | `meow` |
-| `meowlemp` | `meowlemp-linux-{amd64,arm64}.tar.gz` | `meow` and `lemp-panel` (web UI) |
+| `meowlemp` | `meowlemp-linux-{amd64,arm64}.tar.gz` | `meow` and `meow-panel` (web UI) |
 
 ## Progress
 
@@ -132,7 +132,7 @@ meow version
 | 5. Commands and integration: `install`, `update`, `verify`, `secret`, `status`; panel uses core packages directly | done |
 | 6. Verification and migration from the bash version | in progress (parity tests, smoke test and bash-to-Go migration implemented; live VM verification underway) |
 
-All commands (`install`, `php`, `tune`, `site`, `composer`, `laravel`, `panel`, `pma`, `ssl`, `wp`, `db`, `secret`, `status`, `update`, `verify`, `version`, `versions`) are wired to the Go core packages, and `lemp-panel` calls those core packages directly.
+All commands (`install`, `php`, `tune`, `site`, `composer`, `laravel`, `panel`, `pma`, `ssl`, `wp`, `db`, `secret`, `status`, `update`, `verify`, `version`, `versions`) are wired to the Go core packages, and `meow-panel` calls those core packages directly.
 
 ## Build from source
 

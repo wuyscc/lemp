@@ -31,12 +31,12 @@ func TestEnsureSystemUser(t *testing.T) {
 	t.Run("creates missing user with home", func(t *testing.T) {
 		f := NewFake()
 		f.On("id lemp", Result{ExitCode: 1}, errors.New("no such user"))
-		if err := EnsureSystemUser(ctx, f, "lemp", "/var/lib/lemp-panel"); err != nil {
+		if err := EnsureSystemUser(ctx, f, "lemp", "/var/lib/meow-panel"); err != nil {
 			t.Fatalf("EnsureSystemUser: %v", err)
 		}
 		want := []string{
 			"id lemp",
-			"useradd --system --user-group --home-dir /var/lib/lemp-panel --no-create-home --shell /usr/sbin/nologin lemp",
+			"useradd --system --user-group --home-dir /var/lib/meow-panel --no-create-home --shell /usr/sbin/nologin lemp",
 		}
 		if got := f.Lines(); !reflect.DeepEqual(got, want) {
 			t.Fatalf("calls = %v, want %v", got, want)
@@ -45,7 +45,7 @@ func TestEnsureSystemUser(t *testing.T) {
 
 	t.Run("skips useradd when user exists", func(t *testing.T) {
 		f := NewFake()
-		if err := EnsureSystemUser(ctx, f, "lemp", "/var/lib/lemp-panel"); err != nil {
+		if err := EnsureSystemUser(ctx, f, "lemp", "/var/lib/meow-panel"); err != nil {
 			t.Fatalf("EnsureSystemUser: %v", err)
 		}
 		want := []string{"id lemp"}

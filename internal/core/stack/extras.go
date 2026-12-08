@@ -21,7 +21,7 @@ var extraPrompts = map[string]string{
 	"wp":       "Install a WordPress site?",
 	"laravel":  "Install a Laravel site?",
 	"certbot":  "Install Certbot (Let's Encrypt SSL)?",
-	"panel":    "Install lemp-panel (web control panel)?",
+	"panel":    "Install meow-panel (web control panel)?",
 }
 
 // AllExtras lists every supported optional extra in prompt order.

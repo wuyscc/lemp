@@ -71,7 +71,7 @@ func rootPath(root, abs string) string {
 }
 
 // MigrateServer performs idempotent migration of an existing bash meow-lemp
-// installation: relocates legacy lemp-panel, re-renders systemd units, cleans
+// installation: relocates legacy meow-panel, re-renders systemd units, cleans
 // up /opt/meow-lemp (preserving a bridge symlink if an old panel remains), and
 // conditionally encrypts /root/.meow-lemp/credentials into credentials.enc.
 // Vhosts, state, env.json, and site users are left untouched.
@@ -109,8 +109,8 @@ func MigrateServer(ctx context.Context, opts MigrateOptions) (MigrateResult, err
 	_, credsErr := os.Lstat(credsPlain)
 
 	meowBin := filepath.Join(binDir, "meow")
-	panelBin := filepath.Join(binDir, "lemp-panel")
-	legacyPanel := filepath.Join(legacyDir, "panel", "lemp-panel")
+	panelBin := filepath.Join(binDir, "meow-panel")
+	legacyPanel := filepath.Join(legacyDir, "panel", "meow-panel")
 
 	if !errors.Is(legacyErr, fs.ErrNotExist) || !errors.Is(credsErr, fs.ErrNotExist) {
 		if legacyErr == nil {
@@ -196,7 +196,7 @@ func relocatePanelAndRenderUnits(ctx context.Context, opts MigrateOptions, runne
 			u.Info("[dry-run] move %s to %s", legacyPanel, panelBin)
 		} else {
 			if err := InstallBinary(legacyPanel, panelBin); err != nil {
-				return fmt.Errorf("relocate lemp-panel: %w", err)
+				return fmt.Errorf("relocate meow-panel: %w", err)
 			}
 			res.PanelRelocated = true
 			res.record(u, fmt.Sprintf("Moved %s to %s", legacyPanel, panelBin))
@@ -208,19 +208,19 @@ func relocatePanelAndRenderUnits(ctx context.Context, opts MigrateOptions, runne
 
 func syncPanelUnits(ctx context.Context, runner sys.Runner, u *ui.UI, panelBin, unitDir string, dryRun bool, res *MigrateResult) error {
 	if dryRun {
-		u.Info("[dry-run] re-render lemp-panel systemd units for %s and restart services", panelBin)
+		u.Info("[dry-run] re-render meow-panel systemd units for %s and restart services", panelBin)
 		return nil
 	}
 	if err := renderAndRestartPanelUnits(ctx, runner, panelBin, unitDir); err != nil {
 		return err
 	}
 	res.UnitsRendered = true
-	res.record(u, fmt.Sprintf("Updated lemp-panel systemd units (ExecStart=%s)", panelBin))
+	res.record(u, fmt.Sprintf("Updated meow-panel systemd units (ExecStart=%s)", panelBin))
 	return nil
 }
 
 func panelUnitsExist(unitDir string) bool {
-	for _, unit := range []string{"lemp-panel.service", "lemp-panel-helper.service"} {
+	for _, unit := range []string{"meow-panel.service", "meow-helper.service"} {
 		if _, err := os.Stat(filepath.Join(unitDir, unit)); err == nil {
 			return true
 		}
@@ -233,7 +233,7 @@ func renderAndRestartPanelUnits(ctx context.Context, runner sys.Runner, panelBin
 		return err
 	}
 	vars := map[string]string{"BIN": panelBin}
-	for _, unit := range []string{"lemp-panel-helper.service", "lemp-panel.service"} {
+	for _, unit := range []string{"meow-helper.service", "meow-panel.service"} {
 		body, err := render.FS(templates.FS, "panel/"+unit, vars)
 		if err != nil {
 			return err
@@ -245,8 +245,8 @@ func renderAndRestartPanelUnits(ctx context.Context, runner sys.Runner, panelBin
 	if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"daemon-reload"}}); err != nil {
 		return fmt.Errorf("systemctl daemon-reload: %w", err)
 	}
-	if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"restart", "lemp-panel-helper", "lemp-panel"}}); err != nil {
-		return fmt.Errorf("systemctl restart lemp-panel-helper lemp-panel: %w", err)
+	if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"restart", "meow-helper", "meow-panel"}}); err != nil {
+		return fmt.Errorf("systemctl restart meow-helper meow-panel: %w", err)
 	}
 	return nil
 }
@@ -329,7 +329,7 @@ func cleanupLegacyDir(u *ui.UI, legacyDir, meowBin string, ps panelState, dryRun
 			return err
 		}
 		res.BridgeSymlinked = true
-		res.record(u, fmt.Sprintf("Created bridge symlink %s -> %s for legacy lemp-panel", bridge, meowBin))
+		res.record(u, fmt.Sprintf("Created bridge symlink %s -> %s for legacy meow-panel", bridge, meowBin))
 	}
 	return nil
 }

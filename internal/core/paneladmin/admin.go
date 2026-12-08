@@ -1,4 +1,4 @@
-// Package paneladmin defines the local credential handoff shared by meow and lemp-panel.
+// Package paneladmin defines the local credential handoff shared by meow and meow-panel.
 package paneladmin
 
 import (

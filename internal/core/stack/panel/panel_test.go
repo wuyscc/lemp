@@ -107,8 +107,8 @@ func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
 		Root:     root,
 	}
 	mgr := &Manager{
-		BinPath:   filepath.Join(root, "opt", "lemp-panel"),
-		DataDir:   filepath.Join(root, "var", "lib", "lemp-panel"),
+		BinPath:   filepath.Join(root, "opt", "meow-panel"),
+		DataDir:   filepath.Join(root, "var", "lib", "meow-panel"),
 		UnitDir:   filepath.Join(root, "units"),
 		Arch:      "x86_64",
 		Runner:    r,
@@ -233,7 +233,7 @@ func TestPanelInstallReinstallPasswdRemove(t *testing.T) {
 		t.Fatalf("binary mode = %o, want 755", st.Mode().Perm())
 	}
 
-	for _, unit := range []string{"lemp-panel.service", "lemp-panel-helper.service"} {
+	for _, unit := range []string{"meow-panel.service", "meow-helper.service"} {
 		b, err := os.ReadFile(filepath.Join(e.mgr.UnitDir, unit))
 		if err != nil {
 			t.Fatalf("read unit %s: %v", unit, err)
@@ -329,8 +329,8 @@ func TestPanelInstallReinstallPasswdRemove(t *testing.T) {
 		conf,
 		ht,
 		e.mgr.BinPath,
-		filepath.Join(e.mgr.UnitDir, "lemp-panel.service"),
-		filepath.Join(e.mgr.UnitDir, "lemp-panel-helper.service"),
+		filepath.Join(e.mgr.UnitDir, "meow-panel.service"),
+		filepath.Join(e.mgr.UnitDir, "meow-helper.service"),
 	} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("expected %s removed after Remove", p)
@@ -353,7 +353,7 @@ func TestPanelInstallReinstallPasswdRemove(t *testing.T) {
 func makePanelTarGz(t *testing.T, content []byte, names ...string) []byte {
 	t.Helper()
 	if len(names) == 0 {
-		names = []string{"lemp-panel"}
+		names = []string{"meow-panel"}
 	}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -386,9 +386,9 @@ func TestPanelInstallRejectsMalformedRelease(t *testing.T) {
 		files []string
 		want  string
 	}{
-		{"duplicate panel", []string{"lemp-panel", "nested/lemp-panel"}, "duplicate entry for lemp-panel"},
-		{"unsafe entry after panel", []string{"lemp-panel", "../unrelated"}, "unsafe path"},
-		{"missing panel", []string{"meow"}, "The tarball has no lemp-panel binary."},
+		{"duplicate panel", []string{"meow-panel", "nested/meow-panel"}, "duplicate entry for meow-panel"},
+		{"unsafe entry after panel", []string{"meow-panel", "../unrelated"}, "unsafe path"},
+		{"missing panel", []string{"meow"}, "The tarball has no meow-panel binary."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tgz := makePanelTarGz(t, []byte("panel content"), tt.files...)
@@ -424,7 +424,7 @@ func TestPanelInstallRejectsMalformedRelease(t *testing.T) {
 func TestPanelInstallFetchTarball(t *testing.T) {
 	ctx := context.Background()
 	wantBin := []byte("#!/bin/sh\necho fetched-panel\n")
-	tgz := makePanelTarGz(t, wantBin, "nested/lemp-panel")
+	tgz := makePanelTarGz(t, wantBin, "nested/meow-panel")
 	sum := sha256.Sum256(tgz)
 	sumHex := hex.EncodeToString(sum[:])
 
@@ -524,7 +524,7 @@ func TestPanelInstallReplacesLegacyMeowBinAndRestartsActive(t *testing.T) {
 	}
 
 	lines := strings.Join(e.runner.Lines(), "\n")
-	for _, want := range []string{"systemctl restart lemp-panel-helper", "systemctl restart lemp-panel"} {
+	for _, want := range []string{"systemctl restart meow-helper", "systemctl restart meow-panel"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("expected %q in runner calls:\n%s", want, lines)
 		}
@@ -535,7 +535,7 @@ func TestInstallContinuesOnCertbotFailure(t *testing.T) {
 	e := newTestEnv(t, false, nil)
 	writeEnvJSON(t, e.mgr.State)
 	ctx := context.Background()
-	fakeBin := filepath.Join(e.root, "src-lemp-panel")
+	fakeBin := filepath.Join(e.root, "src-meow-panel")
 	if err := os.WriteFile(fakeBin, []byte("bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}

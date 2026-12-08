@@ -177,7 +177,7 @@ func upload(t *testing.T, se *siteEnv, id string, fields map[string]string, name
 	mw.Close()
 	req := httptest.NewRequest("POST", "/api/v1/sites/"+id+"/files/upload", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("X-Requested-With", "lemp-panel")
+	req.Header.Set("X-Requested-With", "meow-panel")
 	req.Header.Set("Cookie", "lemp_session="+se.tok)
 	res, err := se.app.Test(req)
 	if err != nil {

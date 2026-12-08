@@ -18,11 +18,11 @@ func newPanelCmd(h Host) *cobra.Command {
 
 	install := &cobra.Command{
 		Use:   "install",
-		Short: "install lemp-panel behind nginx",
+		Short: "install meow-panel behind nginx",
 		Args:  cobra.NoArgs,
 	}
 	domain := install.Flags().String("domain", "", "domain for the panel (required, or MEOW_PANEL_DOMAIN)")
-	binary := install.Flags().String("binary", "", "path to a local lemp-panel binary instead of downloading")
+	binary := install.Flags().String("binary", "", "path to a local meow-panel binary instead of downloading")
 	publicHTTP := install.Flags().Bool("http", false, "serve the panel over public HTTP without TLS")
 	install.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
 		if _, err := e.loadInstalled(); err != nil {
@@ -54,7 +54,7 @@ func newPanelCmd(h Host) *cobra.Command {
 
 	remove := &cobra.Command{
 		Use:   "remove",
-		Short: "remove lemp-panel",
+		Short: "remove meow-panel",
 		Args:  cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {

@@ -63,14 +63,14 @@ func TestVerifyBinaryLocalManifest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, "meow"), meowBytes, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(binDir, "lemp-panel"), panelBytes, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "meow-panel"), panelBytes, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	mSum := sha256.Sum256(meowBytes)
 	pSum := sha256.Sum256(panelBytes)
 	manifest := filepath.Join(t.TempDir(), "manifest.txt")
-	content := hex.EncodeToString(mSum[:]) + "  meow\n" + hex.EncodeToString(pSum[:]) + "  lemp-panel\n"
+	content := hex.EncodeToString(mSum[:]) + "  meow\n" + hex.EncodeToString(pSum[:]) + "  meow-panel\n"
 	if err := os.WriteFile(manifest, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestVerifyBinaryLocalManifest(t *testing.T) {
 	if err := VerifyBinary(ctx, VerifyOptions{UI: u, BinDir: binDir, ChecksumFile: manifest}); err != nil {
 		t.Fatalf("clean verify failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "meow verified") || !strings.Contains(out.String(), "lemp-panel verified") {
+	if !strings.Contains(out.String(), "meow verified") || !strings.Contains(out.String(), "meow-panel verified") {
 		t.Fatalf("unexpected clean output: %q", out.String())
 	}
 
@@ -97,15 +97,15 @@ func TestVerifyBinaryLocalManifest(t *testing.T) {
 	}
 
 	// Missing detected.
-	if err := os.Remove(filepath.Join(binDir, "lemp-panel")); err != nil {
+	if err := os.Remove(filepath.Join(binDir, "meow-panel")); err != nil {
 		t.Fatal(err)
 	}
 	u, out, _ = newTestUI()
 	if err := VerifyBinary(ctx, VerifyOptions{UI: u, BinDir: binDir, ChecksumFile: manifest}); err == nil {
 		t.Fatal("expected missing detection error")
 	}
-	if !strings.Contains(out.String(), "missing  lemp-panel") {
-		t.Fatalf("expected 'missing  lemp-panel' in output, got %q", out.String())
+	if !strings.Contains(out.String(), "missing  meow-panel") {
+		t.Fatalf("expected 'missing  meow-panel' in output, got %q", out.String())
 	}
 }
 
@@ -117,7 +117,7 @@ func TestVerifyBinaryLocalSums(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, "meow"), meowBytes, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(binDir, "lemp-panel"), panelBytes, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "meow-panel"), panelBytes, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,14 +125,14 @@ func TestVerifyBinaryLocalSums(t *testing.T) {
 	pSum := sha256.Sum256(panelBytes)
 	sums := map[string]string{
 		"meow":       hex.EncodeToString(mSum[:]),
-		"lemp-panel": hex.EncodeToString(pSum[:]),
+		"meow-panel": hex.EncodeToString(pSum[:]),
 	}
 
 	u, out, _ := newTestUI()
 	if err := VerifyBinary(ctx, VerifyOptions{UI: u, BinDir: binDir, LocalSums: sums}); err != nil {
 		t.Fatalf("LocalSums verify failed: %v", err)
 	}
-	if !strings.Contains(out.String(), "meow verified") || !strings.Contains(out.String(), "lemp-panel verified") {
+	if !strings.Contains(out.String(), "meow verified") || !strings.Contains(out.String(), "meow-panel verified") {
 		t.Fatalf("unexpected LocalSums output: %q", out.String())
 	}
 
@@ -152,7 +152,7 @@ func TestVerifyBinaryPublishedRelease(t *testing.T) {
 	panelData := []byte("release-panel-bin")
 	tgz, sum := buildTarGz(t, []tarEntry{
 		{name: "meow", body: meowData},
-		{name: "lemp-panel", body: panelData},
+		{name: "meow-panel", body: panelData},
 	})
 
 	serveSum := sum
@@ -172,7 +172,7 @@ func TestVerifyBinaryPublishedRelease(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(binDir, "meow"), meowData, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(binDir, "lemp-panel"), panelData, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "meow-panel"), panelData, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -187,12 +187,12 @@ func TestVerifyBinaryPublishedRelease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected full verify to pass, got %v (out=%q)", err, out.String())
 	}
-	if !strings.Contains(out.String(), "meow verified") || !strings.Contains(out.String(), "lemp-panel verified") {
+	if !strings.Contains(out.String(), "meow verified") || !strings.Contains(out.String(), "meow-panel verified") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
 
 	// Tampered local panel binary is detected.
-	if err := os.WriteFile(filepath.Join(binDir, "lemp-panel"), []byte("tampered"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(binDir, "meow-panel"), []byte("tampered"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	u, out, _ = newTestUI()
@@ -204,10 +204,10 @@ func TestVerifyBinaryPublishedRelease(t *testing.T) {
 		BinDir:  binDir,
 	})
 	if err == nil {
-		t.Fatal("expected error when lemp-panel is tampered")
+		t.Fatal("expected error when meow-panel is tampered")
 	}
-	if !strings.Contains(out.String(), "modified lemp-panel") {
-		t.Fatalf("expected 'modified lemp-panel', got %q", out.String())
+	if !strings.Contains(out.String(), "modified meow-panel") {
+		t.Fatalf("expected 'modified meow-panel', got %q", out.String())
 	}
 
 	// Tampered tarball checksum from server is rejected.

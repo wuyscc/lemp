@@ -360,7 +360,7 @@ func (s *Stack) Laravel() *laravel.Manager {
 	}
 }
 
-// Panel returns a lemp-panel manager.
+// Panel returns a meow-panel manager.
 func (s *Stack) Panel() *panel.Manager {
 	credsPath := ""
 	if s.opts.Creds != nil {
@@ -535,7 +535,7 @@ func (s *Stack) InstallLaravel(ctx context.Context, domain, phpVer string) error
 	return err
 }
 
-// InstallPanel installs lemp-panel for domain.
+// InstallPanel installs meow-panel for domain.
 func (s *Stack) InstallPanel(ctx context.Context, domain string) error {
 	return s.Panel().Install(ctx, panel.InstallOptions{Domain: domain})
 }

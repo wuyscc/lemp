@@ -189,7 +189,7 @@ func collectStatus(ctx context.Context, deps statusDeps) (*StatusReport, error) 
 	for _, entry := range rep.Sites {
 		if entry.Type == "panel" {
 			rep.PanelDomain = entry.Domain
-			_, rep.PanelActive = svcState(ctx, deps.Runner, "lemp-panel")
+			_, rep.PanelActive = svcState(ctx, deps.Runner, "meow-panel")
 			break
 		}
 	}

@@ -34,7 +34,7 @@ const (
 
 	// EditionCLI installs only the meow binary.
 	EditionCLI = "cli"
-	// EditionFull installs both meow and lemp-panel.
+	// EditionFull installs both meow and meow-panel.
 	EditionFull = "full"
 
 	maxChecksumBytes = 4096
@@ -81,10 +81,10 @@ func AssetName(edition, arch string) (string, error) {
 	}
 }
 
-// DetectEdition returns EditionFull if <binDir>/lemp-panel exists as a
+// DetectEdition returns EditionFull if <binDir>/meow-panel exists as a
 // non-directory file, otherwise EditionCLI.
 func DetectEdition(binDir string) string {
-	info, err := os.Stat(filepath.Join(resolveBinDir(binDir), "lemp-panel"))
+	info, err := os.Stat(filepath.Join(resolveBinDir(binDir), "meow-panel"))
 	if err == nil && !info.IsDir() {
 		return EditionFull
 	}
@@ -111,7 +111,7 @@ func resolveBinDir(binDir string) string {
 
 func editionBinaries(edition string) []string {
 	if edition == EditionFull {
-		return []string{"meow", "lemp-panel"}
+		return []string{"meow", "meow-panel"}
 	}
 	return []string{"meow"}
 }

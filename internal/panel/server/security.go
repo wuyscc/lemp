@@ -18,7 +18,7 @@ import (
 )
 
 // totpIssuer is the label authenticator apps show.
-const totpIssuer = "lemp-panel"
+const totpIssuer = "meow-panel"
 
 type security struct {
 	a   *auth.Service

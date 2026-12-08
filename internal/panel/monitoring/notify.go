@@ -471,7 +471,7 @@ func (n *Notifier) post(ctx context.Context, target string, body []byte, hdr map
 		return "bad_url"
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "lemp-panel")
+	req.Header.Set("User-Agent", "meow-panel")
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}

@@ -88,7 +88,7 @@ func (s *Stack) ResumeInstall(ctx context.Context) (InstallResult, error) {
 		return InstallResult{}, fmt.Errorf("loading the installed database settings: %w", err)
 	}
 	s.Env = env
-	return s.finishInstall(ctx, plan, dry)
+	return s.finishInstall(ctx, plan, dry, installProgress{ui: s.opts.UI})
 }
 
 func (s *Stack) loadInstallResume() (InstallPlan, *state.Env, error) {

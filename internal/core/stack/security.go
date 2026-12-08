@@ -63,12 +63,12 @@ func (s *Stack) HardenSecurity(ctx context.Context, dry bool) error {
 		return err
 	}
 
+	s.step(fail2banPhaseName)
 	return s.configureFail2ban(ctx, sshPort, isDry, true)
 }
 
 func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firewallActive bool) error {
 	d := s.Distro
-	s.step("Configuring fail2ban")
 	if !firewallActive {
 		if _, err := s.opts.LookPath("nft"); err != nil {
 			if err := d.PkgInstall(ctx, "Installing nftables for Fail2Ban", "nftables"); err != nil {

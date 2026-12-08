@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,14 +97,31 @@ func TestStackInstallDryAndReal(t *testing.T) {
 			NumCPU:   func() int { return 2 },
 		})
 
-		res, err := stk.Install(context.Background(), InstallPlan{
+		for _, service := range []string{"nginx", "apache2", "httpd", "mariadb", "mysql", "mysqld", "php-fpm"} {
+			fake.On("systemctl is-active --quiet "+service, sys.Result{}, errors.New("inactive"))
+			fake.On("systemctl is-enabled --quiet "+service, sys.Result{}, errors.New("disabled"))
+		}
+
+		var progress []InstallProgress
+		res, err := stk.InstallFreshWithProgress(context.Background(), InstallPlan{
 			UpgradePackages: true,
 			DBEngine:        "none",
 			PHPVersions:     []string{"8.3"},
 			TuneRole:        "web",
-		})
+		}, func(event InstallProgress) { progress = append(progress, event) })
 		if err != nil {
 			t.Fatalf("Install dry-run: %v", err)
+		}
+		want := []string{"Preparing the system", "Installing nginx", "Installing the database", "Installing PHP 8.3", "Tuning for this server", "Configuring fail2ban"}
+		names := make([]string, 0, len(progress))
+		for i, event := range progress {
+			if event.Number != i+1 || event.Total != len(want) {
+				t.Fatalf("incorrect install progress: %+v", progress)
+			}
+			names = append(names, event.Name)
+		}
+		if !slices.Equal(names, want) {
+			t.Fatalf("progress phases = %q, want %q", names, want)
 		}
 		if !strings.Contains(out.String(), "apt-get upgrade -y --no-remove") {
 			t.Fatalf("dry-run omitted upgrade from preview: %s", &out)

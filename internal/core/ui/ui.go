@@ -148,6 +148,17 @@ func (u *UI) Title(s string) {
 // StepsTotal sets the step count and resets the counter.
 func (u *UI) StepsTotal(n int) { u.stepTotal, u.stepN = n, 0 }
 
+// RedirectOutput temporarily routes console output through a renderer and
+// disables concurrent terminal spinners. The caller must have exclusive use
+// of the UI until the returned function restores its output.
+func (u *UI) RedirectOutput(output io.Writer) func() {
+	out, err, tty := u.o.Out, u.o.Err, u.o.TTY
+	u.o.Out, u.o.Err, u.o.TTY = output, output, false
+	return func() {
+		u.o.Out, u.o.Err, u.o.TTY = out, err, tty
+	}
+}
+
 // Step prints "[n/N] text".
 func (u *UI) Step(s string) {
 	u.stepN++

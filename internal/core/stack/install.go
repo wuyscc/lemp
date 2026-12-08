@@ -11,6 +11,7 @@ import (
 	"meow/internal/core/stack/php"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
+	"meow/internal/core/ui"
 )
 
 // InstallPlan describes the non-interactive selections for a fresh stack install.
@@ -31,6 +32,54 @@ type InstallResult struct {
 	DBService    string
 	PHPVersion   string
 	PHPVersions  []string
+}
+
+type installPhase uint8
+
+const (
+	prepareSystem installPhase = iota
+	installNginx
+	installDatabase
+	installPHP
+	tuneInstall
+	configureInstallFail2ban
+	installPhaseCount
+)
+
+// InstallPhaseCount is the number of core phases in a fresh installation.
+const InstallPhaseCount = int(installPhaseCount)
+
+// InstallProgress identifies the core phase that is about to run.
+type InstallProgress struct {
+	Number int
+	Total  int
+	Name   string
+}
+
+type installProgress struct {
+	ui          *ui.UI
+	phpVersions []string
+	report      func(InstallProgress)
+}
+
+const fail2banPhaseName = "Configuring fail2ban"
+
+func (p installProgress) enter(phase installPhase) {
+	names := [installPhaseCount]string{
+		prepareSystem:            "Preparing the system",
+		installNginx:             "Installing nginx",
+		installDatabase:          "Installing the database",
+		installPHP:               "Installing PHP " + strings.Join(p.phpVersions, ", "),
+		tuneInstall:              "Tuning for this server",
+		configureInstallFail2ban: fail2banPhaseName,
+	}
+	name := names[phase]
+	if p.report != nil {
+		p.report(InstallProgress{Number: int(phase) + 1, Total: InstallPhaseCount, Name: name})
+	}
+	if p.ui != nil {
+		p.ui.Step(name)
+	}
 }
 
 func (s *Stack) step(msg string) {
@@ -81,7 +130,7 @@ func (s *Stack) PreflightDB(ctx context.Context, engine string) error {
 // Install performs a non-interactive LEMP installation on a host whose
 // freshness the caller has verified.
 func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, error) {
-	return s.install(ctx, plan, false)
+	return s.install(ctx, plan, false, nil)
 }
 
 // CheckInstallFresh checks whether the host can start a new install without
@@ -98,7 +147,13 @@ func (s *Stack) CheckInstallFresh(ctx context.Context) error {
 
 // InstallFresh checks freshness under the install lock before changing the host.
 func (s *Stack) InstallFresh(ctx context.Context, plan InstallPlan) (InstallResult, error) {
-	return s.install(ctx, plan, true)
+	return s.InstallFreshWithProgress(ctx, plan, nil)
+}
+
+// InstallFreshWithProgress runs a fresh install and reports each core phase
+// synchronously before running it. A nil reporter preserves plain output.
+func (s *Stack) InstallFreshWithProgress(ctx context.Context, plan InstallPlan, report func(InstallProgress)) (InstallResult, error) {
+	return s.install(ctx, plan, true, report)
 }
 
 func (s *Stack) installDryRun() (bool, error) {
@@ -110,7 +165,7 @@ func (s *Stack) installDryRun() (bool, error) {
 	return dry, nil
 }
 
-func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool) (InstallResult, error) {
+func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool, report func(InstallProgress)) (InstallResult, error) {
 	dry, err := s.installDryRun()
 	if err != nil {
 		return InstallResult{}, err
@@ -138,23 +193,24 @@ func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool) 
 		}
 	}
 
-	envIn, err := s.provisionInstall(ctx, plan)
+	progress := installProgress{ui: s.opts.UI, phpVersions: plan.PHPVersions, report: report}
+	envIn, err := s.provisionInstall(ctx, plan, progress)
 	if err != nil {
 		return InstallResult{}, err
 	}
 	if err := s.publishInstallEnv(envIn, plan, dry); err != nil {
 		return InstallResult{}, s.withInstallRecovery(err)
 	}
-	res, err := s.finishInstall(ctx, plan, dry)
+	res, err := s.finishInstall(ctx, plan, dry, progress)
 	if !dry {
 		err = s.withInstallRecovery(err)
 	}
 	return res, err
 }
 
-func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan) (state.EnvInput, error) {
+func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress installProgress) (state.EnvInput, error) {
 	d := s.Distro
-	s.step("Preparing the system")
+	progress.enter(prepareSystem)
 	if plan.UpgradePackages {
 		if err := d.PkgUpgrade(ctx); err != nil {
 			return state.EnvInput{}, fmt.Errorf("upgrading installed OS packages: %w", err)
@@ -169,12 +225,12 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan) (state.E
 		}
 	}
 
-	s.step("Installing nginx")
+	progress.enter(installNginx)
 	if err := (nginx.Installer{D: d, S: s.Svc, UI: s.opts.UI, State: s.opts.State, Track: plan.NginxTrack}).Install(ctx); err != nil {
 		return state.EnvInput{}, fmt.Errorf("installing nginx: %w", err)
 	}
 
-	s.step("Installing the database")
+	progress.enter(installDatabase)
 	dbEngine := plan.DBEngine
 	var dbService string
 	switch dbEngine {
@@ -197,7 +253,7 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan) (state.E
 		s.info("No database selected")
 	}
 
-	s.step("Installing PHP " + strings.Join(plan.PHPVersions, ", "))
+	progress.enter(installPHP)
 	phpEntries := make([]state.PHP, 0, len(plan.PHPVersions))
 	for _, ver := range plan.PHPVersions {
 		if err := s.PHPInstaller().Install(ctx, ver); err != nil {
@@ -221,8 +277,8 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan) (state.E
 	}, nil
 }
 
-func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool) (InstallResult, error) {
-	s.step("Tuning for this server")
+func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool, progress installProgress) (InstallResult, error) {
+	progress.enter(tuneInstall)
 	if s.opts.UI != nil {
 		s.opts.UI.Title("Tuning")
 	}
@@ -230,7 +286,9 @@ func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool) (
 		return InstallResult{}, fmt.Errorf("tuning the stack: %w", err)
 	}
 	active, _, _ := s.Distro.FirewallStatus(ctx)
-	if err := s.configureFail2ban(ctx, DetectSSHPort(s.opts.Root, ctx, s.opts.Runner), dry, active); err != nil {
+	sshPort := DetectSSHPort(s.opts.Root, ctx, s.opts.Runner)
+	progress.enter(configureInstallFail2ban)
+	if err := s.configureFail2ban(ctx, sshPort, dry, active); err != nil {
 		return InstallResult{}, fmt.Errorf("configuring Fail2Ban: %w", err)
 	}
 	if !dry {

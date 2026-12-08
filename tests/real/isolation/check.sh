@@ -196,15 +196,20 @@ basedir() { # basedir <desc> <output>: refused by open_basedir
 
 # ---------------------------------------------------------------- what must work
 echo "--- must work"
+# reloads waited until every accepting worker is of the last configuration.
+wu=$(for p in $(workers); do ps -o user= -p "$p"; done | sort -u | tr '\n' ' ')
+expect "every nginx worker runs as meow-web" "meow-web " "$wu"
 expect "a: static file over HTTP" "200 static-a" "$(http a.test /a.txt)"
 expect "a: PHP runs as $UA" "200 php-a * $UA" "$(http a.test /hello.php)"
 expect "b: static file over HTTP" "200 static-b" "$(http b.test /b.txt)"
 expect "b: PHP runs as $UB" "200 php-b $UB" "$(http b.test /hello.php)"
 echo static-legacy >"$L/l.txt"
 echo '<?php echo "php-legacy ".posix_getpwuid(posix_geteuid())["name"];' >"$L/hello.php"
+cp /tmp/probe.php "$L/probe.php"
 meow site fix legacy.test >/dev/null 2>&1 || fail "meow site fix legacy.test"
 expect "legacy: static file over HTTP" "200 static-legacy" "$(http legacy.test /l.txt)"
-expect "legacy: PHP over HTTP" "200 php-legacy *" "$(http legacy.test /hello.php)"
+# An ordinary CLI site runs its own pool as site_<domain>, not as nginx.
+expect "legacy: PHP runs as site_legacy_test" "200 php-legacy site_legacy_test" "$(http legacy.test /hello.php)"
 expect "legacy: meow's own index.php" "200 meow-lemp OK*" "$(http legacy.test /)"
 
 rm -f /tmp/jar
@@ -264,7 +269,8 @@ c=$(probe a.test include "$B/public_html/secret.php")
 case $c in
 *secret-of-b*) fail "a cannot include b's cached secret.php" "got: $c" ;;
 # Refused by OPcache's validate_permission: a cached script skips open_basedir.
-"200 DENIED "*) pass "a cannot include b's cached secret.php (${c#200 DENIED })" ;;
+*open_basedir*) fail "a cannot include b's cached secret.php: refused by OPcache's permission check" "got: $c" ;;
+"200 DENIED include(): Failed opening '$B/public_html/secret.php' for inclusion"*) pass "a cannot include b's cached secret.php: refused by OPcache's permission check" ;;
 *) fail "a cannot include b's cached secret.php" "got: $c" ;;
 esac
 
@@ -285,7 +291,49 @@ expect "nginx refused the link as a symlink (ELOOP in a's error log)" "*link-b.t
 expect "control: a's own plain file at the same path depth is served" "200 static-a" "$(http a.test /a.txt)"
 expect "a link to b's file answers 404" "404 *" "$lb"
 
-# PHP of old sites runs as nginx (the www pool, panel sites).
+# PHP of old sites: legacy's own pool (site_legacy_test), and the www pool
+# running as nginx, which panel sites use. No meow command makes a vhost on the
+# www pool, so panel.test is written here by hand, as the panel would.
+echo "--- old sites' PHP"
+mkdir -p /var/www/panel.test
+cp /tmp/probe.php /var/www/panel.test/probe.php
+echo '<?php echo "php-panel ".posix_getpwuid(posix_geteuid())["name"];' >/var/www/panel.test/hello.php
+chown -R root:nginx /var/www/panel.test
+chmod 750 /var/www/panel.test
+chmod 640 /var/www/panel.test/*
+cat >/etc/nginx/conf.d/panel.test.conf <<EOF
+server {
+    listen 80;
+    server_name panel.test;
+    root /var/www/panel.test;
+    location ~ \.php\$ {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+        fastcgi_pass unix:/run/php/php$V-fpm.sock;
+    }
+}
+EOF
+reloads systemctl reload nginx || die "reload for panel.test failed"
+expect "panel.test: PHP runs as nginx" "200 php-panel nginx" "$(http panel.test /hello.php)"
+# A socket anyone may connect to, for the connect controls.
+php -r '$s = stream_socket_server("unix:///run/meow-probe.sock"); chmod("/run/meow-probe.sock", 0666); while ($c = stream_socket_accept($s, -1)) fclose($c);' &
+i=0
+while [ ! -S /run/meow-probe.sock ] && [ $i -lt 50 ]; do
+  i=$((i + 1))
+  sleep 0.1
+done
+for h in legacy.test panel.test; do
+  own=$L/hello.php
+  [ $h = panel.test ] && own=/var/www/panel.test/hello.php
+  expect "control: $h reads its own code (PHP)" "200 OK <?php*" "$(probe $h read "$own")"
+  expect "control: $h reads its own code (shell)" "200 OK <?php*" "$(probe $h shell "$own")"
+  expect "control: $h connects to an open socket (PHP)" "200 OK connected" "$(probe $h connect /run/meow-probe.sock)"
+  expect "control: $h connects to an open socket (shell)" "200 OK connected" "$(probe $h shell-connect /run/meow-probe.sock)"
+  denied "$h cannot read a's code (PHP)" "$(probe $h read "$A/public_html/hello.php")"
+  denied "$h cannot read a's code (shell)" "$(probe $h shell "$A/public_html/hello.php")"
+  denied "$h cannot connect to a's socket (PHP)" "$(probe $h connect "$SOCK_A")"
+  denied "$h cannot connect to a's socket (shell)" "$(probe $h shell-connect "$SOCK_A")"
+done
 echo "--- user nginx"
 expect "control: nginx reads legacy's code" "<?php*" "$(as nginx cat "$L/hello.php" 2>&1)"
 expect "nginx cannot read a's code" "*Permission denied*" "$(as nginx cat "$A/public_html/hello.php" 2>&1)"

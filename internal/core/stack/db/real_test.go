@@ -391,6 +391,9 @@ type procRunner struct {
 }
 
 func (r *procRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+	if c.User != "" {
+		return sys.Result{}, errors.New("procRunner cannot run as another user")
+	}
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
 	in, err := cmd.StdinPipe()
 	if err != nil {

@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/composer"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
@@ -56,6 +59,10 @@ func SetEnv(path, key, value string) error {
 	if err != nil {
 		return err
 	}
+	return sys.WriteFile(path, setEnvLine(raw, key, value), 0o644)
+}
+
+func setEnvLine(raw []byte, key, value string) []byte {
 	re := regexp.MustCompile(`^#? *` + regexp.QuoteMeta(key) + `=`)
 	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 	if len(lines) == 1 && lines[0] == "" {
@@ -71,8 +78,41 @@ func SetEnv(path, key, value string) error {
 	if !replaced {
 		lines = append(lines, key+"="+value)
 	}
-	out := strings.Join(lines, "\n") + "\n"
-	return sys.WriteFile(path, []byte(out), 0o644)
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+// maxEnvBytes bounds a .env that the site user could have made huge.
+const maxEnvBytes = 1 << 20
+
+// editSiteEnv sets vars in the .env of an isolated site and hands the file
+// back to its user. Composer has run the user's code by now, so a link or a
+// pipe in its place is refused, never followed.
+func (m *Manager) editSiteEnv(ctx context.Context, path, user string, vars [][2]string) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !st.Mode().IsRegular() || st.Size() > maxEnvBytes {
+		return fmt.Errorf("%s is not a plain file of a sensible size", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxEnvBytes))
+	if err != nil {
+		return err
+	}
+	for _, kv := range vars {
+		raw = setEnvLine(raw, kv[0], kv[1])
+	}
+	// A new file renamed into place: nothing at path is written through.
+	if err := sys.WriteFile(path, raw, 0o640); err != nil {
+		return err
+	}
+	_, err = m.Runner.Run(ctx, sys.Cmd{Name: "chown", Args: []string{"-h", user + ":" + isolation.WebUser, path}})
+	return err
 }
 
 // New creates a Laravel site using Composer and configures .env and optional
@@ -98,31 +138,47 @@ func (m *Manager) appHook(ctx context.Context, s site.Site) error {
 	}
 	u := m.ui()
 	u.Info("Creating the Laravel project (this takes a minute)")
-	if err := m.Composer.Run(ctx, s.PHP, "create-project", "laravel/laravel", s.Base, "--no-interaction", "--prefer-dist"); err != nil {
-		return err
+	create := []string{"create-project", "laravel/laravel", s.Base, "--no-interaction", "--prefer-dist"}
+	if s.User == "" {
+		if err := m.Composer.Run(ctx, s.PHP, create...); err != nil {
+			return err
+		}
+	} else {
+		paths, err := isolation.PathsFor(m.Sites.State.Root, s.Domain)
+		if err != nil {
+			return err
+		}
+		if err := m.Composer.RunAs(ctx, s.PHP, s.User, paths.Tmp, create...); err != nil {
+			return err
+		}
 	}
 
 	envPath := filepath.Join(s.Base, ".env")
-	if err := SetEnv(envPath, "APP_URL", "http://"+s.Domain); err != nil {
-		return err
-	}
+	vars := [][2]string{{"APP_URL", "http://" + s.Domain}}
 	if s.DBName != "" {
 		conn := "mysql"
 		if m.DBEngine == "mariadb" {
 			conn = "mariadb"
 		}
-		for _, kv := range [][2]string{
+		vars = append(vars, [][2]string{
 			{"DB_CONNECTION", conn},
 			{"DB_HOST", "127.0.0.1"},
 			{"DB_PORT", "3306"},
 			{"DB_DATABASE", s.DBName},
 			{"DB_USERNAME", s.DBUser},
 			{"DB_PASSWORD", s.DBPass},
-		} {
+		}...)
+	}
+	if s.User == "" {
+		for _, kv := range vars {
 			if err := SetEnv(envPath, kv[0], kv[1]); err != nil {
 				return err
 			}
 		}
+	} else if err := m.editSiteEnv(ctx, envPath, s.User, vars); err != nil {
+		return err
+	}
+	if s.DBName != "" {
 		u.OK("Wrote the database settings to %s (run php artisan migrate when ready)", envPath)
 	}
 
@@ -137,8 +193,12 @@ func (m *Manager) appHook(ctx context.Context, s site.Site) error {
 			if err := os.MkdirAll(filepath.Dir(cronPath), 0o755); err != nil {
 				return err
 			}
+			runAs := s.User
+			if runAs == "" {
+				runAs = m.webUser()
+			}
 			line := fmt.Sprintf("* * * * * %s cd %s && %s artisan schedule:run >> /dev/null 2>&1\n",
-				m.webUser(), s.Base, m.Distro.PHPCLI(s.PHP))
+				runAs, s.Base, m.Distro.PHPCLI(s.PHP))
 			if err := sys.WriteFile(cronPath, []byte(line), 0o644); err != nil {
 				return err
 			}

@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -171,6 +172,29 @@ func TestSiteAddIsolatedFlags(t *testing.T) {
 		code, out, errs := runWith(h, tc.args...)
 		if code == 0 || !strings.Contains(out+errs, tc.want) {
 			t.Errorf("%q: code=%d out=%q err=%q, want %q", tc.args, code, out, errs, tc.want)
+		}
+	}
+	if ran(r, "useradd") {
+		t.Error("an account was created")
+	}
+}
+
+func TestAppInstallIsolatedFlags(t *testing.T) {
+	root, r := setupIsolationRoot(t)
+	h := testHost(root, nil, false, r)
+	for _, app := range [][]string{{"wp", "install"}, {"laravel", "new"}} {
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"--user", "alice"}, "--user needs --isolated"},
+			{[]string{"--isolated"}, "Run 'sudo meow isolation enable' first."},
+		} {
+			args := append(append(slices.Clone(app), "a.example.com"), tc.args...)
+			code, out, errs := runWith(h, args...)
+			if code == 0 || !strings.Contains(out+errs, tc.want) {
+				t.Errorf("%q: code=%d out=%q err=%q, want %q", args, code, out, errs, tc.want)
+			}
 		}
 	}
 	if ran(r, "useradd") {

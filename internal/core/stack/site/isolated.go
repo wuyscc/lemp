@@ -124,6 +124,10 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		// Provision left public_html empty, so all that is in it now is ours.
 		// Still undo when the failure is the user pressing Ctrl-C.
 		undo := context.WithoutCancel(ctx)
+		// A scheduler cron the AppHook wrote names the user and the files
+		// that go now.
+		cron, cronErr := m.siteCron(paths, domain)
+		err = errors.Join(err, cronErr, removeIfExists(cron))
 		var kept *poolKeptError
 		if errors.As(err, &kept) {
 			// A pool whose user is gone stops every site on its PHP version.
@@ -248,6 +252,21 @@ func (m *Manager) rotateFile(domain string) string {
 	return sys.NewRoot(m.State.Root).Path("etc/logrotate.d/meow-" + domain)
 }
 
+// siteCron is the scheduler cron file of the site, or "" if it has none.
+// Domains that differ only in dots and dashes share the file name, so it is
+// only this site's if it runs in its tree.
+func (m *Manager) siteCron(paths isolation.Paths, domain string) (string, error) {
+	cron := sys.NewRoot(m.State.Root).Path("etc/cron.d/meow-lemp-" + strings.ReplaceAll(domain, ".", "-"))
+	b, err := os.ReadFile(cron)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil || !strings.Contains(string(b), paths.Base+"/") {
+		return "", err
+	}
+	return cron, nil
+}
+
 // logrotateConf rotates the logs of a site. The site can write to its PHP log
 // directory, so logrotate must work there as that user, never as root.
 func logrotateConf(paths isolation.Paths, user string) string {
@@ -330,13 +349,12 @@ func (m *Manager) removeIsolated(ctx context.Context, e isolation.Entry) error {
 		m.warn("%s is not a meow-lemp vhost; it is kept", conf)
 	}
 	files = append(files, m.rotateFile(e.Domain))
-	// Domains that differ only in dots and dashes share the cron file name, so
-	// it is only ours if it runs in this site's tree.
-	cron := sys.NewRoot(m.State.Root).Path("etc/cron.d/meow-lemp-" + strings.ReplaceAll(e.Domain, ".", "-"))
-	if b, err := os.ReadFile(cron); err == nil && strings.Contains(string(b), paths.Base+"/") {
-		files = append(files, cron)
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	cron, err := m.siteCron(paths, e.Domain)
+	if err != nil {
 		return err
+	}
+	if cron != "" {
+		files = append(files, cron)
 	}
 
 	if err := m.Txn.Begin(files...); err != nil {

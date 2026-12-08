@@ -16,8 +16,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/sys"
@@ -118,7 +120,7 @@ func (m *Manager) Install(ctx context.Context, opts site.AddOptions) (site.AddRe
 }
 
 func (m *Manager) appHook(ctx context.Context, s site.Site) error {
-	if err := m.downloadWP(ctx, s.DocRoot); err != nil {
+	if err := m.downloadWP(ctx, s); err != nil {
 		return err
 	}
 	if err := m.installWPCLI(ctx); err != nil {
@@ -128,7 +130,16 @@ func (m *Manager) appHook(ctx context.Context, s site.Site) error {
 		if err := m.writeConfig(ctx, s.DocRoot, s.DBName, s.DBUser, s.DBPass); err != nil {
 			return err
 		}
-		if err := m.coreInstall(ctx, s.Domain, s.DocRoot, s.PHP); err != nil {
+		if s.User != "" {
+			// wp-cli runs as the site user and must be able to read it.
+			// -h: never change what a link points to.
+			if _, err := m.Runner.Run(ctx, sys.Cmd{Name: "chown", Args: []string{
+				"-h", s.User + ":" + isolation.WebUser, filepath.Join(s.DocRoot, "wp-config.php"),
+			}}); err != nil {
+				return err
+			}
+		}
+		if err := m.coreInstall(ctx, s); err != nil {
 			return err
 		}
 	} else {
@@ -137,7 +148,7 @@ func (m *Manager) appHook(ctx context.Context, s site.Site) error {
 	return nil
 }
 
-func (m *Manager) downloadWP(ctx context.Context, docroot string) error {
+func (m *Manager) downloadWP(ctx context.Context, s site.Site) error {
 	u := m.ui()
 	tmp, err := os.MkdirTemp("", "meow-wp-")
 	if err != nil {
@@ -163,10 +174,26 @@ func (m *Manager) downloadWP(ctx context.Context, docroot string) error {
 	}
 	u.OK("WordPress checksum verified")
 
-	return m.run(ctx, "Unpacking WordPress", sys.Cmd{
+	unpack := sys.Cmd{
 		Name: "tar",
-		Args: []string{"-xzf", tgz, "-C", docroot, "--strip-components=1"},
-	})
+		Args: []string{"-xzf", tgz, "-C", s.DocRoot, "--strip-components=1"},
+	}
+	if s.User != "" {
+		// The user cannot read our temp directory, so it gets an open file.
+		f, err := os.Open(tgz)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		unpack = sys.Cmd{
+			Name:  "tar",
+			Args:  []string{"-xzf", "-", "--strip-components=1"},
+			Stdin: f,
+			Dir:   s.DocRoot,
+			User:  s.User,
+		}
+	}
+	return m.run(ctx, "Unpacking WordPress", unpack)
 }
 
 func (m *Manager) installWPCLI(ctx context.Context) error {
@@ -235,10 +262,11 @@ require_once ABSPATH . 'wp-settings.php';
 	return sys.WriteFile(filepath.Join(docroot, "wp-config.php"), []byte(cfg), 0o640)
 }
 
-func (m *Manager) coreInstall(ctx context.Context, domain, docroot, phpVer string) error {
+func (m *Manager) coreInstall(ctx context.Context, s site.Site) error {
 	if m.SkipCoreInstall {
 		return nil
 	}
+	domain, docroot := s.Domain, s.DocRoot
 	var user, email, title, pass string
 	var err error
 	if m.Admin != nil {
@@ -298,23 +326,38 @@ func (m *Manager) coreInstall(ctx context.Context, domain, docroot, phpVer strin
 			return err
 		}
 	}
-	phpCLI := m.Distro.PHPCLI(phpVer)
-	return m.run(ctx, "Running the WordPress installer", sys.Cmd{
-		Name: phpCLI,
-		Args: []string{
-			m.wpCLIBin(),
-			"--allow-root",
-			"--path=" + docroot,
-			"core",
-			"install",
-			"--url=http://" + domain,
-			"--title=" + title,
-			"--admin_user=" + user,
-			"--admin_password=" + pass,
-			"--admin_email=" + email,
-			"--skip-email",
-		},
-	})
+	args := []string{
+		"--path=" + docroot,
+		"core",
+		"install",
+		"--url=http://" + domain,
+		"--title=" + title,
+		"--admin_user=" + user,
+		"--admin_password=" + pass,
+		"--admin_email=" + email,
+		"--skip-email",
+	}
+	install := sys.Cmd{
+		Name: m.Distro.PHPCLI(s.PHP),
+		Args: append([]string{m.wpCLIBin(), "--allow-root"}, args...),
+	}
+	if s.User != "" {
+		paths, err := isolation.PathsFor(m.Sites.State.Root, domain)
+		if err != nil {
+			return err
+		}
+		// Other accounts can read a process's arguments.
+		args[slices.Index(args, "--admin_password="+pass)] = "--prompt=admin_password"
+		install.Args = append([]string{m.wpCLIBin()}, args...)
+		install.Stdin = strings.NewReader(pass + "\n")
+		// After a prompt wp-cli prints the whole command, password included,
+		// and our log keeps what is printed. Errors go to stderr.
+		install.Stdout = io.Discard
+		install.Env = sys.UserEnv(s.User, paths.Tmp)
+		install.Dir = docroot
+		install.User = s.User
+	}
+	return m.run(ctx, "Running the WordPress installer", install)
 }
 
 func (m *Manager) randPass(n int) (string, error) {

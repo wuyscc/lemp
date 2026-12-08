@@ -151,19 +151,29 @@ func (m *Manager) Install(ctx context.Context, phpVer string) error {
 
 // Run executes Composer with phpVer and args under COMPOSER_ALLOW_SUPERUSER=1.
 func (m *Manager) Run(ctx context.Context, phpVer string, args ...string) error {
+	return m.exec(ctx, phpVer, sys.Cmd{Env: []string{"COMPOSER_ALLOW_SUPERUSER=1"}}, args)
+}
+
+// RunAs is Run as the account user, which keeps what Composer writes outside
+// the project under dir. Packages can run any code, so it is never root.
+func (m *Manager) RunAs(ctx context.Context, phpVer, user, dir string, args ...string) error {
+	return m.exec(ctx, phpVer, sys.Cmd{
+		Env:  append(sys.UserEnv(user, dir), "COMPOSER_HOME="+filepath.Join(dir, "composer")),
+		Dir:  dir,
+		User: user,
+	}, args)
+}
+
+func (m *Manager) exec(ctx context.Context, phpVer string, c sys.Cmd, args []string) error {
 	if phpVer == "" {
 		phpVer = m.DefaultPHP
 	}
 	if phpVer == "" {
 		return errors.New("No PHP installed.")
 	}
-	phpCLI := m.Distro.PHPCLI(phpVer)
-	cmdArgs := append([]string{m.bin()}, args...)
-	_, err := m.Runner.Run(ctx, sys.Cmd{
-		Name: phpCLI,
-		Args: cmdArgs,
-		Env:  []string{"COMPOSER_ALLOW_SUPERUSER=1"},
-	})
+	c.Name = m.Distro.PHPCLI(phpVer)
+	c.Args = append([]string{m.bin()}, args...)
+	_, err := m.Runner.Run(ctx, c)
 	return err
 }
 

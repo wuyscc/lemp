@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"os/user"
 	"strings"
 	"time"
 )
@@ -20,6 +21,9 @@ type Cmd struct {
 	Stdout io.Writer // if non-nil, stdout streams here instead of Result.Stdout
 	Env    []string
 	Dir    string
+	// User runs the command as this account instead of the caller. A Runner
+	// that starts processes and cannot do that must fail, never run it anyway.
+	User string
 }
 
 // String returns "name arg arg"; it never includes Stdin or Env.
@@ -48,7 +52,8 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("%s: exit status %d", e.Cmd, e.Code)
 }
 
-// Exec is a Runner backed by os/exec. Env nil inherits; Stdin nil is empty.
+// Exec is a Runner backed by os/exec. Env nil inherits, except with User set,
+// when it is UserEnv of the account; Stdin nil is empty.
 type Exec struct{}
 
 // Run implements Runner.
@@ -60,6 +65,17 @@ func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
 		cmd.Env = append([]string(nil), c.Env...)
 	}
 	cmd.WaitDelay = 2 * time.Second
+	run := cmd.Run
+	if c.User != "" {
+		account, err := user.Lookup(c.User)
+		if err != nil {
+			return Result{}, fmt.Errorf("%s: %w", c, err)
+		}
+		if err := asAccount(cmd, c, account); err != nil {
+			return Result{}, fmt.Errorf("%s: %w", c, err)
+		}
+		run = func() error { return runDetached(cmd) }
+	}
 	var out, errb bytes.Buffer
 	var errTail *tailBuf
 	if c.Stdout != nil {
@@ -70,7 +86,7 @@ func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
 		cmd.Stdout = &out
 		cmd.Stderr = &errb
 	}
-	err := cmd.Run()
+	err := run()
 	stderr := errb.Bytes()
 	if errTail != nil {
 		stderr = errTail.b
@@ -80,6 +96,9 @@ func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
 		if cerr := ctx.Err(); cerr != nil {
 			res.ExitCode = -1
 			return res, fmt.Errorf("%s: %w", c, cerr)
+		}
+		if errors.Is(err, context.Canceled) {
+			return res, fmt.Errorf("%s: %w", c, err)
 		}
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {

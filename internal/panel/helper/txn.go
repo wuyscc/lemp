@@ -19,7 +19,8 @@ type helperTxn struct {
 }
 
 func (h helperTxn) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
-	if c.Env == nil {
+	// sys.Exec gives a command with a User its own environment.
+	if c.Env == nil && c.User == "" {
 		c.Env = helperEnv
 	}
 	return h.s.cfg.Runner.Run(ctx, c)

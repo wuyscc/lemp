@@ -17,11 +17,11 @@ for e in meowlemp-cli meowlemp; do
 	done
 done
 
-[ "$(tar -tzf dist/meowlemp-cli-linux-amd64.tar.gz | sort)" = "meow" ] || fail "cli tarball contents"
+[ "$(tar -tzf dist/meowlemp-cli-linux-amd64.tar.gz | LC_ALL=C sort)" = "meow" ] || fail "cli tarball contents"
 ok "cli tarball lists exactly meow"
 
-want="$(printf 'meow-panel\nmeow')"
-[ "$(tar -tzf dist/meowlemp-linux-amd64.tar.gz | sort)" = "$want" ] || fail "full tarball contents"
+want="$(printf 'meow\nmeow-panel')"
+[ "$(tar -tzf dist/meowlemp-linux-amd64.tar.gz | LC_ALL=C sort)" = "$want" ] || fail "full tarball contents"
 ok "full tarball lists meow-panel and meow"
 
 magic="$(tar -xzOf dist/meowlemp-cli-linux-amd64.tar.gz meow 2>/dev/null | head -c4)"

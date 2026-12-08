@@ -498,7 +498,10 @@ func TestEnableLabelsTheHome(t *testing.T) {
 	if err := h.Enable(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{filepath.Join(h.Root, "meow") + "=httpd_sys_content_t"}
+	want := []string{
+		filepath.Join(h.Root, "meow") + "=httpd_sys_content_t",
+		filepath.Join(h.Root, ACMERoot) + "=httpd_sys_content_t",
+	}
 	if !slices.Equal(labels.got, want) {
 		t.Errorf("labels = %q, want %q", labels.got, want)
 	}

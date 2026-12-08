@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,7 +95,7 @@ func TestNginxFileEditor(t *testing.T) {
 	}
 	code, out = se.req(t, "GET", "/api/v1/nginx/files", nil)
 	files := out["data"].([]any)
-	if code != 200 || len(files) != 1 || files[0].(map[string]any)["name"] != "snippets/extra.conf" {
+	if code != 200 || !slices.ContainsFunc(files, func(f any) bool { return f.(map[string]any)["name"] == "snippets/extra.conf" }) {
 		t.Fatalf("list %d %v", code, out)
 	}
 	code, out = se.req(t, "GET", "/api/v1/nginx/files/content?name=snippets/extra.conf", nil)

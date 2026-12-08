@@ -7,13 +7,9 @@
 {{- end}}
     server_name {{.Names}};
 
-    # HTTP-01 challenges (certbot --webroot uses the doc root): served on
-    # port 80 before any redirect or basic auth.
-    location ^~ /.well-known/acme-challenge/ {
-        root {{.DocRoot}};
-        auth_basic off;
-        default_type text/plain;
-    }
+    # HTTP-01 challenges (certbot --webroot uses /var/lib/meow-lemp/acme):
+    # served on port 80 before any redirect or basic auth.
+    location ^~ /.well-known/acme-challenge/ { auth_basic off; root /var/lib/meow-lemp/acme; }
 {{- if .CertDir}}
 
     location / {

@@ -364,8 +364,13 @@ type ImportCandidate struct {
 // explains why it cannot be imported. The panel supports sites whose base dir
 // is <sitesRoot>/<domain> and whose doc root is inside it.
 func ScanImportable(domain string, v Vhost, sitesRoot string, hasPHP func(string) bool) ImportCandidate {
+	return ScanImportableAt(domain, v, path.Join(sitesRoot, domain), hasPHP)
+}
+
+// ScanImportableAt classifies a vhost whose files live under siteBase.
+func ScanImportableAt(domain string, v Vhost, siteBase string, hasPHP func(string) bool) ImportCandidate {
 	sc := ImportCandidate{Domain: domain, Type: v.Type, PHP: v.PHP, SSL: v.SSL}
-	base := path.Join(sitesRoot, domain)
+	base := siteBase
 	if v.Base != "" {
 		base = v.Base
 	}
@@ -377,8 +382,8 @@ func ScanImportable(domain string, v Vhost, sitesRoot string, hasPHP func(string
 	inside = inside && (rel == "" || rel[0] == '/')
 	rel = strings.TrimPrefix(rel, "/")
 	switch {
-	case base != path.Join(sitesRoot, domain):
-		sc.Reason = "site directory is outside sites_root"
+	case base != siteBase:
+		sc.Reason = "site directory is outside the site folder"
 	case !inside || !ValidDocRoot(doc):
 		sc.Reason = "document root is outside the site directory"
 	case !ValidRelDocRoot(rel):

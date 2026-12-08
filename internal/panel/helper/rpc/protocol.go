@@ -347,6 +347,8 @@ type DeleteVhostArgs struct {
 // <sites_root>/<domain>. Importable false says why in Reason.
 type ScannedSite struct {
 	Domain     string `json:"domain"`
+	User       string `json:"user,omitempty"`
+	Dir        string `json:"dir,omitempty"`
 	Type       string `json:"type"` // php | static | wordpress | laravel
 	PHP        string `json:"php"`  // "" = none
 	Root       string `json:"root"`

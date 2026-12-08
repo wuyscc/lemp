@@ -344,15 +344,32 @@ func TestVhostHeaderMatchesInstaller(t *testing.T) {
 
 func TestSiteScan(t *testing.T) {
 	f := newSiteFix(t)
+	reg := isolation.RegistryAt(f.base)
+	regSite := func(dom string) isolation.Paths {
+		p, _ := isolation.PathsFor(f.base, dom)
+		reg.Put(isolation.Entry{Domain: dom, ID: "00112233", User: isolation.DefaultUser(dom), UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive})
+		return p
+	}
+	wpP := regSite("wp.example.com")
+	oldP := regSite("old.example.com")
+	_ = regSite("custom.example.com")
+	oldphpP := regSite("oldphp.example.com")
+	_ = regSite("odd.example.com")
+	larP := regSite("lar.example.com")
+	phpP := regSite("php.example.com")
+
 	w := func(name, body string) { os.WriteFile(filepath.Join(f.nginx, name), []byte(body), 0o644) }
 	php := func(typ, ver, root, extra string) string {
 		return "# meow-lemp: type=" + typ + " php=" + ver + "\n" + root + "server {\n    server_name x;\n" + extra + "}\n"
 	}
-	w("wp.example.com.conf", "# meow-lemp: type=wordpress php=8.3\n# root: "+f.www+"/wp.example.com\nserver {\n    listen 80;\n    listen 443 ssl;\n    server_name wp.example.com www.wp.example.com;\n    root "+f.www+"/wp.example.com/public;\n}\n")
-	w("old.example.com.conf", php("static", "-", "", "    root "+f.www+"/old.example.com/public;\n")) // no "# root:" line: default base
+	w("wp.example.com.conf", "# meow-lemp: type=wordpress php=8.3\n# root: "+wpP.Code+"\nserver {\n    listen 80;\n    listen 443 ssl;\n    server_name wp.example.com www.wp.example.com;\n    root "+wpP.Code+"/public;\n}\n")
+	w("old.example.com.conf", php("static", "-", "", "    root "+oldP.Code+"/public;\n")) // no "# root:" line: default base
 	w("custom.example.com.conf", php("php", "8.3", "# root: /srv/custom\n", "    root /srv/custom/public;\n"))
-	w("oldphp.example.com.conf", php("php", "7.4", "", "    root "+f.www+"/oldphp.example.com/public;\n"))
+	w("oldphp.example.com.conf", php("php", "7.4", "", "    root "+oldphpP.Code+"/public;\n"))
 	w("odd.example.com.conf", php("php", "8.3", "", "    root /var/elsewhere;\n"))
+	w("lar.example.com.conf", php("laravel", "8.3", "# root: "+larP.Code+"\n", "    root "+larP.Code+"/public;\n"))
+	w("php.example.com.conf", php("php", "8.3", "# root: "+phpP.Code+"\n", "    root "+phpP.Code+";\n"))
+	w("unreg.example.com.conf", php("php", "8.3", "# root: /var/www/unreg.example.com\n", "    root /var/www/unreg.example.com;\n")) // unregistered: skipped
 	w("mine.example.com.conf", managedConf)                  // the panel's own
 	w("panel.example.com.conf", php("panel", "-", "", ""))   // not a site type
 	w("foreign.example.com.conf", "server { listen 80; }\n") // not the installer's
@@ -363,11 +380,13 @@ func TestSiteScan(t *testing.T) {
 	wantCode(t, r, "")
 	json.Unmarshal(r.Data, &res)
 	want := []rpc.ScannedSite{
-		{Domain: "custom.example.com", Type: "php", PHP: "8.3", Reason: "site directory is outside sites_root"},
-		{Domain: "odd.example.com", Type: "php", PHP: "8.3", Reason: "document root is outside the site directory"},
-		{Domain: "old.example.com", Type: "static", Root: "public", Importable: true},
-		{Domain: "oldphp.example.com", Type: "php", PHP: "7.4", Reason: "PHP 7.4 is not installed"},
-		{Domain: "wp.example.com", Type: "wordpress", PHP: "8.3", Root: "public", SSL: true, Importable: true},
+		{Domain: "custom.example.com", User: "s_custom_example_com", Dir: filepath.Join(f.base, "meow/custom.example.com"), Type: "php", PHP: "8.3", Reason: "site directory is outside the site folder"},
+		{Domain: "lar.example.com", User: "s_lar_example_com", Dir: larP.Base, Type: "laravel", PHP: "8.3", Root: "public", Importable: true},
+		{Domain: "odd.example.com", User: "s_odd_example_com", Dir: filepath.Join(f.base, "meow/odd.example.com"), Type: "php", PHP: "8.3", Reason: "document root is outside the site directory"},
+		{Domain: "old.example.com", User: "s_old_example_com", Dir: oldP.Base, Type: "static", Root: "public", Importable: true},
+		{Domain: "oldphp.example.com", User: "s_oldphp_example_com", Dir: oldphpP.Base, Type: "php", PHP: "7.4", Reason: "PHP 7.4 is not installed"},
+		{Domain: "php.example.com", User: "s_php_example_com", Dir: phpP.Base, Type: "php", PHP: "8.3", Root: "", Importable: true},
+		{Domain: "wp.example.com", User: "s_wp_example_com", Dir: wpP.Base, Type: "wordpress", PHP: "8.3", Root: "public", SSL: true, Importable: true},
 	}
 	if !reflect.DeepEqual(res.Sites, want) {
 		t.Fatalf("got  %+v\nwant %+v", res.Sites, want)

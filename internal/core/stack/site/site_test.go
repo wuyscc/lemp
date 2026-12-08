@@ -171,7 +171,7 @@ func TestScanImportable(t *testing.T) {
 			name:   "base outside sitesRoot",
 			domain: "custom.example.com",
 			v:      Vhost{Meow: true, Type: "php", PHP: "8.3", Base: "/srv/custom", DocRoot: "/srv/custom/public"},
-			want:   ImportCandidate{Domain: "custom.example.com", Type: "php", PHP: "8.3", Reason: "site directory is outside sites_root"},
+			want:   ImportCandidate{Domain: "custom.example.com", Type: "php", PHP: "8.3", Reason: "site directory is outside the site folder"},
 		},
 		{
 			name:   "docroot outside site dir",

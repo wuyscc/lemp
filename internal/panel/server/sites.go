@@ -476,7 +476,11 @@ func (s *sites) importScanned(domains []string) ([]*Site, error) {
 		now := time.Now().Unix()
 		for _, d := range domains {
 			c := byDomain[d]
-			st := &Site{Domain: d, Dir: path.Join("/meow", d), Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
+			dir := c.Dir
+			if dir == "" {
+				dir = path.Join("/meow", d)
+			}
+			st := &Site{Domain: d, User: c.User, Dir: dir, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
 				Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
 			if _, err := tx.Exec(`INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {

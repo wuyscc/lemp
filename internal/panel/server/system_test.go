@@ -14,6 +14,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/isolation"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -176,7 +177,11 @@ func writeLog(t *testing.T, se *siteEnv, name, content string) {
 func TestLogsListAndTail(t *testing.T) {
 	se := newSiteEnv(t)
 	writeLog(t, se, "access.log", "one\nTWO\nthree\n")
-	writeLog(t, se, "example.com.error.log", "site err\n")
+	root := filepath.Dir(se.www)
+	p, _ := isolation.PathsFor(root, "example.com")
+	os.MkdirAll(p.NginxLogs, 0o755)
+	os.WriteFile(filepath.Join(p.NginxLogs, "error.log"), []byte("site err\n"), 0o644)
+	isolation.RegistryAt(root).Put(isolation.Entry{Domain: "example.com", ID: "00112233", User: "s_example_com", UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive})
 	code, out := se.req(t, "GET", "/api/v1/logs", nil)
 	if code != 200 || len(rowsOf(out)) != 2 || strings.Contains(fmt.Sprint(out), se.logDir) {
 		t.Fatalf("%d %v", code, out)

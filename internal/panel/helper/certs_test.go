@@ -274,15 +274,12 @@ func TestCertIssueViaCertbot(t *testing.T) {
 	f := newCertFix(t)
 	os.WriteFile(filepath.Join(f.base, "state"), []byte("installed=2026-01-01\nacme_email=meow@example.org\n"), 0o644)
 	f.s.cfg.StateFile = filepath.Join(f.base, "state")
-	exPaths, _ := isolation.PathsFor(f.base, "example.com")
-	docroot := exPaths.Code // the vhost's root
-
-	// explicit email wins; webroot is the vhost's doc root; certbot is the only ACME client
+	webroot := sys.NewRoot(f.base).Path(isolation.ACMERoot)
 	c := certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "admin@example.org"}))
 	if c.Source != rpc.SourceACME || c.Issuer != "Fake LE Intermediate" || !reflect.DeepEqual(f.acme.Calls, []string{"example.com admin@example.org"}) {
 		t.Fatalf("%+v %v", c, f.acme.Calls)
 	}
-	wantArgs := []string{"certonly", "--webroot", "-w", docroot, "--cert-name", "example.com", "-d", "example.com", "--non-interactive",
+	wantArgs := []string{"certonly", "--webroot", "-w", webroot, "--cert-name", "example.com", "-d", "example.com", "--non-interactive",
 		"--agree-tos", "--keep-until-expiring", "--config-dir", f.le, "-m", "admin@example.org"}
 	if !reflect.DeepEqual(f.acme.Argv[0], wantArgs) {
 		t.Fatalf("argv %v", f.acme.Argv[0])
@@ -352,9 +349,6 @@ func TestCertIssueFailures(t *testing.T) {
 	n := len(f.acme.Argv)
 	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "nosite.com"}), rpc.CodeNoSite)
 	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "no"}), rpc.CodeInvalidArgs)
-	exPaths, _ := isolation.PathsFor(f.base, "example.com")
-	os.RemoveAll(exPaths.Code)
-	wantCode(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}), rpc.CodeNoDocRoot)
 	if len(f.acme.Argv) != n {
 		t.Fatal(f.acme.Argv[n:])
 	}

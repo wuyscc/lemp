@@ -196,12 +196,12 @@ location ^~ /.well-known/acme-challenge/ { auth_basic off; root /var/lib/meow-le
 ```
 - `site.scan` returns only registered sites that have a vhost; `Root` is relative to `public_html`.
 
-- [ ] **Step 1: Failing tests:** certbot is called with `-w /var/lib/meow-lemp/acme`; the rendered CLI and panel vhosts contain the location, with `auth_basic off`; scan lists a CLI-made site (types php, static, wordpress, laravel) and skips an unregistered vhost; importing then saving keeps the same user and pool file.
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Implement; delete `docRootOf` and installer-pool dropping.
-- [ ] **Step 4:** Tests pass; update vhost goldens.
+- [x] **Step 1: Failing tests:** certbot is called with `-w /var/lib/meow-lemp/acme`; the rendered CLI and panel vhosts contain the location, with `auth_basic off`; scan lists a CLI-made site (types php, static, wordpress, laravel) and skips an unregistered vhost; importing then saving keeps the same user and pool file.
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Implement; delete `docRootOf` and installer-pool dropping.
+- [x] **Step 4:** Tests pass; update vhost goldens.
 - [ ] **Step 5:** Extend `tests/real/isolation/check.sh`: a site made with the helper actions cannot read, include or reach the socket of a CLI-made one, and the reverse; a panel upload is served by nginx. Run `tests/real/run.sh isolation`, expect 0 `FAIL`.
-- [ ] **Step 6:** Commit `feat(helper)!: use one ACME webroot and import only isolated sites`.
+- [x] **Step 6:** Commit `feat(helper)!: use one ACME webroot and import only isolated sites`.
 
 ---
 

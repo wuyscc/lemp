@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/site"
 	"meow/internal/panel/helper/rpc"
 )
@@ -67,18 +67,29 @@ func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	reg := isolation.RegistryAt(s.cfg.Root)
 	out := rpc.SiteScanResult{Sites: []rpc.ScannedSite{}}
 	for _, f := range found {
-		out.Sites = append(out.Sites, s.scanned(f.Domain, f.Vhost, inventory))
+		e, ok, err := reg.Get(f.Domain)
+		if err != nil || !ok {
+			continue
+		}
+		paths, err := isolation.PathsFor(s.cfg.Root, f.Domain)
+		if err != nil {
+			continue
+		}
+		out.Sites = append(out.Sites, s.scanned(f.Domain, f.Vhost, e, paths, inventory))
 	}
 	return out, nil
 }
 
 // scanned turns a parsed installer vhost into an import candidate.
-func (s *Server) scanned(domain string, v site.Vhost, inventory phpInventory) rpc.ScannedSite {
-	c := site.ScanImportable(domain, v, s.cfg.SitesRoot, inventory.has)
+func (s *Server) scanned(domain string, v site.Vhost, e isolation.Entry, paths isolation.Paths, inventory phpInventory) rpc.ScannedSite {
+	c := site.ScanImportableAt(domain, v, paths.Code, inventory.has)
 	return rpc.ScannedSite{
 		Domain:     c.Domain,
+		User:       e.User,
+		Dir:        paths.Base,
 		Type:       c.Type,
 		PHP:        c.PHP,
 		Root:       c.Root,
@@ -86,19 +97,4 @@ func (s *Server) scanned(domain string, v site.Vhost, inventory phpInventory) rp
 		Importable: c.Importable,
 		Reason:     c.Reason,
 	}
-}
-
-// docRootOf is the document root a vhost serves (certbot's webroot).
-func (s *Server) docRootOf(domain string) (string, error) {
-	v, ok, err := s.existing(domain)
-	if err != nil {
-		return "", err
-	}
-	if !ok || !site.ValidDocRoot(v.DocRoot) {
-		return "", errf(rpc.CodeNoDocRoot, "vhost has no usable document root")
-	}
-	if fi, err := os.Stat(v.DocRoot); err != nil || !fi.IsDir() {
-		return "", errf(rpc.CodeNoDocRoot, "document root does not exist")
-	}
-	return v.DocRoot, nil
 }

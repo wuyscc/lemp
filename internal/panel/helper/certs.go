@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"meow/internal/core/isolation"
+	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/panel/helper/rpc"
 )
@@ -253,9 +255,9 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 		if ok && info.Source == rpc.SourceCustom {
 			return nil, errf(rpc.CodeCustomExists, "a custom certificate exists for this domain")
 		}
-		webroot, err := s.docRootOf(domain)
-		if err != nil {
-			return nil, err
+		webroot := sys.NewRoot(s.cfg.Root).Path(isolation.ACMERoot)
+		if err := os.MkdirAll(webroot, 0o755); err != nil {
+			return nil, errf(rpc.CodeIO, err.Error())
 		}
 		args = []string{"certonly", "--webroot", "-w", webroot, "--cert-name", domain, "-d", domain, "--non-interactive",
 			"--agree-tos", "--keep-until-expiring", "--config-dir", s.cfg.LEDir}

@@ -33,6 +33,9 @@ const (
 // API (opcache_get_status, opcache_reset, ...). It need not exist.
 const OPcacheAPIDir = "/etc/meow-lemp/opcache-api/"
 
+// ACMERoot is the shared root-owned webroot for HTTP-01 ACME challenges.
+const ACMERoot = "/var/lib/meow-lemp/acme"
+
 // nginxTemp are the temp directories of the nginx.org package.
 var nginxTemp = []string{"client_temp", "proxy_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"}
 
@@ -110,6 +113,9 @@ func (h Host) Enable(ctx context.Context) error {
 		return err
 	}
 	if err := h.makeHome(ctx); err != nil {
+		return err
+	}
+	if err := h.makeACME(ctx); err != nil {
 		return err
 	}
 	ngx := []change{{path: h.dropInPath(), data: []byte(dropIn)}}
@@ -285,6 +291,20 @@ func (h Host) iniPath(p state.PHP) string {
 		dir = sys.NewRoot(h.Root).Path(dir)
 	}
 	return filepath.Join(dir, opcacheName)
+}
+
+func (h Host) makeACME(ctx context.Context) error {
+	dir := sys.NewRoot(h.Root).Path(ACMERoot)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		return err
+	}
+	if h.Labels != nil {
+		return h.Labels.SELinuxPath(ctx, dir, "httpd_sys_content_t")
+	}
+	return nil
 }
 
 func (h Host) makeHome(ctx context.Context) error {

@@ -82,6 +82,7 @@ type siteEnv struct {
 	mon            *monitoring.Monitor
 	ntf            *monitoring.Notifier
 	clock          time.Time // the fake clock behind bk
+	users          map[string]int
 }
 
 func newSiteEnv(t *testing.T) *siteEnv {
@@ -116,6 +117,7 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	se.cronDir = filepath.Join(base, "cron.d")
 	os.MkdirAll(se.cronDir, 0o755)
 	users := map[string]int{isolation.WebUser: os.Getuid()}
+	se.users = users
 	lookup := func(name string) (int, int, error) {
 		if uid, ok := users[name]; ok {
 			return uid, os.Getgid(), nil

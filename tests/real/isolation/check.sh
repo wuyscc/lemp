@@ -497,5 +497,65 @@ for s in c d; do
   [ -z "$left" ] && pass "$s's account owns no temp file" || fail "$s's account owns no temp file" "$left"
 done
 
+# ---------------------------------------------------------------- panel-made site vs CLI-made site
+# Create a panel-style site via meow isolation account + pool + vhost, and verify
+# mutual isolation with CLI-made c.test and that a panel upload is served by nginx.
+if meow isolation account add panel.test >/dev/null 2>&1; then
+  UP=$(reg panel.test user)
+  IDP=$(reg panel.test id)
+  pass "panel.test account created ($UP)"
+  cat >/etc/php/"$V"/fpm/pool.d/meow-panel.test.conf <<EOF
+[meow-panel.test]
+user = $UP
+group = $UP
+listen = /run/php/meow-$IDP-${V%.*}-panel.sock
+listen.owner = www-data
+listen.group = meow-web
+listen.mode = 0660
+pm = ondemand
+pm.max_children = 5
+php_admin_value[open_basedir] = /meow/panel.test/public_html/:/meow/panel.test/tmp/:/meow/panel.test/sessions/
+php_admin_value[session.save_path] = /meow/panel.test/sessions
+php_admin_value[upload_tmp_dir] = /meow/panel.test/tmp
+php_admin_value[sys_temp_dir] = /meow/panel.test/tmp
+php_admin_value[error_log] = /meow/panel.test/logs/php/error.log
+EOF
+  cat >/etc/nginx/conf.d/panel.test.conf <<EOF
+server {
+    listen 80;
+    server_name panel.test;
+    location ^~ /.well-known/acme-challenge/ { auth_basic off; root /var/lib/meow-lemp/acme; }
+    root /meow/panel.test/public_html;
+    index index.php index.html;
+    access_log /meow/panel.test/logs/nginx/access.log;
+    error_log /meow/panel.test/logs/nginx/error.log;
+    location ~ \.php$ {
+        try_files \$uri =404;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+        fastcgi_pass unix:/run/php/meow-$IDP-${V%.*}-panel.sock;
+    }
+}
+EOF
+  echo 'panel-upload-ok' >/meow/panel.test/public_html/upload.txt
+  chown "$UP":meow-web /meow/panel.test/public_html/upload.txt
+  chmod 0640 /meow/panel.test/public_html/upload.txt
+  reloads systemctl reload "php$V-fpm" nginx || true
+  expect "panel upload is served by nginx" "200 panel-upload-ok*" "$(http panel.test /upload.txt)"
+  # Neither user can read the other's public_html.
+  if as "$UP" cat /meow/c.test/public_html/index.php >/dev/null 2>&1; then
+    fail "panel.test user can read c.test public_html"
+  else
+    pass "panel.test user cannot read c.test public_html"
+  fi
+  if as "$UB" cat /meow/panel.test/public_html/upload.txt >/dev/null 2>&1; then
+    fail "c.test user can read panel.test public_html"
+  else
+    pass "c.test user cannot read panel.test public_html"
+  fi
+else
+  fail "panel.test account creation failed"
+fi
+
 echo "--- $passes passed, $fails failed"
 [ $fails -eq 0 ]

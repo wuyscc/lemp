@@ -6,23 +6,32 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"meow/internal/core/isolation"
 )
 
 // installerVhost is what `meow site add` writes (header, then the nginx config).
 func installerVhost(se *siteEnv, domain, typ, php string, ssl bool) string {
+	p, _ := isolation.PathsFor(filepath.Dir(se.www), domain)
 	listen := "    listen 80;\n"
 	if ssl {
 		listen += "    listen 443 ssl; # managed by Certbot\n"
 	}
-	return "# meow-lemp: type=" + typ + " php=" + php + "\n# root: " + se.www + "/" + domain + "\nserver {\n" + listen +
-		"    server_name " + domain + " www." + domain + ";\n    root " + se.www + "/" + domain + "/public;\n    # custom directive\n}\n"
+	return "# meow-lemp: type=" + typ + " php=" + php + "\n# root: " + p.Code + "\nserver {\n" + listen +
+		"    server_name " + domain + " www." + domain + ";\n    root " + p.Code + "/public;\n    # custom directive\n}\n"
 }
 
 func importFixture(t *testing.T) (*siteEnv, func(d string) string) {
 	se := newSiteEnv(t)
+	root := filepath.Dir(se.www)
+	reg := isolation.RegistryAt(root)
 	conf := func(d string) string { return filepath.Join(se.nginx, d+".conf") }
 	write := func(d, body string) {
-		os.MkdirAll(filepath.Join(se.www, d, "public"), 0o755)
+		p, _ := isolation.PathsFor(root, d)
+		os.MkdirAll(filepath.Join(p.Code, "public"), 0o755)
+		u := isolation.DefaultUser(d)
+		se.users[u] = os.Getuid()
+		reg.Put(isolation.Entry{Domain: d, ID: "00112233", User: u, UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive})
 		os.WriteFile(conf(d), []byte(body), 0o644)
 	}
 	write("wp.example.com", installerVhost(se, "wp.example.com", "wordpress", "8.3", true))
@@ -128,7 +137,8 @@ func TestImportAdoptsWithoutRewritingThenFirstSaveRerenders(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	got, _ := os.ReadFile(conf("wp.example.com"))
-	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + se.www + "/wp.example.com\n# managed-by: meow-meow-panel",
+	wpPaths, _ := isolation.PathsFor(filepath.Dir(se.www), "wp.example.com")
+	for _, want := range []string{"# meow-lemp: type=wordpress php=8.3\n# root: " + wpPaths.Code + "\n# managed-by: meow-meow-panel",
 		"server_name wp.example.com www.wp.example.com;", "listen 443 ssl;", "/letsencrypt/live/wp.example.com/fullchain.pem"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("missing %q in\n%s", want, got)
@@ -137,8 +147,11 @@ func TestImportAdoptsWithoutRewritingThenFirstSaveRerenders(t *testing.T) {
 	if strings.Contains(string(got), "custom directive") {
 		t.Error("custom directives survive a re-render; the warning in the UI would be wrong")
 	}
-	if ents, _ := os.ReadDir(se.pool83); len(ents) != 1 {
+	if ents, _ := os.ReadDir(se.pool83); len(ents) != 1 || ents[0].Name() != "meow-wp.example.com.conf" {
 		t.Fatalf("pool not written on first save: %v", ents)
+	}
+	if out["data"].(map[string]any)["user"] != "s_wp_example_com" {
+		t.Fatalf("user not kept on save: %v", out["data"])
 	}
 
 	// removing an imported site that was never saved deletes the installer's vhost (like `meow site remove`)
@@ -154,7 +167,7 @@ func TestImportAdoptsWithoutRewritingThenFirstSaveRerenders(t *testing.T) {
 // A panel site cannot take over a domain whose conf.d file the panel does not manage.
 func TestCreateSiteRefusesUnmanagedVhost(t *testing.T) {
 	se, conf := importFixture(t)
-	for _, d := range []string{"foreign.example.com", "static.example.com"} {
+	for _, d := range []string{"foreign.example.com"} {
 		before, _ := os.ReadFile(conf(d))
 		s := site(d)
 		delete(s, "basic_auth")

@@ -51,7 +51,7 @@ func (p AccessPlan) NeedsCertificate() bool { return p.mode.UsesHTTPS() && !p.re
 func (m *Manager) PlanAccess(opts InstallOptions) (AccessPlan, error) {
 	p := AccessPlan{domain: strings.ToLower(opts.Domain), mode: opts.RequestedAccess()}
 	if !site.ValidDomain(p.domain) {
-		return AccessPlan{}, errors.New("Usage: meow panel install --domain DOMAIN [--binary PATH]")
+		return AccessPlan{}, errors.New("invalid panel domain; use meow panel install --domain DOMAIN")
 	}
 	conf := m.Layout.Vhost(p.domain)
 	if _, err := os.Lstat(conf); os.IsNotExist(err) {
@@ -65,7 +65,7 @@ func (m *Manager) PlanAccess(opts InstallOptions) (AccessPlan, error) {
 	}
 	vhost := site.Parse(existing)
 	if !vhost.Meow || vhost.Type != "panel" {
-		return AccessPlan{}, fmt.Errorf("%s exists and is not a panel vhost.", conf)
+		return AccessPlan{}, fmt.Errorf("%s exists and is not a panel vhost", conf)
 	}
 	p.retainTLS = vhost.SSL && p.mode.UsesHTTPS()
 	return p, nil

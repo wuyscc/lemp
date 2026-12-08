@@ -75,6 +75,69 @@ run tune
 run isolation enable
 run site add --isolated a.test
 run site add --isolated b.test
+# OPcache answers its API only to scripts under the restrict_api prefix, so
+# the checks that need it use a pool of their own, run as b, whose script is
+# there. Made before anything is cached: a PHP-FPM reload empties OPcache.
+OPCACHE_API=/etc/meow-lemp/opcache-api
+mkdir -p "$OPCACHE_API"
+chmod 755 /etc/meow-lemp "$OPCACHE_API"
+cat >"$OPCACHE_API/probe.php" <<'EOF'
+<?php
+parse_str($_SERVER['QUERY_STRING'] ?? '', $q);
+switch ($q['op'] ?? '') {
+case 'cached':
+    echo opcache_is_script_cached($q['path']) ? "OK cached" : "DENIED not cached";
+    break;
+case 'opstatus':
+    $r = opcache_get_status(true);
+    echo $r === false ? "DENIED" : "OK " . count($r['scripts'] ?? []) . " scripts";
+    break;
+}
+EOF
+PROBE_POOL=/etc/php/$V/fpm/pool.d/zz-opcache-probe.conf
+cat >"$PROBE_POOL" <<EOF
+[opcache-probe]
+user = $(php -r '$r=json_decode(file_get_contents("/etc/meow-lemp/sites.json"),true); foreach($r["sites"] as $s) if($s["domain"]==="b.test") echo $s["user"];')
+listen = /run/php/opcache-probe.sock
+listen.owner = root
+listen.mode = 0600
+pm = ondemand
+pm.max_children = 2
+EOF
+# fcgi <socket> <SCRIPT_FILENAME> [query]: one FastCGI request, as a site's
+# own code could send to its own socket. Prints the body (and PHP's messages).
+cat >/tmp/fcgi.php <<'EOF'
+<?php
+function rec($type, $content) { return pack('CCnnCx', 1, $type, 1, strlen($content), 0) . $content; }
+function nv($n, $v) {
+    $l = function ($n) { return $n < 128 ? chr($n) : pack('N', $n | 0x80000000); };
+    return $l(strlen($n)) . $l(strlen($v)) . $n . $v;
+}
+$s = stream_socket_client('unix://' . $argv[1], $no, $msg, 3);
+if (!$s) { echo "CONNECT FAILED $msg"; exit(1); }
+$p = '';
+foreach (['SCRIPT_FILENAME' => $argv[2], 'SCRIPT_NAME' => '/probe.php', 'REQUEST_URI' => '/probe.php', 'QUERY_STRING' => $argv[3] ?? '',
+    'REQUEST_METHOD' => 'GET', 'SERVER_PROTOCOL' => 'HTTP/1.1', 'GATEWAY_INTERFACE' => 'CGI/1.1'] as $k => $v) $p .= nv($k, $v);
+fwrite($s, rec(1, pack('nCx5', 1, 0)) . rec(4, $p) . rec(4, '') . rec(5, ''));
+$out = '';
+while (strlen($h = fread($s, 8)) === 8) {
+    $r = unpack('Cv/Ctype/nid/nlen/Cpad/Cx', $h);
+    $c = $r['len'] ? stream_get_contents($s, $r['len']) : '';
+    if ($r['pad']) fread($s, $r['pad']);
+    if ($r['type'] === 3) break;
+    $out .= $c;
+}
+echo preg_replace('/^.*?\r\n\r\n/s', '', $out, 1);
+EOF
+chmod 644 /tmp/fcgi.php
+systemctl reload "php$V-fpm" || die "cannot add the OPcache probe pool"
+opprobe() { php /tmp/fcgi.php /run/php/opcache-probe.sock "$OPCACHE_API/probe.php" "$1"; }
+i=0
+until [ -S /run/php/opcache-probe.sock ]; do
+  i=$((i + 1))
+  [ $i -lt 100 ] || die "the OPcache probe pool did not start"
+  sleep 0.1
+done
 run site add legacy.test
 
 # user <domain>, sockid <domain>: from the registry, which is what meow uses.
@@ -153,6 +216,13 @@ case 'ini':
 case 'log':
     error_log('probe log line');
     echo "OK logged";
+    break;
+case 'opstatus':
+    $r = opcache_get_status(true);
+    echo $r === false ? "DENIED $err" : "OK " . count($r['scripts'] ?? []) . " scripts";
+    break;
+case 'opreset':
+    echo opcache_reset() ? "OK reset" : "DENIED $err";
     break;
 default:
     echo "DENIED bad op";
@@ -236,7 +306,7 @@ sb=$(http b.test /probe.php -G -d op=session)
 SID_B=$(echo "$sb" | sed -n 's/.* id=\([^ ]*\) .*/\1/p')
 http b.test /probe.php -G -d op=log >/dev/null
 http b.test /secret.php >/dev/null
-expect "control: b's secret.php is in OPcache (asked by b)" "200 OK cached" "$(probe b.test cached "$B/public_html/secret.php")"
+expect "control: b's secret.php is in OPcache (asked by b)" "OK cached" "$(opprobe "op=cached&path=$B/public_html/secret.php")"
 expect "control: b includes its own secret.php" "200 OK secret-of-b" "$(probe b.test include "$B/public_html/secret.php")"
 
 # Controls: each probe works on a's own files.
@@ -273,6 +343,23 @@ case $c in
 "200 DENIED include(): Failed opening '$B/public_html/secret.php' for inclusion"*) pass "a cannot include b's cached secret.php: refused by OPcache's permission check" ;;
 *) fail "a cannot include b's cached secret.php" "got: $c" ;;
 esac
+
+# OPcache's API would list every site's cached scripts and reset the cache
+# for all of them.
+echo "--- OPcache API"
+expect "control: the API answers a script under $OPCACHE_API" "OK * scripts" "$(opprobe op=opstatus)"
+restricted='200 DENIED *Zend OPcache API is restricted by "restrict_api"*'
+expect "a cannot list OPcache's scripts" "$restricted" "$(probe a.test opstatus x)"
+expect "a cannot reset OPcache" "$restricted" "$(probe a.test opreset x)"
+expect "control: a's own socket answers a FastCGI request from a's code" "OK <?php*" \
+  "$(as "$UA" php /tmp/fcgi.php "$SOCK_A" "$A/public_html/probe.php" "op=read&path=$A/public_html/hello.php" 2>&1)"
+# restrict_api compares the path as sent, so try one that starts with it.
+c=$(as "$UA" php /tmp/fcgi.php "$SOCK_A" "$OPCACHE_API/../../..$A/public_html/probe.php" op=opstatus 2>&1)
+case $c in
+*"OK "*) fail "a cannot reach the API with a path that starts with $OPCACHE_API" "got: $c" ;;
+*) pass "a cannot reach the API with a path that starts with $OPCACHE_API" ;;
+esac
+expect "control: b's secret.php is still in OPcache" "OK cached" "$(opprobe "op=cached&path=$B/public_html/secret.php")"
 
 # A symlink planted by a, pointing at b's file, which nginx itself could read.
 echo "--- symlinks"
@@ -333,6 +420,8 @@ for h in legacy.test panel.test; do
   denied "$h cannot read a's code (shell)" "$(probe $h shell "$A/public_html/hello.php")"
   denied "$h cannot connect to a's socket (PHP)" "$(probe $h connect "$SOCK_A")"
   denied "$h cannot connect to a's socket (shell)" "$(probe $h shell-connect "$SOCK_A")"
+  expect "$h cannot list OPcache's scripts" "$restricted" "$(probe $h opstatus x)"
+  expect "$h cannot reset OPcache" "$restricted" "$(probe $h opreset x)"
 done
 echo "--- user nginx"
 expect "control: nginx reads legacy's code" "<?php*" "$(as nginx cat "$L/hello.php" 2>&1)"

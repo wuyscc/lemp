@@ -22,10 +22,16 @@ const (
 	dropInName = "00-meow-isolation.conf"
 	dropIn     = "disable_symlinks if_not_owner;\n"
 	// Pools share one OPcache, which by default serves a cached script to any of
-	// them.
+	// them, and lets any of them list every cached path or reset it. The API
+	// is left to scripts under a root-only directory that no site can serve
+	// from; it is global, so old pools are refused too.
 	opcacheName = "99-meow-isolation.ini"
-	opcacheIni  = "opcache.validate_permission=1\nopcache.validate_root=1\n"
+	opcacheIni  = "opcache.validate_permission=1\nopcache.validate_root=1\nopcache.restrict_api=" + OPcacheAPIDir + "\n"
 )
+
+// OPcacheAPIDir is the only place from which a PHP script may call the OPcache
+// API (opcache_get_status, opcache_reset, ...). It need not exist.
+const OPcacheAPIDir = "/etc/meow-lemp/opcache-api/"
 
 // nginxTemp are the temp directories of the nginx.org package.
 var nginxTemp = []string{"client_temp", "proxy_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"}

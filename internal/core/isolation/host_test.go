@@ -129,7 +129,7 @@ func TestEnable(t *testing.T) {
 		t.Errorf("drop-in = %q", got)
 	}
 	for _, f := range []string{ini83File, ini84File} {
-		if got := read(t, h, f); got != "opcache.validate_permission=1\nopcache.validate_root=1\n" {
+		if got := read(t, h, f); got != "opcache.validate_permission=1\nopcache.validate_root=1\nopcache.restrict_api=/etc/meow-lemp/opcache-api/\n" {
 			t.Errorf("%s = %q", f, got)
 		}
 	}
@@ -534,6 +534,32 @@ func TestEnsureOPcache(t *testing.T) {
 
 	if err := h.EnsureOPcache(ctx, "7.4"); err == nil {
 		t.Error("an unknown version was accepted")
+	}
+}
+
+// A host enabled before restrict_api was set has the old drop-in, which the
+// next enable or isolated add must replace.
+func TestOldOPcacheDropInIsRewritten(t *testing.T) {
+	const old = "opcache.validate_permission=1\nopcache.validate_root=1\n"
+	for name, run := range map[string]func(Host) error{
+		"enable":       func(h Host) error { return h.Enable(context.Background()) },
+		"isolated add": func(h Host) error { return h.EnsureOPcache(context.Background(), "8.3") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, r := newTestHost(t, stockConf)
+			if err := os.WriteFile(filepath.Join(h.Root, ini83File), []byte(old), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := run(h); err != nil {
+				t.Fatal(err)
+			}
+			if got := read(t, h, ini83File); !strings.Contains(got, "\nopcache.restrict_api=/etc/meow-lemp/opcache-api/\n") {
+				t.Errorf("drop-in = %q", got)
+			}
+			if count(r, "systemctl restart php8.3-fpm") != 1 {
+				t.Errorf("PHP 8.3 not restarted: %q", r.Lines())
+			}
+		})
 	}
 }
 

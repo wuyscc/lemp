@@ -24,6 +24,10 @@ type Provisioner struct {
 	Root   string
 	Labels Labeler                                     // may be nil
 	Lookup func(name string) (uid, gid int, err error) // nil = os/user
+	// Pools lists the PHP pool files of a site that exist. While one does, its
+	// account must stay: PHP-FPM will not start a pool of a missing user, and
+	// stops every pool of that version with it. nil = the site has none.
+	Pools func(domain string) ([]string, error)
 }
 
 // Provision creates the user and folders of domain and registers it as
@@ -110,7 +114,8 @@ func (p Provisioner) Repair(ctx context.Context, domain string) error {
 }
 
 // Remove deletes the account and the entry of domain but keeps its files. An
-// unregistered domain is left alone.
+// unregistered domain is left alone. The account goes only once nothing of it
+// is left to run: a later account may get its UID, and its name.
 func (p Provisioner) Remove(ctx context.Context, domain string) error {
 	reg := RegistryAt(p.Root)
 	e, ok, err := reg.Get(domain)
@@ -121,19 +126,50 @@ func (p Provisioner) Remove(ctx context.Context, domain string) error {
 	if err != nil {
 		return err
 	}
-	if err := p.handBack(ctx, paths); err != nil {
-		return err
-	}
 	ours, err := p.ownsAccount(e)
 	if err != nil {
 		return err
 	}
-	if ours {
-		if err := sys.RemoveSystemUser(ctx, p.Runner, e.User); err != nil {
+	if !ours {
+		// Someone else's account now, or none: nothing of it is ours to stop.
+		if err := p.handBack(ctx, paths); err != nil {
 			return err
 		}
+		return reg.Delete(domain)
+	}
+	if err := p.retire(ctx, e, paths); err != nil {
+		return err
 	}
 	return reg.Delete(domain)
+}
+
+// retire deletes the account of e, which must be the site's own, and first
+// everything that would outlive it. Each step can be run again.
+func (p Provisioner) retire(ctx context.Context, e Entry, paths Paths) error {
+	if p.Pools != nil {
+		pools, err := p.Pools(e.Domain)
+		if err != nil {
+			return err
+		}
+		if len(pools) > 0 {
+			return fmt.Errorf("%s still exists, so user %s is kept; delete it, then run the command again", pools[0], e.User)
+		}
+	}
+	// Cron and at first: they could start a process after the kill.
+	if err := p.dropSchedules(e); err != nil {
+		return err
+	}
+	if err := p.killAll(ctx, e); err != nil {
+		return fmt.Errorf("%w; user %s is kept, run the command again", err, e.User)
+	}
+	// With no process left, nothing can add a file of the UID meanwhile.
+	if err := p.handBack(ctx, paths); err != nil {
+		return err
+	}
+	if err := p.dropTempFiles(e); err != nil {
+		return err
+	}
+	return sys.RemoveSystemUser(ctx, p.Runner, e.User)
 }
 
 func (p Provisioner) registered(domain string) (Entry, error) {
@@ -190,12 +226,19 @@ func (p Provisioner) setUp(ctx context.Context, e *Entry, paths Paths) error {
 }
 
 // undo removes what this run created. The account is ours even if its UID
-// was never read. If a step fails the entry stays, so Remove can finish.
+// was never read; then nothing has run as it yet. If a step fails the entry
+// stays, so Remove can finish.
 func (p Provisioner) undo(ctx context.Context, e Entry, paths Paths) error {
-	if err := p.handBack(ctx, paths); err != nil {
-		return err
+	ours, err := p.ownsAccount(e)
+	if err != nil {
+		ours = false // the lookup that failed may be what is undone
 	}
-	if err := sys.RemoveSystemUser(ctx, p.Runner, e.User); err != nil {
+	if ours {
+		err = p.retire(ctx, e, paths)
+	} else if err = p.handBack(ctx, paths); err == nil {
+		err = sys.RemoveSystemUser(ctx, p.Runner, e.User)
+	}
+	if err != nil {
 		return err
 	}
 	return RegistryAt(p.Root).Delete(e.Domain)

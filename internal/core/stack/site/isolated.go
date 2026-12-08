@@ -76,7 +76,35 @@ func (m *Manager) provisioner() isolation.Provisioner {
 	if m.Distro != nil {
 		labels = m.Distro
 	}
-	return isolation.Provisioner{Runner: m.runner(), Root: m.State.Root, Labels: labels, Lookup: m.Lookup}
+	return isolation.Provisioner{Runner: m.runner(), Root: m.State.Root, Labels: labels, Lookup: m.Lookup, Pools: m.isolatedPools}
+}
+
+// isolatedPools lists the pool files of the isolated site domain that exist,
+// in the installed PHP versions and in any left by a version removed with
+// --force: nothing runs those, but installing the version again would.
+func (m *Manager) isolatedPools(domain string) ([]string, error) {
+	var files []string
+	for _, p := range m.Env.PHP {
+		pool := m.isolatedPoolFile(p.Ver, domain)
+		if _, err := os.Lstat(pool); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		files = append(files, pool)
+	}
+	for _, dir := range []string{"etc/php/*/fpm/pool.d", "etc/opt/remi/php*/php-fpm.d"} {
+		left, err := filepath.Glob(sys.NewRoot(m.State.Root).Path(dir + "/meow-" + domain + ".conf"))
+		if err != nil {
+			return nil, err
+		}
+		for _, pool := range left {
+			if !slices.Contains(files, pool) {
+				files = append(files, pool)
+			}
+		}
+	}
+	return files, nil
 }
 
 // addIsolated creates a site with its own account and folder tree. A failure
@@ -352,31 +380,17 @@ func (m *Manager) removeIsolated(ctx context.Context, e isolation.Entry) error {
 	if err != nil {
 		return err
 	}
-	var files, targets []string
+	files, err := m.isolatedPools(e.Domain)
+	if err != nil {
+		return err
+	}
+	var targets []string
 	for _, p := range m.Env.PHP {
-		pool := m.isolatedPoolFile(p.Ver, e.Domain)
-		if _, err := os.Lstat(pool); errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return err
+		if slices.Contains(files, m.isolatedPoolFile(p.Ver, e.Domain)) {
+			targets = append(targets, "php-fpm:"+p.Ver)
 		}
-		files = append(files, pool)
-		targets = append(targets, "php-fpm:"+p.Ver)
 	}
 	targets = append(targets, "nginx")
-	// A PHP version removed with --force keeps its pool files. Nothing runs
-	// them, but installing it again would.
-	for _, dir := range []string{"etc/php/*/fpm/pool.d", "etc/opt/remi/php*/php-fpm.d"} {
-		left, err := filepath.Glob(sys.NewRoot(m.State.Root).Path(dir + "/meow-" + e.Domain + ".conf"))
-		if err != nil {
-			return err
-		}
-		for _, pool := range left {
-			if !slices.Contains(files, pool) {
-				files = append(files, pool)
-			}
-		}
-	}
 	conf := m.Layout.Vhost(e.Domain)
 	if m.vhosts().IsOurs(e.Domain) {
 		files = append(files, conf)
@@ -404,7 +418,7 @@ func (m *Manager) removeIsolated(ctx context.Context, e isolation.Entry) error {
 		return err
 	}
 	if err := m.provisioner().Remove(ctx, e.Domain); err != nil {
-		// userdel refuses while a PHP worker is still exiting.
+		// A process of the user may not have gone yet.
 		return fmt.Errorf("%w\n%s is no longer served, but user %s is not removed yet; run 'meow site remove %s' again.", err, e.Domain, e.User, e.Domain)
 	}
 	m.ok(fmt.Sprintf("Removed %s. Files remain in %s", e.Domain, paths.Base))

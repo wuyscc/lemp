@@ -787,11 +787,26 @@ func TestAddIsolatedKillsWhatTheAppHookLeft(t *testing.T) {
 	if err := te.mgr.Fix(context.Background(), isoDomain, FixOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
+	if killIndex(te.runner.Calls()[n:]) >= 0 {
+		t.Error("fix killed processes")
+	}
+
+	// Remove kills what is left once the pool is gone, so that the next
+	// account of the UID inherits none of it.
+	pool := isoPoolFile(te, "8.3")
+	n = len(te.runner.Calls())
 	if err := te.mgr.Remove(context.Background(), isoDomain, RemoveOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if killIndex(te.runner.Calls()[n:]) >= 0 {
-		t.Error("fix or remove killed processes")
+	calls := te.runner.Calls()[n:]
+	// The check of PHP-FPM without the pool is part of the commit that reloads it.
+	commit := slices.IndexFunc(calls, func(c sys.Cmd) bool { return c.String() == "php-fpm8.3 -t" })
+	userdel := slices.IndexFunc(calls, func(c sys.Cmd) bool { return c.Name == "userdel" })
+	if kill := killIndex(calls); commit < 0 || kill < commit || userdel < kill {
+		t.Errorf("commit=%d kill=%d userdel=%d in %q", commit, kill, userdel, calls)
+	}
+	if _, err := os.Stat(pool); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("pool left: %v", err)
 	}
 }
 

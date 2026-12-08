@@ -582,6 +582,7 @@ func TestRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLines(t, h.since(n), []string{
+		`sh -c [ "$(id -u)" = "$1" ] && kill -9 -1 sh 990`,
 		"chown -R root:root " + p.Base,
 		"chmod 0700 " + p.Code,
 		"id " + e.User,
@@ -672,6 +673,6 @@ func TestRemoveAfterTheFilesAreGone(t *testing.T) {
 	if err := h.provisioner().Remove(context.Background(), testDomain); err != nil {
 		t.Fatal(err)
 	}
-	assertLines(t, h.since(n), []string{"id s_a_example_com", "userdel s_a_example_com"})
+	assertLines(t, h.since(n), []string{`sh -c [ "$(id -u)" = "$1" ] && kill -9 -1 sh 990`, "id s_a_example_com", "userdel s_a_example_com"})
 	assertNotRegistered(t, h.root)
 }

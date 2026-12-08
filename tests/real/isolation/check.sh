@@ -441,5 +441,61 @@ fi
 if id "$UB" >/dev/null 2>&1; then pass "control: $UB still exists"; else fail "control: $UB still exists"; fi
 expect "b still served after a is removed" "200 php-b $UB" "$(http b.test /hello.php)"
 
+# A hacked site leaves a process, a crontab, an at job and temp files behind;
+# userdel alone keeps them all, and the next account of the UID (or of the
+# name, for the crontab) would own them.
+echo "--- meow site remove b.test, after b planted things to outlive it"
+# The OPcache probe pool runs as b, and meow does not know it.
+rm -f "$PROBE_POOL"
+systemctl reload "php$V-fpm" || fail "reload PHP-FPM without the OPcache probe pool"
+UID_B=$(id -u "$UB")
+as "$UB" sh -c 'setsid sleep 1000 </dev/null >/dev/null 2>&1 &'
+http b.test /probe.php -G --data-urlencode "op=shell" --data-urlencode "path=/dev/null" >/dev/null # a PHP worker of b
+echo '* * * * * sleep 1000' | as "$UB" crontab - 2>/tmp/crontab.err
+echo 'sleep 1000' | as "$UB" at now + 1 hour 2>/tmp/at.err
+for d in /tmp /var/tmp /dev/shm; do as "$UB" sh -c "echo left >$d/left-by-b; mkdir $d/dir-by-b; ln -s /etc/shadow $d/dir-by-b/link"; done
+SPOOL=/var/spool/cron/crontabs/$UB
+[ -f "$SPOOL" ] && pass "control: b has a crontab" || fail "control: b has a crontab" "$(ls -l /var/spool/cron/crontabs 2>&1; cat /tmp/crontab.err)"
+jobs() { find /var/spool/cron/atjobs -maxdepth 1 -type f -uid "$1" 2>/dev/null; }
+[ -n "$(jobs "$UID_B")" ] && pass "control: b has an at job" || fail "control: b has an at job" "$(ls -ln /var/spool/cron/atjobs 2>&1; cat /tmp/at.err)"
+procs() { ps -o pid=,args= -U "$1" 2>/dev/null; }
+case $(procs "$UID_B") in
+*"sleep 1000"*) pass "control: b has a background process" ;;
+*) fail "control: b has a background process" "$(procs "$UID_B")" ;;
+esac
+temps() { find /tmp /var/tmp /dev/shm -xdev -uid "$1" 2>/dev/null; }
+[ -n "$(temps "$UID_B")" ] && pass "control: b has temp files" || fail "control: b has temp files"
+if MEOW_REMOVE=y reloads meow site remove b.test; then pass "meow site remove b.test"; else fail "meow site remove b.test"; fi
+if id "$UB" >/dev/null 2>&1; then fail "$UB is removed" "$(id "$UB")"; else pass "$UB is removed"; fi
+left=$(procs "$UID_B")
+[ -z "$left" ] && pass "no process of UID $UID_B is left" || fail "no process of UID $UID_B is left" "$left"
+[ ! -e "$SPOOL" ] && pass "b's crontab is gone" || fail "b's crontab is gone" "$(ls -l "$SPOOL")"
+left=$(jobs "$UID_B")
+[ -z "$left" ] && pass "b's at job is gone" || fail "b's at job is gone" "$left"
+left=$(temps "$UID_B")
+[ -z "$left" ] && pass "no temp file of UID $UID_B is left" || fail "no temp file of UID $UID_B is left" "$left"
+[ -f /etc/shadow ] && pass "control: the target of b's temp symlinks is still there" || fail "control: the target of b's temp symlinks is still there"
+
+# The same name, which cron matches the old crontab to; and the next site,
+# which useradd gives the lowest free system UID, b's.
+run site add --isolated --user "$UB" c.test
+run site add --isolated d.test
+UD=$(reg d.test user)
+echo "--- c.test runs as $UB with UID $(id -u "$UB"), d.test as $UD with UID $(id -u "$UD") (b had $UID_B)"
+expect "control: d's account got b's UID" "$UID_B" "$(id -u "$UD")"
+expect "c's account has no crontab" "*no crontab for $UB*" "$(crontab -l -u "$UB" 2>&1)"
+for s in c d; do
+  u=$UB
+  [ $s = d ] && u=$UD
+  expect "$s.test is served" "200 meow-lemp OK*" "$(http $s.test /)"
+  uid=$(id -u "$u")
+  left=$(procs "$uid" | grep -v php-fpm)
+  [ -z "$left" ] && pass "$s's account has no process but its PHP workers" || fail "$s's account has no process but its PHP workers" "$left"
+  left=$(jobs "$uid")
+  [ -z "$left" ] && pass "$s's account has no at job" || fail "$s's account has no at job" "$left"
+  left=$(temps "$uid")
+  [ -z "$left" ] && pass "$s's account owns no temp file" || fail "$s's account owns no temp file" "$left"
+done
+
 echo "--- $passes passed, $fails failed"
 [ $fails -eq 0 ]

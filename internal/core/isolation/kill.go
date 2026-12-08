@@ -31,6 +31,16 @@ func (p Provisioner) KillProcesses(ctx context.Context, domain string) error {
 	if err != nil || !ours {
 		return err
 	}
+	return p.killAll(ctx, e)
+}
+
+// killAll kills every process of e's user, which the caller has checked is the
+// site's own account with UID e.UID. PHP-FPM workers may take a moment to go
+// after a reload, so it tries for a while before it gives up.
+func (p Provisioner) killAll(ctx context.Context, e Entry) error {
+	if e.UID <= 0 {
+		return fmt.Errorf("user %s has UID %d", e.User, e.UID)
+	}
 	// kill -1 as the user reaches all its processes at once, so none can fork
 	// out of the way. It checks the UID itself: as root it would end the host.
 	kill := sys.Cmd{

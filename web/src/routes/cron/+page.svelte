@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Table } from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
@@ -30,7 +31,6 @@
 	// svelte-ignore state_referenced_locally
 	const cronRules = data.rules!.cron;
 	const schema = cronSchema(cronRules);
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
@@ -126,7 +126,7 @@
 {:else}
 	<div class="grid max-w-sm gap-1.5 pb-4">
 		<label for="cron-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<NativeSelect id="cron-site" class={sel} value={String(data.site?.id ?? '')} onchange={(e) => pick(e.currentTarget.value)}>
+		<NativeSelect id="cron-site" class="w-full" value={data.site?.id ?? ''} onchange={(e) => pick(e.currentTarget.value)}>
 			{#each data.sites as s (s.id)}<option value={s.id}>{s.domain}</option>{/each}
 		</NativeSelect>
 	</div>
@@ -158,17 +158,7 @@
 							</td>
 							<td class={td}><code class="text-xs break-all">{e.command}</code> <Chip>{KIND_LABEL[e.kind]}</Chip></td>
 							<td class={td}>
-								<button
-									type="button"
-									role="switch"
-									aria-checked={e.enabled}
-									aria-label="{e.enabled ? 'Disable' : 'Enable'} {e.command}"
-									onclick={() => toggle(e)}
-									class="inline-flex items-center gap-1.5 text-xs"
-								>
-									<span class="size-1.5 {e.enabled ? 'bg-ok' : 'bg-muted-foreground'}" aria-hidden="true"></span>
-									{e.enabled ? 'On' : 'Off'}
-								</button>
+								<Switch bind:checked={() => e.enabled, () => toggle(e)} aria-label="Run {e.command}" />
 							</td>
 							<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 								<span class="inline-flex gap-1">
@@ -188,7 +178,7 @@
 <Modal bind:open={editOpen} title={editing ? 'Edit cron job' : 'Add cron job'}>
 	<form method="POST" use:enhance novalidate class="grid gap-4">
 		<Field id="cj-preset" label="Schedule">
-			<NativeSelect id="cj-preset" class={sel} value={preset} onchange={(e) => onPreset(e.currentTarget.value)}>
+			<NativeSelect id="cj-preset" class="w-full" value={preset} onchange={(e) => onPreset(e.currentTarget.value)}>
 				{#each PRESETS as p}<option value={p.value}>{p.label}</option>{/each}
 				<option value={CUSTOM}>Custom…</option>
 			</NativeSelect>
@@ -200,7 +190,7 @@
 		{/if}
 		<p class="text-xs text-muted-foreground" aria-live="polite">{preview ? `Runs: ${preview}` : ''}</p>
 		<Field id="cj-kind" label="Job type">
-			<NativeSelect id="cj-kind" class={sel} bind:value={$form.kind}>
+			<NativeSelect id="cj-kind" class="w-full" bind:value={$form.kind}>
 				<option value="php">{KIND_LABEL.php}</option>
 				<option value="artisan">{KIND_LABEL.artisan}</option>
 			</NativeSelect>

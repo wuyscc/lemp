@@ -8,6 +8,7 @@
 	import { page } from '$app/state';
 	import { ArrowDown, ArrowUp, LayoutGrid, List, Plus, Power, Search, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Modal from '#lib/components/Modal.svelte';
@@ -166,7 +167,6 @@
 		preset = data.php.length > 0 ? 'php' : 'static';
 		createOpen = true;
 	}
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 </script>
 
@@ -192,31 +192,17 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<NativeSelect id="status" class="{sel} w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="status" class="w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="active">Active</option>
 			<option value="disabled">Disabled</option>
 		</NativeSelect>
 	</div>
 	<Button type="submit" variant="outline" class="h-9 text-[11px] tracking-[0.14em] uppercase"><Search />Search</Button>
-	<div role="group" aria-label="View mode" class="ml-auto flex h-9 border border-input">
-		<button
-			type="button"
-			aria-pressed={view === 'cards'}
-			onclick={() => (view = 'cards')}
-			class="flex items-center gap-1.5 border-r border-input px-3 text-[11px] tracking-[0.14em] uppercase transition-colors {view === 'cards' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'}"
-		>
-			<LayoutGrid class="size-3.5" />Cards
-		</button>
-		<button
-			type="button"
-			aria-pressed={view === 'table'}
-			onclick={() => (view = 'table')}
-			class="flex items-center gap-1.5 px-3 text-[11px] tracking-[0.14em] uppercase transition-colors {view === 'table' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'}"
-		>
-			<List class="size-3.5" />Table
-		</button>
-	</div>
+	<ToggleGroup.Root type="single" aria-label="View mode" bind:value={() => view, (v) => { if (v) view = v as typeof view; }} class="ml-auto h-9 rounded-none border border-input">
+		<ToggleGroup.Item value="cards" class="h-full gap-1.5 rounded-none px-3 text-[11px] tracking-[0.14em] text-muted-foreground uppercase data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:hover:bg-foreground data-[state=on]:hover:text-background"><LayoutGrid class="size-3.5" />Cards</ToggleGroup.Item>
+		<ToggleGroup.Item value="table" class="h-full gap-1.5 rounded-none px-3 text-[11px] tracking-[0.14em] text-muted-foreground uppercase data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:hover:bg-foreground data-[state=on]:hover:text-background"><List class="size-3.5" />Table</ToggleGroup.Item>
+	</ToggleGroup.Root>
 </form>
 
 {#if data.sites.length === 0}
@@ -231,7 +217,7 @@
 	</div>
 {:else}
 	{#if view === 'cards'}
-		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
 			{#each data.sites as s (s.id)}
 				{@const cert = data.certsByDomain[s.domain]}
 				<div class="flex flex-col border bg-card">
@@ -358,7 +344,7 @@
 				<Input id="p-domain" bind:value={$form.domain} placeholder="example.com" autocomplete="off" spellcheck="false" aria-invalid={pDomainError ? 'true' : undefined} aria-describedby="p-domain-hint{pDomainError ? ' p-domain-err' : ''}" />
 			</Field>
 			<Field id="p-php" label="PHP version">
-				<NativeSelect id="p-php" class={sel} bind:value={selectedPHP}>
+				<NativeSelect id="p-php" class="w-full" bind:value={selectedPHP}>
 					{#each data.php as v}<option value={v}>{v}</option>{/each}
 				</NativeSelect>
 			</Field>
@@ -380,7 +366,7 @@
 		</Field>
 		{#if preset === 'php'}
 		<Field id="php_version" label="PHP version" error={$errors.php_version}>
-			<NativeSelect id="php_version" class={sel} bind:value={selectedPHP}>
+			<NativeSelect id="php_version" class="w-full" bind:value={selectedPHP}>
 				{#each data.php as v}<option value={v}>{v}</option>{/each}
 			</NativeSelect>
 		</Field>

@@ -28,7 +28,6 @@
 
 	let { targets, rules }: { targets: BackupTarget[]; rules: BackupRules } = $props();
 
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
@@ -221,7 +220,7 @@
 			<Input id="tg-name" bind:value={$form.name} autocomplete="off" aria-invalid={$errors.name ? 'true' : undefined} />
 		</Field>
 		<Field id="tg-type" label="Type" error={$errors.type}>
-			<NativeSelect id="tg-type" class={sel} disabled={editing !== null && (editing.jobs > 0 || editing.remote_copies > 0)} bind:value={$form.type} onchange={() => { result = null; }}>
+			<NativeSelect id="tg-type" class="w-full" disabled={editing !== null && (editing.jobs > 0 || editing.remote_copies > 0)} bind:value={$form.type} onchange={() => { result = null; }}>
 				{#each Object.entries(TARGET_LABEL) as [v, l]}<option value={v as TargetType}>{l}</option>{/each}
 			</NativeSelect>
 		</Field>
@@ -270,7 +269,7 @@
 				</Field>
 			</div>
 			<Field id="tg-auth" label="Authentication">
-				<NativeSelect id="tg-auth" class={sel} bind:value={$form.auth}>
+				<NativeSelect id="tg-auth" class="w-full" bind:value={$form.auth}>
 					<option value="password">Password</option>
 					<option value="key">Private key</option>
 				</NativeSelect>

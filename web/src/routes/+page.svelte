@@ -83,7 +83,7 @@
 	</span>
 </PageHeader>
 
-<div class="grid gap-px border bg-border sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
+<div class="grid grid-cols-1 gap-px border bg-border sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-8">
 	<StatCard label="PHP versions" icon={Code} value={env?.php.length} caption={env?.php.join(', ')} />
 	<StatCard label="Database" icon={Database} value={env?.db.engine} caption={env?.db.service} />
 	<StatCard label="System" icon={Server} value={env?.family} caption={env?.os} />
@@ -94,7 +94,7 @@
 	<StatCard label="Uptime" icon={Clock} value={metrics?.uptime_seconds == null ? undefined : uptime(metrics.uptime_seconds)} />
 </div>
 
-<div class="mt-6 grid gap-6 md:grid-cols-2 2xl:grid-cols-4">
+<div class="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2 2xl:grid-cols-4">
 	<Panel title="Services" href="/services" linkLabel="Manage">
 		{#if servicesFailed && services === null}
 			<p role="alert" class="text-xs text-destructive">Could not load services.</p>
@@ -108,7 +108,7 @@
 				{/each}
 			</div>
 		{:else}
-			<ul class="grid gap-2 text-sm">
+			<ul class="grid grid-cols-1 gap-2 text-sm">
 				{#each services as s (s.unit)}
 					<li class="flex items-center justify-between gap-3">
 						<span class="truncate">{s.name}</span>
@@ -134,7 +134,7 @@
 		{:else if sites.length === 0}
 			<p class="text-xs text-muted-foreground">No sites yet.</p>
 		{:else}
-			<ul class="grid gap-2 text-sm">
+			<ul class="grid grid-cols-1 gap-2 text-sm">
 				{#each sites as s (s.id)}
 					<li class="flex items-center justify-between gap-3">
 						<a href="/sites/{s.id}" class="flex min-w-0 items-center gap-2 hover:text-primary hover:underline underline-offset-4">
@@ -163,7 +163,7 @@
 		{:else if certs.length === 0}
 			<p class="text-xs text-muted-foreground">No certificates yet.</p>
 		{:else}
-			<ul class="grid gap-2 text-sm">
+			<ul class="grid grid-cols-1 gap-2 text-sm">
 				{#each certs.slice(0, 5) as c (c.domain)}
 					<li class="flex items-center justify-between gap-3">
 						<span class="flex min-w-0 items-center gap-2">
@@ -182,7 +182,7 @@
 
 	<Panel title="Needs attention" count={incidents.length + lapsing.length + failedBackups.length + (noTotp ? 1 : 0) || undefined}>
 		{#if incidents.length > 0 || lapsing.length > 0 || failedBackups.length > 0 || noTotp}
-			<ul class="grid gap-2 text-sm">
+			<ul class="grid grid-cols-1 gap-2 text-sm">
 				{#each incidents as i (i.id)}
 					<li>
 						<a href="/monitoring" class="text-primary underline-offset-4 hover:underline">{i.message}</a>
@@ -233,7 +233,7 @@
 		{:else if backupJobs.length === 0}
 			<p class="text-xs text-muted-foreground">No backup jobs yet.</p>
 		{:else}
-			<ul class="grid gap-2 text-sm">
+			<ul class="grid grid-cols-1 gap-2 text-sm">
 				{#each backupJobs.slice(0, 6) as j (j.id)}
 					<li class="flex items-center justify-between gap-3">
 						<span class="flex min-w-0 items-center gap-2">

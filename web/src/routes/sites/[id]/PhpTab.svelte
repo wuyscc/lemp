@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -47,19 +48,18 @@
 			await saved();
 		}
 	});
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 </script>
 
-<form method="POST" use:enhance novalidate class="grid gap-4">
+<form method="POST" use:enhance novalidate class="grid gap-4 max-w-2xl">
 	<Field id="p-version" label="PHP version" error={$errors.php_version}>
-		<NativeSelect id="p-version" class={sel} bind:value={$form.php_version}>
+		<NativeSelect id="p-version" class="w-full" bind:value={$form.php_version}>
 			<option value="">None (static site)</option>
 			{#each php.versions as v}<option value={v.version}>{v.version}</option>{/each}
 		</NativeSelect>
 	</Field>
 	<div class="grid gap-4 sm:grid-cols-2">
 		<Field id="p-pm" label="Process manager" error={$errors.pm}>
-			<NativeSelect id="p-pm" class={sel} bind:value={$form.pm}>
+			<NativeSelect id="p-pm" class="w-full" bind:value={$form.pm}>
 				{#each rules.pms as pm}<option value={pm}>{pm}</option>{/each}
 			</NativeSelect>
 		</Field>
@@ -67,13 +67,13 @@
 			<Input id="p-children" type="number" inputmode="numeric" bind:value={$form.max_children} aria-invalid={$errors.max_children ? 'true' : undefined} aria-describedby="p-children-hint{$errors.max_children ? ' p-children-err' : ''}" />
 		</Field>
 	</div>
-	<fieldset class="grid gap-3">
-		<legend class="pb-1 text-[10px] tracking-[0.14em] text-muted-foreground uppercase">PHP settings for this site</legend>
+	<FieldSet class="gap-3">
+		<FieldLegend variant="label" class="mb-1.5 text-muted-foreground uppercase tracking-[0.14em] data-[variant=label]:text-[10px]">PHP settings for this site</FieldLegend>
 		<IniFields current={{
             ...php.versions.find((v) => v.version === site.php_version)?.current_ini,
             ...Object.fromEntries(Object.entries(site.ini).map(([k, v]) => [k, `${v}${php.ini_limits[k]?.unit ?? ''}`]))
         }} bind:ini={$form.ini} errors={$errors.ini as never} limits={php.ini_limits} prefix="p-ini" />
-	</fieldset>
+	</FieldSet>
 	{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
 	<div><Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Save />Save</Button></div>
 </form>

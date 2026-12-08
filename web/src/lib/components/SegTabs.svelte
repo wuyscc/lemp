@@ -6,12 +6,12 @@
 </script>
 
 <Tabs.Root bind:value>
-	<Tabs.List aria-label={label} class="h-auto max-w-full overflow-x-auto gap-0 rounded-none border bg-transparent p-0">
+	<Tabs.List aria-label={label} class="max-w-full justify-start gap-0 overflow-x-auto rounded-none border bg-transparent p-0 group-data-horizontal/tabs:h-auto">
 		{#each tabs as t}
 			<Tabs.Trigger
 				value={t.value}
 				{disabled}
-				class="rounded-none border-0 border-r px-3 py-1.5 text-[11px] tracking-[0.14em] uppercase last:border-r-0 data-[state=active]:bg-foreground data-[state=active]:text-background dark:data-[state=active]:bg-foreground dark:data-[state=active]:text-background"
+				class="h-8 flex-none rounded-none border-0 border-r px-3 text-[11px] tracking-[0.14em] uppercase last:border-r-0 data-active:bg-foreground data-active:text-background dark:data-active:bg-foreground dark:data-active:text-background data-active:hover:text-background dark:data-active:hover:text-background"
 			>
 				{t.label}
 			</Tabs.Trigger>

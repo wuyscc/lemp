@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
 	import { Download } from '@lucide/svelte';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import { ApiError } from '#lib/api/client.js';
@@ -53,7 +54,7 @@
 				{#each candidates as c (c.domain)}
 					<li>
 						<label class="flex items-start gap-2 text-sm {c.importable ? '' : 'text-muted-foreground'}">
-							<input type="checkbox" class="mt-0.5 size-4 accent-primary" value={c.domain} bind:group={picked} disabled={!c.importable} />
+							<Checkbox class="mt-0.5" disabled={!c.importable} bind:checked={() => picked.includes(c.domain), (on) => (picked = on ? [...picked, c.domain] : picked.filter((d) => d !== c.domain))} />
 							<span>
 								<span class="font-medium">{c.domain}</span>
 								<span class="text-xs text-muted-foreground">

@@ -33,7 +33,6 @@
 		createOpen?: boolean;
 	} = $props();
 
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
@@ -156,13 +155,13 @@
 			<Input id="tk-name" name="name" bind:value={$form.name} maxlength={64} aria-invalid={$errors.name ? 'true' : undefined} />
 		</Field>
 		<Field id="tk-scope" label="Access" error={$errors.scope}>
-			<NativeSelect id="tk-scope" class={sel} bind:value={$form.scope}>
+			<NativeSelect id="tk-scope" class="w-full" bind:value={$form.scope}>
 				<option value="read">Read only (GET)</option>
 				<option value="write">Read and write</option>
 			</NativeSelect>
 		</Field>
 		<Field id="tk-exp" label="Expires" error={$errors.expires_in_days}>
-			<NativeSelect id="tk-exp" class={sel} bind:value={$form.expires_in_days}>
+			<NativeSelect id="tk-exp" class="w-full" bind:value={$form.expires_in_days}>
 				{#each EXPIRY_CHOICES as [v, l]}<option value={v}>{l}</option>{/each}
 			</NativeSelect>
 		</Field>

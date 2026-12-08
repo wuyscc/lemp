@@ -23,7 +23,6 @@
 	} = $props();
 
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const alert = 'border border-destructive px-3 py-2 text-xs text-destructive';
 
 	let pickName = $state('');
@@ -67,13 +66,13 @@
 	<div class="grid gap-4">
 		<div class="grid gap-4 sm:grid-cols-2">
 			<Field id="ng-tpl" label="Template" hint={picked?.description}>
-				<NativeSelect id="ng-tpl" class={sel} value={pickName} onchange={(e) => pickSnippet(e.currentTarget.value)}>
+				<NativeSelect id="ng-tpl" class="w-full" value={pickName} onchange={(e) => pickSnippet(e.currentTarget.value)}>
 					<option value="">Choose…</option>
 					{#each catalogue as s (s.name)}<option value={s.name}>{s.title}</option>{/each}
 				</NativeSelect>
 			</Field>
 			<Field id="ng-dom" label="Render for site" hint="Names the snippet's files and zones; nothing is written.">
-				<NativeSelect id="ng-dom" class={sel} bind:value={pickDomain}>
+				<NativeSelect id="ng-dom" class="w-full" bind:value={pickDomain}>
 					{#each sites as s (s.id)}<option value={s.domain}>{s.domain}</option>{/each}
 					{#if sites.length === 0}<option value="example.com">example.com</option>{/if}
 				</NativeSelect>

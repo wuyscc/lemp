@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { Label } from '#lib/components/ui/label/index.js';
+	import * as Field from '#lib/components/ui/field/index.js';
 
 	let {
 		id,
@@ -12,9 +12,9 @@
 	const msg = $derived(Array.isArray(error) ? error[0] : error);
 </script>
 
-<div class="grid gap-1.5">
-	<Label for={id} class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">{label}</Label>
+<Field.Field class="gap-1.5">
+	<Field.Label for={id} class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">{label}</Field.Label>
 	{@render children()}
-	{#if hint}<p id="{id}-hint" class="text-xs text-muted-foreground">{hint}</p>{/if}
-	{#if msg}<p id="{id}-err" class="text-xs text-destructive">{msg}</p>{/if}
-</div>
+	{#if hint}<Field.Description id="{id}-hint" class="text-xs">{hint}</Field.Description>{/if}
+	{#if msg}<Field.Error id="{id}-err" class="text-xs">{msg}</Field.Error>{/if}
+</Field.Field>

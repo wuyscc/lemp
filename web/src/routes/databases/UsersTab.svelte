@@ -40,7 +40,6 @@
 		createOpen = $bindable()
 	}: { rows: DBUser[]; options: Database[]; info: DbServer; live: DbLive | null; sort: string; ontoggle: (f: string) => void; createOpen: boolean } = $props();
 
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';

@@ -182,7 +182,7 @@
 			{#if formError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{formError}</p>{/if}
 
 			<div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-				<Button type="submit" disabled={$submitting} class="h-9 flex-1 text-[11px] tracking-[0.14em] uppercase transition-opacity duration-150">
+				<Button type="submit" disabled={$submitting} class="h-9 text-[11px] sm:flex-1 tracking-[0.14em] uppercase transition-opacity duration-150">
 					<KeyRound />{$submitting ? 'Updating…' : 'Update password'}
 				</Button>
 				{#if !data.user?.must_change}

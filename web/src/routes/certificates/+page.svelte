@@ -46,7 +46,6 @@
 	}
 	const toggleSort = (f: string) => go({ sort: sort === f ? `-${f}` : f === 'not_after' && sort === `-${f}` ? null : f });
 
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
@@ -152,7 +151,7 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<NativeSelect id="status" class="{sel} w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="status" class="w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="valid">Valid</option>
 			<option value="expiring">Expiring</option>
@@ -161,7 +160,7 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="source" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Source</label>
-		<NativeSelect id="source" class="{sel} w-40" value={params.get('source') ?? ''} onchange={(e) => go({ source: e.currentTarget.value || null })}>
+		<NativeSelect id="source" class="w-40" value={params.get('source') ?? ''} onchange={(e) => go({ source: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="acme">Let's Encrypt</option>
 			<option value="custom">Uploaded</option>
@@ -243,7 +242,7 @@
 <Modal bind:open={issueOpen} title="Issue Let's Encrypt certificate">
 	<form method="POST" use:iEnhance novalidate class="grid gap-4">
 		<Field id="issue-domain" label="Domain" error={$iErrors.domain} hint="Active sites only. DNS must point here and port 80 must be reachable.">
-			<NativeSelect id="issue-domain" class={sel} bind:value={$iForm.domain} aria-invalid={$iErrors.domain ? 'true' : undefined} aria-describedby="issue-domain-hint{$iErrors.domain ? ' issue-domain-err' : ''}">
+			<NativeSelect id="issue-domain" class="w-full" bind:value={$iForm.domain} aria-invalid={$iErrors.domain ? 'true' : undefined} aria-describedby="issue-domain-hint{$iErrors.domain ? ' issue-domain-err' : ''}">
 				<option value="">Select a site</option>
 				{#each data.domains as d}<option value={d}>{d}</option>{/each}
 			</NativeSelect>
@@ -262,7 +261,7 @@
 <Modal bind:open={uploadOpen} title="Upload certificate">
 	<form method="POST" use:uEnhance novalidate class="grid gap-4">
 		<Field id="up-domain" label="Domain" error={$uErrors.domain}>
-			<NativeSelect id="up-domain" class={sel} bind:value={$uForm.domain} aria-invalid={$uErrors.domain ? 'true' : undefined} aria-describedby={$uErrors.domain ? 'up-domain-err' : undefined}>
+			<NativeSelect id="up-domain" class="w-full" bind:value={$uForm.domain} aria-invalid={$uErrors.domain ? 'true' : undefined} aria-describedby={$uErrors.domain ? 'up-domain-err' : undefined}>
 				<option value="">Select a site</option>
 				{#each data.domains as d}<option value={d}>{d}</option>{/each}
 			</NativeSelect>

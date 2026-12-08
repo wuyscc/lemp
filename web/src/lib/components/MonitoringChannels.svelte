@@ -27,7 +27,6 @@
 
 	let { channels, siteRules }: { channels: Channel[]; siteRules: SiteRules } = $props();
 
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
@@ -184,7 +183,7 @@
 			<Input id="ch-name" bind:value={$form.name} autocomplete="off" aria-invalid={$errors.name ? 'true' : undefined} />
 		</Field>
 		<Field id="ch-type" label="Type" error={$errors.type}>
-			<NativeSelect id="ch-type" class={sel} bind:value={$form.type}>
+			<NativeSelect id="ch-type" class="w-full" bind:value={$form.type}>
 				{#each Object.entries(CHANNEL_LABEL) as [v, l]}<option value={v as ChannelType}>{l}</option>{/each}
 			</NativeSelect>
 		</Field>
@@ -199,7 +198,7 @@
 				</Field>
 			</div>
 			<Field id="ch-sec" label="Encryption" hint="The server certificate is always verified.">
-				<NativeSelect id="ch-sec" class={sel} bind:value={$form.security}>
+				<NativeSelect id="ch-sec" class="w-full" bind:value={$form.security}>
 					<option value="starttls">STARTTLS (usually port 587)</option>
 					<option value="tls">Implicit TLS (usually port 465)</option>
 				</NativeSelect>

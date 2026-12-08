@@ -48,7 +48,7 @@
 	</p>
 {/if}
 
-<div class="border bg-card">
+<div class="border bg-card p-4">
 	<SegTabs tabs={tabs.map(([value, label]) => ({ value, label }))} label="Site settings" bind:value={() => tab, (v) => pick(v as typeof tab)}>
  <div>
 		{#key data.site.updated_at + tab}
@@ -64,7 +64,7 @@
 				<AccessTab site={data.site} rules={data.rules!.site} {saved} />
 			{/if}
 		{/key}
-		<p role="status" class="pt-3 text-xs text-ok">{status}</p>
+		<p role="status" class="text-xs text-ok not-empty:pt-3">{status}</p>
 	</div>
  </SegTabs>
 </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -8,14 +9,13 @@
 
 	type Errs = { from?: string[]; to?: string[]; code?: string[] }[] & { _errors?: string[] };
 	let { redirects = $bindable(), maxRedirects, errors, prefix = 'redirect' }: { redirects: Redirect[]; maxRedirects: number; errors?: Errs; prefix?: string } = $props();
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm aria-invalid:border-destructive';
 </script>
 
-<fieldset class="grid gap-3">
-	<legend class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Redirects</legend>
+<FieldSet class="gap-3">
+	<FieldLegend variant="label" class="mb-1.5 text-muted-foreground uppercase tracking-[0.14em] data-[variant=label]:text-[10px]">Redirects</FieldLegend>
 	{#if redirects.length === 0}<p class="text-xs text-muted-foreground">No redirects.</p>{/if}
 	{#each redirects as r, i}
-		<div class="grid gap-3 border p-3 sm:grid-cols-[1fr_1fr_6rem_auto] sm:items-start">
+		<div class="grid gap-3 border p-3 sm:grid-cols-[1fr_1fr_10rem_auto] sm:items-start">
 			<Field id="{prefix}-{i}-from" label="From path" error={errors?.[i]?.from}>
 				<Input id="{prefix}-{i}-from" bind:value={r.from} placeholder="/old" autocomplete="off" spellcheck="false" aria-invalid={errors?.[i]?.from ? 'true' : undefined} aria-describedby={errors?.[i]?.from ? `${prefix}-${i}-from-err` : undefined} />
 			</Field>
@@ -23,7 +23,7 @@
 				<Input id="{prefix}-{i}-to" bind:value={r.to} placeholder="/new or https://example.org/new" autocomplete="off" spellcheck="false" aria-invalid={errors?.[i]?.to ? 'true' : undefined} aria-describedby={errors?.[i]?.to ? `${prefix}-${i}-to-err` : undefined} />
 			</Field>
 			<Field id="{prefix}-{i}-code" label="Code" error={errors?.[i]?.code}>
-				<NativeSelect id="{prefix}-{i}-code" class={sel} value={r.code} onchange={(e) => (r.code = +e.currentTarget.value as 301 | 302)}>
+				<NativeSelect id="{prefix}-{i}-code" class="w-full" value={r.code} onchange={(e) => (r.code = +e.currentTarget.value as 301 | 302)}>
 					<option value={301}>301 permanent</option>
 					<option value={302}>302 temporary</option>
 				</NativeSelect>
@@ -39,4 +39,4 @@
 			<Plus />Add redirect
 		</Button>
 	</div>
-</fieldset>
+</FieldSet>

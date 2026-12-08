@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Field as UIField, FieldLabel, FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from './Field.svelte';
@@ -20,12 +21,12 @@
 	} = $props();
 </script>
 
-<fieldset class="grid gap-3">
-	<legend class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Basic auth</legend>
-	<label class="flex items-center gap-2 text-sm">
-		<Checkbox bind:checked={enabled} />
-		Require a username and password
-	</label>
+<FieldSet class="gap-3">
+	<FieldLegend variant="label" class="mb-1.5 text-muted-foreground uppercase tracking-[0.14em] data-[variant=label]:text-[10px]">Basic auth</FieldLegend>
+	<UIField orientation="horizontal" class="gap-2">
+		<Checkbox id="{prefix}-enabled" bind:checked={enabled} />
+		<FieldLabel for="{prefix}-enabled" class="font-normal">Require a username and password</FieldLabel>
+	</UIField>
 	{#if enabled}
 		<div class="grid gap-3 sm:grid-cols-2">
 			<Field id="{prefix}-user" label="Username" error={errors?.auth_user}>
@@ -36,4 +37,4 @@
 			</Field>
 		</div>
 	{/if}
-</fieldset>
+</FieldSet>

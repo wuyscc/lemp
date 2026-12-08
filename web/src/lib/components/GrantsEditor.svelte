@@ -1,4 +1,5 @@
 <script lang="ts">
+	import * as Field from '#lib/components/ui/field/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { isPreset, joinPrivList, parsePrivList, PRIV_LABEL, type Database } from '#lib/api/databases.js';
@@ -15,7 +16,6 @@
 		privilegeList = [],
 		prefix
 	}: { databases: Database[]; value: Record<number, string>; privileges: string[]; privilegeList?: string[]; prefix: string } = $props();
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const CUSTOM = '__custom';
 	// Rows switched to Custom before any box is ticked (they have no value yet).
 	let customRows = $state<Record<number, boolean>>({});
@@ -41,8 +41,8 @@
 	}
 </script>
 
-<fieldset class="grid gap-2">
-	<legend class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Access to databases</legend>
+<Field.Set class="gap-2">
+	<Field.Legend variant="label" class="mb-1.5 text-muted-foreground uppercase tracking-[0.14em] data-[variant=label]:text-[10px]">Access to databases</Field.Legend>
 	{#if databases.length === 0}
 		<p class="text-xs text-muted-foreground">No databases yet.</p>
 	{:else}
@@ -50,7 +50,7 @@
 			{#each databases as d (d.id)}
 				<div class="grid items-center gap-2 p-2 sm:grid-cols-[1fr_12rem]">
 					<label for="{prefix}-{d.id}" class="truncate text-sm">{d.name}</label>
-					<NativeSelect id="{prefix}-{d.id}" class={sel} value={isCustom(d.id) ? CUSTOM : (value[d.id] ?? '')} onchange={(e) => choose(d.id, e.currentTarget.value)}>
+					<NativeSelect id="{prefix}-{d.id}" class="w-full" value={isCustom(d.id) ? CUSTOM : (value[d.id] ?? '')} onchange={(e) => choose(d.id, e.currentTarget.value)}>
 						<option value="">No access</option>
 						{#each privileges as p}<option value={p}>{PRIV_LABEL[p] ?? p}</option>{/each}
 						{#if privilegeList.length > 0}<option value={CUSTOM}>Custom privileges</option>{/if}
@@ -69,4 +69,4 @@
 			{/each}
 		</div>
 	{/if}
-</fieldset>
+</Field.Set>

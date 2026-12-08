@@ -27,7 +27,6 @@
 
 	let formError = $state('');
 	const defaultCharset = 'utf8mb4';
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 
 	// /db-server data is static for the page's lifetime, so the schema and defaults are built once.
 	const boot = untrack(() => info);
@@ -138,12 +137,12 @@
 		</Field>
 		<div class="grid gap-4 sm:grid-cols-2">
 			<Field id="db-charset" label="Charset" error={$errors.charset}>
-				<NativeSelect id="db-charset" class={sel} value={$form.charset} onchange={(e) => pickCharset(e.currentTarget.value)}>
+				<NativeSelect id="db-charset" class="w-full" value={$form.charset} onchange={(e) => pickCharset(e.currentTarget.value)}>
 					{#each charsets as c}<option value={c}>{c}</option>{/each}
 				</NativeSelect>
 			</Field>
 			<Field id="db-collation" label="Collation" error={$errors.collation}>
-				<NativeSelect id="db-collation" class={sel} bind:value={$form.collation}>
+				<NativeSelect id="db-collation" class="w-full" bind:value={$form.collation}>
 					{#each info.charsets[$form.charset] ?? [] as c}<option value={c}>{c}</option>{/each}
 				</NativeSelect>
 			</Field>

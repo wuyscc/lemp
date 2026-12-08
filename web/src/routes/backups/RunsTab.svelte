@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Table } from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
@@ -47,7 +48,6 @@
 	} = $props();
 
 	const params = $derived(page.url.searchParams);
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
@@ -113,14 +113,14 @@
 <div class="flex flex-wrap items-end gap-3 pb-4">
 	<div class="grid gap-1.5">
 		<label for="f-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<NativeSelect id="f-site" class="{sel} w-48" value={params.get('site') ?? ''} onchange={(e) => ongo({ site: e.currentTarget.value || null })}>
+		<NativeSelect id="f-site" class="w-48" value={params.get('site') ?? ''} onchange={(e) => ongo({ site: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			{#each sites as s}<option value={String(s.id)}>{s.domain}</option>{/each}
 		</NativeSelect>
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<NativeSelect id="f-status" class="{sel} w-36" value={params.get('status') ?? ''} onchange={(e) => ongo({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="f-status" class="w-36" value={params.get('status') ?? ''} onchange={(e) => ongo({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="ok">OK</option>
 			<option value="failed">Failed</option>
@@ -217,15 +217,15 @@
 		<p role="alert" class={alert}>
 			Restoring overwrites current files of <strong>{restoring?.domain}</strong> with the archived versions (files created since stay) and replaces the contents of the selected databases.
 		</p>
-		<fieldset class="grid gap-2">
-			<legend class="pb-1 text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Restore</legend>
+		<FieldSet class="gap-2">
+			<FieldLegend variant="label" class="mb-1.5 text-muted-foreground uppercase tracking-[0.14em] data-[variant=label]:text-[10px]">Restore</FieldLegend>
 			<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$rForm.files} />Site files</label>
 			<label class="flex items-center gap-2 text-sm {restoring?.databases.length ? '' : 'text-muted-foreground'}">
 				<Checkbox disabled={!restoring?.databases.length} bind:checked={$rForm.db} />
 				Databases{restoring?.databases.length ? ` (${restoring.databases.join(', ')})` : ' (none in this archive)'}
 			</label>
 			{#if $rErrors.files}<p class="text-xs text-destructive">{$rErrors.files[0]}</p>{/if}
-		</fieldset>
+		</FieldSet>
 		{#if restoring?.encrypted}
 			<Field id="rs-pass" label="Passphrase" error={$rErrors.passphrase} hint="Leave empty to use the job's stored passphrase.">
 				<Input id="rs-pass" type="password" bind:value={$rForm.passphrase} autocomplete="off" />

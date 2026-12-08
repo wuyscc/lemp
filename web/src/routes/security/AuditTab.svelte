@@ -21,7 +21,6 @@
 	} = $props();
 
 	const params = $derived(page.url.searchParams);
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
@@ -52,25 +51,25 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-method" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Method</label>
-		<NativeSelect id="f-method" class="{sel} w-28" value={params.get('method') ?? ''} onchange={(e) => ongo({ method: e.currentTarget.value || null })}>
+		<NativeSelect id="f-method" class="w-28" value={params.get('method') ?? ''} onchange={(e) => ongo({ method: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			{#each ['POST', 'PUT', 'PATCH', 'DELETE'] as m}<option value={m}>{m}</option>{/each}
 		</NativeSelect>
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<NativeSelect id="f-status" class="{sel} w-28" value={params.get('status') ?? ''} onchange={(e) => ongo({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="f-status" class="w-28" value={params.get('status') ?? ''} onchange={(e) => ongo({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			{#each ['2xx', '3xx', '4xx', '5xx'] as s}<option value={s}>{s}</option>{/each}
 		</NativeSelect>
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-from" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">From</label>
-		<Input id="f-from" type="date" class="{sel} w-40" value={params.get('from') ?? ''} onchange={(e) => ongo({ from: e.currentTarget.value || null })} />
+		<Input id="f-from" type="date" class="w-40" value={params.get('from') ?? ''} onchange={(e) => ongo({ from: e.currentTarget.value || null })} />
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-to" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">To</label>
-		<Input id="f-to" type="date" class="{sel} w-40" value={params.get('to') ?? ''} onchange={(e) => ongo({ to: e.currentTarget.value || null })} />
+		<Input id="f-to" type="date" class="w-40" value={params.get('to') ?? ''} onchange={(e) => ongo({ to: e.currentTarget.value || null })} />
 	</div>
 	<Button type="submit" variant="outline" class="h-9 {btn}">Apply</Button>
 </form>

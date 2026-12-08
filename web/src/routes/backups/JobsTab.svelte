@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Table } from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
@@ -48,7 +50,6 @@
 		createOpen?: boolean;
 	} = $props();
 
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const th = 'px-3 py-2 text-left text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase';
 	const td = 'px-3 py-2 max-md:block max-md:px-0 max-md:py-0.5';
@@ -228,10 +229,7 @@
 							{/if}
 						</td>
 						<td class={td}>
-							<button type="button" role="switch" aria-checked={j.enabled} aria-label="{j.enabled ? 'Disable' : 'Enable'} backups for {j.domain}" onclick={() => toggle(j)} class="inline-flex items-center gap-1.5 text-xs">
-								<span class="size-1.5 {j.enabled ? 'bg-ok' : 'bg-muted-foreground'}" aria-hidden="true"></span>
-								{j.enabled ? 'On' : 'Off'}
-							</button>
+							<Switch bind:checked={() => j.enabled, () => toggle(j)} aria-label="Backups for {j.domain}" />
 						</td>
 						<td class="px-3 py-2 text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
 							<span class="inline-flex gap-1">
@@ -250,12 +248,12 @@
 <Modal bind:open={jobOpen} title={editing ? `Edit backup job · ${editing.domain}` : 'Add backup job'}>
 	<form method="POST" use:enhance novalidate class="grid gap-4">
 		<Field id="job-site" label="Site" error={$errors.site_id}>
-			<NativeSelect id="job-site" class={sel} disabled={editing !== null} bind:value={$form.site_id} aria-invalid={$errors.site_id ? 'true' : undefined}>
+			<NativeSelect id="job-site" class="w-full" disabled={editing !== null} bind:value={$form.site_id} aria-invalid={$errors.site_id ? 'true' : undefined}>
 				{#each sites as s}<option value={s.id}>{s.domain}</option>{/each}
 			</NativeSelect>
 		</Field>
 		<Field id="job-preset" label="Schedule" error={$errors.schedule} hint={preview}>
-			<NativeSelect id="job-preset" class={sel} value={preset} onchange={(e) => onPreset(e.currentTarget.value)}>
+			<NativeSelect id="job-preset" class="w-full" value={preset} onchange={(e) => onPreset(e.currentTarget.value)}>
 				{#each PRESETS as p}<option value={p.value}>{p.label}</option>{/each}
 				<option value={CUSTOM}>Custom…</option>
 			</NativeSelect>
@@ -271,8 +269,8 @@
 				<Input id="job-days" type="number" min="0" max="3650" bind:value={$form.keep_days} aria-invalid={$errors.keep_days ? 'true' : undefined} />
 			</Field>
 		</div>
-		<fieldset class="grid gap-2">
-			<legend class="pb-1 text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Include databases</legend>
+		<FieldSet class="gap-2">
+			<FieldLegend variant="label" class="mb-1.5 text-muted-foreground uppercase tracking-[0.14em] data-[variant=label]:text-[10px]">Include databases</FieldLegend>
 			{#each databases as name}
 				<label class="flex items-center gap-2 text-sm">
 					<Checkbox checked={$form.databases.includes(name)} onCheckedChange={(checked) => toggleDb(name, checked)} />
@@ -281,9 +279,9 @@
 			{:else}
 				<p class="text-xs text-muted-foreground">No databases registered.</p>
 			{/each}
-		</fieldset>
+		</FieldSet>
 		<Field id="job-target" label="Remote target" error={$errors.target_id} hint={targets.length === 0 ? 'Add a target on the Targets tab to copy archives off this server.' : 'Every successful archive is uploaded after it is created. Requires encryption.'}>
-			<NativeSelect id="job-target" class={sel} bind:value={$form.target_id} onchange={onTarget} disabled={targets.length === 0 && $form.target_id === null}>
+			<NativeSelect id="job-target" class="w-full" bind:value={$form.target_id} onchange={onTarget} disabled={targets.length === 0 && $form.target_id === null}>
 				<option value={null}>None (local only)</option>
 				{#each targets as t}<option value={t.id}>{t.name}</option>{/each}
 			</NativeSelect>

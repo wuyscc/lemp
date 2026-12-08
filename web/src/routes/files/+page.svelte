@@ -7,7 +7,6 @@
 	import FileBrowser from '#lib/components/FileBrowser.svelte';
 
 	let { data } = $props();
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const id = $derived(Number(page.url.searchParams.get('site')) || data.sites[0]?.id || 0);
 	const site = $derived(data.sites.find((s: { id: number }) => s.id === id));
 
@@ -27,7 +26,7 @@
 {:else}
 	<div class="grid max-w-sm gap-1.5 pb-4">
 		<label for="fm-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<NativeSelect id="fm-site" class={sel} value={String(id)} onchange={(e) => pick(e.currentTarget.value)}>
+		<NativeSelect id="fm-site" class="w-full" value={id} onchange={(e) => pick(e.currentTarget.value)}>
 			{#each data.sites as s (s.id)}<option value={s.id}>{s.domain}</option>{/each}
 		</NativeSelect>
 	</div>

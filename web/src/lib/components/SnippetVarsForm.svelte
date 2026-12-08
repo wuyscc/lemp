@@ -12,7 +12,6 @@
 		prefix
 	}: { vars: SnippetVar[]; values: Record<string, string>; errors: Record<string, string>; prefix: string } = $props();
 
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const hint = (v: SnippetVar) =>
 		[v.help, v.kind === 'int' ? `${v.min} to ${v.max}` : '', v.default && v.kind !== 'bool' ? `default ${v.default}` : '']
 			.filter(Boolean)
@@ -27,12 +26,12 @@
 			{@const id = `${prefix}-${v.name}`}
 			<Field {id} label={v.label + (v.required ? ' *' : '')} error={errors[v.name]} hint={hint(v)}>
 				{#if v.kind === 'bool'}
-					<NativeSelect {id} class={sel} bind:value={values[v.name]} aria-invalid={!!errors[v.name]}>
+					<NativeSelect {id} class="w-full" bind:value={values[v.name]} aria-invalid={!!errors[v.name]}>
 						<option value="true">On</option>
 						<option value="false">Off</option>
 					</NativeSelect>
 				{:else if v.kind === 'enum'}
-					<NativeSelect {id} class={sel} bind:value={values[v.name]} aria-invalid={!!errors[v.name]}>
+					<NativeSelect {id} class="w-full" bind:value={values[v.name]} aria-invalid={!!errors[v.name]}>
 						{#each v.options ?? [] as o}<option value={o}>{o}</option>{/each}
 					</NativeSelect>
 				{:else}

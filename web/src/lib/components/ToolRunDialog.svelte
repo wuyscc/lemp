@@ -61,7 +61,6 @@
 		}
 	}
 
-	const sel = 'h-9 w-full border border-input bg-transparent px-2 text-sm';
 	const check = 'flex items-start gap-2 text-sm';
 </script>
 
@@ -76,7 +75,7 @@
 				{#if a.type === 'domain'}
 					<Field id="t-domain" label={a.label} error={errors.domain} hint={a.help}>
 						{#if tool.site === 'existing'}
-							<NativeSelect id="t-domain" class={sel} bind:value={f.domain} aria-invalid={errors.domain ? 'true' : undefined}>
+							<NativeSelect id="t-domain" class="w-full" bind:value={f.domain} aria-invalid={errors.domain ? 'true' : undefined}>
 								<option value="">Choose a site</option>
 								{#each sites as d}<option value={d}>{d}</option>{/each}
 							</NativeSelect>
@@ -86,7 +85,7 @@
 					</Field>
 				{:else if a.type === 'php'}
 					<Field id="t-php" label={a.label} error={errors.php} hint={a.help}>
-						<NativeSelect id="t-php" class={sel} bind:value={f.php}>
+						<NativeSelect id="t-php" class="w-full" bind:value={f.php}>
 							<option value="">Default</option>
 							{#each a.options ?? [] as v}<option value={v}>{v}</option>{/each}
 						</NativeSelect>
@@ -127,7 +126,7 @@
 							{#each a.fields ?? [] as s (s.key)}
 								{#if s.kind === 'onoff'}
 									<Field id="t-s-{s.key}" label={s.key} error={errors[`settings.${s.key}`]}>
-										<NativeSelect id="t-s-{s.key}" class={sel} bind:value={f.settings[s.key]}>
+										<NativeSelect id="t-s-{s.key}" class="w-full" bind:value={f.settings[s.key]}>
 											<option value="">Unchanged</option>
 											<option value="On">On</option>
 											<option value="Off">Off</option>

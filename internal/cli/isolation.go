@@ -40,7 +40,11 @@ func newIsolationCmd(h Host) *cobra.Command {
 	enable := &cobra.Command{
 		Use:   "enable",
 		Short: "run nginx as " + isolation.WebUser + " and prepare PHP, once per server",
-		Args:  cobra.NoArgs,
+		Long: "Run nginx as " + isolation.WebUser + " (also in group nginx) and prepare PHP, once per server.\n\n" +
+			"Existing sites stay readable through the nginx group, but a file owned by nginx\n" +
+			"with an owner-only mode (0600, 0700) is no longer served: give it group read\n" +
+			"(chmod g+r) or run 'meow site fix'.",
+		Args: cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err

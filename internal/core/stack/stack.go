@@ -260,6 +260,7 @@ func (s *Stack) PMA() *pma.Manager {
 		Vhosts:     site.In(s.Layout),
 		Txn:        s.Txn(),
 		Login:      s.Login(),
+		State:      s.opts.State,
 		DefaultPHP: s.DefaultPHP(),
 	}
 }
@@ -348,7 +349,6 @@ func (s *Stack) Site() *site.Manager {
 		DB:      dbProv,
 		DBOwned: dbOwned,
 		Creds:   creds,
-		PMA:      s.PMA(),
 		Accounts: s.opts.Accounts,
 		Lookup:   s.opts.Lookup,
 	}
@@ -541,9 +541,9 @@ func (s *Stack) PHPShow(ver string) ([]php.KV, error) {
 
 var _ ExtrasTarget = (*Stack)(nil)
 
-// InstallPMA installs phpMyAdmin.
-func (s *Stack) InstallPMA(ctx context.Context) error {
-	return s.PMA().Install(ctx)
+// InstallPMA installs phpMyAdmin on domain.
+func (s *Stack) InstallPMA(ctx context.Context, domain string) error {
+	return s.PMA().Install(ctx, domain)
 }
 
 // InstallComposer installs Composer using phpVer.

@@ -251,13 +251,11 @@ func (s *Server) runCoreTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writ
 	case rpc.ToolComposerInstall:
 		return stk.Composer().Install(ctx, stk.DefaultPHP())
 	case rpc.ToolPMAInstall:
-		return stk.PMA().Install(ctx)
+		return stk.PMA().Install(ctx, a.Domain)
 	case rpc.ToolPMARemove:
 		pmaMgr := stk.PMA()
 		pmaMgr.ConfirmRemove = true
 		return pmaMgr.Remove(ctx)
-	case rpc.ToolPMAAttach:
-		return stk.PMA().Attach(ctx, a.Domain)
 	case rpc.ToolWPInstall:
 		ver := a.PHP
 		if ver == "" {

@@ -60,21 +60,6 @@ func (s *fakeSvc) Restart(_ context.Context, svc string) error {
 	return nil
 }
 
-type fakePMA struct {
-	installed  bool
-	defaultPHP string
-	snippets   string
-}
-
-func (p *fakePMA) Installed() bool { return p.installed }
-func (p *fakePMA) EnsureSnippet(phpVer string) (string, error) {
-	name := "pma.conf"
-	if phpVer != "" && phpVer != p.defaultPHP {
-		name = "pma-" + phpVer + ".conf"
-	}
-	return filepath.Join(p.snippets, name), nil
-}
-
 type fakeDB struct {
 	calls []string
 }
@@ -94,7 +79,6 @@ type testEnv struct {
 	runner *sys.Fake
 	distro *fakeDistro
 	svc    *fakeSvc
-	pma    *fakePMA
 	out    bytes.Buffer
 	errOut bytes.Buffer
 	mgr    *Manager
@@ -135,7 +119,6 @@ func newTestEnv(t *testing.T, dryRun bool) *testEnv {
 			{Ver: "8.2", FPMService: "php8.2-fpm", IniDir: filepath.Join(tmp, "etc/php/8.2/fpm/conf.d")},
 		},
 	}
-	te.pma = &fakePMA{defaultPHP: "8.3", snippets: lay.Snippets()}
 	te.mgr = &Manager{
 		Runner: runner,
 		UI:     u,
@@ -149,7 +132,6 @@ func newTestEnv(t *testing.T, dryRun bool) *testEnv {
 			Layout: lay,
 			Txn:    tx,
 		},
-		PMA: te.pma,
 	}
 	return te
 }

@@ -29,7 +29,7 @@ var AllExtras = []string{"pma", "composer", "wp", "laravel", "certbot", "panel"}
 
 // ExtrasTarget executes individual optional extras during RunExtras.
 type ExtrasTarget interface {
-	InstallPMA(ctx context.Context) error
+	InstallPMA(ctx context.Context, domain string) error
 	InstallComposer(ctx context.Context, phpVer string) error
 	InstallCertbot(ctx context.Context) error
 	InstallWP(ctx context.Context, domain, phpVer string) error
@@ -125,7 +125,7 @@ func PrepareExtras(list []string, p *ui.Prompter) (PreparedExtras, error) {
 		}
 		choice := PreparedExtra{Name: name}
 		switch name {
-		case "wp", "laravel", "panel":
+		case "wp", "laravel", "panel", "pma":
 			if p == nil {
 				return PreparedExtras{}, ui.ErrNoInput
 			}
@@ -148,7 +148,7 @@ func PrepareExtras(list []string, p *ui.Prompter) (PreparedExtras, error) {
 			}
 			names := []string{choice.Domain}
 			// The WordPress and Laravel vhosts also serve a www alias.
-			if name != "panel" {
+			if name != "panel" && name != "pma" {
 				names = append(names, "www."+choice.Domain)
 			}
 			for _, serverName := range names {
@@ -210,7 +210,7 @@ func (e PreparedExtra) install(ctx context.Context, phpVer string, target Extras
 	}
 	switch e.Name {
 	case "pma":
-		return target.InstallPMA(ctx)
+		return target.InstallPMA(ctx, e.Domain)
 	case "composer":
 		return target.InstallComposer(ctx, phpVer)
 	case "certbot":

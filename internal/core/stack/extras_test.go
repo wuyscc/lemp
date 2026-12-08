@@ -127,8 +127,8 @@ type fakeTarget struct {
 	err    error
 }
 
-func (f *fakeTarget) InstallPMA(context.Context) error {
-	f.called = append(f.called, "pma")
+func (f *fakeTarget) InstallPMA(_ context.Context, domain string) error {
+	f.called = append(f.called, "pma:"+domain)
 	return f.err
 }
 
@@ -159,6 +159,7 @@ func (f *fakeTarget) InstallPanel(_ context.Context, domain string) error {
 
 func TestRunAllExtras(t *testing.T) {
 	env := map[string]string{
+		"MEOW_PMA_DOMAIN":     "pma.example.com",
 		"MEOW_WP_DOMAIN":      "blog.example.com",
 		"MEOW_LARAVEL_DOMAIN": "app.example.com",
 		"MEOW_PANEL_DOMAIN":   "panel.example.com",
@@ -170,7 +171,7 @@ func TestRunAllExtras(t *testing.T) {
 		t.Fatalf("RunExtras failed: %v", err)
 	}
 	want := []string{
-		"pma",
+		"pma:pma.example.com",
 		"composer:8.3",
 		"wp:blog.example.com:8.3",
 		"laravel:app.example.com:8.3",
@@ -212,7 +213,7 @@ func TestRunDryRunCertbotAndErrors(t *testing.T) {
 	}
 
 	hookErr := errors.New("boom")
-	if err := RunExtras(context.Background(), []string{"pma"}, "8.3", nil, nil, &fakeTarget{err: hookErr}); !errors.Is(err, hookErr) {
+	if err := RunExtras(context.Background(), []string{"composer"}, "8.3", nil, nil, &fakeTarget{err: hookErr}); !errors.Is(err, hookErr) {
 		t.Fatalf("expected target error, got %v", err)
 	}
 

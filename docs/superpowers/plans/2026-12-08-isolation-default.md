@@ -240,11 +240,11 @@ location ^~ /.well-known/acme-challenge/ { auth_basic off; root /var/lib/meow-le
 - Produces: `func (m *Manager) Install(ctx context.Context, domain string) error`; state key `pma_domain`.
 - System user `meow-pma` (no shell); pool file `meow_pma.conf` (an underscore can never be a domain); `config.inc.php` `root:meow-pma 0640`; `/var/lib/phpmyadmin` and its sessions owned by `meow-pma`, `0700`.
 
-- [ ] **Step 1: Failing tests:** `meow pma install` without `--domain` asks when interactive and errors otherwise; a domain that already has a vhost or registry entry is refused with nothing changed; the vhost keeps basic auth and the denied paths of the old snippet and passes the ACME location without auth; running install again with another domain moves it; `pma remove` deletes vhost, pool and user; `pma attach` is unknown.
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Implement. The summary prints the URL and `meow ssl enable <domain>`, because the login travels in clear text until then.
-- [ ] **Step 4:** Tests pass. Add to `tests/real/isolation/check.sh`: a site user cannot read `config.inc.php` or the phpMyAdmin sessions, or connect to its socket; `meow ssl enable` accepts the domain's vhost.
-- [ ] **Step 5:** Commit `feat(cli)!: serve phpMyAdmin from its own domain`.
+- [x] **Step 1: Failing tests:** `meow pma install` without `--domain` asks when interactive and errors otherwise; a domain that already has a vhost or registry entry is refused with nothing changed; the vhost keeps basic auth and the denied paths of the old snippet and passes the ACME location without auth; running install again with another domain moves it; `pma remove` deletes vhost, pool and user; `pma attach` is unknown.
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Implement. The summary prints the URL and `meow ssl enable <domain>`, because the login travels in clear text until then.
+- [x] **Step 4:** Tests pass. Add to `tests/real/isolation/check.sh`: a site user cannot read `config.inc.php` or the phpMyAdmin sessions, or connect to its socket; `meow ssl enable` accepts the domain's vhost.
+- [x] **Step 5:** Commit `feat(cli)!: serve phpMyAdmin from its own domain`.
 
 ### Task 11: phpMyAdmin in panel Tools
 

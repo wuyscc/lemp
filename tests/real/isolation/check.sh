@@ -556,5 +556,24 @@ else
   fail "panel.test account creation failed"
 fi
 
+# phpMyAdmin isolation check (if installed on the container)
+if [ -f /usr/share/phpmyadmin/config.inc.php ]; then
+  if as "$UB" cat /usr/share/phpmyadmin/config.inc.php >/dev/null 2>&1; then
+    fail "c.test user can read phpMyAdmin config.inc.php"
+  else
+    pass "c.test user cannot read phpMyAdmin config.inc.php"
+  fi
+  if as "$UB" ls /var/lib/phpmyadmin/sessions >/dev/null 2>&1; then
+    fail "c.test user can read phpMyAdmin sessions"
+  else
+    pass "c.test user cannot read phpMyAdmin sessions"
+  fi
+  if as "$UB" sh -c 'php -r "exit(@stream_socket_client(\"unix:///run/php/meow-pma.sock\") ? 0 : 1);"' 2>/dev/null; then
+    fail "c.test user can connect to phpMyAdmin socket"
+  else
+    pass "c.test user cannot connect to phpMyAdmin socket"
+  fi
+fi
+
 echo "--- $passes passed, $fails failed"
 [ $fails -eq 0 ]

@@ -1,6 +1,6 @@
 //lint:file-ignore ST1005 error texts match the bash oracle (init/modules/pma.sh)
 
-// Package pma manages phpMyAdmin at /pma behind nginx basic auth.
+// Package pma manages phpMyAdmin on its own domain behind nginx basic auth.
 package pma
 
 import (
@@ -19,10 +19,12 @@ import (
 	"regexp"
 	"strings"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/render"
 	"meow/internal/core/stack/login"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/core/ui"
@@ -30,6 +32,15 @@ import (
 )
 
 const (
+	// User is the dedicated system account for phpMyAdmin.
+	User = "meow-pma"
+
+	// PoolFile is the PHP-FPM pool filename for phpMyAdmin (underscore cannot be a domain).
+	PoolFile = "meow_pma.conf"
+
+	// StateKey is the installer state key storing phpMyAdmin's domain.
+	StateKey = "pma_domain"
+
 	defaultDir    = "/usr/share/phpmyadmin"
 	defaultVarDir = "/var/lib/phpmyadmin"
 	versionURL    = "https://www.phpmyadmin.net/home_page/version.json"
@@ -45,10 +56,18 @@ type HTTPDoer interface {
 // Distro is what pma needs from the distro adapter.
 type Distro interface {
 	PHPSock(ver string) string
+	PHPPoolFile(ver string) string
+	PHPFPMService(ver string) string
 	SELinuxPath(ctx context.Context, dir, typ string) error
 }
 
-// Manager installs, attaches, and removes phpMyAdmin.
+// Accounts creates and removes the dedicated phpMyAdmin system user.
+type Accounts interface {
+	AddPMA(ctx context.Context) error
+	RemovePMA(ctx context.Context) error
+}
+
+// Manager installs and removes phpMyAdmin on its own domain.
 type Manager struct {
 	Dir           string // default /usr/share/phpmyadmin
 	VarDir        string // default /var/lib/phpmyadmin
@@ -63,9 +82,11 @@ type Manager struct {
 	Vhosts        site.Vhosts
 	Txn           *txn.Txn
 	Login         *login.Manager
+	State         state.Store
 	DefaultPHP    string
-	WebUser       string // default nginx.WebUser
-	ConfirmRemove bool   // skip interactive REMOVE confirmation prompt
+	WebUser       string // default isolation.WebUser
+	Accounts      Accounts
+	ConfirmRemove bool // skip interactive REMOVE confirmation prompt
 	Rand          io.Reader
 }
 
@@ -95,7 +116,33 @@ func (m *Manager) webUser() string {
 	if m.WebUser != "" {
 		return m.WebUser
 	}
-	return nginx.WebUser
+	return isolation.WebUser
+}
+
+func (m *Manager) poolPath() string {
+	if m.Distro == nil || m.DefaultPHP == "" {
+		return ""
+	}
+	poolDir := filepath.Dir(m.Distro.PHPPoolFile(m.DefaultPHP))
+	if m.Root != "" {
+		poolDir = filepath.Join(m.Root, poolDir)
+	}
+	return filepath.Join(poolDir, PoolFile)
+}
+
+func (m *Manager) sockPath() string {
+	sockDir := "/run/php"
+	if m.Distro != nil && m.DefaultPHP != "" {
+		sockDir = filepath.Dir(m.Distro.PHPSock(m.DefaultPHP))
+	}
+	return filepath.Join(sockDir, "meow-pma.sock")
+}
+
+func (m *Manager) fpmService() string {
+	if m.Distro != nil && m.DefaultPHP != "" {
+		return m.Distro.PHPFPMService(m.DefaultPHP)
+	}
+	return ""
 }
 
 func (m *Manager) ui() *ui.UI {
@@ -126,52 +173,59 @@ func (m *Manager) cmdRunner(desc string) sys.Runner {
 	})
 }
 
+func (m *Manager) ensureUser(ctx context.Context) error {
+	if m.Accounts != nil {
+		return m.Accounts.AddPMA(ctx)
+	}
+	return sys.EnsureSystemUser(ctx, m.cmdRunner("Creating "+User+" user"), User, "")
+}
+
+func (m *Manager) removeUser(ctx context.Context) error {
+	if m.Accounts != nil {
+		return m.Accounts.RemovePMA(ctx)
+	}
+	return sys.RemoveSystemUser(ctx, m.cmdRunner("Removing "+User+" user"), User)
+}
+
 // Installed reports whether phpMyAdmin's index.php exists.
 func (m *Manager) Installed() bool {
 	st, err := os.Stat(filepath.Join(m.dir(), "index.php"))
 	return err == nil && !st.IsDir()
 }
 
-// EnsureSnippet renders and writes the /pma nginx snippet for phpVer and
-// returns its path.
-func (m *Manager) EnsureSnippet(phpVer string) (string, error) {
-	dir := m.Layout.Snippets()
-	f := filepath.Join(dir, "pma.conf")
-	if phpVer != m.DefaultPHP {
-		f = filepath.Join(dir, "pma-"+phpVer+".conf")
+// Install downloads, verifies, unpacks, and configures phpMyAdmin on its own
+// domain with a dedicated system user and PHP-FPM pool.
+func (m *Manager) Install(ctx context.Context, domain string) error {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if !site.ValidDomain(domain) {
+		return errors.New("Usage: meow pma install --domain DOMAIN")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	sock := ""
-	if m.Distro != nil {
-		sock = m.Distro.PHPSock(phpVer)
-	}
-	body, err := render.FS(templates.FS, "pma.conf", map[string]string{
-		"SOCK":     sock,
-		"HTPASSWD": m.Layout.Htpasswd("pma"),
-	})
-	if err != nil {
-		return "", err
-	}
-	if err := sys.WriteFile(f, []byte(body), 0o644); err != nil {
-		return "", err
-	}
-	return f, nil
-}
 
-// Install downloads, verifies, unpacks, and configures phpMyAdmin, creates its
-// basic-auth login if missing, and ensures the default PHP snippet.
-func (m *Manager) Install(ctx context.Context) error {
+	prevDomain := m.State.Get(StateKey)
+	if domain != prevDomain {
+		if _, err := os.Stat(m.Layout.Vhost(domain)); err == nil {
+			return fmt.Errorf("a vhost already exists for %s", domain)
+		}
+	}
+	if _, ok, err := isolation.RegistryAt(m.Root).Get(domain); err != nil {
+		return err
+	} else if ok {
+		return fmt.Errorf("%s is already a registered site", domain)
+	}
+
 	u := m.ui()
 	pmaDir := m.dir()
 	varDir := m.varDir()
 	ht := m.Layout.Htpasswd("pma")
 
-	if u.DrySkip(fmt.Sprintf("install phpMyAdmin to %s, htpasswd %s", pmaDir, ht)) {
+	if u.DrySkip(fmt.Sprintf("install phpMyAdmin on %s (%s, htpasswd %s)", domain, pmaDir, ht)) {
 		return nil
 	}
 	u.Title("phpMyAdmin")
+
+	if err := m.ensureUser(ctx); err != nil {
+		return err
+	}
 
 	if m.Installed() {
 		u.OK("phpMyAdmin already installed - keeping it")
@@ -192,7 +246,69 @@ func (m *Manager) Install(ctx context.Context) error {
 		}
 	}
 
-	if _, err := m.EnsureSnippet(m.DefaultPHP); err != nil {
+	sock := m.sockPath()
+	poolBody, err := render.FS(templates.FS, "pool-pma.conf", map[string]string{
+		"SOCK":    sock,
+		"WEBUSER": m.webUser(),
+		"DIR":     defaultDir,
+		"VARDIR":  defaultVarDir,
+	})
+	if err != nil {
+		return err
+	}
+	vhostBody, err := render.FS(templates.FS, "pma-vhost.conf", map[string]string{
+		"DOMAIN":   domain,
+		"DIR":      defaultDir,
+		"HTPASSWD": ht,
+		"SOCK":     sock,
+	})
+	if err != nil {
+		return err
+	}
+
+	poolPath := m.poolPath()
+	newVhost := m.Layout.Vhost(domain)
+	snap := []string{newVhost}
+	if poolPath != "" {
+		snap = append(snap, poolPath)
+	}
+	if prevDomain != "" && prevDomain != domain {
+		snap = append(snap, m.Layout.Vhost(prevDomain))
+	}
+
+	if err := m.Txn.Begin(snap...); err != nil {
+		return err
+	}
+	if poolPath != "" {
+		if err := os.MkdirAll(filepath.Dir(poolPath), 0o755); err != nil {
+			_ = m.Txn.Rollback()
+			return err
+		}
+		if err := sys.WriteFile(poolPath, []byte(poolBody), 0o644); err != nil {
+			_ = m.Txn.Rollback()
+			return err
+		}
+	}
+	if err := m.Vhosts.Write(domain, "pma", m.DefaultPHP, pmaDir, vhostBody); err != nil {
+		_ = m.Txn.Rollback()
+		return err
+	}
+	if prevDomain != "" && prevDomain != domain {
+		if err := os.Remove(m.Layout.Vhost(prevDomain)); err != nil && !os.IsNotExist(err) {
+			_ = m.Txn.Rollback()
+			return err
+		}
+	}
+
+	services := []string{"nginx"}
+	if svc := m.fpmService(); svc != "" {
+		services = []string{svc, "nginx"}
+	}
+	if err := m.Txn.Commit(ctx, false, services...); err != nil {
+		return err
+	}
+
+	if err := m.State.Set(StateKey, domain); err != nil {
 		return err
 	}
 
@@ -201,8 +317,9 @@ func (m *Manager) Install(ctx context.Context) error {
 		credsPath = m.Login.Store.Path
 	}
 	u.Summary("phpMyAdmin",
+		"URL", "http://"+domain+"/",
 		"Login", fmt.Sprintf("pma (password in %s)", credsPath),
-		"Next", "meow pma attach DOMAIN",
+		"Next", "meow ssl enable "+domain,
 	)
 	return nil
 }
@@ -247,10 +364,14 @@ func (m *Manager) downloadAndConfigure(ctx context.Context, pmaDir, varDir strin
 	u.OK("phpMyAdmin checksum verified")
 
 	tmpDir := filepath.Join(varDir, "tmp")
+	sessDir := filepath.Join(varDir, "sessions")
 	if err := os.MkdirAll(pmaDir, 0o755); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(sessDir, 0o700); err != nil {
 		return err
 	}
 	if err := m.run(ctx, "Unpacking phpMyAdmin", sys.Cmd{
@@ -276,18 +397,20 @@ $cfg['Servers'][$i]['host'] = 'localhost';
 $cfg['Servers'][$i]['AllowNoPassword'] = false;
 $cfg['TempDir'] = '/var/lib/phpmyadmin/tmp';
 `, secret)
-	if err := sys.WriteFile(filepath.Join(pmaDir, "config.inc.php"), []byte(cfg), 0o640); err != nil {
+	cfgPath := filepath.Join(pmaDir, "config.inc.php")
+	if err := sys.WriteFile(cfgPath, []byte(cfg), 0o640); err != nil {
 		return err
 	}
 
-	webUser := m.webUser()
-	if err := sys.SetWebTreePerms(ctx, m.cmdRunner("Setting permissions on "+pmaDir), pmaDir, "root", webUser, "750", "640"); err != nil {
+	if err := sys.SetWebTreePerms(ctx, m.cmdRunner("Setting permissions on "+pmaDir), pmaDir, "root", User, "750", "640"); err != nil {
 		return err
 	}
-	if err := sys.ChownR(ctx, m.cmdRunner("Setting ownership on "+tmpDir), tmpDir, webUser, webUser); err != nil {
+	if err := sys.ChownR(ctx, m.cmdRunner("Setting ownership on "+varDir), varDir, User, User); err != nil {
 		return err
 	}
-	if err := m.run(ctx, "Setting permissions on "+tmpDir, sys.Cmd{Name: "chmod", Args: []string{"770", tmpDir}}); err != nil {
+	if err := m.run(ctx, "Setting permissions on "+varDir, sys.Cmd{
+		Name: "chmod", Args: []string{"0700", varDir, tmpDir, sessDir},
+	}); err != nil {
 		return err
 	}
 	if m.Distro != nil {
@@ -359,70 +482,15 @@ func (m *Manager) downloadAndHash(ctx context.Context, url, dest string) (string
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Attach adds the /pma snippet include to an existing meow-lemp vhost.
-func (m *Manager) Attach(ctx context.Context, domain string) error {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	if !site.ValidDomain(domain) {
-		return errors.New("Usage: meow pma attach DOMAIN")
-	}
-	conf := m.Layout.Vhost(domain)
-	if _, err := os.Stat(conf); err != nil {
-		return fmt.Errorf("No site %s. Create it first: meow site add %s", domain, domain)
-	}
-	if !m.Vhosts.IsOurs(domain) {
-		return fmt.Errorf("%s was not made by meow-lemp.", conf)
-	}
-	if _, isolated, err := site.IsolatedSite(m.Root, m.Vhosts, domain); err != nil {
-		return err
-	} else if isolated {
-		return fmt.Errorf("%s is an isolated site: phpMyAdmin under its domain would share its origin with the site's own code, which could then read and drive a logged-in phpMyAdmin session. Attach /pma to an ordinary site instead.", domain)
-	}
-	phpv, err := m.Vhosts.Get(domain, "php")
-	if err != nil {
-		return err
-	}
-	if phpv == "" {
-		return fmt.Errorf("%s runs no PHP, so it cannot serve /pma.", domain)
-	}
-	if !m.Installed() {
-		return errors.New("phpMyAdmin is not installed. Run 'meow pma install' first.")
-	}
-	u := m.ui()
-	if u.DrySkip("attach /pma to " + domain) {
-		return nil
-	}
-	snip, err := m.EnsureSnippet(phpv)
-	if err != nil {
-		return err
-	}
-	if m.Vhosts.IncludeHas(domain, snip) {
-		u.OK("%s already has /pma", domain)
-		return nil
-	}
-	if err := m.Txn.Begin(conf); err != nil {
-		return err
-	}
-	if err := m.Vhosts.IncludeAdd(domain, snip); err != nil {
-		_ = m.Txn.Rollback()
-		return err
-	}
-	if err := m.Txn.Commit(ctx, false, "nginx"); err != nil {
-		return err
-	}
-	u.OK("phpMyAdmin is at http://%s/pma/", domain)
-	return nil
-}
-
-// Remove prompts for confirmation, strips /pma includes from all managed
-// vhosts, deletes snippets and htpasswd inside an nginx transaction, and
-// removes the phpMyAdmin directories.
+// Remove prompts for confirmation, deletes phpMyAdmin's vhost, pool, and
+// htpasswd inside a transaction, clears its files, and removes meow-pma.
 func (m *Manager) Remove(ctx context.Context) error {
 	u := m.ui()
 	if !m.ConfirmRemove {
 		if m.Prompter == nil {
 			return ui.ErrNoInput
 		}
-		ok, err := m.Prompter.AskYN("REMOVE", "Remove phpMyAdmin and its /pma login?", false)
+		ok, err := m.Prompter.AskYN("REMOVE", "Remove phpMyAdmin and its login?", false)
 		if err != nil {
 			return err
 		}
@@ -435,51 +503,57 @@ func (m *Manager) Remove(ctx context.Context) error {
 		return nil
 	}
 
-	sites, err := m.Vhosts.List()
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	confs := make([]string, 0, len(sites))
-	for _, d := range sites {
-		confs = append(confs, m.Layout.Vhost(d))
-	}
-	snippets, _ := filepath.Glob(filepath.Join(m.Layout.Snippets(), "pma*.conf"))
+	domain := m.State.Get(StateKey)
 	ht := m.Layout.Htpasswd("pma")
+	poolPath := m.poolPath()
 
-	snap := make([]string, 0, len(confs)+len(snippets)+1)
-	snap = append(snap, confs...)
-	snap = append(snap, snippets...)
+	var snap []string
+	if domain != "" {
+		snap = append(snap, m.Layout.Vhost(domain))
+	}
+	if poolPath != "" {
+		snap = append(snap, poolPath)
+	}
 	snap = append(snap, ht)
 
 	if err := m.Txn.Begin(snap...); err != nil {
 		return err
 	}
-	for _, d := range sites {
-		if len(snippets) > 0 {
-			if err := m.Vhosts.IncludeRemove(d, snippets...); err != nil {
-				_ = m.Txn.Rollback()
-				return err
-			}
+	if domain != "" {
+		if err := os.Remove(m.Layout.Vhost(domain)); err != nil && !os.IsNotExist(err) {
+			_ = m.Txn.Rollback()
+			return err
+		}
+	}
+	if poolPath != "" {
+		if err := os.Remove(poolPath); err != nil && !os.IsNotExist(err) {
+			_ = m.Txn.Rollback()
+			return err
 		}
 	}
 	if err := os.Remove(ht); err != nil && !os.IsNotExist(err) {
 		_ = m.Txn.Rollback()
 		return err
 	}
-	for _, s := range snippets {
-		if err := os.Remove(s); err != nil && !os.IsNotExist(err) {
-			_ = m.Txn.Rollback()
-			return err
-		}
+
+	services := []string{"nginx"}
+	if svc := m.fpmService(); svc != "" {
+		services = []string{svc, "nginx"}
 	}
-	if err := m.Txn.Commit(ctx, false, "nginx"); err != nil {
+	if err := m.Txn.Commit(ctx, false, services...); err != nil {
 		return err
 	}
 
+	if err := m.State.Set(StateKey, ""); err != nil {
+		return err
+	}
 	if err := clearInstallDir(m.dir()); err != nil {
 		return err
 	}
 	if err := clearInstallDir(m.varDir()); err != nil {
+		return err
+	}
+	if err := m.removeUser(ctx); err != nil {
 		return err
 	}
 	u.OK("phpMyAdmin removed")

@@ -115,12 +115,6 @@ type DBProvisioner interface {
 	Provision(ctx context.Context, name string) (db.Provisioned, error)
 }
 
-// PMA is what site management needs from the phpMyAdmin module.
-type PMA interface {
-	Installed() bool
-	EnsureSnippet(phpVer string) (string, error)
-}
-
 // Site describes a provisioned site passed to AppHook and returned in AddResult.
 type Site struct {
 	Domain  string
@@ -183,7 +177,6 @@ type Manager struct {
 	DB      DBProvisioner
 	DBOwned db.Ownership
 	Creds   *secrets.Store
-	PMA     PMA
 
 	Isolation *isolation.Host                             // nil: isolated sites are unavailable
 	Accounts  isolation.Accounts                          // nil = the local Provisioner

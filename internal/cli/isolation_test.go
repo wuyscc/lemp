@@ -113,3 +113,20 @@ func TestAppInstallRemovedFlags(t *testing.T) {
 		t.Error("an account was created")
 	}
 }
+
+func TestPMACommandFlags(t *testing.T) {
+	root, r := setupIsolationRoot(t)
+	h := testHost(root, nil, false, r)
+
+	// Non-interactive `meow pma install` without --domain errors.
+	code, out, errs := runWith(h, "pma", "install")
+	if code == 0 || !strings.Contains(out+errs, "no input available") {
+		t.Errorf("non-interactive pma install: code=%d out=%q err=%q", code, out, errs)
+	}
+
+	// `meow pma attach` is no longer a command.
+	code, out, errs = runWith(h, "pma", "attach", "a.example.com")
+	if !strings.Contains(out+errs, "install | remove") || strings.Contains(out+errs, "attach /pma") {
+		t.Errorf("pma attach should be unknown: code=%d out=%q err=%q", code, out, errs)
+	}
+}

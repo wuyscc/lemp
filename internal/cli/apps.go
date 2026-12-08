@@ -1,55 +1,67 @@
 package cli
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/site"
+	"meow/internal/core/ui"
 )
 
 func newPMACmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "pma",
-		Short:   "install | remove | attach DOMAIN   phpMyAdmin at /pma, behind a generated htpasswd login",
+		Short:   "install | remove   phpMyAdmin on its own domain, behind a generated htpasswd login",
 		GroupID: groupApps,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
 
-	root.AddCommand(
-		&cobra.Command{
-			Use:   "install",
-			Short: "install phpMyAdmin",
-			Args:  cobra.NoArgs,
-			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
-				if _, err := e.loadInstalled(); err != nil {
-					return err
-				}
-				return e.stack.PMA().Install(e.ctx)
-			}),
-		},
-		&cobra.Command{
-			Use:   "remove",
-			Short: "remove phpMyAdmin",
-			Args:  cobra.NoArgs,
-			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
-				if _, err := e.loadInstalled(); err != nil {
-					return err
-				}
-				return e.stack.PMA().Remove(e.ctx)
-			}),
-		},
-		&cobra.Command{
-			Use:   "attach DOMAIN",
-			Short: "attach /pma to an existing site",
-			Args:  cobra.ExactArgs(1),
-			RunE: cliRun(h, func(e *cliEnv, args []string) error {
-				if _, err := e.loadInstalled(); err != nil {
-					return err
-				}
-				return e.stack.PMA().Attach(e.ctx, args[0])
-			}),
-		},
-	)
+	install := &cobra.Command{
+		Use:   "install",
+		Short: "install phpMyAdmin",
+		Args:  cobra.NoArgs,
+	}
+	domain := install.Flags().String("domain", "", "domain for phpMyAdmin")
+	install.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
+		if _, err := e.loadInstalled(); err != nil {
+			return err
+		}
+		d := *domain
+		if d == "" {
+			raw, err := e.prompter.AskQuestion(ui.Question{
+				Name: "PMA_DOMAIN",
+				Text: "Domain for phpMyAdmin",
+				Validate: func(s string) error {
+					if !site.ValidDomain(strings.ToLower(strings.TrimSpace(s))) {
+						return fmt.Errorf("enter a valid domain, such as pma.example.com")
+					}
+					return nil
+				},
+			})
+			if err != nil {
+				return err
+			}
+			d = raw
+		}
+		return e.stack.PMA().Install(e.ctx, d)
+	})
+
+	remove := &cobra.Command{
+		Use:   "remove",
+		Short: "remove phpMyAdmin",
+		Args:  cobra.NoArgs,
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
+			if _, err := e.loadInstalled(); err != nil {
+				return err
+			}
+			return e.stack.PMA().Remove(e.ctx)
+		}),
+	}
+
+	root.AddCommand(install, remove)
 	return root
 }
 

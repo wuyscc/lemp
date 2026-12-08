@@ -132,7 +132,7 @@ func (s *Server) siteCreate(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "user", Message: "invalid system user name"}
 	}
 	if !s.isolationHost().Enabled() {
-		return nil, errf(rpc.CodeIsolationOff, "run 'sudo meow isolation enable' first")
+		return nil, errf(rpc.CodeIsolationOff, "run 'sudo meow install' first")
 	}
 	e, paths, err := s.siteManager().Prepare(ctx, a.Domain, a.User)
 	if err != nil {

@@ -128,7 +128,7 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 				args = append(args, "--extras-only")
 			} else {
 				files["etc/os-release"] = "ID=ubuntu\nVERSION_ID=\"24.04\"\n"
-				files["etc/nginx/nginx.conf"] = "worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"
+				files["etc/nginx/nginx.conf"] = "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"
 				files["var/cache/meow-lemp/php.ubuntu24.rows"] = "8.4|false|2030-12-31|2024-11-21|y\n8.3|false|2030-12-31|2023-11-23|y\n"
 				for _, php := range []string{"8.4", "8.3"} {
 					files["etc/php/"+php+"/fpm/pool.d/www.conf"] = "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n"

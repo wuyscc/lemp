@@ -87,7 +87,7 @@ func helperErr(err error) error {
 	case rpc.CodeNoCert:
 		return api.Err(fiber.StatusUnprocessableEntity, "no_certificate", "HTTPS needs an installed certificate for this domain")
 	case rpc.CodeIsolationOff:
-		return api.Err(fiber.StatusUnprocessableEntity, "isolation_off", "isolation is not enabled; run 'sudo meow isolation enable' first")
+		return api.Err(fiber.StatusUnprocessableEntity, "isolation_off", "isolation is not enabled; run 'sudo meow install' first")
 	case rpc.CodeSiteFilesExist:
 		return api.FieldErr("domain", "folder in /meow already has files; move or delete them first")
 	case rpc.CodeUserTaken:

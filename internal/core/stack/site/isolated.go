@@ -96,7 +96,7 @@ func (m *Manager) accounts() isolation.Accounts {
 // vhost or PHP pool behind.
 func (m *Manager) Prepare(ctx context.Context, domain, wantUser string) (isolation.Entry, isolation.Paths, error) {
 	if m.Isolation == nil || !m.Isolation.Enabled() {
-		return isolation.Entry{}, isolation.Paths{}, errors.New("Run 'sudo meow isolation enable' first.")
+		return isolation.Entry{}, isolation.Paths{}, errors.New("Run 'sudo meow install' first.")
 	}
 	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
 		return isolation.Entry{}, isolation.Paths{}, err
@@ -188,7 +188,7 @@ func (m *Manager) isolatedPools(domain string) ([]string, error) {
 // public_html, so the same command can be run again.
 func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, siteType, phpv, conf string) (AddResult, error) {
 	if m.Isolation == nil || !m.Isolation.Enabled() {
-		return AddResult{}, errors.New("Run 'sudo meow isolation enable' first.")
+		return AddResult{}, errors.New("Run 'sudo meow install' first.")
 	}
 	if m.Txn == nil {
 		return AddResult{}, errors.New("transaction manager is required")

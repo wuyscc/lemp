@@ -3,6 +3,7 @@ package stack
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -196,7 +197,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 
 		// Pre-create nginx.conf and php pool so nginx/php/tune steps find them in temp root
 		for rel, body := range map[string]string{
-			"etc/nginx/nginx.conf":                   "worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
+			"etc/nginx/nginx.conf":                   "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
 			"etc/php/8.3/fpm/pool.d/www.conf":        "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n",
 			"etc/mysql/mariadb.conf.d/50-server.cnf": "[mysqld]\n",
 		} {
@@ -264,7 +265,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		if err := os.MkdirAll(filepath.Dir(conf), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(conf, []byte("worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"), 0o644); err != nil {
+		if err := os.WriteFile(conf, []byte("user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		st := state.Store{Root: tmp, Version: "0.0.0-test"}
@@ -365,7 +366,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		seedSupportedPHPVersions(t, tmp)
 
 		for rel, body := range map[string]string{
-			"etc/nginx/nginx.conf":            "worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
+			"etc/nginx/nginx.conf":            "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
 			"etc/php/8.3/fpm/pool.d/www.conf": "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n",
 			"etc/php/8.4/fpm/pool.d/www.conf": "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n",
 		} {
@@ -568,7 +569,7 @@ func TestInstallReportsVerifiedRecoveryAfterFinalizationFailure(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(conf), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(conf, []byte("worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"), 0o644); err != nil {
+	if err := os.WriteFile(conf, []byte("user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runner := sys.NewFake()
@@ -588,4 +589,88 @@ func TestInstallReportsVerifiedRecoveryAfterFinalizationFailure(t *testing.T) {
 	if _, err := stk.ResumeInstall(context.Background()); err != nil {
 		t.Fatalf("resume after clearing the finalization error: %v", err)
 	}
+}
+
+func TestInstallEnablesIsolationAndChecksHardlinks(t *testing.T) {
+	seedOS := func(t *testing.T, root string) {
+		t.Helper()
+		os.MkdirAll(filepath.Join(root, "etc"), 0o755)
+		os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=ubuntu\nVERSION_ID=\"24.04\"\n"), 0o644)
+	}
+	t.Run("full install enables isolation", func(t *testing.T) {
+		tmp := t.TempDir()
+		seedOS(t, tmp)
+		seedSupportedPHPVersions(t, tmp)
+		for rel, body := range map[string]string{
+			"etc/nginx/nginx.conf":                   "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
+			"etc/php/8.3/fpm/pool.d/www.conf":        "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n",
+		} {
+			p := filepath.Join(tmp, rel)
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.WriteFile(p, []byte(body), 0o644)
+		}
+		fake := sys.NewFake()
+		fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.26.2\n")}, nil)
+		fake.On("apt-cache policy php8.3-fpm", sys.Result{Stdout: []byte("pkg:\n  Candidate: 1.0\n")}, nil)
+
+		st := state.Store{Root: tmp, Version: "0.0.0-test"}
+		stk := New(Options{
+			Root:     tmp,
+			Runner:   fake,
+			State:    st,
+			UI:       ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: fake}),
+			LookPath: func(string) (string, error) { return "/usr/bin/jq", nil },
+			NumCPU:   func() int { return 2 },
+		})
+		if _, err := stk.Install(context.Background(), InstallPlan{DBEngine: "none", PHPVersions: []string{"8.3"}, TuneRole: "web"}); err != nil {
+			t.Fatalf("Install: %v", err)
+		}
+		if !stk.Isolation().Enabled() {
+			t.Fatal("expected isolation to be enabled after Install")
+		}
+		if _, err := os.Stat(filepath.Join(tmp, "etc/php/8.3/fpm/conf.d/99-meow-isolation.ini")); err != nil {
+			t.Fatalf("missing opcache drop-in: %v", err)
+		}
+
+		// Resuming after isolation is already enabled is idempotent.
+		os.Remove(st.File())
+		planData, _ := json.Marshal(InstallPlan{DBEngine: "none", PHPVersions: []string{"8.3"}, TuneRole: "web"})
+		if err := st.WriteInstallEnv(state.EnvInput{
+			Family: "debian", OSID: "ubuntu", OSVersion: "24.04",
+			NginxDir: filepath.Join(tmp, "etc/nginx"), WebUser: "nginx",
+			PHP: []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: filepath.Join(tmp, "etc/php/8.3/fpm/pool.d"), IniDir: filepath.Join(tmp, "etc/php/8.3/fpm/conf.d"), SockDir: "/run/php"}},
+		}, planData); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stk.ResumeInstall(context.Background()); err != nil {
+			t.Fatalf("ResumeInstall: %v", err)
+		}
+	})
+
+	t.Run("protected_hardlinks=0 stops install", func(t *testing.T) {
+		tmp := t.TempDir()
+		seedOS(t, tmp)
+		for rel, body := range map[string]string{
+			"etc/nginx/nginx.conf":                "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
+			"proc/sys/fs/protected_hardlinks":     "0\n",
+		} {
+			p := filepath.Join(tmp, rel)
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.WriteFile(p, []byte(body), 0o644)
+		}
+		fake := sys.NewFake()
+		st := state.Store{Root: tmp, Version: "0.0.0-test"}
+		stk := New(Options{
+			Root:     tmp,
+			Runner:   fake,
+			State:    st,
+			UI:       ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: fake}),
+			LookPath: func(string) (string, error) { return "/usr/bin/jq", nil },
+			NumCPU:   func() int { return 2 },
+		})
+		_, err := stk.Install(context.Background(), InstallPlan{DBEngine: "none", TuneRole: "web"})
+		if err == nil || !strings.Contains(err.Error(), "fs.protected_hardlinks") {
+			t.Fatalf("expected hardlink error, got %v", err)
+		}
+	})
 }

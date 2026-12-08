@@ -19,7 +19,7 @@ func TestResumeInstallUsesPersistedDatabaseWithoutProvisioning(t *testing.T) {
 	store := state.Store{Root: root}
 	for name, body := range map[string]string{
 		"etc/os-release":                         "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
-		"etc/nginx/nginx.conf":                   "worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
+		"etc/nginx/nginx.conf":                   "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
 		"etc/mysql/mariadb.conf.d/50-server.cnf": "[mysqld]\n",
 		"proc/meminfo":                           "MemTotal:        2097152 kB\n",
 	} {

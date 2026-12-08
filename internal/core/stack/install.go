@@ -296,6 +296,11 @@ func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool, p
 	if err := s.TuneAll(ctx, TuneOptions{Role: plan.TuneRole}); err != nil {
 		return InstallResult{}, fmt.Errorf("tuning the stack: %w", err)
 	}
+	if !dry {
+		if err := s.Isolation().Enable(ctx); err != nil {
+			return InstallResult{}, fmt.Errorf("preparing site isolation: %w", err)
+		}
+	}
 	active, _, _ := s.Distro.FirewallStatus(ctx)
 	sshPort := DetectSSHPort(s.opts.Root, ctx, s.opts.Runner)
 	progress.enter(configureInstallFail2ban)

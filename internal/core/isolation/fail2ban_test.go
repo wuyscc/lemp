@@ -34,12 +34,6 @@ func TestEnableTellsFail2banAboutSiteLogs(t *testing.T) {
 	if got := read(t, h, jailFile); got != want {
 		t.Errorf("jail = %q, want %q", got, want)
 	}
-	if err := h.Disable(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got := read(t, h, jailFile); got != "<absent>" {
-		t.Errorf("jail left after disable: %q", got)
-	}
 }
 
 func TestJailPathsOfARealHost(t *testing.T) {

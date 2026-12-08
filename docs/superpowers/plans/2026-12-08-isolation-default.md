@@ -211,11 +211,11 @@ location ^~ /.well-known/acme-challenge/ { auth_basic off; root /var/lib/meow-le
 
 **Files:** Modify `internal/core/stack/{install,install_resume}.go`, `internal/cli/isolation.go`
 
-- [ ] **Step 1: Failing tests:** a full install calls `Host.Enable` after PHP is installed, without prompting; a resumed install that already passed that point calls it again safely; with `fs.protected_hardlinks=0` the install stops with the existing hardlink message; `meow isolation enable` and `disable` are unknown commands, `status` still works.
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Implement; delete `Host.Disable`, `RiskyLinks` and their tests (no old sites exist). Error texts that said "run meow isolation enable" now say "run meow install".
-- [ ] **Step 4:** Tests pass.
-- [ ] **Step 5:** Commit `feat(install)!: prepare every server for isolated sites`.
+- [x] **Step 1: Failing tests:** a full install calls `Host.Enable` after PHP is installed, without prompting; a resumed install that already passed that point calls it again safely; with `fs.protected_hardlinks=0` the install stops with the existing hardlink message; `meow isolation enable` and `disable` are unknown commands, `status` still works.
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Implement; delete `Host.Disable`, `RiskyLinks` and their tests (no old sites exist). Error texts that said "run meow isolation enable" now say "run meow install".
+- [x] **Step 4:** Tests pass.
+- [x] **Step 5:** Commit `feat(install)!: prepare every server for isolated sites`.
 
 ### Task 9: Delete the old mode
 

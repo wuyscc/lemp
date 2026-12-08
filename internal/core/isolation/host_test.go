@@ -231,7 +231,7 @@ func TestTempDirsFollowTheNginxUser(t *testing.T) {
 	for _, step := range []struct {
 		run  func(context.Context) error
 		user string
-	}{{h.Enable, "meow-web"}, {h.Disable, "nginx"}} {
+	}{{h.Enable, "meow-web"}} {
 		n := len(r.Lines())
 		if err := step.run(ctx); err != nil {
 			t.Fatal(err)
@@ -251,36 +251,28 @@ func TestTempDirsFollowTheNginxUser(t *testing.T) {
 func TestTempDirsRestoredOnFailure(t *testing.T) {
 	// "nginx -t" is listed because it chowns the top directories by itself.
 	for _, failing := range []string{"nginx -t", "systemctl restart php8.4-fpm", "chown", "systemctl reload nginx"} {
-		for _, action := range []string{"enable", "disable"} {
-			t.Run(action+" "+failing, func(t *testing.T) {
-				h, r := newTestHost(t, stockConf)
-				dirs := makeTempDirs(t, h)
-				ctx := context.Background()
-				run, newUser, oldUser := h.Enable, "meow-web", "nginx"
-				if action == "disable" {
-					if err := h.Enable(ctx); err != nil {
-						t.Fatal(err)
-					}
-					run, newUser, oldUser = h.Disable, "nginx", "meow-web"
+		t.Run("enable "+failing, func(t *testing.T) {
+			h, r := newTestHost(t, stockConf)
+			dirs := makeTempDirs(t, h)
+			ctx := context.Background()
+			run, newUser, oldUser := h.Enable, "meow-web", "nginx"
+			line := failing
+			if line == "chown" {
+				line = "chown -R " + newUser + " " + dirs[1]
+			}
+			fail(r, line)
+			if err := run(ctx); err == nil {
+				t.Fatal("succeeded")
+			}
+			if h.Enabled() {
+				t.Errorf("Enabled() = %v", h.Enabled())
+			}
+			for _, d := range dirs {
+				if got := lastOwner(r, d); got != oldUser {
+					t.Errorf("%s was left to %q, want %q", d, got, oldUser)
 				}
-				line := failing
-				if line == "chown" {
-					line = "chown -R " + newUser + " " + dirs[1]
-				}
-				fail(r, line)
-				if err := run(ctx); err == nil {
-					t.Fatal("succeeded")
-				}
-				if h.Enabled() != (action == "disable") {
-					t.Errorf("Enabled() = %v", h.Enabled())
-				}
-				for _, d := range dirs {
-					if got := lastOwner(r, d); got != oldUser {
-						t.Errorf("%s was left to %q, want %q", d, got, oldUser)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -380,105 +372,6 @@ func TestEnabledNeedsBothFiles(t *testing.T) {
 	}
 	if h.Enabled() {
 		t.Error("Enabled() without the drop-in")
-	}
-}
-
-func TestDisableRoundTrips(t *testing.T) {
-	h, r := newTestHost(t, stockConf)
-	ctx := context.Background()
-	if err := h.Enable(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.Disable(ctx); err != nil {
-		t.Fatal(err)
-	}
-	assertUntouched(t, h, stockConf)
-	if got := count(r, "systemctl restart php8.3-fpm"); got != 2 {
-		t.Errorf("php restarts = %d, want 2", got)
-	}
-	n := len(r.Lines())
-	if err := h.Disable(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if lines := r.Lines()[n:]; len(lines) != 0 {
-		t.Errorf("second disable ran %q", lines)
-	}
-}
-
-func TestDisableRefusesWithSites(t *testing.T) {
-	h, r := newTestHost(t, stockConf)
-	ctx := context.Background()
-	if err := h.Enable(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := RegistryAt(h.Root).Put(Entry{Domain: testDomain, ID: "0a1b2c3d", User: "s_a", State: StateProvisioning}); err != nil {
-		t.Fatal(err)
-	}
-	n := len(r.Lines())
-	err := h.Disable(ctx)
-	if err == nil || !strings.Contains(err.Error(), testDomain) {
-		t.Fatalf("err = %v, want one naming %s", err, testDomain)
-	}
-	if !h.Enabled() || len(r.Lines()) != n {
-		t.Errorf("disable changed the host: %q", r.Lines()[n:])
-	}
-}
-
-func TestDisableFailureStaysEnabled(t *testing.T) {
-	h, r := newTestHost(t, stockConf)
-	ctx := context.Background()
-	if err := h.Enable(ctx); err != nil {
-		t.Fatal(err)
-	}
-	fail(r, "systemctl restart php8.4-fpm")
-	if err := h.Disable(ctx); err == nil {
-		t.Fatal("Disable succeeded")
-	}
-	if !h.Enabled() || read(t, h, ini83File) == "<absent>" || read(t, h, ini84File) == "<absent>" {
-		t.Error("the files were not restored")
-	}
-}
-
-func TestRiskyLinks(t *testing.T) {
-	h, _ := newTestHost(t, stockConf)
-	if links, err := h.RiskyLinks(); err != nil || len(links) != 0 {
-		t.Fatalf("no sites root: %q, %v", links, err)
-	}
-	dir := filepath.Join(h.Root, "var/www/a")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "f"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	symlink := func(target, name string) {
-		t.Helper()
-		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	symlink("f", "same-owner")
-	symlink("gone", "dangling")
-	symlink("loop", "loop")
-	if links, err := h.RiskyLinks(); err != nil || len(links) != 0 {
-		t.Fatalf("same owner: %q, %v", links, err)
-	}
-	if os.Geteuid() == 0 {
-		t.Skip("needs a file owned by someone else")
-	}
-	symlink("/", "foreign") // "/" belongs to root
-	want := []string{filepath.Join(dir, "foreign")}
-	if links, err := h.RiskyLinks(); err != nil || !slices.Equal(links, want) {
-		t.Fatalf("got %q, %v, want %q", links, err, want)
-	}
-	// A sites root that is itself a symlink is still searched.
-	if err := os.Symlink("www", filepath.Join(h.Root, "var/alias")); err != nil {
-		t.Fatal(err)
-	}
-	h.SitesRoot = "/var/alias"
-	want = []string{filepath.Join(h.Root, "var/alias/a/foreign")}
-	if links, err := h.RiskyLinks(); err != nil || !slices.Equal(links, want) {
-		t.Fatalf("symlinked root: got %q, %v, want %q", links, err, want)
 	}
 }
 

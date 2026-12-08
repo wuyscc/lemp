@@ -399,7 +399,7 @@ func TestAddIsolatedRejections(t *testing.T) {
 		{"isolated with root", AddOptions{Domain: isoDomain, Isolated: true, Root: filepath.Join(te.tmp, "srv")}, "--root"},
 		// The site's code would run on phpMyAdmin's origin.
 		{"isolated with pma", AddOptions{Domain: isoDomain, Isolated: true, PMA: true}, "--pma cannot be used with --isolated"},
-		{"not enabled", AddOptions{Domain: isoDomain, Isolated: true}, "Run 'sudo meow isolation enable' first."},
+		{"not enabled", AddOptions{Domain: isoDomain, Isolated: true}, "Run 'sudo meow install' first."},
 	}
 	for _, tc := range cases {
 		_, err := te.mgr.Add(ctx, tc.opts)
@@ -413,7 +413,7 @@ func TestAddIsolatedRejections(t *testing.T) {
 	if err := os.WriteFile(te.mgr.Layout.MainConf(), []byte("user nginx;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true}); err == nil || !strings.Contains(err.Error(), "sudo meow isolation enable") {
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true}); err == nil || !strings.Contains(err.Error(), "sudo meow install") {
 		t.Errorf("reverted nginx.conf: err = %v", err)
 	}
 	if lines := te.runner.Lines(); len(lines) != 0 {

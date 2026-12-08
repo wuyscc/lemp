@@ -77,22 +77,6 @@ func trimRoot(p string) string {
 	return t
 }
 
-// SiteUser returns a deterministic, <= 32-character system username for
-// domain. If "site_" + sanitized domain exceeds 32 characters, it truncates
-// and appends a 6-character SHA-256 hex suffix so long domains never collide.
-func SiteUser(domain string) string {
-	d := strings.ToLower(strings.TrimSpace(domain))
-	sanitized := nonAlnumRe.ReplaceAllString(d, "_")
-	name := "site_" + sanitized
-	if len(name) <= 32 {
-		return name
-	}
-	sum := sha256.Sum256([]byte(d))
-	suffix := hex.EncodeToString(sum[:3])
-	const prefixLen = 32 - 5 - 1 - 6 // "site_" + prefix + "_" + 6 hex = 32
-	return "site_" + sanitized[:prefixLen] + "_" + suffix
-}
-
 func (m *Manager) sockDir(ver string) string {
 	if m.Distro != nil {
 		return filepath.Dir(m.Distro.PHPSock(ver))
@@ -490,7 +474,10 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 		}
 	}
 
-	siteUser := SiteUser(domain)
+	siteUser, err := m.newSiteUser(domain)
+	if err != nil {
+		return AddResult{}, err
+	}
 	if err := m.ensureSiteUser(ctx, siteUser); err != nil {
 		return AddResult{}, err
 	}
@@ -672,42 +659,46 @@ func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions)
 		return nil
 	}
 	base, _ := vh.Get(d, "root")
-	siteType, _ := vh.Get(d, "type")
-	phpv, _ := vh.Get(d, "php")
-	var poolFile string
-	if siteType != "static" && phpv != "" {
-		cand := m.sitePoolFile(phpv, d)
-		if _, err := os.Stat(cand); err == nil {
-			poolFile = cand
+	siteUser := m.userOf(d)
+	shared, err := m.userTaken(siteUser, d)
+	if err != nil {
+		return err
+	}
+	// Installer and panel pools both name the user, so both must go with it.
+	var pools, commitTargets []string
+	for _, p := range m.Env.PHP {
+		found := false
+		for _, spec := range []PoolSpec{DefaultPoolSpec, PanelPoolSpec} {
+			file := filepath.Join(m.poolDir(p.Ver), spec.ConfFile(d))
+			if _, err := os.Stat(file); err == nil {
+				pools, found = append(pools, file), true
+			}
+		}
+		if found {
+			commitTargets = append(commitTargets, "php-fpm:"+p.Ver)
 		}
 	}
+	commitTargets = append(commitTargets, "nginx")
 	if m.Txn == nil {
 		return errors.New("transaction manager is required")
 	}
-	txnFiles := []string{conf}
-	commitTargets := []string{"nginx"}
-	if poolFile != "" {
-		txnFiles = []string{poolFile, conf}
-		commitTargets = []string{"php-fpm:" + phpv, "nginx"}
-	}
+	txnFiles := append(pools, conf)
 	if err := m.Txn.Begin(txnFiles...); err != nil {
 		return err
 	}
-	if poolFile != "" {
-		if err := os.Remove(poolFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, file := range txnFiles {
+		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			_ = m.Txn.Rollback()
 			return err
 		}
 	}
-	if err := os.Remove(conf); err != nil && !errors.Is(err, os.ErrNotExist) {
-		_ = m.Txn.Rollback()
-		return err
-	}
 	if err := m.Txn.Commit(ctx, false, commitTargets...); err != nil {
 		return err
 	}
-	if err := m.removeSiteUser(ctx, SiteUser(d)); err != nil {
-		return err
+	if !shared {
+		if err := m.removeSiteUser(ctx, siteUser); err != nil {
+			return err
+		}
 	}
 	m.ok(fmt.Sprintf("Removed %s. Files remain in %s", d, base))
 	return nil
@@ -800,7 +791,7 @@ func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error
 	for _, e := range todo {
 		m.info("%s: %s (%s)", e.Domain, e.Root, e.Type)
 	}
-	if m.drySkip(fmt.Sprintf("reset owner root:%s, files 640, directories 750 on %d site(s)", m.webUser(), len(todo))) {
+	if m.drySkip(fmt.Sprintf("reset owners (group %s), files 640, directories 750 on %d site(s)", m.webUser(), len(todo))) {
 		return nil
 	}
 	if !opts.Yes {
@@ -817,8 +808,15 @@ func (m *Manager) Fix(ctx context.Context, domain string, opts FixOptions) error
 		}
 	}
 	for _, e := range todo {
+		// Read before FixPermissions resets the owner it may be derived from.
+		siteUser := ExistingUser(m.poolDirs(), e.Domain, e.Root)
 		if err := m.FixPermissions(ctx, e.Root, e.Type); err != nil {
 			return err
+		}
+		if siteUser != "" {
+			if err := sys.ChownR(ctx, m.cmdRunner("Setting isolated ownership on "+e.Root), e.Root, siteUser, m.webUser()); err != nil {
+				return err
+			}
 		}
 		m.ok("Fixed " + e.Domain)
 	}

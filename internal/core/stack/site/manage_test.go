@@ -608,7 +608,7 @@ func TestDryRun(t *testing.T) {
 		"[dry-run] site dry.example.com:",
 		"[dry-run] remove " + liveConf,
 		"[dry-run] default site root -> " + newRoot,
-		"[dry-run] reset owner root:nginx",
+		"[dry-run] reset owners (group nginx)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("expected %q in dry-run output:\n%s", want, out)

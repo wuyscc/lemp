@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/txn"
 )
@@ -53,6 +54,12 @@ func (s *Server) siteUser(domain string) (name string, uid, gid int, err error) 
 // vhost no longer points at them. Failures are logged, not returned: the vhost
 // change already happened, and undoing the panel pool would break the site.
 func (s *Server) dropInstallerPools(ctx context.Context, domain string) {
+	// meow-<d>.conf is also the pool of the isolated site <d>, with the same
+	// header. When in doubt it stays.
+	if holder, isolated, err := isolation.RegistryAt(s.cfg.Root).PoolHolder(domain); err != nil || isolated {
+		log.Printf("helper: installer pool domain=%s: kept, isolated site %q holds the name (err %v)", domain, holder, err)
+		return
+	}
 	inventory, err := s.loadPHPInventory()
 	if err != nil {
 		log.Printf("helper: installer pool domain=%s: %v", domain, err)

@@ -177,3 +177,18 @@ func (r Registry) lock() (func(), error) {
 	}
 	return func() { f.Close() }, nil // closing drops the flock
 }
+
+// PoolHolder returns the isolated site whose PHP pool file has the name that
+// domain's own pool would have: meow-<d>.conf is both the pool of isolated <d>
+// and the installer pool of an ordinary site meow-<d>. Any state counts, as a
+// half-made site may already have its pool.
+func (r Registry) PoolHolder(domain string) (string, bool, error) {
+	d, ok := strings.CutPrefix(domain, "meow-")
+	if !ok {
+		return "", false, nil
+	}
+	if _, ok, err := r.Get(d); err != nil || !ok {
+		return "", false, err
+	}
+	return d, true, nil
+}

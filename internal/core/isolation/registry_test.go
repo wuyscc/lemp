@@ -245,3 +245,23 @@ func assertEmptyDir(t *testing.T, dir string) {
 		t.Errorf("%s was written to: %v", dir, got)
 	}
 }
+
+// An ordinary or panel site named meow-<d> has the pool file name of the
+// isolated site <d>.
+func TestRegistryPoolHolder(t *testing.T) {
+	root := t.TempDir()
+	if err := RegistryAt(root).Put(Entry{Domain: "a.example.com", ID: "0123abcd", User: "s_a", State: StateProvisioning}); err != nil {
+		t.Fatal(err)
+	}
+	for domain, want := range map[string]string{
+		"meow-a.example.com":  "a.example.com",
+		"meow-b.example.com":  "",
+		"a.example.com":       "",
+		"xmeow-a.example.com": "",
+	} {
+		got, ok, err := RegistryAt(root).PoolHolder(domain)
+		if err != nil || got != want || ok != (want != "") {
+			t.Errorf("PoolHolder(%q) = %q, %v, %v; want %q", domain, got, ok, err, want)
+		}
+	}
+}

@@ -107,6 +107,14 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 			return AddResult{}, err
 		}
 	}
+	// Removing a site meow-<domain>, static or the panel's, deletes that pool
+	// file in every PHP version.
+	other := m.Layout.Vhost("meow-" + domain)
+	if _, err := os.Lstat(other); err == nil {
+		return AddResult{}, fmt.Errorf("%s already exists, and removing that site would delete the PHP pool of %s; %s cannot be isolated under this name.", other, domain, domain)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return AddResult{}, err
+	}
 	if m.drySkip(fmt.Sprintf("isolated site %s: type=%s php=%s db=%v pma=%v -> %s, %s", domain, siteType, phpv, opts.DB, opts.PMA, docroot, conf)) {
 		return AddResult{Site: s, Vhost: conf}, nil
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/isolation"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -54,6 +55,26 @@ func TestPanelVhostReplacesTheInstallerPool(t *testing.T) {
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "other.com", PHP: "8.3"}), "")
 	if _, err := os.Stat(own); err != nil {
 		t.Errorf("foreign pool deleted: %v", err)
+	}
+}
+
+// A panel site meow-<d> must not take out meow-<d>.conf when the isolated site
+// <d> holds that name: it is the same header, but not the panel site's pool.
+func TestPanelVhostKeepsTheIsolatedPoolOfTheSameName(t *testing.T) {
+	f := newSiteFix(t)
+	f.s.cfg.Root = f.base
+	if err := isolation.RegistryAt(f.base).Put(isolation.Entry{Domain: "example.com", ID: "0123abcd", User: "s_example_com", UID: 990, GID: 990, State: isolation.StateActive}); err != nil {
+		t.Fatal(err)
+	}
+	iso := filepath.Join(f.pool, "meow-example.com.conf")
+	body := "; Managed by meow-lemp\n[meow-example.com]\nuser = s_example_com\n"
+	if err := os.WriteFile(iso, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "meow-example.com", PHP: "8.3"}), "")
+	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DeleteVhostArgs{Domain: "meow-example.com"}), "")
+	if got := readOr(iso, ""); got != body {
+		t.Errorf("isolated pool = %q", got)
 	}
 }
 

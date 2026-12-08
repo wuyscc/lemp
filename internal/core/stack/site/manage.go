@@ -457,12 +457,10 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	}
 	// The isolated site <d> has the pool file and section meow-<d>, in any
 	// PHP version.
-	if d, ok := strings.CutPrefix(domain, "meow-"); ok {
-		if _, isolated, err := isolation.RegistryAt(m.State.Root).Get(d); err != nil {
-			return AddResult{}, err
-		} else if isolated {
-			return AddResult{}, fmt.Errorf("%s would share the PHP pool of the isolated site %s; choose another name.", domain, d)
-		}
+	if d, isolated, err := isolation.RegistryAt(m.State.Root).PoolHolder(domain); err != nil {
+		return AddResult{}, err
+	} else if isolated {
+		return AddResult{}, fmt.Errorf("%s would share the PHP pool of the isolated site %s; choose another name.", domain, d)
 	}
 
 	base := root
@@ -740,11 +738,20 @@ func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions)
 	if err != nil {
 		return err
 	}
+	// meow-<d>.conf is the pool of the isolated site <d>, never this site's:
+	// Add refuses the name, but the panel does not.
+	specs := []PoolSpec{DefaultPoolSpec, PanelPoolSpec}
+	if holder, isolated, err := isolation.RegistryAt(m.State.Root).PoolHolder(d); err != nil {
+		return err
+	} else if isolated {
+		m.warn("%s is the PHP pool of the isolated site %s; it is kept", DefaultPoolSpec.ConfFile(d), holder)
+		specs = []PoolSpec{PanelPoolSpec}
+	}
 	// Installer and panel pools both name the user, so both must go with it.
 	var pools, commitTargets []string
 	for _, p := range m.Env.PHP {
 		found := false
-		for _, spec := range []PoolSpec{DefaultPoolSpec, PanelPoolSpec} {
+		for _, spec := range specs {
 			file := filepath.Join(m.poolDir(p.Ver), spec.ConfFile(d))
 			if _, err := os.Stat(file); err == nil {
 				pools, found = append(pools, file), true

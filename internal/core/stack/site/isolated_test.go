@@ -535,7 +535,7 @@ func TestAddIsolatedActivateFailureDropsTheConfig(t *testing.T) {
 			t.Errorf("%s left: %v", f, err)
 		}
 	}
-	if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || len(acc.uids) != 0 {
+	if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || acc.uids["s_a_example_com"] != 0 {
 		t.Errorf("registered=%v accounts=%v", ok, acc.uids)
 	}
 }
@@ -593,6 +593,50 @@ func TestIsolatedAndOrdinaryPoolsNeverCollide(t *testing.T) {
 			t.Errorf("vhost written: %v", err)
 		}
 	})
+}
+
+// A static or panel site meow-<d> has no pool of its own, but removing it
+// takes out meow-<d>.conf in every PHP version, which is the pool of <d>.
+func TestRemovingMeowNamedSiteKeepsTheIsolatedPool(t *testing.T) {
+	ctx := context.Background()
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+		t.Fatal(err)
+	}
+	pool := isoPoolFile(te, "8.3")
+	before := readFile(t, pool)
+	other := "meow-" + isoDomain
+	if err := te.mgr.vhosts().Write(other, "panel", "8.3", filepath.Join(te.tmp, "var/www", other), "server {\n    server_name "+other+";\n}\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := te.mgr.Remove(ctx, other, RemoveOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, pool); got != before {
+		t.Errorf("pool changed:\n%s", got)
+	}
+	if _, err := os.Stat(te.mgr.Layout.Vhost(other)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("vhost of %s kept: %v", other, err)
+	}
+}
+
+// The other order: a static site meow-<d> has no pool to collide with, but
+// removing it later would delete the pool of <d>.
+func TestAddIsolatedRefusesWhenAMeowNamedVhostExists(t *testing.T) {
+	ctx := context.Background()
+	te := newTestEnv(t, false)
+	acc := enableIsolation(t, te)
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "meow-" + isoDomain, Type: "static"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true})
+	if err == nil || !strings.Contains(err.Error(), te.mgr.Layout.Vhost("meow-"+isoDomain)) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || acc.uids["s_a_example_com"] != 0 {
+		t.Errorf("registered=%v accounts=%v", ok, acc.uids)
+	}
 }
 
 // Taking our own vhost and pool out again must stick even when the check of

@@ -21,15 +21,31 @@ var recoveryEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
 // IssueMFAToken returns a single-use token that, with a valid second factor,
 // completes the login of userID (see CompleteMFA).
 func (s *Service) IssueMFAToken(userID int64) (string, error) {
+	return s.issueMFAToken(userID, "")
+}
+
+// A password reset that races with login must not leave a challenge for the old hash.
+func (s *Service) issueMFAToken(userID int64, verifiedHash string) (string, error) {
 	tok, err := randToken(32)
 	if err != nil {
 		return "", err
 	}
 	now := s.now().Unix()
 	s.db.Exec(`DELETE FROM mfa_tokens WHERE expires_at <= ?`, now)
-	_, err = s.db.Exec(`INSERT INTO mfa_tokens (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
-		tokenHash(tok), userID, now+int64(MFATokenTTL/time.Second))
-	return tok, err
+	result, err := s.db.Exec(`INSERT INTO mfa_tokens (token_hash, user_id, expires_at)
+		SELECT ?, id, ? FROM users WHERE id = ? AND (? = '' OR hash = ?)`,
+		tokenHash(tok), now+int64(MFATokenTTL/time.Second), userID, verifiedHash, verifiedHash)
+	if err != nil {
+		return "", err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", ErrInvalidCredentials
+	}
+	return tok, nil
 }
 
 // completeMFA runs the shared MFA-completion flow: validates mfaToken, enforces ip|username
@@ -58,10 +74,32 @@ func (s *Service) completeMFA(mfaToken, ip string, verify func(u *User, now int6
 		}
 		return "", nil, err
 	}
-	s.db.Exec(`DELETE FROM mfa_tokens WHERE token_hash = ?`, tokenHash(mfaToken))
-	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
-	tok, err := s.newSession(u.ID, ip, now)
+	// Consume the challenge and create the session together. A reset can
+	// remove the challenge during factor verification.
+	tx, err := s.db.Begin()
 	if err != nil {
+		return "", nil, err
+	}
+	defer tx.Rollback()
+	consumed, err := tx.Exec(`DELETE FROM mfa_tokens WHERE token_hash = ? AND expires_at > ?`, tokenHash(mfaToken), s.now().Unix())
+	if err != nil {
+		return "", nil, err
+	}
+	n, err := consumed.RowsAffected()
+	if err != nil {
+		return "", nil, err
+	}
+	if n != 1 {
+		return "", nil, ErrInvalidMFAToken
+	}
+	if _, err := tx.Exec(`DELETE FROM login_failures WHERE key = ?`, key); err != nil {
+		return "", nil, err
+	}
+	tok, err := newSession(tx, u.ID, ip, now, "")
+	if err != nil {
+		return "", nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return "", nil, err
 	}
 	return tok, &u, nil

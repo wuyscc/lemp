@@ -15,14 +15,22 @@ var rename = os.Rename
 
 var userRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+// ValidateUsername checks whether user can be written to an htpasswd file.
+func ValidateUsername(user string) error {
+	if !userRe.MatchString(user) {
+		return fmt.Errorf("bad htpasswd user name: %q", user)
+	}
+	return nil
+}
+
 // Set adds user or replaces its password (apr1/MD5) in the htpasswd file at
 // path. The write is atomic (temp file in the same directory, then rename),
 // the file mode is 0640 and the parent directory is created with 0755. Set
 // does not chown: when running as root the caller must set the owner
 // (root:nginx) itself.
 func Set(path, user, pass string) (err error) {
-	if !userRe.MatchString(user) {
-		return fmt.Errorf("bad htpasswd user name: %q", user)
+	if err := ValidateUsername(user); err != nil {
+		return err
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
+	"meow/internal/core/paneladmin"
 	"meow/internal/core/secrets"
 )
 
@@ -113,38 +114,61 @@ func (s *Service) EnsureAdmin(w io.Writer) error {
 // generated and must_change is forced to true. When w is non-nil it writes the
 // created credentials once to w. It does nothing if any user exists.
 func (s *Service) EnsureAdminWith(w io.Writer, username, password string, mustChange bool) error {
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n); err != nil || n > 0 {
-		return err
+	result, err := s.InitializeAdmin(username, password, mustChange)
+	if err == nil && w != nil && result.Created {
+		shown := password
+		if result.Password != "" {
+			shown = result.Password
+		}
+		_, err = fmt.Fprintf(w, "first-run admin created: username %s password %s\n", result.Username, shown)
+	}
+	return err
+}
+
+// InitializeAdmin creates an administrator only if no accounts exist. It
+// returns a generated password only for a newly created account.
+func (s *Service) InitializeAdmin(username, password string, mustChange bool) (paneladmin.SetupResult, error) {
+	var result paneladmin.SetupResult
+	exists, err := s.HasUsers()
+	if err != nil || exists {
+		return result, err
 	}
 	if username == "" {
 		username = "admin"
 	}
 	pw := password
 	if pw == "" {
-		var err error
-		pw, err = randToken(12)
+		pw, err = randToken(18)
 		if err != nil {
-			return err
+			return result, err
 		}
 		mustChange = true
 	}
 	h, err := HashPassword(pw)
 	if err != nil {
-		return err
+		return result, err
 	}
-	mc := 0
-	if mustChange {
-		mc = 1
+	row, err := s.db.Exec(`INSERT INTO users (username, hash, must_change, created_at)
+		SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)`, username, h, mustChange, s.now().Unix())
+	if err != nil {
+		return result, err
 	}
-	if _, err := s.db.Exec(`INSERT INTO users (username, hash, must_change, created_at) VALUES (?, ?, ?, ?)`, username, h, mc, s.now().Unix()); err != nil {
-		return err
+	n, err := row.RowsAffected()
+	if err != nil || n == 0 {
+		return result, err
 	}
-	if w != nil {
-		_, err = fmt.Fprintf(w, "first-run admin created: username %s password %s\n", username, pw)
-		return err
+	result.Created, result.Username = true, username
+	if password == "" {
+		result.Password = pw
 	}
-	return nil
+	return result, nil
+}
+
+// HasUsers reports whether the local panel database has any accounts.
+func (s *Service) HasUsers() (bool, error) {
+	var exists bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists)
+	return exists, err
 }
 
 // locked reports whether key is locked out.
@@ -165,14 +189,27 @@ func (s *Service) fail(key string, now int64) error {
 	return err
 }
 
-func (s *Service) newSession(userID int64, ip string, now int64) (string, error) {
+type sqlExecutor interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func newSession(exec sqlExecutor, userID int64, ip string, now int64, verifiedHash string) (string, error) {
 	tok, err := randToken(32)
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.db.Exec(`INSERT INTO sessions (token_hash, user_id, expires_at, created_at, ip) VALUES (?, ?, ?, ?, ?)`,
-		tokenHash(tok), userID, now+int64(SessionTTL/time.Second), now, ip); err != nil {
+	result, err := exec.Exec(`INSERT INTO sessions (token_hash, user_id, expires_at, created_at, ip)
+		SELECT ?, id, ?, ?, ? FROM users WHERE id = ? AND (? = '' OR hash = ?)`,
+		tokenHash(tok), now+int64(SessionTTL/time.Second), now, ip, userID, verifiedHash, verifiedHash)
+	if err != nil {
 		return "", err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return "", ErrInvalidCredentials
 	}
 	return tok, nil
 }
@@ -187,11 +224,11 @@ type LoginResult struct {
 	MFAMethods   []string
 }
 
-func (s *Service) verifyLogin(username, ip, pw string) (*User, string, int64, error) {
+func (s *Service) verifyLogin(username, ip, pw string) (*User, string, int64, string, error) {
 	key := ip + "|" + username
 	now := s.now().Unix()
 	if s.locked(key, now) {
-		return nil, key, now, ErrLocked
+		return nil, key, now, "", ErrLocked
 	}
 	var u User
 	var hash string
@@ -199,26 +236,26 @@ func (s *Service) verifyLogin(username, ip, pw string) (*User, string, int64, er
 		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) FROM users WHERE username = ?`, username).
 		Scan(&u.ID, &u.Username, &hash, &u.MustChange, &u.TOTP, &u.PasskeyCount)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, key, now, err
+		return nil, key, now, "", err
 	}
 	if err != nil || !VerifyPassword(hash, pw) {
 		if err := s.fail(key, now); err != nil {
-			return nil, key, now, err
+			return nil, key, now, "", err
 		}
-		return nil, key, now, ErrInvalidCredentials
+		return nil, key, now, "", ErrInvalidCredentials
 	}
-	return &u, key, now, nil
+	return &u, key, now, hash, nil
 }
 
 // Authenticate verifies credentials and returns a structured LoginResult containing either
 // a new session token and user, or an MFA challenge token and available MFA methods.
 func (s *Service) Authenticate(username, ip, pw string) (LoginResult, error) {
-	u, key, now, err := s.verifyLogin(username, ip, pw)
+	u, key, now, hash, err := s.verifyLogin(username, ip, pw)
 	if err != nil {
 		return LoginResult{}, err
 	}
 	if u.TOTP || u.PasskeyCount > 0 {
-		mt, err := s.IssueMFAToken(u.ID)
+		mt, err := s.issueMFAToken(u.ID, hash)
 		if err != nil {
 			return LoginResult{}, err
 		}
@@ -230,7 +267,7 @@ func (s *Service) Authenticate(username, ip, pw string) (LoginResult, error) {
 		}, nil
 	}
 	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
-	tok, err := s.newSession(u.ID, ip, now)
+	tok, err := newSession(s.db, u.ID, ip, now, hash)
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -241,7 +278,7 @@ func (s *Service) Authenticate(username, ip, pw string) (LoginResult, error) {
 // If the user has 2FA enabled it returns the user and ErrMFARequired instead (no session, and the
 // failure counter is kept so code guesses still count towards the lockout; see CompleteMFA).
 func (s *Service) Login(username, ip, pw string) (string, *User, error) {
-	u, key, now, err := s.verifyLogin(username, ip, pw)
+	u, key, now, hash, err := s.verifyLogin(username, ip, pw)
 	if err != nil {
 		return "", nil, err
 	}
@@ -249,7 +286,7 @@ func (s *Service) Login(username, ip, pw string) (string, *User, error) {
 		return "", u, ErrMFARequired
 	}
 	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
-	tok, err := s.newSession(u.ID, ip, now)
+	tok, err := newSession(s.db, u.ID, ip, now, hash)
 	if err != nil {
 		return "", nil, err
 	}

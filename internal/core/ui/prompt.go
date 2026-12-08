@@ -23,9 +23,11 @@ type Option struct{ Value, Label string }
 // Question describes an interactive prompt for an alternate presentation.
 type Question struct {
 	Name, Scope   string
+	Section       string
 	Text, Default string
 	Options       []Option
 	Multiple      bool
+	Secret        bool
 	Validate      func(string) error
 }
 
@@ -91,6 +93,13 @@ func (p *Prompter) AskSecret(name, question string) (string, error) {
 	if p.yes() {
 		return "", nil
 	}
+	if p.Present != nil {
+		answer, err := p.Present(Question{Name: name, Text: question, Secret: true})
+		if err != nil {
+			return "", err
+		}
+		return answer[0], nil
+	}
 	if p.In == nil {
 		return "", ErrNoInput
 	}
@@ -120,12 +129,18 @@ func (p *Prompter) Ask(name, question, def string) (string, error) {
 
 // AskValidated gives alternate presentations a way to validate input in place.
 func (p *Prompter) AskValidated(name, question, def string, validate func(string) error) (string, error) {
+	return p.AskQuestion(Question{Name: name, Text: question, Default: def, Validate: validate})
+}
+
+// AskQuestion presents a text question with metadata for alternate presentations.
+func (p *Prompter) AskQuestion(q Question) (string, error) {
+	name, question, def := q.Name, q.Text, q.Default
 	if v := p.preset(name); v != "" {
 		p.echo(question, v)
 		return v, nil
 	}
 	if p.Present != nil {
-		answer, err := p.Present(Question{Name: name, Text: question, Default: def, Validate: validate})
+		answer, err := p.Present(q)
 		if err != nil {
 			return "", err
 		}

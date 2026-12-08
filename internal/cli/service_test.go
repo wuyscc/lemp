@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,6 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/stack/nginx"
+	"meow/internal/core/stack/panel"
+	"meow/internal/core/stack/site"
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 )
 
@@ -146,12 +151,43 @@ func TestPanelInstallDomainPrompt(t *testing.T) {
 	hTTY := testHost(root, nil, true, &fakeRunner{})
 	var outBuf, errBuf bytes.Buffer
 	cmd := NewRootWith(&outBuf, &errBuf, hTTY)
-	cmd.SetIn(strings.NewReader("panel.example.com\n"))
+	cmd.SetIn(strings.NewReader("panel.example.com\n1\nadmin@example.com\n\n1\ny\ngate\nprivate-gate-password\n"))
 	cmd.SetArgs([]string{"panel", "install", "--dry-run"})
 	if _, err := cmd.ExecuteC(); err != nil {
 		t.Fatalf("tty panel install: err=%v out=%q errbuf=%q", err, outBuf.String(), errBuf.String())
 	}
+	if got := outBuf.String(); !strings.Contains(got, "Panel Basic Auth: gate (use supplied password)") ||
+		strings.Contains(got, "private-gate-password") {
+		t.Fatalf("expected Basic Auth review without the password: %q", got)
+	}
 	if !strings.Contains(outBuf.String(), "Panel domain") {
 		t.Errorf("expected domain prompt in output, got: %q", outBuf.String())
+	}
+}
+
+func TestPreparedPanelRejectsAccessChangedAfterReview(t *testing.T) {
+	root := t.TempDir()
+	setupServiceRoot(t, root, false)
+	layout := nginx.At(root)
+	runner := sys.NewFake()
+	manager := &panel.Manager{Layout: layout, Vhosts: site.In(layout), State: state.Store{Root: root}, Runner: runner}
+	opts := panel.InstallOptions{Domain: "panel.example.com"}
+	if err := os.MkdirAll(layout.VhostDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Vhosts.Write(opts.Domain, "panel", "", "", "server {\n    listen 443 ssl;\n}\n"); err != nil {
+		t.Fatal(err)
+	}
+	access, err := manager.PlanAccess(opts)
+	if err != nil || !access.RetainsHTTPS() {
+		t.Fatalf("review should retain HTTPS: %v", err)
+	}
+	if err := os.Remove(layout.Vhost(opts.Domain)); err != nil {
+		t.Fatal(err)
+	}
+	prepared := preparedPanel{InstallOptions: opts, access: access}
+	_, err = prepared.install(context.Background(), manager, nil)
+	if err == nil || !strings.Contains(err.Error(), "panel access changed after review") || len(runner.Calls()) != 0 {
+		t.Fatalf("stale setup reached apply: err=%v, calls=%v", err, runner.Lines())
 	}
 }

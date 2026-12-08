@@ -8,25 +8,22 @@ import (
 	"meow/internal/core/stack/panel"
 )
 
-func panelInstallOpts(domain, binary string) panel.InstallOptions {
-	return panel.InstallOptions{Domain: domain, Binary: binary}
-}
-
 func newPanelCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "panel",
-		Short:   "install | remove | passwd   web panel behind basic auth + HTTPS",
+		Short:   "install, remove, or manage panel credentials",
 		GroupID: groupApps,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
 
 	install := &cobra.Command{
 		Use:   "install",
-		Short: "install lemp-panel behind nginx basic auth and HTTPS",
+		Short: "install lemp-panel behind nginx",
 		Args:  cobra.NoArgs,
 	}
 	domain := install.Flags().String("domain", "", "domain for the panel (required, or MEOW_PANEL_DOMAIN)")
 	binary := install.Flags().String("binary", "", "path to a local lemp-panel binary instead of downloading")
+	publicHTTP := install.Flags().Bool("http", false, "serve the panel over public HTTP without TLS")
 	install.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
@@ -40,7 +37,19 @@ func newPanelCmd(h Host) *cobra.Command {
 				return fmt.Errorf("--domain is required (or set MEOW_PANEL_DOMAIN)")
 			}
 		}
-		return e.stack.Panel().Install(e.ctx, panelInstallOpts(dom, *binary))
+		opts, err := e.preparePanel(e.prompter, panel.InstallOptions{Domain: dom, Binary: *binary, HTTP: *publicHTTP})
+		if err != nil {
+			return err
+		}
+		reviewPanel(e.ui, opts)
+		if e.isTTY() && !e.dry && e.getenv("MEOW_YES") != "1" {
+			ok, err := e.prompter.Confirm("INSTALL_CONFIRM", "Install the panel with these settings?")
+			if err != nil || !ok {
+				return err
+			}
+		}
+		_, err = opts.install(e.ctx, e.stack.Panel(), e.ui)
+		return err
 	})
 
 	remove := &cobra.Command{
@@ -68,6 +77,6 @@ func newPanelCmd(h Host) *cobra.Command {
 		}),
 	}
 
-	root.AddCommand(install, remove, passwd)
+	root.AddCommand(install, remove, passwd, newPanelResetPasswordCmd(h))
 	return root
 }

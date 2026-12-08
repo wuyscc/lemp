@@ -87,6 +87,8 @@ func TestGoldenPanelFS(t *testing.T) {
 			"panel/panel-vhost.conf",
 			map[string]string{
 				"DOMAIN":     "panel.example.com",
+				"HSTS_BLOCK": `    add_header Strict-Transport-Security "max-age=31536000" always;`,
+				"HTTP_GATE":  `        if ($scheme = http) { return 503; }`,
 				"AUTH_BLOCK": "    auth_basic \"meow-lemp panel\";\n    auth_basic_user_file /etc/nginx/.htpasswd-panel;",
 			},
 		},

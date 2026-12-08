@@ -76,6 +76,9 @@ func (m *installWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(q.Options) == 0 && msg.err == nil {
 			m.input = textinput.New()
 			m.input.Prompt = "> "
+			if q.Secret {
+				m.input.EchoMode = textinput.EchoPassword
+			}
 			m.input.SetWidth(max(1, m.width-4))
 			m.input.SetValue(defaults[0])
 			return m, m.input.Focus()
@@ -95,6 +98,9 @@ func (m *installWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		q := m.session.page.question
+		if next := m.session.runReviewAction(key); next != nil {
+			return m, m.load(next)
+		}
 		switch {
 		case key == "enter":
 			return m, m.accept()
@@ -153,7 +159,7 @@ func (m *installWizard) accept() tea.Cmd {
 	return m.load(next)
 }
 
-func (m *installWizard) reviewHeight() int { return max(1, m.height-9) }
+func (m *installWizard) reviewHeight() int { return max(1, m.height-11) }
 
 func (m *installWizard) View() tea.View {
 	width := max(1, m.width)
@@ -169,6 +175,13 @@ func (m *installWizard) View() tea.View {
 	default:
 		q := m.session.page.question
 		if m.session.page.review != "" {
+			var actions []string
+			for _, action := range m.session.reviewActions() {
+				actions = append(actions, action.label)
+			}
+			if len(actions) > 0 {
+				fmt.Fprintln(&out, wrap(strings.Join(actions, "  ·  ")))
+			}
 			lines := strings.Split(wrap(m.session.page.review), "\n")
 			height := m.reviewHeight()
 			start := min(max(0, m.scroll), max(0, len(lines)-height))

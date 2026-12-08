@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -226,5 +227,55 @@ func TestSSLDryRun(t *testing.T) {
 	}
 	if e.mgr.State.Get("acme_email") != "" {
 		t.Fatal("dry-run must not write state")
+	}
+}
+
+func TestCheckDNSBeforeVhostExists(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		addresses                   []string
+		lookupErr                   error
+		wantProblem, wantUnverified string
+	}{
+		{name: "matched A and AAAA", addresses: []string{"1.2.3.4", "2001:db8::1"}},
+		{name: "second A record differs", addresses: []string{"1.2.3.4", "1.2.3.5"}, wantProblem: "A record is 1.2.3.5"},
+		{name: "AAAA differs", addresses: []string{"2001:db8::2"}, wantProblem: "AAAA record is 2001:db8::2"},
+		{name: "missing DNS", lookupErr: &net.DNSError{IsNotFound: true}, wantProblem: "does not resolve yet"},
+		{name: "resolver unavailable", lookupErr: context.DeadlineExceeded, wantUnverified: "DNS lookup failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t, false, nil)
+			e.mgr.LookupHost = func(context.Context, string) ([]string, error) { return tc.addresses, tc.lookupErr }
+			got := e.mgr.CheckDNS(context.Background(), "panel.example.com")
+			for _, check := range []struct {
+				values []string
+				want   string
+			}{
+				{got.Problems, tc.wantProblem}, {got.Unverified, tc.wantUnverified},
+			} {
+				actual := strings.Join(check.values, ", ")
+				if (check.want == "" && actual != "") || !strings.Contains(actual, check.want) {
+					t.Fatalf("DNS result %q, want %q", actual, check.want)
+				}
+			}
+			if len(e.runner.Calls()) != 0 {
+				t.Fatal("DNS preflight ran a host command")
+			}
+		})
+	}
+}
+
+func TestSSLReportsStateFailureAfterCertificateInstallation(t *testing.T) {
+	e := newTestEnv(t, false, map[string]string{"MEOW_SSL_EMAIL": "a@example.com"})
+	writeVhost(t, e.mgr.Layout, "example.com")
+	if err := os.MkdirAll(e.mgr.State.File(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.runner.On("certbot --nginx -d example.com --redirect --non-interactive --agree-tos -m a@example.com", sys.Result{}, nil)
+
+	err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"})
+	var setupErr *PostIssuanceError
+	if !errors.As(err, &setupErr) || !strings.Contains(err.Error(), "saving ACME contact") {
+		t.Fatalf("expected post-issuance ACME contact error, got %v", err)
 	}
 }

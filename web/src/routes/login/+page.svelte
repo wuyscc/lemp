@@ -41,7 +41,7 @@
 				if (r.mfa_required && r.mfa_token) {
 					mfaToken = r.mfa_token;
 					mfaMethods = r.mfa_methods ?? ['totp'];
-					recovery = false;
+					recovery = !mfaMethods.includes('totp') && !webAuthnSupported;
 					mReset({ data: { code: '' } });
 					return;
 				}
@@ -142,6 +142,9 @@
 						<Fingerprint />{passkeyPending ? 'Waiting for passkey…' : 'Use passkey'}
 					</Button>
 				{/if}
+				{#if mfaMethods.includes('passkey') && !webAuthnSupported && !mfaMethods.includes('totp')}
+					<p class="text-xs text-muted-foreground">Passkeys require HTTPS and a compatible browser. Use an unused recovery code if you have one, or return over HTTPS to use your passkey.</p>
+				{/if}
 				{#if showTotpForm}
 					<div class="grid gap-1.5">
 						<Label for="code" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">{recovery ? 'Recovery code' : 'Authentication code'}</Label>
@@ -163,7 +166,7 @@
 					<Button type="submit" disabled={$mSubmitting || passkeyPending} class="h-9 text-[11px] tracking-[0.14em] uppercase"><KeyRound />Verify</Button>
 				{/if}
 				<div class="flex justify-between text-xs">
-					{#if showTotpForm}
+					{#if showTotpForm && mfaMethods.includes('totp')}
 						<button type="button" class="text-primary underline-offset-4 hover:underline" onclick={() => { recovery = !recovery; mReset({ data: { code: '' } }); formError = ''; }}>
 							{recovery ? 'Use authenticator code' : 'Use a recovery code'}
 						</button>

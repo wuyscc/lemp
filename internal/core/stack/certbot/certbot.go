@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/mail"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +43,7 @@ type Distro interface {
 type Options struct {
 	Domain string
 	WWW    bool
+	Email  string // explicit contact, collected before installation
 }
 
 // Manager issues Let's Encrypt certificates and configures automatic renewal.
@@ -101,10 +103,31 @@ func (m *Manager) httpClient() HTTPDoer {
 	return &http.Client{Timeout: 5 * time.Second}
 }
 
-func validEmail(email string) bool {
-	at := strings.IndexByte(email, '@')
-	return at > 0 && at < len(email)-1
+// ValidEmail reports whether email is a bare ACME contact address.
+func ValidEmail(email string) bool {
+	addr, err := mail.ParseAddress(email)
+	return err == nil && addr.Name == "" && addr.Address == email
 }
+
+// RenewalActive reports whether the configured Certbot timer is running.
+func (m *Manager) RenewalActive(ctx context.Context) bool {
+	if m.Distro == nil || m.Svc.Runner == nil {
+		return false
+	}
+	timer := m.Distro.CertbotTimer()
+	return timer != "" && m.Svc.Active(ctx, timer)
+}
+
+// PostIssuanceError reports a local renewal setup failure after Certbot
+// successfully installed the certificate and configured nginx.
+type PostIssuanceError struct {
+	Err error
+}
+
+func (e *PostIssuanceError) Error() string {
+	return "HTTPS configured; renewal setup incomplete: " + e.Err.Error()
+}
+func (e *PostIssuanceError) Unwrap() error { return e.Err }
 
 // SSL issues a Let's Encrypt certificate for opts.Domain (and optionally www.<domain>)
 // using certbot's nginx plugin, installs a reload deploy hook, and enables the
@@ -120,19 +143,22 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 		return fmt.Errorf("No site %s. Create it first: meow site add %s", domain, domain)
 	}
 
-	email := m.Email
+	email := opts.Email
+	if email == "" {
+		email = m.Email
+	}
 	if email == "" {
 		email = m.State.Get("acme_email")
 	}
 	if !u.DryRun() {
-		if m.Prompter != nil {
-			ans, err := m.Prompter.Ask("SSL_EMAIL", "Email for Let's Encrypt expiry notices", email)
+		if opts.Email == "" && m.Prompter != nil {
+			ans, err := m.Prompter.Ask("SSL_EMAIL", "ACME contact email for Let's Encrypt", email)
 			if err != nil {
 				return err
 			}
 			email = ans
 		}
-		if !validEmail(email) {
+		if !ValidEmail(email) {
 			return errors.New("A valid email is required (set MEOW_SSL_EMAIL).")
 		}
 	}
@@ -189,14 +215,14 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 
 	if m.State.Get("acme_email") == "" {
 		if err := m.State.Set("acme_email", email); err != nil {
-			return err
+			return &PostIssuanceError{Err: fmt.Errorf("saving ACME contact: %w", err)}
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
-		return err
+		return &PostIssuanceError{Err: fmt.Errorf("creating renewal hook directory: %w", err)}
 	}
 	if err := sys.WriteFile(hook, []byte("#!/bin/sh\nsystemctl reload nginx\n"), 0o755); err != nil {
-		return err
+		return &PostIssuanceError{Err: fmt.Errorf("writing renewal hook: %w", err)}
 	}
 
 	if timer != "" {
@@ -213,41 +239,79 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 	return nil
 }
 
-func (m *Manager) dnsCheck(ctx context.Context, host string) error {
-	u := m.ui()
-	addrs, _ := m.lookupHost(ctx, host)
-	var ip4, ip6 string
-	for _, a := range addrs {
-		ip := net.ParseIP(a)
-		if ip == nil {
+// DNSPreflight reports DNS mismatches separately from checks that could not
+// be verified. It is read-only and can run before the panel vhost exists.
+type DNSPreflight struct {
+	Problems   []string
+	Unverified []string
+}
+
+func (m *Manager) CheckDNS(ctx context.Context, host string) DNSPreflight {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	addrs, err := m.lookupHost(ctx, host)
+	var result DNSPreflight
+	if err != nil {
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			result.Problems = append(result.Problems, host+" does not resolve yet")
+		} else {
+			result.Unverified = append(result.Unverified, "DNS lookup failed for "+host)
+		}
+		return result
+	}
+	if len(addrs) == 0 {
+		result.Problems = append(result.Problems, host+" does not resolve yet")
+		return result
+	}
+
+	type recordFamily struct {
+		name, endpoint string
+		addresses      []net.IP
+	}
+	v4 := recordFamily{name: "A", endpoint: "https://api.ipify.org"}
+	v6 := recordFamily{name: "AAAA", endpoint: "https://api6.ipify.org"}
+	for _, address := range addrs {
+		if ip := net.ParseIP(address); ip != nil {
+			if ip.To4() != nil {
+				v4.addresses = append(v4.addresses, ip)
+			} else {
+				v6.addresses = append(v6.addresses, ip)
+			}
+		}
+	}
+	if len(v4.addresses)+len(v6.addresses) == 0 {
+		result.Unverified = append(result.Unverified, "DNS returned no usable addresses for "+host)
+		return result
+	}
+	for _, family := range []recordFamily{v4, v6} {
+		if len(family.addresses) == 0 {
 			continue
 		}
-		if ip.To4() != nil {
-			if ip4 == "" {
-				ip4 = ip.String()
+		mine := net.ParseIP(m.fetchIP(ctx, family.endpoint))
+		if mine == nil {
+			result.Unverified = append(result.Unverified, "could not verify the server's public address for "+family.name+" records")
+			continue
+		}
+		for _, ip := range family.addresses {
+			if !mine.Equal(ip) {
+				result.Problems = append(result.Problems, fmt.Sprintf("%s record is %s but this server is %s", family.name, ip, mine))
 			}
-		} else if ip6 == "" {
-			ip6 = ip.String()
 		}
 	}
+	return result
+}
 
-	mine4 := m.fetchIP(ctx, "https://api.ipify.org")
-	mine6 := m.fetchIP(ctx, "https://api6.ipify.org")
-
-	var bad []string
-	if ip4 == "" && ip6 == "" {
-		bad = append(bad, fmt.Sprintf("%s does not resolve yet", host))
+func (m *Manager) dnsCheck(ctx context.Context, host string) error {
+	result := m.CheckDNS(ctx, host)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if ip4 != "" && mine4 != "" && ip4 != mine4 {
-		bad = append(bad, fmt.Sprintf("A record is %s but this server is %s", ip4, mine4))
+	u := m.ui()
+	for _, detail := range result.Unverified {
+		u.Warn("%s", detail)
 	}
-	if ip6 != "" && ip6 != mine6 {
-		have6 := mine6
-		if have6 == "" {
-			have6 = "none"
-		}
-		bad = append(bad, fmt.Sprintf("AAAA record is %s but this server's IPv6 is %s", ip6, have6))
-	}
+	bad := result.Problems
 	if len(bad) == 0 {
 		return nil
 	}

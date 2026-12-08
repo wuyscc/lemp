@@ -17,9 +17,16 @@ type installQuestionKey struct {
 	occurrence  int
 }
 
+const (
+	installSectionPHP    = "php"
+	installSectionPanel  = "panel"
+	installSectionSystem = "system"
+)
+
 type installAnswer struct {
-	key    installQuestionKey
-	values []string
+	key     installQuestionKey
+	section string
+	values  []string
 }
 
 type installPage struct {
@@ -39,18 +46,20 @@ type installAttempt struct {
 }
 
 type installSession struct {
-	ctx     context.Context
-	prepare func(context.Context, func(ui.Question) ([]string, error)) (preparedInstallPlan, error)
-	dry     bool
-	attempt installAttempt
-	page    installPage
-	saved   map[installQuestionKey][]string
-	applied bool
+	ctx        context.Context
+	prepare    func(context.Context, func(ui.Question) ([]string, error)) (preparedInstallPlan, error)
+	dry        bool
+	refreshDNS func(preparedPanel) preparedPanel
+	attempt    installAttempt
+	page       installPage
+	saved      map[installQuestionKey][]string
+	applied    bool
 }
 
 func (e *cliEnv) newInstallSession(upgrade bool) *installSession {
 	return &installSession{
 		ctx: e.ctx, dry: e.dry,
+		refreshDNS: e.panelPreview,
 		prepare: func(ctx context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
 			env := *e
 			env.ctx = ctx
@@ -66,6 +75,10 @@ func (e *cliEnv) newInstallSession(upgrade bool) *installSession {
 // restart re-runs the shared planner from the answers confirmed before the
 // Back destination. Saved answers after that point are only offered as drafts.
 func (s *installSession) restart(path []installAnswer) func() installPage {
+	return s.replay(path, false)
+}
+
+func (s *installSession) replay(path []installAnswer, editing bool) func() installPage {
 	s.stop()
 	ctx, cancel := context.WithCancel(s.ctx)
 	a := installAttempt{ctx: ctx, cancel: cancel, pages: make(chan installPage), replies: make(chan []string)}
@@ -76,12 +89,12 @@ func (s *installSession) restart(path []installAnswer) func() installPage {
 	}
 	prepare, dry := s.prepare, s.dry
 	return func() installPage {
-		go a.run(prepare, replay, dry)
+		go a.run(prepare, replay, dry, editing)
 		return a.next()
 	}
 }
 
-func (a installAttempt) run(prepare func(context.Context, func(ui.Question) ([]string, error)) (preparedInstallPlan, error), replay map[installQuestionKey][]string, dry bool) {
+func (a installAttempt) run(prepare func(context.Context, func(ui.Question) ([]string, error)) (preparedInstallPlan, error), replay map[installQuestionKey][]string, dry, editing bool) {
 	var path []installAnswer
 	occurrences := make(map[installQuestionKey]int)
 	publish := func(page installPage) bool {
@@ -105,7 +118,9 @@ func (a installAttempt) run(prepare func(context.Context, func(ui.Question) ([]s
 		}
 		answer := replay[key]
 		if answer == nil || validateInstallAnswer(q, answer) != nil {
-			replay = nil
+			if !editing {
+				replay = nil
+			}
 			if !publish(installPage{question: q, key: key}) {
 				return nil, a.ctx.Err()
 			}
@@ -116,20 +131,18 @@ func (a installAttempt) run(prepare func(context.Context, func(ui.Question) ([]s
 			}
 		}
 		delete(replay, key)
-		path = append(path, installAnswer{key: key, values: answer})
+		path = append(path, installAnswer{key: key, section: q.Section, values: answer})
 		return slices.Clone(answer), nil
 	})
 	if err != nil {
 		publish(installPage{err: err})
 		return
 	}
-	var review bytes.Buffer
-	plan.review(ui.New(ui.Options{Out: &review, Err: &review}))
 	action := "Install"
 	if dry {
 		action = "Preview"
 	}
-	publish(installPage{plan: &plan, review: strings.TrimSpace(review.String()), question: ui.Question{
+	publish(installPage{plan: &plan, review: renderInstallReview(plan), question: ui.Question{
 		Text: "Apply this install plan?", Default: "cancel", Options: []ui.Option{
 			{Value: "apply", Label: action}, {Value: "cancel", Label: "Cancel"},
 		},
@@ -147,6 +160,89 @@ func (a installAttempt) next() installPage {
 
 func (s *installSession) back() func() installPage {
 	return s.restart(s.page.path[:len(s.page.path)-1])
+}
+
+func renderInstallReview(plan preparedInstallPlan) string {
+	var review bytes.Buffer
+	plan.review(ui.New(ui.Options{Out: &review, Err: &review}))
+	return strings.TrimSpace(review.String())
+}
+
+type installReviewAction struct {
+	key, label string
+	run        func() func() installPage
+}
+
+func (s *installSession) reviewActions() []installReviewAction {
+	if s.page.plan == nil {
+		return nil
+	}
+	var actions []installReviewAction
+	for _, section := range []struct{ name, key, label string }{
+		{installSectionPHP, "p", "P edit PHP"},
+		{installSectionPanel, "a", "A edit panel"},
+		{installSectionSystem, "s", "S edit system"},
+	} {
+		if slices.ContainsFunc(s.page.path, func(answer installAnswer) bool { return answer.section == section.name }) {
+			actions = append(actions, installReviewAction{key: section.key, label: section.label, run: func() func() installPage {
+				return s.edit(section.name)
+			}})
+		}
+	}
+	if s.canRecheckDNS() {
+		actions = append(actions, installReviewAction{key: "r", label: "R recheck DNS", run: s.recheckDNS})
+	}
+	return actions
+}
+
+func (s *installSession) runReviewAction(key string) func() installPage {
+	for _, action := range s.reviewActions() {
+		if action.key == key {
+			return action.run()
+		}
+	}
+	return nil
+}
+
+func (s *installSession) edit(section string) func() installPage {
+	path := slices.Clone(s.page.path)
+	path = slices.DeleteFunc(path, func(answer installAnswer) bool {
+		return answer.section == section
+	})
+	return s.replay(path, true)
+}
+
+func (s *installSession) canRecheckDNS() bool {
+	if s.refreshDNS == nil || s.page.plan == nil {
+		return false
+	}
+	for _, panel := range s.page.plan.extras.panels {
+		if panel.access.NeedsCertificate() {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *installSession) recheckDNS() func() installPage {
+	if !s.canRecheckDNS() {
+		return nil
+	}
+	page := s.page
+	plan := *page.plan
+	refresh := s.refreshDNS
+	return func() installPage {
+		panels := make(map[string]preparedPanel, len(plan.extras.panels))
+		for domain, panel := range plan.extras.panels {
+			if panel.access.NeedsCertificate() {
+				panel = refresh(panel)
+			}
+			panels[domain] = panel
+		}
+		plan.extras.panels = panels
+		page.plan, page.review = &plan, renderInstallReview(plan)
+		return page
+	}
 }
 
 func (s *installSession) defaults() []string {
@@ -168,11 +264,13 @@ func (s *installSession) submit(values []string) (func() installPage, error) {
 		s.applied = values[0] == "apply"
 		return nil, nil
 	}
-	if s.saved == nil {
+	if !q.Secret && s.saved == nil {
 		s.saved = make(map[installQuestionKey][]string)
 	}
 	values = slices.Clone(values)
-	s.saved[s.page.key] = values
+	if !q.Secret {
+		s.saved[s.page.key] = values
+	}
 	a := s.attempt
 	return func() installPage {
 		select {
@@ -226,6 +324,18 @@ func scopedInstallPrompt(p *ui.Prompter, scope string) *ui.Prompter {
 	scoped := *p
 	scoped.Present = func(q ui.Question) ([]string, error) {
 		q.Scope = scope
+		return p.Present(q)
+	}
+	return &scoped
+}
+
+func sectionInstallPrompt(p *ui.Prompter, section string) *ui.Prompter {
+	if p.Present == nil {
+		return p
+	}
+	scoped := *p
+	scoped.Present = func(q ui.Question) ([]string, error) {
+		q.Section = section
 		return p.Present(q)
 	}
 	return &scoped

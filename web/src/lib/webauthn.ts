@@ -6,6 +6,7 @@ import { beginPasskeyRegister, finishPasskeyRegister, type Passkey } from '#lib/
 export function isWebAuthnSupported(): boolean {
 	return (
 		typeof window !== 'undefined' &&
+		window.isSecureContext &&
 		typeof window.PublicKeyCredential !== 'undefined' &&
 		typeof navigator?.credentials?.create === 'function' &&
 		typeof navigator?.credentials?.get === 'function'

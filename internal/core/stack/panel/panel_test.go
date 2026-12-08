@@ -124,6 +124,8 @@ func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
 		State:     st,
 		CredsPath: credsPath,
 	}
+	r.On(mgr.BinPath+" setup-admin -data "+mgr.DataDir+" -user admin", sys.Result{Stdout: []byte(`{"created":false}`)}, nil)
+	r.On(mgr.BinPath+" setup-admin -data "+mgr.DataDir+" -user meowadmin", sys.Result{Stdout: []byte(`{"created":true,"username":"meowadmin"}`)}, nil)
 	return &testEnv{
 		root:   root,
 		runner: r,
@@ -541,15 +543,23 @@ func TestInstallContinuesOnCertbotFailure(t *testing.T) {
 	e.runner.On("certbot --nginx -d panel.example.com --redirect --non-interactive --agree-tos -m a@example.com",
 		sys.Result{ExitCode: 1}, errors.New("403 unauthorized"))
 
-	if err := e.mgr.Install(ctx, InstallOptions{Domain: "panel.example.com", Binary: fakeBin}); err != nil {
+	access, err := e.mgr.InstallWithResult(ctx, InstallOptions{Domain: "panel.example.com", Binary: fakeBin})
+	if err != nil {
 		t.Fatalf("Install should succeed with warning when certbot fails, got: %v", err)
+	}
+	if access.URL() != "" || access.RetryHTTPS() != "sudo meow ssl panel.example.com" {
+		t.Fatalf("unexpected pending HTTPS outcome: %+v", access)
 	}
 	if !strings.Contains(e.errOut.String(), "HTTPS certificate could not be issued") ||
 		!strings.Contains(e.errOut.String(), "meow ssl panel.example.com") {
 		t.Fatalf("expected certbot warning with 'meow ssl' hint, got err:\n%s", e.errOut.String())
 	}
-	if !strings.Contains(e.out.String(), "http://panel.example.com/") {
-		t.Fatalf("expected HTTP URL in Panel summary, got out:\n%s", e.out.String())
+	if strings.Contains(e.out.String(), "http://panel.example.com/") || !strings.Contains(e.out.String(), "HTTPS needs attention") {
+		t.Fatalf("expected pending HTTPS in Panel summary, got out:\n%s", e.out.String())
+	}
+	vhost, err := e.mgr.Vhosts.Read("panel.example.com")
+	if err != nil || !strings.Contains(vhost, `if ($scheme = http) { return 503; }`) {
+		t.Fatalf("expected a gated panel vhost, got %v", err)
 	}
 }
 
@@ -583,7 +593,136 @@ func TestPanelInstallCustomAuthAndNoHTPasswd(t *testing.T) {
 	if !strings.Contains(lines, "useradd --system --user-group --home-dir "+e.mgr.DataDir+" --no-create-home --shell /usr/sbin/nologin lemp") {
 		t.Fatalf("expected lemp user creation, got:\n%s", lines)
 	}
-	if !strings.Contains(lines, "init-admin -data "+e.mgr.DataDir+" -user meowadmin -pass supersecret123") {
-		t.Fatalf("expected init-admin call with custom credentials, got:\n%s", lines)
+	if !strings.Contains(lines, "setup-admin -data "+e.mgr.DataDir+" -user meowadmin") || strings.Contains(lines, "supersecret123") {
+		t.Fatalf("expected a setup-admin call with the custom username and no secret in argv")
+	}
+}
+
+func TestInstallExplicitHTTP(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	stubSuccessCommands(e.runner)
+	opts := InstallOptions{Domain: "panel.example.com", Binary: writeFakeBin(t, e.root), HTTP: true}
+	access, err := e.mgr.InstallWithResult(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access.URL() != "http://panel.example.com/" || access.RetryHTTPS() != "" {
+		t.Fatalf("unexpected HTTP outcome: %+v", access)
+	}
+	vhost, err := e.mgr.Vhosts.Read(opts.Domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(vhost, "Strict-Transport-Security") || strings.Contains(vhost, "return 503") ||
+		!strings.Contains(vhost, "proxy_pass http://127.0.0.1:8443;") {
+		t.Fatalf("unexpected HTTP vhost:\n%s", vhost)
+	}
+	if !strings.Contains(e.out.String(), "http://panel.example.com/") || !strings.Contains(e.errOut.String(), "plaintext") {
+		t.Fatal("missing explicit HTTP result or plaintext notice")
+	}
+	for _, call := range e.runner.Calls() {
+		if call.Name == "certbot" {
+			t.Fatal("Certbot ran in explicit HTTP mode")
+		}
+	}
+}
+
+func TestInstallPreservesTLSVhost(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	stubSuccessCommands(e.runner)
+	opts := InstallOptions{Domain: "panel.example.com", Binary: writeFakeBin(t, e.root)}
+	if err := e.mgr.Vhosts.Write(opts.Domain, "panel", "", "", "server {\n    listen 443 ssl;\n    server_name panel.example.com;\n}\n"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := e.mgr.Vhosts.Read(opts.Domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mgr.Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	after, err := e.mgr.Vhosts.Read(opts.Domain)
+	if err != nil || after != before {
+		t.Fatalf("working TLS vhost overwritten: %v", err)
+	}
+	if !strings.Contains(e.out.String(), "https://panel.example.com/") {
+		t.Fatal("missing HTTPS URL")
+	}
+	for _, call := range e.runner.Calls() {
+		if call.Name == "certbot" {
+			t.Fatal("reinstall requested another certificate")
+		}
+	}
+}
+
+func TestInstallUsesPreparedACMEContact(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	stubSuccessCommands(e.runner)
+	opts := InstallOptions{
+		Domain: "panel.example.com", Binary: writeFakeBin(t, e.root),
+		ACMEmail: "prepared@example.com",
+	}
+	access, err := e.mgr.InstallWithResult(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access.URL() != "https://panel.example.com/" || access.RetryHTTPS() != "" || !access.RenewalActive {
+		t.Fatalf("unexpected HTTPS outcome: %+v", access)
+	}
+	calls := strings.Join(e.runner.Lines(), "\n")
+	if !strings.Contains(calls, "certbot --nginx -d panel.example.com --redirect --non-interactive --agree-tos -m prepared@example.com") {
+		t.Fatal("Certbot did not receive the contact collected during planning")
+	}
+	if !strings.Contains(e.out.String(), "https://panel.example.com/") ||
+		!strings.Contains(e.out.String(), "Automatic renewal") || !strings.Contains(e.out.String(), "Active") {
+		t.Fatal("summary did not report HTTPS access and active renewal")
+	}
+}
+
+func TestInstallDoesNotPrintBasicAuthPassword(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	stubSuccessCommands(e.runner)
+	const password = "provided-basic-auth-secret"
+	enabled := true
+	opts := InstallOptions{
+		Domain: "panel.example.com", Binary: writeFakeBin(t, e.root),
+		HTTP: true, HTPasswd: &enabled, HTPasswdPass: password,
+	}
+	if err := e.mgr.Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(e.out.String()+e.errOut.String(), password) {
+		t.Fatal("Basic Auth password was printed during panel installation")
+	}
+	stored, ok, err := e.creds.Get("panel_htpasswd_password")
+	if err != nil || !ok || stored != password {
+		t.Fatal("provided Basic Auth password was not saved")
+	}
+	if !strings.Contains(e.out.String(), e.mgr.credsPath()) {
+		t.Fatal("panel summary did not identify the credential store")
+	}
+}
+
+func TestInstallShowsHTTPSWhenRenewalSetupFails(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	stubSuccessCommands(e.runner)
+	e.mgr.Certbot.HookPath = filepath.Join(writeFakeBin(t, e.root), "deploy.sh")
+	opts := InstallOptions{
+		Domain: "panel.example.com", Binary: writeFakeBin(t, e.root), ACMEmail: "prepared@example.com",
+	}
+	access, err := e.mgr.InstallWithResult(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access.URL() != "https://panel.example.com/" || access.RetryHTTPS() != "" || access.RenewalStatus() != "Not verified" {
+		t.Fatalf("unexpected HTTPS outcome: %+v", access)
+	}
+	if !strings.Contains(e.errOut.String(), "renewal setup incomplete") || strings.Contains(e.errOut.String(), "certificate could not be issued") {
+		t.Fatal("warning did not distinguish successful issuance from renewal setup failure")
 	}
 }

@@ -48,13 +48,16 @@ type Distro interface {
 
 // InstallOptions configures Manager.Install.
 type InstallOptions struct {
-	Domain       string
-	Binary       string
-	HTPasswd     *bool // nil = prompt (or default false when MEOW_YES=1)
-	HTPasswdUser string
-	HTPasswdPass string
-	AdminUser    string
-	AdminPass    string
+	Domain        string
+	Binary        string
+	HTPasswd      *bool // nil = prompt (or default false when MEOW_YES=1)
+	HTPasswdUser  string
+	HTPasswdPass  string
+	AdminUser     string
+	AdminPass     string
+	AdminPrepared bool   // blank prepared password requests generation
+	HTTP          bool   // explicit public HTTP, with no certificate issuance
+	ACMEmail      string // ACME contact collected before confirmation
 }
 
 // Manager installs, removes, and rotates credentials for lemp-panel.
@@ -141,9 +144,31 @@ func (m *Manager) Domain() (string, error) {
 	return "", nil
 }
 
-// Install installs lemp-panel, creates its system user and data dir, writes
-// systemd units and nginx vhost, enables the services, and provisions HTTPS.
+// Install installs the panel and reports the outcome on the configured UI.
 func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
+	_, err := m.InstallWithResult(ctx, opts)
+	return err
+}
+
+// InstallWithResult installs the panel and returns the access outcome.
+func (m *Manager) InstallWithResult(ctx context.Context, opts InstallOptions) (InstallResult, error) {
+	return m.installWithAccess(ctx, opts, nil)
+}
+
+// InstallPrepared applies reviewed settings only if the access plan still
+// matches the current vhost. A changed vhost can require new credentials or
+// contact details, so the operator must review the new plan first.
+func (m *Manager) InstallPrepared(ctx context.Context, opts InstallOptions, reviewed AccessPlan) (InstallResult, error) {
+	return m.installWithAccess(ctx, opts, &reviewed)
+}
+
+func (m *Manager) installWithAccess(ctx context.Context, opts InstallOptions, reviewed *AccessPlan) (InstallResult, error) {
+	var result InstallResult
+	err := m.install(ctx, opts, reviewed, &result)
+	return result, err
+}
+
+func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *AccessPlan, result *InstallResult) error {
 	u := m.ui()
 	domain := strings.ToLower(opts.Domain)
 	if !site.ValidDomain(domain) {
@@ -158,20 +183,21 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 			return fmt.Errorf("No such file: %s", opts.Binary)
 		}
 	}
-	conf := m.Layout.Vhost(domain)
-	if _, err := os.Stat(conf); err == nil {
-		typ, err := m.Vhosts.Get(domain, "type")
-		if err != nil || typ != "panel" {
-			return fmt.Errorf("%s exists and is not a panel vhost.", conf)
-		}
+	accessPlan, err := m.PlanAccess(opts)
+	if err != nil {
+		return err
 	}
+	if reviewed != nil && *reviewed != accessPlan {
+		return errors.New("panel access changed after review; review setup again")
+	}
+	conf := m.Layout.Vhost(domain)
 
 	binPath := m.binPath()
 	dataDir := m.dataDir()
 	unitDir := m.unitDir()
 	ht := m.Layout.Htpasswd("panel")
 
-	if u.DrySkip(fmt.Sprintf("install the panel to %s, units lemp-panel + lemp-panel-helper, vhost %s, htpasswd %s, then HTTPS", binPath, conf, ht)) {
+	if u.DrySkip(fmt.Sprintf("install the panel to %s, units lemp-panel + lemp-panel-helper, vhost %s, htpasswd %s, access via %s", binPath, conf, ht, accessPlan.mode)) {
 		return nil
 	}
 
@@ -193,13 +219,9 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return err
 	}
-	if adminUser != "admin" || adminPass != "" {
-		if err := u.Run(ctx, "Configuring panel admin account", sys.Cmd{
-			Name: binPath,
-			Args: []string{"init-admin", "-data", dataDir, "-user", adminUser, "-pass", adminPass},
-		}); err != nil {
-			return err
-		}
+	adminSetup, err := m.initializeAdmin(ctx, adminUser, adminPass)
+	if err != nil {
+		return err
 	}
 	if err := sys.ChownR(ctx, m.uiRunner(u, "Setting ownership on "+dataDir), dataDir, panelSysUser, panelSysUser); err != nil {
 		return err
@@ -231,39 +253,25 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 		}
 	}
 
-	var pass string
 	authBlock := ""
-	if htEnabled {
+	if htEnabled && !accessPlan.RetainsHTTPS() {
 		if st, err := os.Stat(ht); err == nil && st.Size() > 0 && opts.HTPasswdPass == "" && opts.HTPasswdUser == "" {
 			u.OK("Keeping the existing %s", ht)
 		} else {
 			if m.Login == nil {
 				return errors.New("login manager is not configured")
 			}
-			pass, err = m.Login.CreateWith("panel", htUser, htPass)
-			if err != nil {
+			if _, err := m.Login.CreateWith("panel", htUser, htPass); err != nil {
 				return err
 			}
 		}
 		authBlock = fmt.Sprintf("    auth_basic \"meow-lemp panel\";\n    auth_basic_user_file %s;", ht)
 	}
 
-	vhostBody, err := render.FS(templates.FS, "panel/panel-vhost.conf", map[string]string{
-		"DOMAIN":     domain,
-		"AUTH_BLOCK": authBlock,
-	})
-	if err != nil {
-		return err
-	}
-	if err := m.Txn.Begin(conf); err != nil {
-		return err
-	}
-	if err := m.Vhosts.Write(domain, "panel", "", "", vhostBody); err != nil {
-		_ = m.Txn.Rollback()
-		return err
-	}
-	if err := m.Txn.Commit(ctx, false, "nginx"); err != nil {
-		return err
+	if !accessPlan.RetainsHTTPS() {
+		if err := m.writeInstallVhost(ctx, accessPlan, conf, authBlock); err != nil {
+			return err
+		}
 	}
 
 	if !u.DryRun() {
@@ -299,40 +307,42 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 			return err
 		}
 	}
-	scheme := "https"
-	if m.Certbot != nil {
-		if err := m.Certbot.SSL(ctx, certbot.Options{Domain: domain}); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			scheme = "http"
-			u.Warn("HTTPS certificate could not be issued (%v); panel is available over HTTP. Run 'meow ssl %s' once DNS and port 80 point to this server.", err, domain)
-		}
+	access, err := m.installAccess(ctx, accessPlan, opts.ACMEmail)
+	if err != nil {
+		return err
 	}
-
-	credsPath := m.credsPath()
-	summaryKV := []string{"URL", fmt.Sprintf("%s://%s/", scheme, domain)}
-	if htEnabled {
-		passDisplay := pass
-		if passDisplay == "" {
-			passDisplay = fmt.Sprintf("(existing, see %s)", credsPath)
-		}
-		summaryKV = append(summaryKV,
-			"Basic-auth user", htUser,
-			"Basic-auth password", passDisplay,
-			"Credentials", credsPath,
-		)
+	summaryKV := []string{"URL", access.URL(), "Retry HTTPS", access.RetryHTTPS(), "Status", access.Status(), "Automatic renewal", access.RenewalStatus()}
+	if htEnabled && !accessPlan.RetainsHTTPS() {
+		summaryKV = append(summaryKV, "Basic-auth credentials", m.credsPath())
 	}
-	adminPassDisplay := "journalctl -u lemp-panel --no-pager | head -n 30"
-	if adminPass != "" {
-		adminPassDisplay = "(as configured)"
-	}
-	summaryKV = append(summaryKV,
-		"Panel admin user", adminUser,
-		"Panel admin password", adminPassDisplay,
-	)
 	u.Summary("Panel", summaryKV...)
-	return nil
+	*result = access
+	return m.showAdminSetup(adminSetup)
+}
+
+func (m *Manager) writeInstallVhost(ctx context.Context, p AccessPlan, conf, authBlock string) error {
+	domain := p.domain
+	hsts, gate := "", ""
+	if p.NeedsCertificate() {
+		hsts = `    add_header Strict-Transport-Security "max-age=31536000" always;`
+		// Keep the app inaccessible on HTTP while Certbot configures HTTPS.
+		// The nginx plugin can still serve its separate HTTP-01 location.
+		gate = `        if ($scheme = http) { return 503; }`
+	}
+	body, err := render.FS(templates.FS, "panel/panel-vhost.conf", map[string]string{
+		"DOMAIN": domain, "AUTH_BLOCK": authBlock, "HSTS_BLOCK": hsts, "HTTP_GATE": gate,
+	})
+	if err != nil {
+		return err
+	}
+	if err := m.Txn.Begin(conf); err != nil {
+		return err
+	}
+	if err := m.Vhosts.Write(domain, "panel", "", "", body); err != nil {
+		_ = m.Txn.Rollback()
+		return err
+	}
+	return m.Txn.Commit(ctx, false, "nginx")
 }
 
 func (m *Manager) resolveAuthOpts(opts InstallOptions) (htEnabled bool, htUser, htPass, adminUser, adminPass string, err error) {
@@ -365,7 +375,7 @@ func (m *Manager) resolveAuthOpts(opts InstallOptions) (htEnabled bool, htUser, 
 	}
 	adminUser = opts.AdminUser
 	adminPass = opts.AdminPass
-	if adminUser == "" && m.Prompter != nil {
+	if adminUser == "" && !opts.AdminPrepared && m.Prompter != nil {
 		adminUser, err = m.Prompter.Ask("PANEL_ADMIN_USER", "Panel admin username", "admin")
 		if err != nil {
 			return false, "", "", "", "", err
@@ -374,7 +384,7 @@ func (m *Manager) resolveAuthOpts(opts InstallOptions) (htEnabled bool, htUser, 
 	if adminUser == "" {
 		adminUser = "admin"
 	}
-	if adminPass == "" && m.Prompter != nil {
+	if adminPass == "" && !opts.AdminPrepared && m.Prompter != nil {
 		adminPass, err = m.Prompter.AskSecret("PANEL_ADMIN_PASS", "Panel admin password (empty to generate)")
 		if err != nil {
 			return false, "", "", "", "", err

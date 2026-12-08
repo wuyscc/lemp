@@ -17,14 +17,14 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 		env               map[string]string
 		dry               bool
 	}{
-		{name: "decline", input: "2\npanel.example.com\nn\n", want: "Installation cancelled"},
+		{name: "decline", input: "2\n1,2\n2\npanel.example.com\n2\n\n1\ny\ngate\nprivate-gate-password\nn\n", want: "Installation cancelled"},
 		{name: "multiple PHP preview", input: "3\n1,2\n2\n", want: "Default PHP for new sites: 8.3", dry: true, env: map[string]string{"MEOW_NGINX_TRACK": "stable"}},
 		{name: "custom skips optional prompts", input: "3\nn\n", want: "Installation cancelled", env: map[string]string{
 			"MEOW_NGINX_TRACK": "stable", "MEOW_PHP_VERSION": "8.3", "MEOW_PHP_ADD_MORE": "n",
 		}},
-		{name: "invalid domain", input: "2\ninvalid domain\n", want: "invalid"},
-		{name: "wordpress requires database", input: "1\nwp.example.com\n", want: "wordpress requires", env: map[string]string{"MEOW_EXTRAS": "wp"}},
-		{name: "preview panel", input: "2\npanel.example.com\n", want: "Would install panel on panel.example.com", dry: true},
+		{name: "invalid domain", input: "2\n1\ninvalid domain\n", want: "invalid"},
+		{name: "wordpress requires database", input: "1\n1\nwp.example.com\n", want: "wordpress requires", env: map[string]string{"MEOW_EXTRAS": "wp"}},
+		{name: "preview panel", input: "2\n1\npanel.example.com\n1\nadmin@example.com\n\n1\nn\n", want: "Would install panel on panel.example.com", dry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -81,6 +81,10 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 				confirm := strings.Index(got, "Apply this install plan")
 				if err != nil || domain < 0 || confirm <= domain || !strings.Contains(got, tc.want) {
 					t.Fatalf("expected complete plan before confirmation, err=%v\n%s", err, got)
+				}
+				basic := strings.Index(got, "Panel Basic Auth: gate (use supplied password)")
+				if basic < 0 || basic >= confirm || strings.Contains(got, "private-gate-password") {
+					t.Fatalf("expected Basic Auth choice with no password before approval:\n%s", got)
 				}
 				if strings.Contains(got, "Nginx release track") || strings.Contains(got, "Additional PHP version") {
 					t.Fatalf("guided setup displayed advanced questions:\n%s", got)

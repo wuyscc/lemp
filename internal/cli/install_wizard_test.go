@@ -7,11 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"meow/internal/core/stack/certbot"
+	"meow/internal/core/stack/nginx"
+	"meow/internal/core/stack/panel"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -142,19 +146,35 @@ func TestInstallSessionRebuildsPlanAfterProfileChange(t *testing.T) {
 		t.Fatalf("first prompt = %q, want INSTALL_PROFILE", got)
 	}
 	submit("panel")
+	submit("8.4")
 	if got := s.page.question.Name; got != "PANEL_DOMAIN" {
 		t.Fatalf("panel prompt = %q, want PANEL_DOMAIN", got)
 	}
 	submit("panel.example.com")
+	submit("http")
+	submit("operator")
+	submit("set")
+	const password = "sufficient-test-password"
+	if !s.page.question.Secret {
+		t.Fatal("panel password prompt is not masked")
+	}
+	submit(password)
+	submit(password)
+	submit("n")
+	if strings.Contains(s.page.review, password) {
+		t.Fatal("password was exposed in the install review")
+	}
 	if s.page.plan == nil || len(s.page.plan.extras.choices.Choices()) != 1 {
 		t.Fatal("panel plan was missing from review")
 	}
 	if _, err := s.result(); !errors.Is(err, ui.ErrPromptCancelled) {
 		t.Fatalf("plan available before approval: %v", err)
 	}
-	s.page = s.back()()
-	s.page = s.back()()
+	for len(s.page.path) > 0 {
+		s.page = s.back()()
+	}
 	submit("web")
+	submit("8.4")
 	submit("apply")
 	plan, err := s.result()
 	if err != nil || len(plan.extras.choices.Choices()) != 0 || plan.core.DBEngine != "none" {
@@ -215,5 +235,87 @@ func TestInstallSessionRevalidatesConfirmedAnswersWhenGoingBack(t *testing.T) {
 	}
 	if got := s.defaults(); !slices.Equal(got, []string{"8.4"}) {
 		t.Fatalf("defaults for changed options = %v, want [8.4]", got)
+	}
+}
+
+func TestInstallReviewRechecksDNSWithoutRestartingPlanner(t *testing.T) {
+	const domain = "panel.example.com"
+	public := panel.InstallOptions{Domain: "http.example.com", HTTP: true}
+	manager := panel.Manager{Layout: nginx.At(t.TempDir())}
+	publicAccess, err := manager.PlanAccess(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := preparedInstallPlan{extras: preparedInstallExtras{panels: map[string]preparedPanel{
+		domain:             {InstallOptions: panel.InstallOptions{Domain: domain, AdminPass: "private-password"}},
+		"http.example.com": {InstallOptions: public, access: publicAccess},
+	}}}
+	calls := 0
+	s := &installSession{
+		page: installPage{plan: &original},
+		refreshDNS: func(p preparedPanel) preparedPanel {
+			calls++
+			if p.Domain != domain {
+				t.Fatalf("unexpected DNS check for %s", p.Domain)
+			}
+			p.dns = &certbot.DNSPreflight{Problems: []string{"A record differs"}}
+			return p
+		},
+	}
+	page := s.runReviewAction("r")()
+	if calls != 1 || page.plan.extras.panels[domain].dns == nil ||
+		original.extras.panels[domain].dns != nil ||
+		page.plan.extras.panels[domain].AdminPass != "private-password" {
+		t.Fatal("DNS refresh did not preserve the prepared plan")
+	}
+}
+
+func TestInstallReviewEditPreservesUnrelatedAnswers(t *testing.T) {
+	questions := []ui.Question{
+		{Name: "INSTALL_PROFILE"},
+		{Name: "PHP_CHOICE", Section: installSectionPHP},
+		{Name: "PANEL_DOMAIN", Section: installSectionPanel},
+		{Name: "UPGRADE_PACKAGES", Section: installSectionSystem},
+	}
+	answers := []string{"panel", "8.3", "panel.example.com", "skip"}
+	var path []installAnswer
+	for i, question := range questions {
+		path = append(path, installAnswer{
+			key:     installQuestionKey{name: question.Name, occurrence: 1},
+			section: question.Section, values: []string{answers[i]},
+		})
+	}
+	s := &installSession{ctx: context.Background(),
+		prepare: func(_ context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
+			for _, question := range questions {
+				if _, err := present(question); err != nil {
+					return preparedInstallPlan{}, err
+				}
+			}
+			return preparedInstallPlan{}, nil
+		},
+		page: installPage{plan: &preparedInstallPlan{}, path: path},
+	}
+	defer s.stop()
+	if got := len(s.reviewActions()); got != 3 {
+		t.Fatalf("got %d review actions, want 3", got)
+	}
+	if s.runReviewAction("r") != nil {
+		t.Fatal("DNS recheck was executable with no HTTPS panel")
+	}
+	s.page = s.runReviewAction("p")()
+	if s.page.question.Name != "PHP_CHOICE" {
+		t.Fatalf("editing PHP showed %q", s.page.question.Name)
+	}
+	if len(s.reviewActions()) != 0 {
+		t.Fatal("review actions remain available outside review")
+	}
+	next, err := s.submit([]string{"8.4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := next()
+	if page.plan == nil || len(page.path) != 4 || page.path[2].values[0] != "panel.example.com" {
+		t.Fatalf("expected review with prior panel choice, got %#v", page)
 	}
 }

@@ -41,6 +41,10 @@ func main() {
 		runHelper()
 	case "init-admin":
 		initAdmin()
+	case "setup-admin":
+		adminCommand(false)
+	case "reset-password":
+		adminCommand(true)
 	default:
 		usage()
 	}
@@ -49,7 +53,8 @@ func main() {
 func usage() {
 	log.Fatal("usage: lemp-panel serve [-listen addr] [-data dir] [-env file] [-helper-socket path]\n" +
 		"       lemp-panel helper [-socket path] [-env file] [-group name] [-panel-user name]\n" +
-		"       lemp-panel init-admin [-data dir] [-user name] [-pass pw]")
+		"       lemp-panel init-admin [-data dir] [-user name] [-pass pw]\n" +
+		"       lemp-panel setup-admin|reset-password [-data dir] [-user name]")
 }
 
 func serve() {
@@ -73,8 +78,10 @@ func serve() {
 	}
 	defer db.Close()
 	a := auth.New(db)
-	if err := a.EnsureAdmin(os.Stdout); err != nil {
+	if exists, err := a.HasUsers(); err != nil {
 		log.Fatal(err)
+	} else if !exists {
+		log.Fatal("panel has no administrator; initialize it with meow panel install")
 	}
 	h := &rpc.Client{Socket: *helperSock}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

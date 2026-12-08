@@ -362,10 +362,17 @@ func TestOrdinaryUsersAndIsolatedAccounts(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("name is taken", func(t *testing.T) {
-		te, _, _ := addIsolatedSite(t, AddOptions{User: "site_b_example_com"})
+		// site_ names are the ordinary sites', so an isolated site cannot take
+		// the one b.example.com will want.
+		te := newTestEnv(t, false)
+		enableIsolation(t, te)
+		_, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true, User: "site_b_example_com"})
+		if err == nil || !strings.Contains(err.Error(), "invalid user name") {
+			t.Fatalf("err = %v", err)
+		}
 		addSites(t, te, "b.example.com")
-		if got := poolUser(t, te.pool("b.example.com")); got == "site_b_example_com" {
-			t.Error("the ordinary site runs as the isolated site's account")
+		if got := poolUser(t, te.pool("b.example.com")); got != "site_b_example_com" {
+			t.Errorf("user = %q", got)
 		}
 	})
 

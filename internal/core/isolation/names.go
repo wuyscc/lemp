@@ -47,11 +47,13 @@ func HashedUser(domain string) string {
 }
 
 // ValidUser reports whether name may be chosen for a site. Names of service
-// accounts are refused even on a host that does not have them yet.
+// accounts are refused even on a host that does not have them yet, and so are
+// the site_ names of ordinary sites, whose removal deletes the account.
 func ValidUser(name string) bool {
 	return userRe.MatchString(name) &&
 		!slices.Contains([]string{"root", "nginx", "mysql", "www-data"}, name) &&
-		!strings.HasPrefix(name, "meow") && !strings.HasPrefix(name, "systemd")
+		!strings.HasPrefix(name, "meow") && !strings.HasPrefix(name, "systemd") &&
+		!strings.HasPrefix(name, "site_")
 }
 
 // NewID returns a random site id. Socket names use it instead of the domain or

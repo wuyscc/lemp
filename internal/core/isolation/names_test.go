@@ -41,7 +41,7 @@ func TestValidUser(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"", "ab", "Root", "root", "nginx", "mysql", "www-data", "meow", "meow-x", "meow-web",
-		"systemd-x", "1abc", "_abc", "-abc", "a.b", "shop\n", "a b", strings.Repeat("a", 33),
+		"systemd-x", "site_shop", "site_a_example_com", "1abc", "_abc", "-abc", "a.b", "shop\n", "a b", strings.Repeat("a", 33),
 	} {
 		if ValidUser(bad) {
 			t.Errorf("ValidUser(%q) = true", bad)

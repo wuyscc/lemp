@@ -34,8 +34,8 @@ var nginxTemp = []string{"client_temp", "proxy_temp", "fastcgi_temp", "uwsgi_tem
 // logs of isolated sites.
 const Fail2banJail = "etc/fail2ban/jail.d/meow-isolation.local"
 
-// fail2banJail extends the two nginx jails. logpath replaces the default, so
-// that is repeated.
+// fail2banJail extends the two nginx jails. This file wins over jail.local, so
+// known/logpath keeps the paths set there, or else the distro default.
 func fail2banJail(root string) []byte {
 	var b strings.Builder
 	b.WriteString("# Managed by meow-lemp\n")
@@ -43,7 +43,7 @@ func fail2banJail(root string) []byte {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "[%s]\nlogpath = /var/log/nginx/*error.log\n          %s/*/logs/nginx/error.log\n", jail, Home(root))
+		fmt.Fprintf(&b, "[%s]\nlogpath = %%(known/logpath)s\n          %s/*/logs/nginx/error.log\n", jail, Home(root))
 	}
 	return []byte(b.String())
 }

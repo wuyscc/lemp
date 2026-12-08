@@ -12,11 +12,11 @@ const jailFile = "etc/fail2ban/jail.d/meow-isolation.local"
 
 const wantJail = `# Managed by meow-lemp
 [nginx-http-auth]
-logpath = /var/log/nginx/*error.log
+logpath = %(known/logpath)s
           /meow/*/logs/nginx/error.log
 
 [nginx-botsearch]
-logpath = /var/log/nginx/*error.log
+logpath = %(known/logpath)s
           /meow/*/logs/nginx/error.log
 `
 

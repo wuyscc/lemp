@@ -99,6 +99,9 @@ func (h Host) Enable(ctx context.Context) error {
 	if d.name != nginx.WebUser && d.name != WebUser {
 		return fmt.Errorf("%s runs nginx as %q, not %q; change it back first", h.Layout.MainConf(), d.name, nginx.WebUser)
 	}
+	if err := CheckHardlinks(h.Root); err != nil {
+		return err
+	}
 	if err := sys.EnsureSystemUser(ctx, h.Runner, WebUser, ""); err != nil {
 		return err
 	}
@@ -121,6 +124,26 @@ func (h Host) Enable(ctx context.Context) error {
 		return err
 	}
 	return h.writeFail2banJail()
+}
+
+// CheckHardlinks refuses a kernel that lets anyone hard-link a file they do not
+// own. A site could then link a file of root's or of another site into its
+// tree, and the next chown -R of the tree as root would hand it over. The
+// setting is the admin's to make, so it is not changed here.
+func CheckHardlinks(root string) error {
+	const path = "proc/sys/fs/protected_hardlinks"
+	r := sys.NewRoot(root)
+	b, err := os.ReadFile(r.Path(path))
+	if errors.Is(err, fs.ErrNotExist) && !r.IsHost() { // a test root
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("cannot read /%s: %w", path, err)
+	}
+	if strings.TrimSpace(string(b)) == "1" {
+		return nil
+	}
+	return fmt.Errorf("fs.protected_hardlinks is %s, so a site could hard-link files it does not own into its tree. Turn it on first:\n    sysctl -w fs.protected_hardlinks=1\n    echo 'fs.protected_hardlinks = 1' > /etc/sysctl.d/90-meow-hardlinks.conf", strings.TrimSpace(string(b)))
 }
 
 // writeFail2banJail does nothing on a host without fail2ban.

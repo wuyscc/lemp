@@ -639,6 +639,34 @@ func TestAddIsolatedRefusesWhenAMeowNamedVhostExists(t *testing.T) {
 	}
 }
 
+// fs.protected_hardlinks can be turned off after "isolation enable"; add and
+// fix chown -R the site's tree and must refuse then.
+func TestIsolatedAddAndFixNeedProtectedHardlinks(t *testing.T) {
+	ctx := context.Background()
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(te.tmp, "proc/sys/fs/protected_hardlinks")
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n := len(te.runner.Lines())
+	if _, err := te.mgr.Add(ctx, AddOptions{Domain: "b.example.com", Isolated: true}); err == nil || !strings.Contains(err.Error(), "protected_hardlinks") {
+		t.Errorf("add: err = %v", err)
+	}
+	if err := te.mgr.Fix(ctx, isoDomain, FixOptions{Yes: true}); err == nil || !strings.Contains(err.Error(), "protected_hardlinks") {
+		t.Errorf("fix: err = %v", err)
+	}
+	if lines := te.runner.Lines()[n:]; len(lines) != 0 {
+		t.Errorf("ran %q", lines)
+	}
+}
+
 // Taking our own vhost and pool out again must stick even when the check of
 // what is left fails: a pool whose user is deleted stops every site on that
 // PHP version.

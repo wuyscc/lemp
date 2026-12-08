@@ -45,6 +45,9 @@ func newIsolationCmd(h Host) *cobra.Command {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
+			if err := isolation.CheckHardlinks(e.root); err != nil {
+				return err
+			}
 			iso := e.stack.Isolation()
 			links, err := iso.RiskyLinks()
 			if err != nil {

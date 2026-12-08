@@ -576,3 +576,37 @@ func TestEnsureOPcacheFailureRemovesTheFile(t *testing.T) {
 		t.Error("restarted PHP on a rejected config")
 	}
 }
+
+// Without fs.protected_hardlinks a site can hard-link a file of root's or of
+// another site into its tree, and the next chown -R as root gives it away.
+func TestEnableRefusesUnprotectedHardlinks(t *testing.T) {
+	for value, ok := range map[string]bool{"0\n": false, "1\n": true, "": true} {
+		t.Run(strings.TrimSpace(value), func(t *testing.T) {
+			h, r := newTestHost(t, stockConf)
+			if value != "" {
+				f := filepath.Join(h.Root, "proc/sys/fs/protected_hardlinks")
+				if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(f, []byte(value), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := h.Enable(context.Background())
+			if ok {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "sysctl -w fs.protected_hardlinks=1") {
+				t.Fatalf("err = %v", err)
+			}
+			assertUntouched(t, h, stockConf)
+			if lines := r.Lines(); len(lines) != 0 {
+				t.Errorf("ran %q", lines)
+			}
+		})
+	}
+}
+

@@ -119,6 +119,11 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		return AddResult{Site: s, Vhost: conf}, nil
 	}
 
+	// Checked by enable, but the setting can change since, and the layout is
+	// applied with chown -R.
+	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
+		return AddResult{}, err
+	}
 	m.title("Site " + domain)
 	if siteType != "static" {
 		// A PHP version installed after "isolation enable" lacks it.
@@ -413,6 +418,9 @@ func (m *Manager) fixIsolated(ctx context.Context, site Entry) error {
 	}
 	if !ok {
 		return fmt.Errorf("%s is not an isolated site", site.Domain)
+	}
+	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
+		return err
 	}
 	if err := m.provisioner().Repair(ctx, e.Domain); err != nil {
 		return err

@@ -41,8 +41,13 @@ If the checksum does not match, nothing is installed.
 
 Run `sudo meow install` to configure a fresh server. Choose recommended
 web stack settings, add the control panel, or pick versions and tuning
-yourself. Use Ctrl+B to revisit a choice and Esc to cancel. The final review
-starts on Cancel. Limited terminals use numbered and text prompts.
+yourself. Every profile lets you pick one or more PHP versions and choose the
+default for new sites. Use Ctrl+B to revisit a choice and Esc to cancel. The final review
+starts on Cancel. Use the shortcuts shown in the review to edit PHP,
+panel access, or system changes, or press `r` to recheck HTTPS DNS.
+A live progress view shows the current core install phase while keeping
+completed steps in terminal scrollback. Limited terminals use numbered
+and text prompts with plain progress output.
 Use `sudo meow install --dry-run` to preview setup.
 
 The wizard offers to upgrade installed OS packages before adding stack
@@ -57,9 +62,18 @@ dashboard. Press `r` to refresh or `q` to quit. For scripts, use
 Install optional apps later with `sudo meow install --extras-only`, or opt in
 explicitly during setup with `MEOW_EXTRAS`.
 
-Optional applications use generated credentials and application defaults unless
-you supply environment overrides. The panel installer prints its actual URL,
-including whether HTTPS setup succeeded.
+Panel setup asks for an admin username and lets you set or generate the
+password. A generated password is shown once on the terminal. Unattended
+setup reports the path to a root-only credential file. To reset a panel
+account from SSH, run `sudo meow panel reset-password --user admin`, replacing
+`admin` with the account name.
+
+HTTPS setup asks for an ACME contact email, checks DNS before the final
+interactive review, and reports automatic renewal status. If issuance fails, fix DNS, make port 80 reachable, and retry with
+`sudo meow ssl <domain>`. To explicitly allow public HTTP, use the setup choice,
+`sudo meow panel install --domain <domain> --http`, or `MEOW_PANEL_HTTP=1`.
+Public HTTP transmits passwords and session cookies unencrypted and disables
+browser passkeys.
 
 If setup stops after the core environment is saved, the installer shows
 `sudo meow install --resume` when it can verify the saved checkpoint. Resume

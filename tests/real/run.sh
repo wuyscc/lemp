@@ -22,7 +22,7 @@ DEBIAN_IMAGE=${DEBIAN_IMAGE:-debian:bookworm-slim}
 P=meow-verify-$$
 OUT=$(mktemp -d)
 cleanup() {
-  for c in nginx mariadb mysql cli isolation; do docker rm -f -v "$P-$c" >/dev/null 2>&1 || true; done
+  for c in nginx mariadb mysql cli isolation systemd; do docker rm -f -v "$P-$c" >/dev/null 2>&1 || true; done
   rm -rf "$OUT"
 }
 trap cleanup EXIT INT TERM
@@ -140,8 +140,21 @@ for w in $WHAT; do
       fails=$((fails + 1))
     fi
     ;;
+  systemd)
+    (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -o "$OUT/meow" ./cmd/meow)
+    docker build -q -t meow-verify-systemd "$ROOT/tests/real/systemd" >/dev/null
+    docker run -d --name "$P-systemd" --privileged --cgroupns=host \
+      --tmpfs /tmp --tmpfs /run --tmpfs /run/lock \
+      -v /sys/fs/cgroup:/sys/fs/cgroup:rw meow-verify-systemd >/dev/null
+    docker cp "$OUT/meow" "$P-systemd:/usr/local/bin/meow" >/dev/null
+    docker cp "$ROOT/tests/real/systemd/check.sh" "$P-systemd:/check.sh" >/dev/null
+    echo "--- systemd"
+    if ! docker exec "$P-systemd" sh /check.sh; then
+      fails=$((fails + 1))
+    fi
+    ;;
   *)
-    echo "unknown target $w (nginx, mariadb, mysql, cli, isolation)" >&2
+    echo "unknown target $w (nginx, mariadb, mysql, cli, isolation, systemd)" >&2
     exit 2
     ;;
   esac

@@ -76,18 +76,18 @@ type Remote struct {
 ```
 - CLI: hidden `meow isolation account add DOMAIN [--user U]` prints the `Entry` as one JSON line; `account remove DOMAIN` prints nothing. Both use the same `Provisioner` as `site add`.
 
-- [ ] **Step 1: Failing tests** in `remote_test.go` with a recording runner:
+- [x] **Step 1: Failing tests** in `remote_test.go` with a recording runner:
   - `Provision(ctx, "a.example.com", "")` runs exactly `systemd-run --wait --pipe --collect --quiet /usr/local/bin/meow isolation account add a.example.com` and returns the decoded `Entry` and `PathsFor` paths.
   - With `wantUser: "shop"`, the argv ends `a.example.com --user shop`.
   - `Provision(ctx, "../x", "")` fails with no command run.
   - A non-zero exit returns an error containing the child's stderr.
-- [ ] **Step 2:** `go test ./internal/core/isolation` fails (`Remote` undefined).
-- [ ] **Step 3:** Implement `Remote` and the two hidden commands; add `/meow /etc/logrotate.d -/var/lib/meow-lemp/acme` to the unit's `ReadWritePaths`.
-- [ ] **Step 4:** Tests pass.
+- [x] **Step 2:** `go test ./internal/core/isolation` fails (`Remote` undefined).
+- [x] **Step 3:** Implement `Remote` and the two hidden commands; add `/meow /etc/logrotate.d -/var/lib/meow-lemp/acme` to the unit's `ReadWritePaths`.
+- [x] **Step 4:** Tests pass.
 - [ ] **Step 5: Proof under real systemd.** The container boots systemd and runs a transient unit with the helper unit's sandbox lines. Inside it, `check.sh` asserts: plain `useradd` fails; `meow isolation account add proof.test` succeeds through `systemd-run` and the user exists; `account remove` deletes it; a file that user left in the host `/tmp` is gone afterwards (the helper's `PrivateTmp` would have hidden it).
 
 Run: `tests/real/run.sh systemd`  Expected: every line `PASS`.
-- [ ] **Step 6:** Commit `feat(helper): create site accounts outside the sandbox`.
+- [x] **Step 6:** Commit `feat(helper): create site accounts outside the sandbox`.
 
 ### Task 2: Site manager entry points the helper can call
 

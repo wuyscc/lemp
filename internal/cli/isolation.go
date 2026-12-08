@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -104,6 +105,50 @@ func newIsolationCmd(h Host) *cobra.Command {
 		}),
 	}
 
-	root.AddCommand(status, enable, disable)
+	root.AddCommand(status, enable, disable, newIsolationAccountCmd(h))
 	return root
+}
+
+func newIsolationAccountCmd(h Host) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:    "account",
+		Short:  "create or remove a site account (used by the panel helper)",
+		Hidden: true,
+	}
+	var wantUser string
+	add := &cobra.Command{
+		Use:   "add <domain>",
+		Short: "provision a site account and print its registry entry as JSON",
+		Args:  cobra.ExactArgs(1),
+		RunE: cliRun(h, func(e *cliEnv, args []string) error {
+			entry, _, err := accountProvisioner(e).Provision(e.ctx, args[0], wantUser)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(e.out).Encode(entry)
+		}),
+	}
+	add.Flags().StringVar(&wantUser, "user", "", "system user name for the site")
+
+	remove := &cobra.Command{
+		Use:   "remove <domain>",
+		Short: "remove a site account",
+		Args:  cobra.ExactArgs(1),
+		RunE: cliRun(h, func(e *cliEnv, args []string) error {
+			return accountProvisioner(e).Remove(e.ctx, args[0])
+		}),
+	}
+
+	cmd.AddCommand(add, remove)
+	return cmd
+}
+
+func accountProvisioner(e *cliEnv) isolation.Provisioner {
+	if e.stack.Distro == nil {
+		_, _ = e.stack.EnsureDistro()
+	}
+	if env, err := e.state.LoadEnv(); err == nil {
+		e.stack.Env = env
+	}
+	return e.stack.Site().Provisioner()
 }

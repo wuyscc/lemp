@@ -71,12 +71,17 @@ func ParseSiteIni(b []byte) (pairs []PoolIni, ignored []string) {
 	return pairs, ignored
 }
 
-func (m *Manager) provisioner() isolation.Provisioner {
+// Provisioner returns the isolation provisioner configured for this manager.
+func (m *Manager) Provisioner() isolation.Provisioner {
 	var labels isolation.Labeler
 	if m.Distro != nil {
 		labels = m.Distro
 	}
 	return isolation.Provisioner{Runner: m.runner(), Root: m.State.Root, Labels: labels, Lookup: m.Lookup, Pools: m.isolatedPools}
+}
+
+func (m *Manager) provisioner() isolation.Provisioner {
+	return m.Provisioner()
 }
 
 // isolatedPools lists the pool files of the isolated site domain that exist,

@@ -24,7 +24,7 @@ Isolation is not a feature to switch on. Every site, from the CLI or the panel, 
 ## How (builder's calls)
 
 - One registry, one path layout, one pool name (`meow-<domain>.conf`) for CLI and panel.
-- The helper stays sandboxed. Account changes (create, delete) run through `systemd-run --wait --pipe`; the unit gains write access to `/meow`, `/etc/logrotate.d`, `/etc/fail2ban/jail.d` and the cron and at spools.
+- The helper stays sandboxed. Creating and deleting an account (with the cleanup of that user's cron, at jobs and temp files) runs as a transient unit through `systemd-run --wait --pipe`; the helper unit gains write access only to `/meow`, `/etc/logrotate.d` and `/var/lib/meow-lemp/acme`.
 - The helper takes only a domain and an optional username; paths and ids come from the registry.
 - File manager and backups are jailed to `public_html`. The backup archive format is unchanged.
 - Panel cron runs as the site user with the site's PHP version.

@@ -40,8 +40,11 @@ jobs:
               ;;
             test) go test ./... ;;
             depguard) make depguard ;;
-            shellcheck) shellcheck install.sh tests/*.sh ;;
-            scripts) sh tests/install_test.sh ;;
+            shellcheck) shellcheck install.sh tests/*.sh .github/scripts/*.sh ;;
+            scripts)
+              sh tests/install_test.sh
+              bash tests/release_workflow_test.sh
+              ;;
           esac
 
   package:
@@ -65,28 +68,7 @@ jobs:
           OUTPUT: ${{ runner.temp }}/previous-release-notes.md
       - name: Determine version and generate release notes
         id: version
-        run: |
-          cliff="$RUNNER_TEMP/git-cliff/bin/git-cliff"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            tag="$GITHUB_REF_NAME"
-          else
-            tag=$(git tag --points-at HEAD --list 'v*' --sort=-version:refname | sed -n '1p')
-            if [[ -z "$tag" ]]; then
-              tag=$("$cliff" --bumped-version)
-              if [[ -z "$tag" ]] || git show-ref --verify --quiet "refs/tags/$tag"; then
-                echo "No new version to publish."
-                exit 0
-              fi
-              git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com tag -a "$tag" -m "$tag"
-            fi
-          fi
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Skipping non-release tag $tag."
-            exit 0
-          fi
-          "$cliff" --current --strip header --output "$RUNNER_TEMP/RELEASE_NOTES.md"
-          test -s "$RUNNER_TEMP/RELEASE_NOTES.md"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        run: bash .github/scripts/release.sh prepare "$RUNNER_TEMP/git-cliff/bin/git-cliff"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: steps.version.outputs.tag != ''
         with:
@@ -102,12 +84,7 @@ jobs:
         run: |
           npm install -g pnpm@10
           make release VERSION="$VERSION"
-          cd dist
-          sha256sum -c ./*.sha256
-          for arch in amd64 arm64; do
-            test "$(tar -tzf "meowlemp-cli-linux-$arch.tar.gz" | sort)" = meow
-            test "$(tar -tzf "meowlemp-linux-$arch.tar.gz" | sort)" = "$(printf 'lemp-panel\nmeow')"
-          done
+          bash .github/scripts/release.sh verify_assets dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.version.outputs.tag != ''
         with:
@@ -145,25 +122,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.package.outputs.tag }}
-        run: |
-          if ! git show-ref --verify --quiet "refs/tags/$TAG"; then
-            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com tag -a "$TAG" -m "$TAG" "$GITHUB_SHA"
-            git push origin "refs/tags/$TAG"
-          fi
-          test "$(git rev-parse "refs/tags/$TAG^{}")" = "$(git rev-parse HEAD)"
-
-          status=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq ".[] | select(.tag_name == \"$TAG\") | .draft")
-          if [[ "$status" == false ]]; then
-            echo "$TAG is already published."
-            exit 0
-          fi
-          if [[ -z "$status" ]]; then
-            gh release create "$TAG" --verify-tag --draft --title "$TAG" --notes-file RELEASE_NOTES.md
-          fi
-          files=(dist/*.tar.gz dist/*.tar.gz.sha256)
-          test "${#files[@]}" -eq 8
-          gh release upload "$TAG" "${files[@]}" --clobber
-          diff <(printf '%s\n' "${files[@]##*/}" | sort) \
-            <(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)
-          gh release edit "$TAG" --draft=false
+        run: bash .github/scripts/release.sh publish "$TAG" RELEASE_NOTES.md dist

@@ -26,6 +26,9 @@ const (
 	opcacheIni  = "opcache.validate_permission=1\nopcache.validate_root=1\n"
 )
 
+// nginxTemp are the temp directories of the nginx.org package.
+var nginxTemp = []string{"client_temp", "proxy_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"}
+
 // Host is the one-time, server-wide setup that isolated sites need.
 type Host struct {
 	Runner     sys.Runner
@@ -52,8 +55,9 @@ func (h Host) Enabled() bool {
 	return err == nil
 }
 
-// Enable prepares the host. A step that is already done is skipped, and a
-// failure leaves nginx and PHP configured as before.
+// Enable prepares the host. A file that is already right is not rewritten, and a
+// failure leaves nginx and PHP configured as before. nginx is reloaded every
+// time: a killed run may have written the files without reloading.
 func (h Host) Enable(ctx context.Context) error {
 	// Read first, so that a config meow cannot edit is refused before anything
 	// is created.
@@ -87,7 +91,7 @@ func (h Host) Enable(ctx context.Context) error {
 	for _, p := range h.PHP {
 		php = append(php, phpChange{p.Ver, change{path: h.iniPath(p), data: []byte(opcacheIni)}})
 	}
-	return h.apply(ctx, ngx, php)
+	return h.apply(ctx, ngx, php, nginxUser{from: d.name, to: WebUser, reload: true})
 }
 
 // Disable puts nginx back on its own user. The account and Home are kept, as
@@ -109,14 +113,17 @@ func (h Host) Disable(ctx context.Context) error {
 		return err
 	}
 	ngx := []change{{path: h.dropInPath()}}
-	if d, ok := findUser(conf); ok && d.name == WebUser {
+	d, ok := findUser(conf)
+	user := nginxUser{from: d.name, to: d.name}
+	if ok && d.name == WebUser {
 		ngx = append(ngx, change{path: h.Layout.MainConf(), data: d.replace(conf, nginx.WebUser)})
+		user.to = nginx.WebUser
 	}
 	var php []phpChange
 	for _, p := range h.PHP {
 		php = append(php, phpChange{p.Ver, change{path: h.iniPath(p)}})
 	}
-	return h.apply(ctx, ngx, php)
+	return h.apply(ctx, ngx, php, user)
 }
 
 // RiskyLinks lists the symlinks under SitesRoot whose owner differs from their
@@ -216,12 +223,43 @@ func (c change) write() error {
 	return sys.WriteFile(c.path, c.data, mode)
 }
 
+// nginxUser is who the workers run as before and after a change. An empty name
+// is unknown.
+type nginxUser struct {
+	from, to string
+	reload   bool // reload nginx even if none of its files change
+}
+
+// chownTemp gives nginx's temp directories to user. nginx does that itself for
+// the top directories only, and the new workers cannot enter the 0700
+// directories below them.
+func (h Host) chownTemp(ctx context.Context, user string) error {
+	if user == "" {
+		return nil
+	}
+	var errs []error
+	for _, name := range nginxTemp {
+		dir := sys.NewRoot(h.Root).Path("var/cache/nginx/" + name)
+		if fi, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) || err == nil && !fi.IsDir() {
+			continue
+		} else if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, sys.ChownR(ctx, h.Runner, dir, user, ""))
+	}
+	return errors.Join(errs...)
+}
+
 // apply makes the changes in one transaction: all are validated before any
 // service is touched, and nginx is reloaded last, so a failure anywhere can
 // put every file back.
-func (h Host) apply(ctx context.Context, ngx []change, php []phpChange) error {
+func (h Host) apply(ctx context.Context, ngx []change, php []phpChange, user nginxUser) error {
 	var changes []change
 	var targets, vers, nginxTarget []string
+	if user.reload {
+		nginxTarget = []string{"nginx"}
+	}
 	for _, c := range ngx {
 		needed, err := c.needed()
 		if err != nil {
@@ -244,7 +282,7 @@ func (h Host) apply(ctx context.Context, ngx []change, php []phpChange) error {
 			vers = append(vers, p.ver)
 		}
 	}
-	if len(changes) == 0 {
+	if len(targets) == 0 {
 		return nil
 	}
 	files := make([]string, len(changes))
@@ -259,17 +297,30 @@ func (h Host) apply(ctx context.Context, ngx []change, php []phpChange) error {
 			return errors.Join(err, h.Txn.Rollback())
 		}
 	}
+	// Needed after any failure from here on, as even "nginx -t" chowns the top
+	// temp directories to the configured user.
+	chownBack := func() error {
+		if nginxTarget == nil {
+			return nil
+		}
+		return h.chownTemp(context.WithoutCancel(ctx), user.from)
+	}
 	if err := h.Txn.Check(ctx, targets...); err != nil {
-		return err
+		return errors.Join(err, chownBack())
 	}
 	for i, ver := range vers {
 		if err := h.restartPHP(ctx, ver); err != nil {
-			return errors.Join(err, h.Txn.Rollback(), h.restartOld(ctx, vers[:i+1]))
+			return errors.Join(err, h.Txn.Rollback(), chownBack(), h.restartOld(ctx, vers[:i+1]))
+		}
+	}
+	if nginxTarget != nil {
+		if err := h.chownTemp(ctx, user.to); err != nil {
+			return errors.Join(err, h.Txn.Rollback(), chownBack(), h.restartOld(ctx, vers))
 		}
 	}
 	// Commit rolls back by itself when it fails.
 	if err := h.Txn.Commit(ctx, false, nginxTarget...); err != nil {
-		return errors.Join(err, h.restartOld(ctx, vers))
+		return errors.Join(err, chownBack(), h.restartOld(ctx, vers))
 	}
 	return nil
 }

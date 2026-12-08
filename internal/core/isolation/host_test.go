@@ -156,11 +156,14 @@ func TestEnable(t *testing.T) {
 	}
 }
 
-func TestEnableTwiceChangesNothing(t *testing.T) {
+// A run killed between writing the files and the reload leaves nginx on the old
+// user while Enabled() is true, so running enable again must still reload.
+func TestEnableAgainOnlyReloadsNginx(t *testing.T) {
 	h, r := newTestHost(t, stockConf)
 	if err := h.Enable(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	dirs := makeTempDirs(t, h)
 	before := read(t, h, confFile)
 	n := len(r.Lines())
 	if err := h.Enable(context.Background()); err != nil {
@@ -169,9 +172,114 @@ func TestEnableTwiceChangesNothing(t *testing.T) {
 	if got := read(t, h, confFile); got != before {
 		t.Errorf("nginx.conf changed: %q", got)
 	}
-	for _, l := range r.Lines()[n:] {
-		if strings.HasPrefix(l, "systemctl") || strings.HasPrefix(l, "useradd") {
+	lines := r.Lines()[n:]
+	for _, l := range lines {
+		if strings.HasPrefix(l, "systemctl restart") || strings.HasPrefix(l, "useradd") {
 			t.Errorf("second run ran %q", l)
+		}
+	}
+	assertOrder(t, lines, "nginx -t", "systemctl reload nginx")
+	for _, d := range dirs {
+		assertOrder(t, lines, "chown -R meow-web "+d, "systemctl reload nginx")
+	}
+
+	fail(r, "nginx -t")
+	if err := h.Enable(context.Background()); err == nil {
+		t.Error("a rejected configuration was not reported")
+	}
+}
+
+// makeTempDirs creates some of nginx's temp directories; the others are absent.
+func makeTempDirs(t *testing.T, h Host) []string {
+	t.Helper()
+	var dirs []string
+	for _, name := range []string{"client_temp", "proxy_temp", "fastcgi_temp"} {
+		d := filepath.Join(h.Root, "var/cache/nginx", name)
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, d)
+	}
+	return dirs
+}
+
+func assertOrder(t *testing.T, lines []string, first, then string) {
+	t.Helper()
+	i, j := slices.Index(lines, first), slices.Index(lines, then)
+	if i < 0 || j < 0 || i > j {
+		t.Errorf("want %q before %q in %q", first, then, lines)
+	}
+}
+
+// lastOwner is the user that path was last given to, or "".
+func lastOwner(r *sys.Fake, path string) string {
+	owner := ""
+	for _, c := range r.Calls() {
+		if c.Name == "chown" && len(c.Args) == 3 && c.Args[0] == "-R" && c.Args[2] == path {
+			owner = c.Args[1]
+		}
+	}
+	return owner
+}
+
+// nginx only chowns the top of its temp directories on reload, so the 0700
+// subdirectories must follow the new user.
+func TestTempDirsFollowTheNginxUser(t *testing.T) {
+	h, r := newTestHost(t, stockConf)
+	dirs := makeTempDirs(t, h)
+	ctx := context.Background()
+	for _, step := range []struct {
+		run  func(context.Context) error
+		user string
+	}{{h.Enable, "meow-web"}, {h.Disable, "nginx"}} {
+		n := len(r.Lines())
+		if err := step.run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		lines := r.Lines()[n:]
+		for _, d := range dirs {
+			assertOrder(t, lines, "chown -R "+step.user+" "+d, "systemctl reload nginx")
+		}
+		for _, l := range lines {
+			if strings.Contains(l, "uwsgi_temp") || strings.Contains(l, "scgi_temp") {
+				t.Errorf("chown of a missing directory: %q", l)
+			}
+		}
+	}
+}
+
+func TestTempDirsRestoredOnFailure(t *testing.T) {
+	// "nginx -t" is listed because it chowns the top directories by itself.
+	for _, failing := range []string{"nginx -t", "systemctl restart php8.4-fpm", "chown", "systemctl reload nginx"} {
+		for _, action := range []string{"enable", "disable"} {
+			t.Run(action+" "+failing, func(t *testing.T) {
+				h, r := newTestHost(t, stockConf)
+				dirs := makeTempDirs(t, h)
+				ctx := context.Background()
+				run, newUser, oldUser := h.Enable, "meow-web", "nginx"
+				if action == "disable" {
+					if err := h.Enable(ctx); err != nil {
+						t.Fatal(err)
+					}
+					run, newUser, oldUser = h.Disable, "nginx", "meow-web"
+				}
+				line := failing
+				if line == "chown" {
+					line = "chown -R " + newUser + " " + dirs[1]
+				}
+				fail(r, line)
+				if err := run(ctx); err == nil {
+					t.Fatal("succeeded")
+				}
+				if h.Enabled() != (action == "disable") {
+					t.Errorf("Enabled() = %v", h.Enabled())
+				}
+				for _, d := range dirs {
+					if got := lastOwner(r, d); got != oldUser {
+						t.Errorf("%s was left to %q, want %q", d, got, oldUser)
+					}
+				}
+			})
 		}
 	}
 }

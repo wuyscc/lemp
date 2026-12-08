@@ -53,6 +53,10 @@ func Load(path string) (*Env, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseEnv(path, b)
+}
+
+func parseEnv(path string, b []byte) (*Env, error) {
 	var e Env
 	if err := json.Unmarshal(b, &e); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)

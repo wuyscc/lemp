@@ -140,7 +140,7 @@ type Backups struct {
 	sealer *secrets.Sealer
 
 	mu   sync.Mutex     // serialises job mutations
-	busy atomic.Bool    // a run or restore started by this process is in flight
+	busy atomic.Bool    // a run, restore, or archive deletion is in flight
 	wg   sync.WaitGroup // background manual runs and restores
 }
 
@@ -318,29 +318,87 @@ func backupHelperErr(err error) error {
 	return newError(KindBadGateway, "helper_failed", "the privileged helper failed to apply the change")
 }
 
-// begin records a running run for job and takes the single-flight slot; the
-// caller must call finish (which releases it).
-func (b *Backups) begin(j *BackupJob, source string) (*BackupRun, error) {
+// acquire reserves the slot until admission fails or the operation finishes.
+func (b *Backups) acquire() error {
 	if !b.busy.CompareAndSwap(false, true) {
-		return nil, ErrBusy
+		return ErrBusy
 	}
-	t := b.now().Unix()
-	dbs, _ := json.Marshal(j.Databases)
-	res, err := b.db.Exec(`INSERT INTO backup_runs (job_id, site_id, domain, source, status, encrypted, databases, started_at, target_id)
-		VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)`, j.ID, j.SiteID, j.Domain, source, j.Encrypted, string(dbs), t, j.TargetID)
+	return nil
+}
+
+func (b *Backups) release() { b.busy.Store(false) }
+
+type executor interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func writeOne(db executor, query string, args ...any) error {
+	res, err := db.Exec(query, args...)
 	if err != nil {
-		b.busy.Store(false)
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("expected one changed row, got %d", n)
+	}
+	return nil
+}
+
+// begin records the run and its schedule timestamp together. A successful
+// admission transfers the slot to finish.
+func (b *Backups) begin(j *BackupJob, source string) (*BackupRun, error) {
+	if err := b.acquire(); err != nil {
 		return nil, err
 	}
-	b.db.Exec(`UPDATE backup_jobs SET last_run_at = ? WHERE id = ?`, t, j.ID)
-	id, _ := res.LastInsertId()
-	return b.run(id)
+	r, err := b.recordStart(j, source)
+	if err != nil {
+		b.release()
+	}
+	return r, err
+}
+
+func (b *Backups) recordStart(j *BackupJob, source string) (*BackupRun, error) {
+	tx, err := b.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	t := b.now().Unix()
+	dbs, _ := json.Marshal(j.Databases)
+	res, err := tx.Exec(`INSERT INTO backup_runs (job_id, site_id, domain, source, status, encrypted, databases, started_at, target_id)
+		VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)`, j.ID, j.SiteID, j.Domain, source, j.Encrypted, string(dbs), t, j.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, err
+	} else if n != 1 {
+		return nil, fmt.Errorf("expected one inserted backup run, got %d", n)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	if err := writeOne(tx, `UPDATE backup_jobs SET last_run_at = ? WHERE id = ?`, t, j.ID); err != nil {
+		return nil, err
+	}
+	r, err := scanRun(tx.QueryRow(`SELECT `+runCols+` FROM backup_runs WHERE id = ?`, id))
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // finish runs the helper backup for a run created by begin, records the
 // outcome and prunes old archives on success.
 func (b *Backups) finish(ctx context.Context, j *BackupJob, r *BackupRun) {
-	defer b.busy.Store(false)
+	defer b.release()
 	args := rpc.BackupRunArgs{Domain: j.Domain, DBs: j.Databases}
 	var info rpc.BackupInfo
 	var err error
@@ -355,14 +413,23 @@ func (b *Backups) finish(ctx context.Context, j *BackupJob, r *BackupRun) {
 	t := b.now().Unix()
 	if err != nil {
 		log.Printf("backups: %s: run failed: %v", j.Domain, err)
-		b.db.Exec(`UPDATE backup_runs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`, errToken(err), t, r.ID)
+		if err := writeOne(b.db, `UPDATE backup_runs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`, errToken(err), t, r.ID); err != nil {
+			log.Printf("backups: run %d: record failure: %v", r.ID, err)
+			return
+		}
 		b.pruneFailed(j.ID)
 		return
 	}
-	b.db.Exec(`UPDATE backup_runs SET status = 'ok', archive_id = ?, size = ?, sha256 = ?, finished_at = ? WHERE id = ?`,
-		info.ID, info.Size, info.SHA256, t, r.ID)
+	if err := writeOne(b.db, `UPDATE backup_runs SET status = 'ok', archive_id = ?, size = ?, sha256 = ?, finished_at = ? WHERE id = ?`,
+		info.ID, info.Size, info.SHA256, t, r.ID); err != nil {
+		log.Printf("backups: run %d: record archive: %v", r.ID, err)
+		return
+	}
 	if j.TargetID != nil {
-		b.push(ctx, j, r, info)
+		if err := b.push(ctx, j, r, info); err != nil {
+			log.Printf("backups: run %d: update remote copy: %v", r.ID, err)
+			return
+		}
 	}
 	b.prune(ctx, j)
 }
@@ -370,8 +437,10 @@ func (b *Backups) finish(ctx context.Context, j *BackupJob, r *BackupRun) {
 // push uploads the archive of a successful run. A failed push is recorded on
 // the run (the local backup itself succeeded) and the local copy is only
 // removed after the helper verified the stored size and the sent checksum.
-func (b *Backups) push(ctx context.Context, j *BackupJob, r *BackupRun, info rpc.BackupInfo) {
-	b.db.Exec(`UPDATE backup_runs SET remote_status = 'running', remote_error = '' WHERE id = ?`, r.ID)
+func (b *Backups) push(ctx context.Context, j *BackupJob, r *BackupRun, info rpc.BackupInfo) error {
+	if err := writeOne(b.db, `UPDATE backup_runs SET remote_status = 'running', remote_error = '' WHERE id = ?`, r.ID); err != nil {
+		return err
+	}
 	spec, err := b.targetSpec(*j.TargetID)
 	var res rpc.BackupPushResult
 	if err == nil {
@@ -384,22 +453,26 @@ func (b *Backups) push(ctx context.Context, j *BackupJob, r *BackupRun, info rpc
 	}
 	if err != nil {
 		log.Printf("backups: %s: push failed: %v", j.Domain, err)
-		b.db.Exec(`UPDATE backup_runs SET remote_status = 'failed', remote_error = ? WHERE id = ?`, errToken(err), r.ID)
-		return
+		return writeOne(b.db, `UPDATE backup_runs SET remote_status = 'failed', remote_error = ? WHERE id = ?`, errToken(err), r.ID)
 	}
-	b.db.Exec(`UPDATE backup_runs SET remote_status = 'ok' WHERE id = ?`, r.ID)
+	if err := writeOne(b.db, `UPDATE backup_runs SET remote_status = 'ok' WHERE id = ?`, r.ID); err != nil {
+		return err
+	}
 	if !j.KeepLocal {
 		if err := b.deleteArchive(ctx, info.ID); err != nil {
 			log.Printf("backups: %s: remove local copy: %v", j.Domain, err)
-			return
+			return nil
 		}
-		b.db.Exec(`UPDATE backup_runs SET local_present = 0 WHERE id = ?`, r.ID)
+		return writeOne(b.db, `UPDATE backup_runs SET local_present = 0 WHERE id = ?`, r.ID)
 	}
+	return nil
 }
 
 func (b *Backups) pruneFailed(jobID int64) {
-	b.db.Exec(`DELETE FROM backup_runs WHERE job_id = ? AND status = 'failed'
-		AND id NOT IN (SELECT id FROM backup_runs WHERE job_id = ? AND status = 'failed' ORDER BY id DESC LIMIT ?)`, jobID, jobID, MaxFailedRuns)
+	if _, err := b.db.Exec(`DELETE FROM backup_runs WHERE job_id = ? AND status = 'failed'
+		AND id NOT IN (SELECT id FROM backup_runs WHERE job_id = ? AND status = 'failed' ORDER BY id DESC LIMIT ?)`, jobID, jobID, MaxFailedRuns); err != nil {
+		log.Printf("backups: prune failed runs for job %d: %v", jobID, err)
+	}
 }
 
 // prune applies keep_last and keep_days to the job's successful runs. The
@@ -417,11 +490,24 @@ func (b *Backups) prune(ctx context.Context, j *BackupJob) {
 	for i := 0; rows.Next(); i++ {
 		o, err := scanRun(rows)
 		if err != nil {
-			break
+			rows.Close()
+			log.Printf("backups: prune: %v", err)
+			return
+		}
+		// Keep the row and its rank when a helper's outcome may not have
+		// been durably recorded.
+		if o.RemoteStatus == "running" || o.RemoteError == "interrupted" ||
+			o.RestoreStatus == "running" || o.RestoreError == "interrupted" {
+			continue
 		}
 		if i > 0 && ((j.KeepLast > 0 && i >= j.KeepLast) || (j.KeepDays > 0 && o.StartedAt.Unix() < cutoff)) {
 			drop = append(drop, o)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		log.Printf("backups: prune: %v", err)
+		return
 	}
 	rows.Close()
 	for _, o := range drop {
@@ -429,7 +515,9 @@ func (b *Backups) prune(ctx context.Context, j *BackupJob) {
 			log.Printf("backups: prune %s: %v", o.ArchiveID, err)
 			continue
 		}
-		b.db.Exec(`DELETE FROM backup_runs WHERE id = ?`, o.ID)
+		if err := writeOne(b.db, `DELETE FROM backup_runs WHERE id = ?`, o.ID); err != nil {
+			log.Printf("backups: prune run %d: %v", o.ID, err)
+		}
 	}
 }
 
@@ -439,12 +527,13 @@ func (b *Backups) prune(ctx context.Context, j *BackupJob) {
 func (b *Backups) removeCopies(ctx context.Context, r *BackupRun) error {
 	if r.LocalPresent {
 		if err := b.deleteArchive(ctx, r.ArchiveID); err != nil {
+			return backupHelperErr(err)
+		}
+		if err := writeOne(b.db, `UPDATE backup_runs SET local_present = 0 WHERE id = ?`, r.ID); err != nil {
 			return err
 		}
-		b.db.Exec(`UPDATE backup_runs SET local_present = 0 WHERE id = ?`, r.ID)
-		r.LocalPresent = false
 	}
-	if r.RemoteStatus != "ok" || r.TargetID == nil {
+	if (r.RemoteStatus != "ok" && r.RemoteError != "interrupted") || r.TargetID == nil {
 		return nil
 	}
 	spec, err := b.targetSpec(*r.TargetID)
@@ -455,10 +544,10 @@ func (b *Backups) removeCopies(ctx context.Context, r *BackupRun) error {
 	defer cancel()
 	err = b.h.BackupRemoteDelete(cctx, rpc.BackupRemoteDeleteArgs{ID: r.ArchiveID, Target: spec})
 	var he *rpc.Error
-	if errors.As(err, &he) && he.Code == rpc.CodeNotFound {
+	if err == nil || (errors.As(err, &he) && he.Code == rpc.CodeNotFound) {
 		return nil
 	}
-	return err
+	return backupHelperErr(err)
 }
 
 // deleteArchive removes the archive; one that is already gone counts as deleted.
@@ -830,6 +919,17 @@ func (b *Backups) ListRuns(q ListQuery) ([]*BackupRun, int, error) {
 
 // RestoreRun starts a background restore of run id and returns the updated run.
 func (b *Backups) RestoreRun(id int64, in RestoreInput) (*BackupRun, error) {
+	if err := b.acquire(); err != nil {
+		return nil, err
+	}
+	r, err := b.beginRestore(id, in)
+	if err != nil {
+		b.release()
+	}
+	return r, err
+}
+
+func (b *Backups) beginRestore(id int64, in RestoreInput) (*BackupRun, error) {
 	r, err := b.run(id)
 	if err != nil {
 		return nil, err
@@ -855,12 +955,12 @@ func (b *Backups) RestoreRun(id int64, in RestoreInput) (*BackupRun, error) {
 	if r.Encrypted && pass == "" {
 		return nil, fieldErr("passphrase", "is required to restore an encrypted backup")
 	}
-	if !b.busy.CompareAndSwap(false, true) {
-		return nil, ErrBusy
+	if err := writeOne(b.db, `UPDATE backup_runs SET restore_status = 'running', restore_error = '', restored_at = 0 WHERE id = ?`, id); err != nil {
+		return nil, err
 	}
-	b.db.Exec(`UPDATE backup_runs SET restore_status = 'running', restore_error = '', restored_at = 0 WHERE id = ?`, id)
+	r.RestoreStatus, r.RestoreError, r.RestoredAt = "running", "", nil
 	b.spawn(func() {
-		defer b.busy.Store(false)
+		defer b.release()
 		ctx, cancel := context.WithTimeout(context.Background(), backupHelperTimeout)
 		defer cancel()
 		err := b.restoreArchive(ctx, r, rpc.BackupRestoreArgs{ID: r.ArchiveID, Files: in.Files, DB: in.DB, Passphrase: pass})
@@ -869,9 +969,11 @@ func (b *Backups) RestoreRun(id int64, in RestoreInput) (*BackupRun, error) {
 			log.Printf("backups: restore %s: %v", r.Domain, err)
 			status, tok = "failed", errToken(err)
 		}
-		b.db.Exec(`UPDATE backup_runs SET restore_status = ?, restore_error = ?, restored_at = ? WHERE id = ?`, status, tok, b.now().Unix(), id)
+		if err := writeOne(b.db, `UPDATE backup_runs SET restore_status = ?, restore_error = ?, restored_at = ? WHERE id = ?`, status, tok, b.now().Unix(), id); err != nil {
+			log.Printf("backups: run %d: record restore: %v", id, err)
+		}
 	})
-	return b.run(id)
+	return r, nil
 }
 
 // restoreArchive restores r, first pulling the archive from its target when
@@ -909,6 +1011,11 @@ func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args rpc.Bac
 
 // DeleteRun removes the run's local and remote archives and deletes its row.
 func (b *Backups) DeleteRun(ctx context.Context, id int64) error {
+	if err := b.acquire(); err != nil {
+		return err
+	}
+	defer b.release()
+
 	r, err := b.run(id)
 	if err != nil {
 		return err
@@ -920,11 +1027,8 @@ func (b *Backups) DeleteRun(ctx context.Context, id int64) error {
 		cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 		defer cancel()
 		if err := b.removeCopies(cctx, r); err != nil {
-			return backupHelperErr(err)
+			return err
 		}
 	}
-	if _, err := b.db.Exec(`DELETE FROM backup_runs WHERE id = ?`, id); err != nil {
-		return err
-	}
-	return nil
+	return writeOne(b.db, `DELETE FROM backup_runs WHERE id = ?`, id)
 }

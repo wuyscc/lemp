@@ -40,8 +40,10 @@ func (s *Server) checkTool(a rpc.ToolRunArgs) (rpc.ToolSpec, error) {
 		return rpc.ToolSpec{}, err
 	}
 	sp, _ := rpc.LookupToolSpec(a.Tool)
-	if a.PHP != "" && !s.hasPHP(a.PHP) {
-		return sp, toolErr("php", "version not installed")
+	if a.PHP != "" {
+		if err := s.requirePHP(a.PHP); err != nil {
+			return sp, err
+		}
 	}
 	if a.DB && s.cfg.DB.Engine == "" {
 		return sp, toolErr("db", "no database server is installed")

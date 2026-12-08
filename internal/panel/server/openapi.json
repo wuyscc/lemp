@@ -9727,6 +9727,10 @@
         "type": "boolean",
         "description": "The requested start was dropped"
        },
+       "error_code": {
+        "type": "string",
+        "description": "Optional failure code. php_in_use means sites reference the PHP version being removed."
+       },
        "secrets": {
         "type": "array",
         "description": "Generated credentials (database or login passwords), present only on the first call after the job succeeded and never again",

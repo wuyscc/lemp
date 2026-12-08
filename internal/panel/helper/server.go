@@ -38,6 +38,7 @@ type Config struct {
 	HtpasswdDir   string        // managed basic-auth files (<nginx_conf_dir>/lemp-htpasswd)
 	CertDir       string        // per-domain dirs of uploaded certificates referenced by SSL vhosts
 	LEDir         string        // certbot's config dir (live/<domain> = Let's Encrypt certs); "" disables cert.issue/cert.renew
+	EnvFile       string        // env.json override; defaults to the store under Root
 	StateFile     string        // the installer's state file (acme_email); optional
 	ACMETimeout   time.Duration // bound on one certbot run; default 150s
 	SitesRoot     string        // doc roots live in <SitesRoot>/<domain>
@@ -104,14 +105,13 @@ const (
 var safeRe = regexp.MustCompile(`^[A-Za-z0-9/._-]*$`)
 
 type Server struct {
-	cfg       Config
-	units     map[string]bool
-	php       map[string]*state.PHP
-	phpMu     sync.RWMutex
-	ledger    *db.Ledger
-	actions   map[string]func(context.Context, json.RawMessage) (any, error)
-	mu        sync.Mutex // actions run one at a time
-	ioTimeout time.Duration
+	cfg         Config
+	units       map[string]bool
+	staticUnits map[string]bool
+	ledger      *db.Ledger
+	actions     map[string]func(context.Context, json.RawMessage) (any, error)
+	mu          sync.Mutex // actions run one at a time
+	ioTimeout   time.Duration
 
 	backupRunning atomic.Bool // a backup.run or backup.restore is in flight
 
@@ -134,18 +134,21 @@ func New(cfg Config) (*Server, error) {
 	if cfg.ToolTimeout <= 0 {
 		cfg.ToolTimeout = 30 * time.Minute
 	}
-	s := &Server{cfg: cfg, units: map[string]bool{}, ioTimeout: 5 * time.Second, tools: newJobRunner()}
+	s := &Server{cfg: cfg, units: map[string]bool{}, staticUnits: map[string]bool{}, ioTimeout: 5 * time.Second, tools: newJobRunner()}
 	for _, u := range cfg.Units {
 		if !unitRe.MatchString(u) {
 			return nil, fmt.Errorf("helper: invalid unit name %q", u)
 		}
 		s.units[u] = true
+		s.staticUnits[u] = true
 	}
 	managed := []string{cfg.NginxDir, cfg.HtpasswdDir, cfg.CertDir, cfg.SessionDir, cfg.OwnedFile, cfg.LEDir, cfg.CronDir, cfg.BackupDir}
-	s.php = map[string]*state.PHP{}
-	for i := range cfg.PHP {
-		p := &cfg.PHP[i]
-		s.php[p.Ver] = p
+	cfg.PHP = slices.Clone(cfg.PHP)
+	s.cfg.PHP = cfg.PHP
+	for _, p := range cfg.PHP {
+		if p.FPMService != "nginx" && p.FPMService != cfg.DB.Service {
+			delete(s.staticUnits, p.FPMService)
+		}
 		managed = append(managed, p.PoolDir, p.IniDir)
 	}
 	ids := map[string]bool{}
@@ -172,8 +175,8 @@ func New(cfg Config) (*Server, error) {
 		if !safeRe.MatchString(p.Ver + p.SockDir) {
 			return nil, fmt.Errorf("helper: unsafe php config %+v", p)
 		}
-		if n := len(sockPath(&p, strings.Repeat("a", rpc.MaxDomainLen))); n > maxSockPath {
-			return nil, fmt.Errorf("helper: php %s sock_dir %q too long: socket path would be %d bytes (max %d)", p.Ver, p.SockDir, n, maxSockPath)
+		if err := checkPHPSocket(p); err != nil {
+			return nil, err
 		}
 	}
 	if err := checkDBConfig(cfg.DB); err != nil {
@@ -400,37 +403,6 @@ func (s *Server) timeout(action string) time.Duration {
 		return s.cfg.ACMETimeout + s.cfg.Timeout
 	}
 	return s.cfg.Timeout
-}
-
-func (s *Server) hasPHP(ver string) bool {
-	s.phpMu.RLock()
-	defer s.phpMu.RUnlock()
-	return s.php[ver] != nil
-}
-
-func (s *Server) phpInfo(ver string) *state.PHP {
-	s.phpMu.RLock()
-	defer s.phpMu.RUnlock()
-	p := s.php[ver]
-	if p == nil {
-		return nil
-	}
-	cp := *p
-	return &cp
-}
-
-func (s *Server) phpVersions() []state.PHP {
-	s.phpMu.RLock()
-	defer s.phpMu.RUnlock()
-	out := make([]state.PHP, len(s.cfg.PHP))
-	copy(out, s.cfg.PHP)
-	return out
-}
-
-func (s *Server) hasUnit(unit string) bool {
-	s.phpMu.RLock()
-	defer s.phpMu.RUnlock()
-	return s.units[unit]
 }
 
 // Handle runs one request. Exposed for tests; the socket path is Serve.

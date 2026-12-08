@@ -7,11 +7,10 @@
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
-	import { ApiError } from '#lib/api/client.js';
 	import { installPhpVersion, removePhpVersion, setDefaultPhpVersion } from '#lib/api/php.js';
 	import { STATE_LABEL } from '#lib/api/tools.js';
 	import { requestError } from '#lib/errors.js';
-	import { createJobPoller } from '#lib/jobs.svelte.js';
+	import { createJobPoller, type JobPollResult } from '#lib/jobs.svelte.js';
 	import { toast } from '#lib/toast.svelte.js';
 
 	let { data } = $props();
@@ -26,30 +25,35 @@
 	const poller = createJobPoller();
 	const jobState = $derived(poller.job?.state ?? (poller.running ? 'running' : null));
 
-	const isSiteRefError = (msg: string, err?: unknown) =>
-		(err instanceof ApiError && err.status === 409) || /in use by site|still reference|still use|--force|force/i.test(msg);
-
 	$effect(() => {
 		const avail = data.available_versions ?? [];
 		if (avail.length > 0 && !avail.includes(selectedVer)) selectedVer = avail[0];
 		else if (avail.length === 0) selectedVer = '';
 	});
 
-	async function pollJob(jobId: string, label: string): Promise<boolean> {
+	async function pollJob(jobId: string, label: string): Promise<JobPollResult> {
 		jobLabel = label;
-		const st = await poller.start(jobId, {
-			onFinish: async (s) => {
-				if (s.state === 'ok') await invalidateAll();
-			}
-		});
-		if (!st) {
-			if (poller.error) actionError = poller.error;
-			else if (poller.gone) actionError = 'Job no longer exists';
-			return false;
+		const result = await poller.start(jobId);
+		switch (result.kind) {
+			case 'ok':
+				try {
+					await invalidateAll();
+				} catch (e) {
+					actionError = `Could not refresh PHP versions. ${requestError(e)}`;
+				}
+				break;
+			case 'failed':
+			case 'timeout':
+				actionError = `${label} ${STATE_LABEL[result.kind].toLowerCase()}`;
+				break;
+			case 'gone':
+				actionError = 'Job no longer exists';
+				break;
+			case 'error':
+				actionError = result.message;
+				break;
 		}
-		if (st.state === 'ok') return true;
-		actionError = `${label} ${STATE_LABEL[st.state].toLowerCase()}`;
-		return false;
+		return result;
 	}
 
 	async function handleInstall() {
@@ -60,8 +64,9 @@
 		forceTarget = null;
 		try {
 			const res = await installPhpVersion(ver);
-			const ok = await pollJob(res.job, `Install PHP ${ver}`);
-			if (ok) toast.success(`PHP ${ver} installed`);
+			const result = await pollJob(res.job, `Install PHP ${ver}`);
+			if (result.kind === 'cancelled') return;
+			if (result.kind === 'ok') toast.success(`PHP ${ver} installed`);
 			else toast.error(actionError || `Failed to install PHP ${ver}`);
 		} catch (e) {
 			actionError = requestError(e);
@@ -86,18 +91,18 @@
 		try {
 			const res = await removePhpVersion(ver, force);
 			toRemove = null;
-			const ok = await pollJob(res.job, `Remove PHP ${ver}`);
-			if (ok) {
+			const result = await pollJob(res.job, `Remove PHP ${ver}`);
+			if (result.kind === 'cancelled') return;
+			if (result.kind === 'ok') {
 				toast.success(`PHP ${ver} removed`);
 			} else {
-				if (!force && isSiteRefError(poller.output)) forceTarget = ver;
+				if (!force && result.kind === 'failed' && result.status.error_code === 'php_in_use') forceTarget = ver;
 				toast.error(actionError || `Failed to remove PHP ${ver}`);
 			}
 		} catch (e) {
 			const msg = requestError(e);
 			if (toRemove !== null) removeError = msg;
 			else actionError = msg;
-			if (!force && isSiteRefError(msg, e)) forceTarget = ver;
 			toast.error(msg);
 		} finally {
 			busy = false;

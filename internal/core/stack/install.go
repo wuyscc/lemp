@@ -8,6 +8,7 @@ import (
 	"meow/internal/core/applog"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
+	"meow/internal/core/stack/php"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 )
@@ -17,10 +18,8 @@ type InstallPlan struct {
 	NginxTrack  string
 	DBEngine    string
 	DBVersion   string
-	PHPVersion  string
-	PHPVersions []string
+	PHPVersions []string // first selected version is primary
 	TuneRole    string
-	Dry         bool
 }
 
 // InstallResult summarizes the installed stack components.
@@ -78,26 +77,95 @@ func (s *Stack) PreflightDB(ctx context.Context, engine string) error {
 	return nil
 }
 
-// Install performs a non-interactive fresh LEMP stack installation according to plan.
+// Install performs a non-interactive LEMP installation on a host whose
+// freshness the caller has verified.
 func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, error) {
-	d, err := s.EnsureDistro()
+	return s.install(ctx, plan, false)
+}
+
+// CheckInstallFresh checks whether the host can start a new install without
+// writing state. A verified checkpoint is reported as an InstallInterruptedError.
+func (s *Stack) CheckInstallFresh(ctx context.Context) error {
+	if _, err := s.EnsureDistro(); err != nil {
+		return err
+	}
+	checker := FreshChecker{
+		Distro: s.Distro, Svc: s.Svc, State: s.opts.State, Runner: s.opts.Runner, Root: s.opts.Root,
+	}
+	return s.withInstallRecovery(checker.Check(ctx))
+}
+
+// InstallFresh checks freshness under the install lock before changing the host.
+func (s *Stack) InstallFresh(ctx context.Context, plan InstallPlan) (InstallResult, error) {
+	return s.install(ctx, plan, true)
+}
+
+func (s *Stack) installDryRun() (bool, error) {
+	// The UI controls preview behavior in the package and service installers.
+	dry := s.opts.UI != nil && s.opts.UI.DryRun()
+	if s.opts.DryRun && !dry {
+		return false, fmt.Errorf("installing in dry-run mode requires a dry-run UI")
+	}
+	return dry, nil
+}
+
+func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool) (InstallResult, error) {
+	dry, err := s.installDryRun()
 	if err != nil {
 		return InstallResult{}, err
 	}
+	plan.PHPVersions = dedupStrings(plan.PHPVersions)
+	for _, version := range plan.PHPVersions {
+		if !php.ValidVersion(version) {
+			return InstallResult{}, fmt.Errorf("invalid PHP version %q (expected like 8.3)", version)
+		}
+	}
+	if _, err := s.EnsureDistro(); err != nil {
+		return InstallResult{}, fmt.Errorf("detecting the host OS: %w", err)
+	}
 
+	if !dry {
+		unlock, err := s.opts.State.LockInstall()
+		if err != nil {
+			return InstallResult{}, fmt.Errorf("locking stack installation: %w", err)
+		}
+		defer unlock()
+	}
+	if checkFresh {
+		if err := s.CheckInstallFresh(ctx); err != nil {
+			return InstallResult{}, err
+		}
+	}
+
+	envIn, err := s.provisionInstall(ctx, plan)
+	if err != nil {
+		return InstallResult{}, err
+	}
+	if err := s.publishInstallEnv(envIn, plan, dry); err != nil {
+		return InstallResult{}, s.withInstallRecovery(err)
+	}
+	res, err := s.finishInstall(ctx, plan, dry)
+	if !dry {
+		err = s.withInstallRecovery(err)
+	}
+	return res, err
+}
+
+func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan) (state.EnvInput, error) {
+	d := s.Distro
 	s.step("Preparing the system")
 	if err := d.Base(ctx); err != nil {
-		return InstallResult{}, err
+		return state.EnvInput{}, fmt.Errorf("preparing the system: %w", err)
 	}
 	if _, err := s.opts.LookPath("jq"); err != nil {
 		if err := d.PkgInstall(ctx, "Installing jq", "jq"); err != nil {
-			return InstallResult{}, err
+			return state.EnvInput{}, fmt.Errorf("installing jq: %w", err)
 		}
 	}
 
 	s.step("Installing nginx")
 	if err := (nginx.Installer{D: d, S: s.Svc, UI: s.opts.UI, State: s.opts.State, Track: plan.NginxTrack}).Install(ctx); err != nil {
-		return InstallResult{}, err
+		return state.EnvInput{}, fmt.Errorf("installing nginx: %w", err)
 	}
 
 	s.step("Installing the database")
@@ -107,14 +175,14 @@ func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, e
 	case "mariadb":
 		srv, err := (db.Installer{D: d, S: s.Svc, UI: s.opts.UI, Runner: s.opts.Runner, Creds: s.opts.Creds}).InstallMariaDB(ctx, plan.DBVersion)
 		if err != nil {
-			return InstallResult{}, err
+			return state.EnvInput{}, fmt.Errorf("installing MariaDB: %w", err)
 		}
 		dbService = srv.Service
 		s.DB = &srv
 	case "mysql":
 		srv, err := (db.Installer{D: d, S: s.Svc, UI: s.opts.UI, Runner: s.opts.Runner, Creds: s.opts.Creds}).InstallMySQL(ctx, plan.DBVersion)
 		if err != nil {
-			return InstallResult{}, err
+			return state.EnvInput{}, fmt.Errorf("installing MySQL: %w", err)
 		}
 		dbService = srv.Service
 		s.DB = &srv
@@ -123,28 +191,19 @@ func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, e
 		s.info("No database selected")
 	}
 
-	phpVers := dedupStrings(plan.PHPVersions)
-	if len(phpVers) == 0 && plan.PHPVersion != "" {
-		phpVers = []string{plan.PHPVersion}
-	}
-	primaryPHP := plan.PHPVersion
-	if primaryPHP == "" && len(phpVers) > 0 {
-		primaryPHP = phpVers[0]
-	}
-
-	s.step("Installing PHP " + strings.Join(phpVers, ", "))
-	phpEntries := make([]state.PHP, 0, len(phpVers))
-	for _, ver := range phpVers {
+	s.step("Installing PHP " + strings.Join(plan.PHPVersions, ", "))
+	phpEntries := make([]state.PHP, 0, len(plan.PHPVersions))
+	for _, ver := range plan.PHPVersions {
 		if err := s.PHPInstaller().Install(ctx, ver); err != nil {
-			return InstallResult{}, err
+			return state.EnvInput{}, fmt.Errorf("installing PHP %s: %w", ver, err)
 		}
 		phpEntries = append(phpEntries, s.phpEntry(ver))
 	}
 	if err := d.SELinux(ctx, s.opts.State.SitesRoot()); err != nil {
-		return InstallResult{}, err
+		return state.EnvInput{}, fmt.Errorf("configuring SELinux: %w", err)
 	}
 
-	envIn := state.EnvInput{
+	return state.EnvInput{
 		Family:    s.Info.Family,
 		OSID:      s.Info.ID,
 		OSVersion: s.Info.Version,
@@ -153,55 +212,46 @@ func (s *Stack) Install(ctx context.Context, plan InstallPlan) (InstallResult, e
 		DBEngine:  dbEngine,
 		DBService: dbService,
 		PHP:       phpEntries,
-	}
-	if !plan.Dry {
-		if err := s.opts.State.WriteEnv(envIn); err != nil {
-			return InstallResult{}, err
-		}
-		loaded, err := s.opts.State.LoadEnv()
-		if err != nil {
-			return InstallResult{}, err
-		}
-		s.Env = loaded
-	} else {
-		s.Env = &state.Env{
-			Family:       s.Info.Family,
-			OS:           s.Info.ID + " " + s.Info.Version,
-			NginxConfDir: s.Layout.Dir,
-			SitesRoot:    s.opts.State.SitesRoot(),
-			WebUser:      nginx.WebUser,
-			PHP:          envIn.PHP,
-			DB:           state.DB{Engine: dbEngine, Service: dbService},
-		}
-	}
+	}, nil
+}
 
+func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool) (InstallResult, error) {
 	s.step("Tuning for this server")
 	if s.opts.UI != nil {
 		s.opts.UI.Title("Tuning")
 	}
 	if err := s.TuneAll(ctx, TuneOptions{Role: plan.TuneRole}); err != nil {
-		return InstallResult{}, err
+		return InstallResult{}, fmt.Errorf("tuning the stack: %w", err)
 	}
-	active, _, _ := d.FirewallStatus(ctx)
-	if err := s.configureFail2ban(ctx, DetectSSHPort(s.opts.Root, ctx, s.opts.Runner), plan.Dry, active); err != nil {
+	active, _, _ := s.Distro.FirewallStatus(ctx)
+	if err := s.configureFail2ban(ctx, DetectSSHPort(s.opts.Root, ctx, s.opts.Runner), dry, active); err != nil {
 		return InstallResult{}, fmt.Errorf("configuring Fail2Ban: %w", err)
 	}
-	if !plan.Dry && !s.opts.DryRun {
+	if !dry {
 		if err := applog.InstallRetention(s.opts.Root); err != nil {
-			return InstallResult{}, err
+			return InstallResult{}, fmt.Errorf("installing log retention: %w", err)
 		}
-	}
-	if err := s.opts.State.WriteInstalled(plan.Dry); err != nil {
-		return InstallResult{}, err
+		if err := ctx.Err(); err != nil {
+			return InstallResult{}, fmt.Errorf("marking the stack installed: %w", err)
+		}
+		store := s.opts.State
+		store.SitesRootEnv = s.Env.SitesRoot
+		if err := store.WriteInstalled(false); err != nil {
+			return InstallResult{}, fmt.Errorf("marking the stack installed: %w", err)
+		}
+		// The installed marker wins even if checkpoint cleanup fails.
+		if err := store.ClearInstallCheckpoint(); err != nil {
+			s.info("Could not remove the install checkpoint: %v", err)
+		}
 	}
 
 	return InstallResult{
 		NginxVersion: NginxVersion(ctx, s.opts.Runner),
-		DBEngine:     dbEngine,
+		DBEngine:     s.Env.DB.Engine,
 		DBVersion:    plan.DBVersion,
-		DBService:    dbService,
-		PHPVersion:   primaryPHP,
-		PHPVersions:  phpVers,
+		DBService:    s.Env.DB.Service,
+		PHPVersion:   s.DefaultPHP(),
+		PHPVersions:  plan.PHPVersions,
 	}, nil
 }
 

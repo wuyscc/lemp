@@ -29,6 +29,9 @@ type Prompter struct {
 	UI     *UI
 	In     io.Reader
 	Getenv func(string) string
+	// MenuDefaults selects the default without displaying a choice menu. Presets still win.
+	MenuDefaults bool
+	Keyboard     bool
 
 	br *bufio.Reader
 }
@@ -150,6 +153,15 @@ func (p *Prompter) Choose(name, question, def string, opts []Option) (string, er
 	if v := p.preset(name); v != "" {
 		p.echo(question, v)
 		return v, nil
+	}
+	if p.MenuDefaults {
+		return def, nil
+	}
+	if selected, used, err := p.selectTerminal(question, opts, defaultIndex(opts, def), false, false); used {
+		if err != nil {
+			return "", err
+		}
+		return selected[0], nil
 	}
 	b, dim, cyn, rst := p.UI.Styles()
 	out := p.UI.Stdout()

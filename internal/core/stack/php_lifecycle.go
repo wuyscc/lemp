@@ -102,6 +102,16 @@ func (s *Stack) InstallPHP(ctx context.Context, ver, tuneRole string, dry bool) 
 	return s.TunePHP(ctx, TuneOptions{Role: tuneRole})
 }
 
+// PHPInUseError reports the sites that reference a PHP version.
+type PHPInUseError struct {
+	Version string
+	Sites   []string
+}
+
+func (e *PHPInUseError) Error() string {
+	return fmt.Sprintf("PHP %s is in use by site(s): %s (use --force to remove anyway)", e.Version, strings.Join(e.Sites, ", "))
+}
+
 // RemovePHP removes an installed PHP version unless it is the only version or in use by sites without force.
 func (s *Stack) RemovePHP(ctx context.Context, ver string, force, dry bool) error {
 	if _, err := s.EnsureDistro(); err != nil {
@@ -125,7 +135,7 @@ func (s *Stack) RemovePHP(ctx context.Context, ver string, force, dry bool) erro
 			}
 		}
 		if len(usedBy) > 0 {
-			return fmt.Errorf("PHP %s is in use by site(s): %s (use --force to remove anyway)", ver, strings.Join(usedBy, ", "))
+			return &PHPInUseError{Version: ver, Sites: usedBy}
 		}
 	}
 	if err := s.PHPInstaller().Remove(ctx, ver); err != nil {

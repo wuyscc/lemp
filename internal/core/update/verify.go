@@ -98,21 +98,22 @@ func VerifyBinary(ctx context.Context, opts VerifyOptions) error {
 		return err
 	}
 
-	rel, err := fetchAndExtractRelease(ctx, opts.HTTP, target.releaseURL, target.asset, target.edition, "meow-verify-*")
+	bins := editionBinaries(target.edition)
+	rel, err := FetchRelease(ctx, opts.HTTP, target.releaseURL, target.asset, bins, nil)
 	if err != nil {
 		return err
 	}
-	defer rel.cleanup()
+	defer rel.Cleanup()
 
-	expected := make(map[string]string, len(rel.bins))
-	for _, name := range rel.bins {
-		sum, err := fileSum(filepath.Join(rel.extractDir, name), "sha256")
+	expected := make(map[string]string, len(bins))
+	for _, name := range bins {
+		sum, err := fileSum(filepath.Join(rel.Dir, name), "sha256")
 		if err != nil {
 			return err
 		}
 		expected[name] = sum
 	}
-	return verifyExpectedFiles(u, target.binDir, rel.bins, expected)
+	return verifyExpectedFiles(u, target.binDir, bins, expected)
 }
 
 func loadLocalExpected(checksumFile string, localSums map[string]string) (map[string]string, []string, error) {

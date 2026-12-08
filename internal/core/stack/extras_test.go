@@ -220,3 +220,52 @@ func TestRunDryRunCertbotAndErrors(t *testing.T) {
 		t.Fatalf("expected unknown extra error, got %v", err)
 	}
 }
+
+func TestRunExtrasValidatesAllDomainsBeforeExecuting(t *testing.T) {
+	tests := []struct {
+		name    string
+		domains map[string]string
+	}{
+		{"invalid", map[string]string{"MEOW_WP_DOMAIN": "bad_domain", "MEOW_LARAVEL_DOMAIN": "app.example.com"}},
+		{"duplicate", map[string]string{"MEOW_WP_DOMAIN": "APP.example.com", "MEOW_LARAVEL_DOMAIN": "app.example.com"}},
+		{"www alias conflict", map[string]string{"MEOW_WP_DOMAIN": "www.app.example.com", "MEOW_LARAVEL_DOMAIN": "app.example.com"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, u, _ := newPrompter("", tt.domains)
+			target := &fakeTarget{}
+			err := RunExtras(context.Background(), []string{"pma", "wp", "laravel"}, "8.3", u, p, target)
+			if err == nil || len(target.called) != 0 {
+				t.Fatalf("called %v with error %v, want preflight error without any installs", target.called, err)
+			}
+		})
+	}
+}
+
+func TestPreparedExtrasRunsCapturedChoices(t *testing.T) {
+	env := map[string]string{"MEOW_WP_DOMAIN": " Blog.Example.com "}
+	p, u, _ := newPrompter("", env)
+	list := []string{"wp"}
+	prepared, err := PrepareExtras(list, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env["MEOW_WP_DOMAIN"] = "changed.example.com"
+	list[0] = "pma"
+	choices := prepared.Choices()
+	if !slices.Equal(choices, []PreparedExtra{{Name: "wp", Domain: "blog.example.com"}}) {
+		t.Fatalf("unexpected choices %v", choices)
+	}
+	choices[0].Domain = "changed.example.com"
+
+	cause := errors.New("install failed")
+	target := &fakeTarget{err: cause}
+	err = prepared.Run(context.Background(), "8.3", u, target)
+	if !slices.Equal(target.called, []string{"wp:blog.example.com:8.3"}) {
+		t.Fatalf("unexpected installs %v", target.called)
+	}
+	var failure *ExtraFailure
+	if !errors.As(err, &failure) || failure.Extra != "wp" || failure.Domain != "blog.example.com" || !errors.Is(err, cause) {
+		t.Fatalf("got %v, want installation failure for wp at blog.example.com wrapping %v", err, cause)
+	}
+}

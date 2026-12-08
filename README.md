@@ -17,7 +17,7 @@ Set up and manage a LEMP server (nginx, MariaDB/MySQL, PHP-FPM) from one command
 curl -fsSL https://gitlab.com/meow-lemp/meow/-/raw/main/install.sh | sudo sh
 ```
 
-On a terminal, the script asks which edition to install:
+On a terminal, use Up or Down and Enter to choose an edition. With plain-text input, the script shows this numbered menu:
 
 ```
 Choose an edition:
@@ -34,6 +34,30 @@ curl -fsSL https://gitlab.com/meow-lemp/meow/-/raw/main/install.sh | sudo sh -s 
 ```
 
 If the checksum does not match, nothing is installed.
+
+### Set up the server
+
+Run `sudo meow install` to configure a fresh server. The guided setup offers a
+web stack with recommended versions, a web stack with the control panel, and
+a custom path for selecting versions and tuning. Review the complete
+plan before approving it. In a terminal, use the arrow keys to move and Enter
+to select. In Custom setup, use Space to select multiple PHP versions, then
+choose the default for new sites. The final Install/Cancel menu starts on
+Cancel. Numbered input and a yes/no confirmation are available without
+terminal controls. Use `sudo meow install --dry-run` to preview setup.
+
+Install optional apps later with `sudo meow install --extras-only`, or opt in
+explicitly during setup with `MEOW_EXTRAS`.
+
+Optional applications use generated credentials and application defaults unless
+you supply environment overrides. The panel installer prints its actual URL,
+including whether HTTPS setup succeeded.
+
+If setup stops after the core environment is saved, the installer shows
+`sudo meow install --resume` when it can verify the saved checkpoint. Resume
+continues core setup from that point. If you need to install an extra afterward,
+use `sudo meow install --extras-only` or the targeted retry command shown on
+failure.
 
 ### Non-interactive
 
@@ -106,5 +130,7 @@ To cut a release, run the manual `tag` job on the default-branch pipeline. It ne
 go test ./...
 make depguard                  # cmd/meow must not pull in panel-only dependencies
 sh tests/install_test.sh
+# Optional pseudo-terminal coverage (Unix with Python 3)
+python3 tests/installer_pty.py
 sh tests/release_test.sh
 ```

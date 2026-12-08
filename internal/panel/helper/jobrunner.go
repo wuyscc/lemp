@@ -28,13 +28,22 @@ const (
 var ansiRe = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
 
 type job struct {
-	mu      sync.Mutex
-	info    rpc.ToolJob
-	data    []byte // retained output
-	base    int64  // stream offset of data[0]
-	masks   []string
-	secrets []rpc.ToolSecret // not yet handed out
+	mu        sync.Mutex
+	info      rpc.ToolJob
+	data      []byte // retained output
+	base      int64  // stream offset of data[0]
+	masks     []string
+	secrets   []rpc.ToolSecret // not yet handed out
+	errorCode string
 }
+
+// jobError supplies a status code while preserving the job's output message.
+type jobError struct {
+	error
+	code string
+}
+
+func (e *jobError) Unwrap() error { return e.error }
 
 // jobRunner runs one streaming background job at a time and retains recent
 // finished jobs and their ring-buffered output in memory.
@@ -180,6 +189,7 @@ func (r *jobRunner) Start(
 
 		state := rpc.ToolOK
 		code := 0
+		var errorCode string
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			state = rpc.ToolTimeout
@@ -187,6 +197,10 @@ func (r *jobRunner) Start(
 		case err != nil:
 			state = rpc.ToolFailed
 			code = 1
+			var failure *jobError
+			if errors.As(err, &failure) {
+				errorCode = failure.code
+			}
 			var ee *sys.ExitError
 			if errors.As(err, &ee) && ee.Code >= 0 {
 				code = ee.Code
@@ -198,6 +212,7 @@ func (r *jobRunner) Start(
 		now := time.Now().UTC()
 		j.mu.Lock()
 		j.info.State, j.info.ExitCode, j.info.FinishedAt = state, code, &now
+		j.errorCode = errorCode
 		j.mu.Unlock()
 
 		r.mu.Lock()
@@ -230,7 +245,7 @@ func (r *jobRunner) Status(id string, offset int64) (rpc.ToolStatusResult, error
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	res := rpc.ToolStatusResult{ToolJob: j.info, NextOffset: j.base + int64(len(j.data))}
+	res := rpc.ToolStatusResult{ToolJob: j.info, ErrorCode: j.errorCode, NextOffset: j.base + int64(len(j.data))}
 	off := offset
 	if off < j.base {
 		off, res.Truncated = j.base, true

@@ -18,6 +18,7 @@
 	const SITE_TOOLS = ['wp_install', 'laravel_new'];
 
 	const poller = createJobPoller();
+	const pollError = $derived(poller.result?.kind === 'error' ? poller.result.message : '');
 	let sawRunning = $state(false);
 	let copyError = $state('');
 	let secret = $state<{ user: string; password: string; items: { label: string; value: string }[] } | null>(null);
@@ -56,13 +57,18 @@
 		importError = '';
 		imported = null;
 		secret = null;
-		poller.start(id, {
-			onFinish: (st) => {
-				if (poller.secrets?.length) secret = { user: '', password: '', items: poller.secrets };
-				if (st.state === 'ok' && sawRunning && st.domain && SITE_TOOLS.includes(st.tool)) importSite();
+		let active = true;
+		void poller.start(id).then((result) => {
+			if (!active || result.kind === 'cancelled') return;
+			if (poller.secrets?.length) secret = { user: '', password: '', items: poller.secrets };
+			if (result.kind === 'ok' && sawRunning && result.status.domain && SITE_TOOLS.includes(result.status.tool)) {
+				void importSite();
 			}
 		});
-		return () => poller.cancel();
+		return () => {
+			active = false;
+			poller.cancel();
+		};
 	});
 
 	$effect(() => {
@@ -105,7 +111,7 @@
 	<Button variant="outline" href="/tools" class="h-9 text-[11px] tracking-[0.14em] uppercase"><ArrowLeft />Tools</Button>
 </PageHeader>
 
-{#if poller.gone}
+{#if poller.result?.kind === 'gone'}
 	<div role="alert" class="border bg-card p-8 text-center text-sm">
 		<p>The helper no longer knows this job. Jobs are kept in memory only and are forgotten when the helper restarts.</p>
 		<Button variant="outline" href="/tools" class="mt-4 h-9 text-[11px] tracking-[0.14em] uppercase">Back to Tools</Button>
@@ -129,8 +135,8 @@
 				</Button>
 			</div>
 
-			{#if poller.error || copyError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{poller.error || copyError}</p>{/if}
-			{#if poller.job?.state === 'timeout'}
+			{#if pollError || copyError}<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">{pollError || copyError}</p>{/if}
+			{#if poller.result?.kind === 'timeout'}
 				<p role="alert" class="border border-destructive px-3 py-2 text-xs text-destructive">The job ran longer than 30 minutes and was stopped.</p>
 			{/if}
 

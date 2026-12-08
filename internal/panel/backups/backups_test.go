@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -734,10 +735,18 @@ func TestBackupTargetCRUDNeverReturnsSecrets(t *testing.T) {
 	bad := []TargetInput{
 		s3Input(func(in *TargetInput) { in.Name = "" }),
 		s3Input(func(in *TargetInput) { in.Type = "ftp" }),
-		s3Input(func(in *TargetInput) { in.Config = rpc.TargetSpec{Endpoint: "https://s3.example.com", Bucket: "backups", AccessKey: "a"} }),
-		s3Input(func(in *TargetInput) { in.Config = rpc.TargetSpec{Endpoint: "u:p@s3.example.com", Bucket: "backups", AccessKey: "a"} }),
-		s3Input(func(in *TargetInput) { in.Config = rpc.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", Prefix: "../x", AccessKey: "a"} }),
-		s3Input(func(in *TargetInput) { in.Config = rpc.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "a", Host: "x.example.com"} }),
+		s3Input(func(in *TargetInput) {
+			in.Config = rpc.TargetSpec{Endpoint: "https://s3.example.com", Bucket: "backups", AccessKey: "a"}
+		}),
+		s3Input(func(in *TargetInput) {
+			in.Config = rpc.TargetSpec{Endpoint: "u:p@s3.example.com", Bucket: "backups", AccessKey: "a"}
+		}),
+		s3Input(func(in *TargetInput) {
+			in.Config = rpc.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", Prefix: "../x", AccessKey: "a"}
+		}),
+		s3Input(func(in *TargetInput) {
+			in.Config = rpc.TargetSpec{Endpoint: "s3.example.com", Bucket: "backups", AccessKey: "a", Host: "x.example.com"}
+		}),
 		s3Input(func(in *TargetInput) { in.Secrets = rpc.TargetSecrets{} }),
 		{Name: "s1", Type: rpc.TargetSFTP, Config: rpc.TargetSpec{Host: "nas.example.com", User: "bk", Dir: "/x"}, Secrets: rpc.TargetSecrets{Password: "p"}},
 		{Name: "s2", Type: rpc.TargetSFTP, Config: rpc.TargetSpec{Host: "nas.example.com", User: "bk", Dir: "/x", HostKey: tgPrint}, Secrets: rpc.TargetSecrets{Password: "p", PrivateKey: "-----BEGIN X"}},
@@ -1109,5 +1118,150 @@ func TestListSortValidation(t *testing.T) {
 		assertInvalid("ListRuns/"+bad, err)
 		_, _, err = e.bk.ListTargets(ListQuery{SortField: bad})
 		assertInvalid("ListTargets/"+bad, err)
+	}
+}
+
+func TestBackupAdmissionRollsBackUnreadableRun(t *testing.T) {
+	e := newBkTestEnv(t)
+	j := e.createJob(t, nil)
+	if _, err := e.db.Exec(`CREATE TRIGGER unreadable_run AFTER INSERT ON backup_runs
+		BEGIN UPDATE backup_runs SET size = 'unreadable' WHERE id = NEW.id; END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.bk.RunJob(j.ID); err == nil {
+		t.Fatal("RunJob accepted an unreadable row")
+	}
+	var runs int
+	var lastRun int64
+	if err := e.db.QueryRow(`SELECT COUNT(*) FROM backup_runs`).Scan(&runs); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.QueryRow(`SELECT last_run_at FROM backup_jobs WHERE id = ?`, j.ID).Scan(&lastRun); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 0 || lastRun != 0 {
+		t.Errorf("failed admission left %d runs and last_run_at=%d", runs, lastRun)
+	}
+	if _, err := e.db.Exec(`DROP TRIGGER unreadable_run`); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.runJob(t, j.ID); r.Status != "ok" || len(e.h.runs) != 1 {
+		t.Fatalf("run after retry: %+v, helper runs: %d", r, len(e.h.runs))
+	}
+}
+
+func TestBackupRestoreRequiresDurableAdmission(t *testing.T) {
+	e := newBkTestEnv(t)
+	r := e.runJob(t, e.createJob(t, nil).ID)
+	if _, err := e.db.Exec(`CREATE TRIGGER deny_restore BEFORE UPDATE OF restore_status ON backup_runs
+		WHEN NEW.restore_status = 'running' BEGIN SELECT RAISE(ABORT, 'deny restore'); END`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.bk.RestoreRun(r.ID, RestoreInput{Files: true})
+	e.bk.Wait()
+	if err == nil || len(e.h.restore) != 0 {
+		t.Fatalf("restore after failed admission: error=%v, helper calls=%d", err, len(e.h.restore))
+	}
+	if _, err := e.db.Exec(`DROP TRIGGER deny_restore`); err != nil {
+		t.Fatal(err)
+	}
+	admitted, err := e.bk.RestoreRun(r.ID, RestoreInput{Files: true})
+	e.bk.Wait()
+	if err != nil || admitted.RestoreStatus != "running" || len(e.h.restore) != 1 {
+		t.Fatalf("restore after retry: %+v, error=%v, helper calls=%d", admitted, err, len(e.h.restore))
+	}
+}
+
+func TestBackupPushRequiresDurableSuccessBeforeDeletingLocal(t *testing.T) {
+	e := newBkTestEnv(t)
+	tg, err := e.bk.CreateTarget(s3Input(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keepLocal := false
+	j := e.createJob(t, func(in *JobInput) {
+		in.TargetID = &tg.ID
+		in.KeepLocal = &keepLocal
+		in.Encrypted = true
+		in.Passphrase = tgPass
+		in.KeepLast = 1
+	})
+	if _, err := e.db.Exec(`CREATE TRIGGER deny_remote_success BEFORE UPDATE OF remote_status ON backup_runs
+		WHEN NEW.remote_status = 'ok' BEGIN SELECT RAISE(ABORT, 'deny remote success'); END`); err != nil {
+		t.Fatal(err)
+	}
+	r := e.runJob(t, j.ID)
+	if len(e.h.pushed) != 1 || len(e.h.deleted) != 0 || !r.LocalPresent {
+		t.Fatalf("run %+v, pushes=%d, deletes=%v", r, len(e.h.pushed), e.h.deleted)
+	}
+	if _, err := e.db.Exec(`DROP TRIGGER deny_remote_success`); err != nil {
+		t.Fatal(err)
+	}
+	next := e.runJob(t, j.ID)
+	if next.RemoteStatus != "ok" {
+		t.Fatalf("next run: %+v", next)
+	}
+	if _, err := e.bk.run(r.ID); err != nil {
+		t.Fatalf("retention removed a run with an unrecorded remote outcome: %v", err)
+	}
+	if slices.Contains(e.h.deleted, r.ArchiveID) {
+		t.Fatalf("retention removed the local copy of a run with an unrecorded remote outcome: %v", e.h.deleted)
+	}
+	e.bk = NewBackups(e.db, rpc.NewClientWithCaller(e.h), e.sealer, func() time.Time { return e.clock })
+	recovered, err := e.bk.run(r.ID)
+	if err != nil || recovered.RemoteStatus != "failed" || recovered.RemoteError != "interrupted" {
+		t.Fatalf("recovered run: %+v, error=%v", recovered, err)
+	}
+	e.runJob(t, j.ID)
+	if _, err := e.bk.run(r.ID); err != nil || slices.Contains(e.h.deleted, r.ArchiveID) {
+		t.Fatalf("retention after restart lost the interrupted run or archive: error=%v, deletions=%v", err, e.h.deleted)
+	}
+	if err := e.bk.DeleteRun(context.Background(), r.ID); err != nil {
+		t.Fatalf("delete interrupted run: %v", err)
+	}
+	if len(e.h.rdel) == 0 || e.h.rdel[len(e.h.rdel)-1].ID != r.ArchiveID {
+		t.Fatalf("explicit deletion missed ambiguous remote copy: %v", e.h.rdel)
+	}
+
+}
+
+func TestBackupRestoreCannotStartDuringArchiveDeletion(t *testing.T) {
+	e := newBkTestEnv(t)
+	r := e.runJob(t, e.createJob(t, nil).ID)
+	deleting, release := make(chan struct{}), make(chan struct{})
+	e.h.on = func(action string, _ any) (any, bool) {
+		if action == rpc.ActionBackupDelete {
+			close(deleting)
+			<-release
+		}
+		return nil, false
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- e.bk.DeleteRun(context.Background(), r.ID) }()
+	<-deleting
+	_, err := e.bk.RestoreRun(r.ID, RestoreInput{Files: true})
+	e.bk.Wait()
+	close(release)
+	if deleteErr := <-deleted; deleteErr != nil {
+		t.Fatal(deleteErr)
+	}
+	if !errors.Is(err, ErrBusy) || len(e.h.restore) != 0 {
+		t.Fatalf("restore during deletion: error=%v, helper calls=%d", err, len(e.h.restore))
+	}
+}
+
+func TestBackupDeletePreservesDatabaseFailure(t *testing.T) {
+	e := newBkTestEnv(t)
+	r := e.runJob(t, e.createJob(t, nil).ID)
+	if _, err := e.db.Exec(`CREATE TRIGGER deny_local_state BEFORE UPDATE OF local_present ON backup_runs
+		BEGIN SELECT RAISE(ABORT, 'deny local state'); END`); err != nil {
+		t.Fatal(err)
+	}
+	err := e.bk.DeleteRun(context.Background(), r.ID)
+	if err == nil || !strings.Contains(err.Error(), "deny local state") {
+		t.Fatalf("expected database failure, got %v", err)
+	}
+	if _, err := e.bk.run(r.ID); err != nil {
+		t.Fatalf("expected run to remain retryable: %v", err)
 	}
 }

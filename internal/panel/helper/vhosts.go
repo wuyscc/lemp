@@ -63,16 +63,20 @@ func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error)
 	if err != nil {
 		return nil, errf(rpc.CodeIO, err.Error())
 	}
+	inventory, err := s.loadPHPInventory()
+	if err != nil {
+		return nil, err
+	}
 	out := rpc.SiteScanResult{Sites: []rpc.ScannedSite{}}
 	for _, f := range found {
-		out.Sites = append(out.Sites, s.scanned(f.Domain, f.Vhost))
+		out.Sites = append(out.Sites, s.scanned(f.Domain, f.Vhost, inventory))
 	}
 	return out, nil
 }
 
 // scanned turns a parsed installer vhost into an import candidate.
-func (s *Server) scanned(domain string, v site.Vhost) rpc.ScannedSite {
-	c := site.ScanImportable(domain, v, s.cfg.SitesRoot, s.hasPHP)
+func (s *Server) scanned(domain string, v site.Vhost, inventory phpInventory) rpc.ScannedSite {
+	c := site.ScanImportable(domain, v, s.cfg.SitesRoot, inventory.has)
 	return rpc.ScannedSite{
 		Domain:     c.Domain,
 		Type:       c.Type,

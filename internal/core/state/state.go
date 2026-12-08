@@ -16,14 +16,21 @@ import (
 // Store is meow's installed state: the key=value state file and the env.json
 // contract the panel reads. Port of init/lib/state.sh.
 type Store struct {
-	Root         string           // prefixes both paths (tests); "" = real /
+	Root         string           // prefixes default paths (tests); "" = real /
+	EnvPath      string           // explicit env.json path; bypasses Root
 	SitesRootEnv string           // value of MEOW_SITES_ROOT, passed in by the caller
 	Version      string           // recorded by WriteInstalled
 	Now          func() time.Time // nil = time.Now
 }
 
-func (s Store) File() string    { return sys.NewRoot(s.Root).Path("etc/meow-lemp/state") }
-func (s Store) EnvFile() string { return sys.NewRoot(s.Root).Path("etc/lemp/env.json") }
+func (s Store) File() string { return sys.NewRoot(s.Root).Path("etc/meow-lemp/state") }
+
+func (s Store) EnvFile() string {
+	if s.EnvPath != "" {
+		return s.EnvPath
+	}
+	return sys.NewRoot(s.Root).Path("etc/lemp/env.json")
+}
 
 // Get returns the last value for key, or "" when unset or unreadable.
 func (s Store) Get(key string) string {
@@ -131,6 +138,14 @@ type envOut struct {
 
 // WriteEnv writes env.json, compact, in the schema and key order the panel expects.
 func (s Store) WriteEnv(in EnvInput) error {
+	body, err := s.encodeEnv(in)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(s.EnvFile(), body)
+}
+
+func (s Store) encodeEnv(in EnvInput) ([]byte, error) {
 	o := envOut{
 		Family: in.Family, OS: in.OSID + " " + in.OSVersion, NginxConfDir: in.NginxDir,
 		SitesRoot: s.SitesRoot(), WebUser: in.WebUser, PHP: []envPHP{},
@@ -154,18 +169,13 @@ func (s Store) WriteEnv(in EnvInput) error {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(o); err != nil {
-		return err
+		return nil, err
 	}
-	// Validate exactly as Load will, so we never write an env.json the panel
-	// would refuse to start with.
-	var chk Env
-	if err := json.Unmarshal(buf.Bytes(), &chk); err != nil {
-		return fmt.Errorf("refusing to write %s: %w", s.EnvFile(), err)
+	// Validate exactly as Load will, so the panel can read this environment.
+	if _, err := parseEnv(s.EnvFile(), buf.Bytes()); err != nil {
+		return nil, fmt.Errorf("refusing to write %s: %w", s.EnvFile(), err)
 	}
-	if err := chk.validate(); err != nil {
-		return fmt.Errorf("refusing to write %s: %w", s.EnvFile(), err)
-	}
-	return writeAtomic(s.EnvFile(), buf.Bytes())
+	return buf.Bytes(), nil
 }
 
 // LoadEnv reads and validates env.json.

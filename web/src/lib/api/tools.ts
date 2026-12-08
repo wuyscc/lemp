@@ -49,6 +49,7 @@ export type ToolJobStatus = ToolJob & {
 	offset: number;
 	next_offset: number;
 	truncated: boolean;
+	error_code?: string;
 	secrets?: ToolSecret[];
 };
 

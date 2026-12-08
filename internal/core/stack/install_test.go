@@ -97,10 +97,9 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		})
 
 		res, err := stk.Install(context.Background(), InstallPlan{
-			DBEngine:   "none",
-			PHPVersion: "8.3",
-			TuneRole:   "web",
-			Dry:        true,
+			DBEngine:    "none",
+			PHPVersions: []string{"8.3"},
+			TuneRole:    "web",
 		})
 		if err != nil {
 			t.Fatalf("Install dry-run: %v", err)
@@ -120,6 +119,9 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		if _, err := os.Stat(st.File()); !os.IsNotExist(err) {
 			t.Errorf("dry-run should not write %s", st.File())
 		}
+		if _, err := stk.ResumeInstall(context.Background()); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("dry-run should not create a checkpoint: %v", err)
+		}
 	})
 
 	t.Run("real install with mariadb writes env.json and state", func(t *testing.T) {
@@ -128,8 +130,8 @@ func TestStackInstallDryAndReal(t *testing.T) {
 
 		// Pre-create nginx.conf and php pool so nginx/php/tune steps find them in temp root
 		for rel, body := range map[string]string{
-			"etc/nginx/nginx.conf":              "worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
-			"etc/php/8.3/fpm/pool.d/www.conf":   "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n",
+			"etc/nginx/nginx.conf":                   "worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
+			"etc/php/8.3/fpm/pool.d/www.conf":        "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n",
 			"etc/mysql/mariadb.conf.d/50-server.cnf": "[mysqld]\n",
 		} {
 			p := filepath.Join(tmp, rel)
@@ -161,11 +163,10 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		})
 
 		res, err := stk.Install(context.Background(), InstallPlan{
-			DBEngine:   "mariadb",
-			DBVersion:  "11.8",
-			PHPVersion: "8.3",
-			TuneRole:   "shared",
-			Dry:        false,
+			DBEngine:    "mariadb",
+			DBVersion:   "11.8",
+			PHPVersions: []string{"8.3"},
+			TuneRole:    "shared",
 		})
 		if err != nil {
 			t.Fatalf("Install real: %v", err)
@@ -188,6 +189,108 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		if !strings.Contains(strings.Join(fake.Lines(), "\n"), "apt-get install -y -qq jq") {
 			t.Errorf("expected jq to be installed when missing from PATH; lines:\n%s", strings.Join(fake.Lines(), "\n"))
 		}
+	})
+
+	t.Run("reports the phase when final state cannot be written", func(t *testing.T) {
+		tmp := t.TempDir()
+		seedOS(t, tmp)
+		conf := filepath.Join(tmp, "etc/nginx/nginx.conf")
+		if err := os.MkdirAll(filepath.Dir(conf), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(conf, []byte("worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		st := state.Store{Root: tmp, Version: "0.0.0-test"}
+		if err := os.MkdirAll(st.File(), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fake := sys.NewFake()
+		stk := New(Options{
+			Root:     tmp,
+			Runner:   fake,
+			State:    st,
+			UI:       ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: fake}),
+			LookPath: func(string) (string, error) { return "/usr/bin/jq", nil },
+			NumCPU:   func() int { return 2 },
+		})
+		_, err := stk.Install(context.Background(), InstallPlan{DBEngine: "none", TuneRole: "web"})
+		if _, loadErr := st.LoadEnv(); loadErr != nil {
+			t.Fatalf("environment must have been persisted: %v (install error: %v)", loadErr, err)
+		}
+		var pathErr *os.LinkError
+		if err == nil || !strings.Contains(err.Error(), "marking the stack installed") || !errors.As(err, &pathErr) {
+			t.Fatalf("expected installation phase and wrapped rename error, got %v", err)
+		}
+		if err := os.Remove(st.File()); err != nil {
+			t.Fatal(err)
+		}
+		retryRunner := sys.NewFake()
+		retry := New(Options{
+			Root: tmp, State: st, Runner: retryRunner,
+			UI:       ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: retryRunner}),
+			LookPath: func(string) (string, error) { return "/usr/bin/jq", nil },
+		})
+		var interrupted *InstallInterruptedError
+		if err := retry.CheckInstallFresh(context.Background()); !errors.As(err, &interrupted) {
+			t.Fatalf("Checkpoint should make the fresh check resumable: %v", err)
+		}
+		readOnlyCalls := len(retryRunner.Lines())
+		saved, err := os.ReadFile(st.EnvFile())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(st.EnvFile(), append(append([]byte{}, saved...), '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := retry.ResumeInstall(context.Background()); err == nil {
+			t.Fatal("resume accepted an environment changed after the checkpoint")
+		}
+		if lines := retryRunner.Lines()[readOnlyCalls:]; len(lines) != 0 {
+			t.Fatalf("resume ran commands with a changed environment: %v", lines)
+		}
+		if err := os.WriteFile(st.EnvFile(), saved, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		previewRunner := sys.NewFake()
+		preview := New(Options{
+			Root: tmp, State: st, Runner: previewRunner, DryRun: true,
+			UI:       ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: previewRunner, DryRun: true}),
+			LookPath: func(string) (string, error) { return "/usr/bin/jq", nil },
+		})
+		if _, err := preview.ResumeInstall(context.Background()); err != nil {
+			t.Fatalf("ResumeInstall dry-run: %v", err)
+		}
+		if st.Get("installed") != "" {
+			t.Fatal("preview marked the stack installed")
+		}
+
+		unlock, err := st.LockInstall()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = retry.ResumeInstall(context.Background())
+		unlock()
+		if err == nil || !strings.Contains(err.Error(), "another stack installation is in progress") {
+			t.Fatalf("ResumeInstall while locked = %v", err)
+		}
+
+		if _, err := retry.ResumeInstall(context.Background()); err != nil {
+			t.Fatalf("ResumeInstall: %v", err)
+		}
+		for _, line := range retryRunner.Lines() {
+			if strings.HasPrefix(line, "apt") || strings.Contains(line, "enable --now nginx") {
+				t.Errorf("resume ran a pre-environment command: %s", line)
+			}
+		}
+		if st.Get("installed") == "" {
+			t.Fatal("resume did not mark the stack installed")
+		}
+		if _, err := retry.ResumeInstall(context.Background()); err == nil {
+			t.Fatal("resume accepted an already installed stack")
+		}
+
 	})
 
 	t.Run("mainline nginx and multiple PHP versions", func(t *testing.T) {
@@ -227,17 +330,16 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		res, err := stk.Install(context.Background(), InstallPlan{
 			NginxTrack:  "mainline",
 			DBEngine:    "none",
-			PHPVersion:  "8.3",
-			PHPVersions: []string{"8.3", "8.4"},
+			PHPVersions: []string{"", "8.4", "8.3", "8.4"},
 			TuneRole:    "web",
 		})
 		if err != nil {
 			t.Fatalf("Install multi-PHP: %v", err)
 		}
-		if res.PHPVersion != "8.3" || len(res.PHPVersions) != 2 || res.PHPVersions[0] != "8.3" || res.PHPVersions[1] != "8.4" {
+		if res.PHPVersion != stk.DefaultPHP() || res.PHPVersion != "8.4" || len(res.PHPVersions) != 2 || res.PHPVersions[0] != "8.4" || res.PHPVersions[1] != "8.3" {
 			t.Errorf("unexpected InstallResult: %+v", res)
 		}
-		if stk.Env == nil || len(stk.Env.PHP) != 2 || stk.Env.PHP[0].Ver != "8.3" || stk.Env.PHP[1].Ver != "8.4" {
+		if stk.Env == nil || len(stk.Env.PHP) != 2 || stk.Env.PHP[0].Ver != "8.4" || stk.Env.PHP[1].Ver != "8.3" {
 			t.Fatalf("expected 2 PHP entries in Env, got %+v", stk.Env)
 		}
 		nginxList, err := os.ReadFile(filepath.Join(tmp, "etc/apt/sources.list.d/nginx.list"))
@@ -252,4 +354,149 @@ func TestStackInstallDryAndReal(t *testing.T) {
 			t.Errorf("expected both PHP-FPM services to be restarted during tuning; lines:\n%s", lines)
 		}
 	})
+}
+
+func TestStackInstallRejectsInvalidPlanBeforeHostChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		stackDry bool
+		versions []string
+		want     string
+	}{
+		{name: "dry stack with live UI", stackDry: true, versions: []string{"8.3"}, want: "dry-run UI"},
+		{name: "invalid PHP version", versions: []string{"8.3", "invalid"}, want: "invalid PHP version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			osRelease := filepath.Join(root, "etc/os-release")
+			if err := os.MkdirAll(filepath.Dir(osRelease), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(osRelease, []byte("ID=ubuntu\nVERSION_ID=\"24.04\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			fake := sys.NewFake()
+			st := state.Store{Root: root}
+			stk := New(Options{
+				Root: root, State: st, Runner: fake, DryRun: tc.stackDry,
+				UI: ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: fake}),
+			})
+			_, err := stk.Install(context.Background(), InstallPlan{PHPVersions: tc.versions})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("expected %q error, got %v", tc.want, err)
+			}
+			if lines := fake.Lines(); len(lines) != 0 {
+				t.Errorf("runner invoked before plan validation: %v", lines)
+			}
+			if _, err := os.Stat(st.EnvFile()); !os.IsNotExist(err) {
+				t.Errorf("unexpected env file: %v", err)
+			}
+		})
+	}
+}
+
+func TestResumeInstallRejectsEnvironmentWithoutCheckpoint(t *testing.T) {
+	root := t.TempDir()
+	st := state.Store{Root: root}
+	if err := st.WriteEnv(state.EnvInput{
+		Family: "debian", OSID: "ubuntu", OSVersion: "24.04",
+		NginxDir: "/etc/nginx", WebUser: "nginx",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fake := sys.NewFake()
+	stk := New(Options{Root: root, Runner: fake, State: st})
+	if _, err := stk.ResumeInstall(context.Background()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ResumeInstall = %v, want missing checkpoint", err)
+	}
+	if lines := fake.Lines(); len(lines) != 0 {
+		t.Fatalf("resume ran host commands without a checkpoint: %v", lines)
+	}
+	if _, err := os.Stat(filepath.Dir(st.File())); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("resume created the state directory: %v", err)
+	}
+}
+
+func TestInstallRecoveryRequiresPublishedEnvironment(t *testing.T) {
+	root := t.TempDir()
+	store := state.Store{Root: root}
+	osRelease := filepath.Join(root, "etc/os-release")
+	if err := os.MkdirAll(filepath.Dir(osRelease), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(osRelease, []byte("ID=ubuntu\nVERSION_ID=\"24.04\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// An existing directory prevents the atomic env rename after the
+	// checkpoint has already been written.
+	if err := os.MkdirAll(store.EnvFile(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := state.EnvInput{
+		Family: "debian", OSID: "ubuntu", OSVersion: "24.04",
+		NginxDir: filepath.Join(root, "etc/nginx"), WebUser: "nginx",
+	}
+	if err := store.WriteInstallEnv(env, []byte(`{"DBEngine":"none","TuneRole":"web"}`)); err == nil {
+		t.Fatal("expected the environment rename to fail")
+	}
+	runner := sys.NewFake()
+	stk := New(Options{Root: root, State: store, Runner: runner})
+	var interrupted *InstallInterruptedError
+	if err := stk.CheckInstallFresh(context.Background()); err == nil || errors.As(err, &interrupted) {
+		t.Fatalf("checkpoint without a published environment must block fresh setup without recovery: %v", err)
+	}
+	if _, err := stk.ResumeInstall(context.Background()); err == nil {
+		t.Fatal("resumed before the environment was published")
+	}
+
+	if err := os.Remove(store.EnvFile()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteEnv(env); err != nil {
+		t.Fatal(err)
+	}
+	if err := stk.CheckInstallFresh(context.Background()); !errors.As(err, &interrupted) {
+		t.Fatalf("fresh setup should report the verified recovery path: %v", err)
+	}
+	if err := store.WriteInstalled(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := stk.CheckInstallFresh(context.Background()); err == nil || errors.As(err, &interrupted) {
+		t.Fatalf("installed marker takes precedence over the retained checkpoint: %v", err)
+	}
+}
+
+func TestInstallReportsVerifiedRecoveryAfterFinalizationFailure(t *testing.T) {
+	root := t.TempDir()
+	retentionPath := filepath.Join(root, "etc/tmpfiles.d/meow-lemp-logs.conf")
+	if err := os.MkdirAll(retentionPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=ubuntu\nVERSION_ID=\"24.04\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(root, "etc/nginx/nginx.conf")
+	if err := os.MkdirAll(filepath.Dir(conf), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(conf, []byte("worker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner := sys.NewFake()
+	stk := New(Options{
+		Root: root, Runner: runner,
+		UI:       ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: runner}),
+		LookPath: func(string) (string, error) { return "/usr/bin/jq", nil },
+	})
+	_, err := stk.Install(context.Background(), InstallPlan{DBEngine: "none", TuneRole: "web"})
+	var interrupted *InstallInterruptedError
+	if !errors.As(err, &interrupted) || !strings.Contains(err.Error(), "installing log retention") {
+		t.Fatalf("expected the finalization failure with a verified recovery checkpoint, got %v", err)
+	}
+	if err := os.Remove(retentionPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stk.ResumeInstall(context.Background()); err != nil {
+		t.Fatalf("resume after clearing the finalization error: %v", err)
+	}
 }

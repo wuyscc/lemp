@@ -38,8 +38,8 @@ func (s *Server) svcControl(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if !s.hasUnit(a.Unit) {
-		return nil, errf(rpc.CodeInvalidArgs, "unit not allowed")
+	if _, err := s.servicePHP(a.Unit); err != nil {
+		return nil, err
 	}
 	if !svcOps[a.Op] {
 		return nil, errf(rpc.CodeInvalidArgs, "op must be start|stop|restart|reload|status")
@@ -62,19 +62,16 @@ func (s *Server) svcTest(ctx context.Context, raw json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	if !s.hasUnit(a.Unit) {
-		return nil, errf(rpc.CodeInvalidArgs, "unit not allowed")
+	p, err := s.servicePHP(a.Unit)
+	if err != nil {
+		return nil, err
 	}
 	var bin string
-	if a.Unit == "nginx" {
+	switch {
+	case a.Unit == "nginx":
 		bin = "nginx"
-	} else {
-		for _, p := range s.phpVersions() {
-			if p.FPMService == a.Unit && p.FPMBin != "" {
-				bin = p.FPMBin
-				break
-			}
-		}
+	case p != nil:
+		bin = p.FPMBin
 	}
 	if bin == "" {
 		return nil, errf(rpc.CodeInvalidArgs, "config test is only supported for nginx and php-fpm")

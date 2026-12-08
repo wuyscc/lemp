@@ -331,16 +331,58 @@ func (f *Finder) PickExcluding(ctx context.Context, p *ui.Prompter, name, produc
 	if err != nil {
 		return "", err
 	}
+	today := f.now()
+	opts, def, err := versionOptions(res.Rows, product, today, exclude)
+	if err != nil {
+		return "", err
+	}
+	ver, err := p.Choose(name, question, def, opts)
+	if err != nil {
+		return "", err
+	}
+	if product != "php" {
+		offered := make([]string, 0, len(opts))
+		for _, option := range opts {
+			if option.Value == ver {
+				return ver, nil
+			}
+			offered = append(offered, option.Value)
+		}
+		return "", fmt.Errorf("%s %s is not an offered LTS release (choose from: %s). Only LTS databases are supported.",
+			product, ver, strings.Join(offered, " ")+" ")
+	}
+
+	for _, r := range res.Rows {
+		if r.Version != ver {
+			continue
+		}
+		if Status(r.EOL, today) == "EOL" && !allowEOL {
+			return "", fmt.Errorf("%s %s reached end-of-life (%s). Set MEOW_ALLOW_EOL=1 to install it anyway.", product, ver, r.EOL)
+		}
+		return ver, nil
+	}
+	info := f.Distro.Info()
+	return "", fmt.Errorf("%s %s is not available for %s %s (see: meow versions).", product, ver, info.ID, info.Version)
+}
+
+// PHPOptions lists eligible PHP versions and the recommended default.
+func (f *Finder) PHPOptions(ctx context.Context) ([]ui.Option, string, error) {
+	res, err := f.Load(ctx, "php")
+	if err != nil {
+		return nil, "", err
+	}
+	return versionOptions(res.Rows, "php", f.now(), nil)
+}
+
+func versionOptions(rows []Row, product string, today time.Time, exclude []string) ([]ui.Option, string, error) {
 	excluded := make(map[string]bool, len(exclude))
 	for _, v := range exclude {
 		excluded[v] = true
 	}
-	today := f.now()
 	cutoff := today.AddDate(0, -6, 0).Format("2006-01-02")
 	var opts []ui.Option
-	var offered []string
 	def := ""
-	for _, r := range res.Rows {
+	for _, r := range rows {
 		if excluded[r.Version] {
 			continue
 		}
@@ -360,41 +402,17 @@ func (f *Finder) PickExcluding(ctx context.Context, p *ui.Prompter, name, produc
 			eol = "n/a"
 		}
 		opts = append(opts, ui.Option{Value: r.Version, Label: fmt.Sprintf("%s%s  EOL %s  (%s)", r.Version, tag, eol, status)})
-		offered = append(offered, r.Version)
 	}
 	if len(opts) == 0 {
 		if len(excluded) > 0 {
-			return "", ErrNoChoices
+			return nil, "", ErrNoChoices
 		}
-		return "", fmt.Errorf("Every known %s version is end-of-life.", product)
+		return nil, "", fmt.Errorf("Every known %s version is end-of-life.", product)
 	}
 	if def == "" {
 		def = opts[0].Value
 	}
-	ver, err := p.Choose(name, question, def, opts)
-	if err != nil {
-		return "", err
-	}
-	if product != "php" {
-		for _, o := range offered {
-			if o == ver {
-				return ver, nil
-			}
-		}
-		return "", fmt.Errorf("%s %s is not an offered LTS release (choose from: %s). Only LTS databases are supported.",
-			product, ver, strings.Join(offered, " ")+" ")
-	}
-	for _, r := range res.Rows {
-		if r.Version != ver {
-			continue
-		}
-		if Status(r.EOL, today) == "EOL" && !allowEOL {
-			return "", fmt.Errorf("%s %s reached end-of-life (%s). Set MEOW_ALLOW_EOL=1 to install it anyway.", product, ver, r.EOL)
-		}
-		return ver, nil
-	}
-	info := f.Distro.Info()
-	return "", fmt.Errorf("%s %s is not available for %s %s (see: meow versions).", product, ver, info.ID, info.Version)
+	return opts, def, nil
 }
 
 // Show prints the `meow versions` table for every product.

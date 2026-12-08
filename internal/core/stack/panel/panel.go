@@ -5,21 +5,15 @@
 package panel
 
 import (
-	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"meow/internal/core/render"
 	"meow/internal/core/stack/certbot"
@@ -31,15 +25,15 @@ import (
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/core/ui"
+	"meow/internal/core/update"
 	"meow/templates"
 )
 
 const (
-	defaultBinPath  = "/usr/local/bin/lemp-panel"
-	defaultDataDir  = "/var/lib/lemp-panel"
-	defaultUnitDir  = "/etc/systemd/system"
-	defaultPanelURL = "https://gitlab.com/meow-lemp/meow/-/releases/permalink/latest/downloads"
-	panelSysUser    = "lemp"
+	defaultBinPath = "/usr/local/bin/lemp-panel"
+	defaultDataDir = "/var/lib/lemp-panel"
+	defaultUnitDir = "/etc/systemd/system"
+	panelSysUser   = "lemp"
 )
 
 // HTTPDoer performs HTTP requests (for example *http.Client).
@@ -106,13 +100,6 @@ func (m *Manager) unitDir() string {
 	return defaultUnitDir
 }
 
-func (m *Manager) panelURL() string {
-	if m.PanelURL != "" {
-		return strings.TrimRight(m.PanelURL, "/")
-	}
-	return defaultPanelURL
-}
-
 func (m *Manager) ui() *ui.UI {
 	if m.UI != nil {
 		return m.UI
@@ -124,13 +111,6 @@ func (m *Manager) uiRunner(u *ui.UI, desc string) sys.Runner {
 	return sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
 		return sys.Result{}, u.Run(ctx, desc, c)
 	})
-}
-
-func (m *Manager) httpClient() HTTPDoer {
-	if m.HTTP != nil {
-		return m.HTTP
-	}
-	return &http.Client{Timeout: 60 * time.Second}
 }
 
 func (m *Manager) credsPath() string {
@@ -443,134 +423,30 @@ func isLegacyPanelBinary(p string) bool {
 }
 
 func (m *Manager) fetchBinary(ctx context.Context, dst string) error {
+	asset, err := update.AssetName(update.EditionFull, m.Arch)
+	if err != nil {
+		return fmt.Errorf("Unsupported CPU: %s", m.Arch)
+	}
+
 	u := m.ui()
-	arch, err := mapArch(m.Arch)
-	if err != nil {
-		return err
-	}
-	tgzURL := fmt.Sprintf("%s/meowlemp-linux-%s.tar.gz", m.panelURL(), arch)
-
-	tmpDir, err := os.MkdirTemp("", "meow-panel-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(tmpDir)
-
-	tgzPath := filepath.Join(tmpDir, "panel.tar.gz")
 	u.Info("Downloading the panel")
-	gotSum, err := m.downloadAndHash(ctx, tgzURL, tgzPath)
+	rel, err := update.FetchRelease(ctx, m.HTTP, update.ReleaseURL(m.PanelURL, ""), asset, []string{"lemp-panel"}, func() {
+		u.OK("Panel checksum verified")
+	})
 	if err != nil {
-		return err
-	}
-
-	sumBytes, err := m.fetchBytes(ctx, tgzURL+".sha256")
-	want := ""
-	if err == nil {
-		if fields := strings.Fields(string(sumBytes)); len(fields) > 0 {
-			want = fields[0]
-		}
-	}
-	if want == "" || want != gotSum {
-		return errors.New("Panel checksum mismatch - not installing.")
-	}
-	u.OK("Panel checksum verified")
-
-	return extractPanelBinary(tgzPath, dst)
-}
-
-func mapArch(arch string) (string, error) {
-	switch arch {
-	case "x86_64", "amd64":
-		return "amd64", nil
-	case "aarch64", "arm64":
-		return "arm64", nil
-	default:
-		return "", fmt.Errorf("Unsupported CPU: %s", arch)
-	}
-}
-
-func (m *Manager) downloadAndHash(ctx context.Context, url, dst string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := m.httpClient().Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, url)
-	}
-	f, err := os.Create(dst)
-	if err != nil {
-		return "", err
-	}
-	h := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(f, h), resp.Body)
-	closeErr := f.Close()
-	if copyErr != nil {
-		return "", copyErr
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func (m *Manager) fetchBytes(ctx context.Context, url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := m.httpClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, url)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 4096))
-}
-
-func extractPanelBinary(tgzPath, dst string) error {
-	f, err := os.Open(tgzPath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
+		var checksumErr *update.ReleaseChecksumError
+		var missingErr *update.MissingReleaseBinaryError
+		switch {
+		case errors.As(err, &checksumErr):
+			return errors.New("Panel checksum mismatch - not installing.")
+		case errors.As(err, &missingErr):
+			return errors.New("The tarball has no lemp-panel binary.")
+		default:
 			return err
 		}
-		if hdr.Typeflag != tar.TypeReg {
-			continue
-		}
-		if path.Base(hdr.Name) == "lemp-panel" {
-			out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-			if err != nil {
-				return err
-			}
-			_, copyErr := io.Copy(out, tr)
-			closeErr := out.Close()
-			if copyErr != nil {
-				return copyErr
-			}
-			return closeErr
-		}
 	}
-	return errors.New("The tarball has no lemp-panel binary.")
+	defer rel.Cleanup()
+	return copyFile(filepath.Join(rel.Dir, "lemp-panel"), dst, 0o755)
 }
 
 func copyFile(src, dst string, mode os.FileMode) error {

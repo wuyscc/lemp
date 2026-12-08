@@ -149,6 +149,7 @@ func runHelper() {
 		log.Fatal(err)
 	}
 	cfg := helper.ConfigFor(e)
+	cfg.EnvFile = *envPath
 	cfg.CredsStore = &secrets.Store{
 		Path:   secrets.DefaultStorePath,
 		Sealer: &secrets.Sealer{Path: secrets.DefaultKeyPath},

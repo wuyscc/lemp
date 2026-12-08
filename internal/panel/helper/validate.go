@@ -15,12 +15,10 @@ var bcryptRe = regexp.MustCompile(`^\$2[aby]\$(?:0[4-9]|[12][0-9]|3[01])\$[./A-Z
 
 func validPM(pm string) bool { return slices.Contains(rpc.PMs, pm) }
 
-func (s *Server) checkVhost(a rpc.VhostArgs) error {
+func checkVhost(a rpc.VhostArgs) error {
 	switch {
 	case !rpc.ValidDomain(a.Domain):
 		return errf(rpc.CodeInvalidArgs, "invalid domain")
-	case a.PHP != "" && !s.hasPHP(a.PHP):
-		return errf(rpc.CodeInvalidArgs, "php version not installed")
 	case !rpc.ValidRelDocRoot(a.Root):
 		return errf(rpc.CodeInvalidArgs, "invalid root")
 	case len(a.Redirects) > rpc.MaxRedirects:
@@ -45,12 +43,10 @@ func (s *Server) checkVhost(a rpc.VhostArgs) error {
 	return nil
 }
 
-func (s *Server) checkPool(a rpc.PoolArgs) error {
+func checkPool(a rpc.PoolArgs) error {
 	switch {
 	case !rpc.ValidDomain(a.Domain):
 		return errf(rpc.CodeInvalidArgs, "invalid domain")
-	case !s.hasPHP(a.PHP):
-		return errf(rpc.CodeInvalidArgs, "php version not installed")
 	case !validPM(a.PM):
 		return errf(rpc.CodeInvalidArgs, "pm must be static|dynamic|ondemand")
 	case a.MaxChildren < rpc.MinChildren || a.MaxChildren > rpc.MaxChildren:

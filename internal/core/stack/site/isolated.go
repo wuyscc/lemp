@@ -125,6 +125,9 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		return AddResult{}, err
 	}
 	m.title("Site " + domain)
+	if siteType != "static" && slices.Contains(m.Isolation.APCu(), phpv) {
+		m.warn("%s", isolation.APCuWarning([]string{phpv}))
+	}
 	if siteType != "static" {
 		// A PHP version installed after "isolation enable" lacks it.
 		if err := m.Isolation.EnsureOPcache(ctx, phpv); err != nil {

@@ -53,6 +53,9 @@ func newIsolationCmd(h Host) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if w := isolation.APCuWarning(iso.APCu()); w != "" {
+				e.ui.Warn("%s", w)
+			}
 			if len(links) > 0 {
 				e.ui.Warn("nginx will refuse to follow these symlinks, as their owner differs from their target's:")
 				for _, l := range links {

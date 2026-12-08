@@ -146,6 +146,30 @@ func CheckHardlinks(root string) error {
 	return fmt.Errorf("fs.protected_hardlinks is %s, so a site could hard-link files it does not own into its tree. Turn it on first:\n    sysctl -w fs.protected_hardlinks=1\n    echo 'fs.protected_hardlinks = 1' > /etc/sysctl.d/90-meow-hardlinks.conf", strings.TrimSpace(string(b)))
 }
 
+// APCu lists the PHP versions that load APCu. Its user cache is one per
+// PHP-FPM master, so every pool of that version can read and overwrite the
+// entries of the others; isolation cannot split it.
+func (h Host) APCu() []string {
+	var vers []string
+	for _, p := range h.PHP {
+		if p.IniDir == "" {
+			continue
+		}
+		if m, _ := filepath.Glob(filepath.Join(sys.NewRoot(h.Root).Path(p.IniDir), "*apcu*.ini")); len(m) > 0 {
+			vers = append(vers, p.Ver)
+		}
+	}
+	return vers
+}
+
+// APCuWarning is the warning for the versions APCu returns, or "".
+func APCuWarning(vers []string) string {
+	if len(vers) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("APCu is loaded by PHP %s. Its cache is shared by every site on that version, so isolated sites can read and change each other's apcu_* entries. Remove php-apcu, or keep nothing private in it.", strings.Join(vers, ", "))
+}
+
 // writeFail2banJail does nothing on a host without fail2ban.
 func (h Host) writeFail2banJail() error {
 	root := sys.NewRoot(h.Root)

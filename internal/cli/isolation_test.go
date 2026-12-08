@@ -201,3 +201,15 @@ func TestAppInstallIsolatedFlags(t *testing.T) {
 		t.Error("an account was created")
 	}
 }
+
+func TestIsolationEnableWarnsAboutAPCu(t *testing.T) {
+	root, r := setupIsolationRoot(t)
+	if err := os.WriteFile(filepath.Join(root, "etc/php/8.3/fpm/conf.d/20-apcu.ini"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := testHost(root, map[string]string{"MEOW_YES": "1"}, false, r)
+	code, out, errs := runWith(h, "isolation", "enable")
+	if code != 0 || !strings.Contains(out+errs, "APCu is loaded by PHP 8.3") {
+		t.Fatalf("enable: code=%d out=%q err=%q", code, out, errs)
+	}
+}

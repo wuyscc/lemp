@@ -667,6 +667,21 @@ func TestIsolatedAddAndFixNeedProtectedHardlinks(t *testing.T) {
 	}
 }
 
+// APCu would share one user cache between this site and every other.
+func TestAddIsolatedWarnsAboutAPCu(t *testing.T) {
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	if err := os.WriteFile(filepath.Join(te.tmp, "etc/php/8.3/fpm/conf.d/20-apcu.ini"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+		t.Fatal(err)
+	}
+	if out := te.out.String() + te.errOut.String(); !strings.Contains(out, "APCu") || !strings.Contains(out, "8.3") {
+		t.Errorf("no APCu warning:\n%s", out)
+	}
+}
+
 // Taking our own vhost and pool out again must stick even when the check of
 // what is left fails: a pool whose user is deleted stops every site on that
 // PHP version.

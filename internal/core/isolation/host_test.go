@@ -610,3 +610,16 @@ func TestEnableRefusesUnprotectedHardlinks(t *testing.T) {
 	}
 }
 
+// APCu's user cache is one per PHP-FPM master, shared by every pool.
+func TestAPCu(t *testing.T) {
+	h, _ := newTestHost(t, stockConf)
+	if got := h.APCu(); len(got) != 0 {
+		t.Errorf("APCu() = %v without it", got)
+	}
+	if err := os.WriteFile(filepath.Join(h.Root, "etc/php/8.4/fpm/conf.d/20-apcu.ini"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.APCu(); !slices.Equal(got, []string{"8.4"}) {
+		t.Errorf("APCu() = %v", got)
+	}
+}

@@ -418,41 +418,6 @@ func (s *Stack) TuneApplier() tune.Applier {
 	}
 }
 
-func (s *Stack) statusDeps() StatusDeps {
-	var env state.Env
-	if s.Env != nil {
-		env = *s.Env
-	}
-	return StatusDeps{
-		UI:     s.opts.UI,
-		Runner: s.opts.Runner,
-		Info:   s.Info,
-		Env:    env,
-		Distro: s.Distro,
-		Sites:  s.Site(),
-		PMAInstalled: func() bool {
-			return s.PMA().Installed()
-		},
-		PanelDomain: func() (string, error) {
-			return s.Panel().Domain()
-		},
-		CertbotInstalled: func() bool {
-			_, err := s.opts.LookPath("certbot")
-			return err == nil
-		},
-	}
-}
-
-// CollectStatus gathers the system, service, site, and extras status report.
-func (s *Stack) CollectStatus(ctx context.Context) (*StatusReport, error) {
-	return CollectStatus(ctx, s.statusDeps())
-}
-
-// Status prints the system, service, site, and extras status report.
-func (s *Stack) Status(ctx context.Context) error {
-	return ShowStatus(ctx, s.statusDeps())
-}
-
 // TuneOptions configures RAM/CPU detection and overrides for TunePlan.
 type TuneOptions struct {
 	Role     string

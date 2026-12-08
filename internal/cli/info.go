@@ -191,16 +191,10 @@ func newStatusCmd(h Host) *cobra.Command {
 }
 
 func (e *cliEnv) runStatus() error {
-	if _, err := e.loadInstalled(); err != nil {
-		return err
-	}
 	return e.stack.Status(e.ctx)
 }
 
 func (e *cliEnv) runStatusJSON() error {
-	if _, err := e.loadInstalled(); err != nil {
-		return err
-	}
 	rep, err := e.stack.CollectStatus(e.ctx)
 	if err != nil {
 		return err

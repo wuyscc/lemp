@@ -1,4 +1,4 @@
-// Package status displays installed stack services, sites, and extras
+// Status displays installed stack services, sites, and extras
 // (port of init/lib/status.sh).
 package stack
 
@@ -11,32 +11,33 @@ import (
 	"strings"
 
 	"meow/internal/core/stack/db"
+	"meow/internal/core/stack/pma"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
 
+// ErrStatusUnconfigured is returned when the host has no installation marker.
+var ErrStatusUnconfigured = errors.New("meow has not set up this server yet. Run: meow install")
+
 // StatusDistro is what status needs from the distro adapter.
 type StatusDistro interface {
 	PHPFPMService(ver string) string
 }
 
-// StatusSites lists managed nginx sites.
-type StatusSites interface {
+// statusSites lists managed nginx sites.
+type statusSites interface {
 	List() ([]site.Entry, error)
 }
 
-// StatusDeps supplies the collaborators and state needed by ShowStatus.
-type StatusDeps struct {
-	UI               *ui.UI
+type statusDeps struct {
 	Runner           sys.Runner
 	Info             sys.OSInfo
 	Env              state.Env
 	Distro           StatusDistro
-	Sites            StatusSites
+	Sites            statusSites
 	PMAInstalled     func() bool
-	PanelDomain      func() (string, error)
 	CertbotInstalled func() bool
 }
 
@@ -59,6 +60,7 @@ type StatusReport struct {
 	Certbot     bool
 	PhpMyAdmin  bool
 	PanelDomain string
+	PanelActive bool
 }
 
 // Services returns all stack services in display order: nginx, optional DB, and PHP-FPMs.
@@ -72,8 +74,54 @@ func (r *StatusReport) Services() []ServiceStatus {
 	return svcs
 }
 
-// CollectStatus gathers the system, service, site, and extras status report.
-func CollectStatus(ctx context.Context, deps StatusDeps) (*StatusReport, error) {
+// CollectStatus reads installed configuration and runtime status without
+// initializing the database manager or changing host files.
+func (s *Stack) CollectStatus(ctx context.Context) (*StatusReport, error) {
+	env := s.Env
+	if env == nil {
+		if _, err := os.Stat(s.opts.State.File()); errors.Is(err, os.ErrNotExist) {
+			return nil, ErrStatusUnconfigured
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	d, err := s.EnsureDistro()
+	if err != nil {
+		return nil, err
+	}
+	if env == nil {
+		env, err = s.opts.State.LoadEnv()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	pma := pma.Manager{Root: s.opts.Root}
+	return collectStatus(ctx, statusDeps{
+		Runner:       s.opts.Runner,
+		Info:         s.Info,
+		Env:          *env,
+		Distro:       d,
+		Sites:        &site.Manager{Layout: s.Layout, State: s.opts.State, Env: *env},
+		PMAInstalled: pma.Installed,
+		CertbotInstalled: func() bool {
+			_, err := s.opts.LookPath("certbot")
+			return err == nil
+		},
+	})
+}
+
+// Status prints the system, service, site, and extras status report.
+func (s *Stack) Status(ctx context.Context) error {
+	rep, err := s.CollectStatus(ctx)
+	if err != nil {
+		return err
+	}
+	printStatus(rep, s.opts.UI, s.opts.Runner)
+	return nil
+}
+
+func collectStatus(ctx context.Context, deps statusDeps) (*StatusReport, error) {
 	nginxState, nginxActive := svcState(ctx, deps.Runner, "nginx")
 	rep := &StatusReport{
 		OS: deps.Info,
@@ -138,27 +186,20 @@ func CollectStatus(ctx context.Context, deps StatusDeps) (*StatusReport, error) 
 
 	rep.PhpMyAdmin = deps.PMAInstalled != nil && deps.PMAInstalled()
 
-	if deps.PanelDomain != nil {
-		dom, err := deps.PanelDomain()
-		if err != nil {
-			return nil, err
+	for _, entry := range rep.Sites {
+		if entry.Type == "panel" {
+			rep.PanelDomain = entry.Domain
+			_, rep.PanelActive = svcState(ctx, deps.Runner, "lemp-panel")
+			break
 		}
-		rep.PanelDomain = dom
 	}
 
 	return rep, nil
 }
 
-// ShowStatus prints the system, service, site, and extras status report.
-func ShowStatus(ctx context.Context, deps StatusDeps) error {
-	rep, err := CollectStatus(ctx, deps)
-	if err != nil {
-		return err
-	}
-
-	u := deps.UI
+func printStatus(rep *StatusReport, u *ui.UI, runner sys.Runner) {
 	if u == nil {
-		u = ui.New(ui.Options{Runner: deps.Runner})
+		u = ui.New(ui.Options{Runner: runner})
 	}
 
 	u.Title("meow-lemp status")
@@ -205,8 +246,6 @@ func ShowStatus(ctx context.Context, deps StatusDeps) error {
 		panel = rep.PanelDomain
 	}
 	u.Info("panel: %s", panel)
-
-	return nil
 }
 
 // DBServiceUnit returns the systemd unit name for the configured database, or "".

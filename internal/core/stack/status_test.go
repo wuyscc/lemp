@@ -11,7 +11,6 @@ import (
 
 	"meow/internal/core/distro"
 	"meow/internal/core/stack/nginx"
-	"meow/internal/core/stack/panel"
 	"meow/internal/core/stack/pma"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
@@ -25,6 +24,14 @@ type stubSites struct {
 }
 
 func (s stubSites) List() ([]site.Entry, error) { return s.entries, s.err }
+
+func printCollectedStatus(u *ui.UI, deps statusDeps) error {
+	report, err := collectStatus(context.Background(), deps)
+	if err == nil {
+		printStatus(report, u, deps.Runner)
+	}
+	return err
+}
 
 func TestShowOracleParity(t *testing.T) {
 	tmp := t.TempDir()
@@ -56,23 +63,20 @@ func TestShowOracleParity(t *testing.T) {
 		Env:    state.Env{SitesRoot: "/var/www"},
 	}
 	pmaMgr := &pma.Manager{Root: tmp, Layout: layout}
-	panelMgr := &panel.Manager{Vhosts: site.In(layout)}
 
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out})
-	err = ShowStatus(context.Background(), StatusDeps{
-		UI:               u,
+	err = printCollectedStatus(u, statusDeps{
 		Runner:           fake,
 		Info:             info,
 		Env:              state.Env{Family: "debian", OS: "debian 12", PHP: []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm"}}, DB: state.DB{Engine: "mariadb", Service: "mariadb"}},
 		Distro:           d,
 		Sites:            siteMgr,
 		PMAInstalled:     pmaMgr.Installed,
-		PanelDomain:      panelMgr.Domain,
 		CertbotInstalled: func() bool { return false },
 	})
 	if err != nil {
-		t.Fatalf("ShowStatus failed: %v", err)
+		t.Fatalf("printing status failed: %v", err)
 	}
 
 	got := out.String()
@@ -101,18 +105,16 @@ func TestShowNoDBNoSitesAndExtrasInstalled(t *testing.T) {
 
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out})
-	err := ShowStatus(context.Background(), StatusDeps{
-		UI:               u,
+	err := printCollectedStatus(u, statusDeps{
 		Runner:           fake,
 		Info:             sys.OSInfo{ID: "rocky", Version: "9", Family: "rhel", Arch: "aarch64"},
 		Env:              state.Env{Family: "rhel"},
 		Sites:            stubSites{},
 		PMAInstalled:     func() bool { return true },
-		PanelDomain:      func() (string, error) { return "panel.example.com", nil },
 		CertbotInstalled: func() bool { return true },
 	})
 	if err != nil {
-		t.Fatalf("ShowStatus failed: %v", err)
+		t.Fatalf("printing status failed: %v", err)
 	}
 
 	got := out.String()
@@ -122,7 +124,7 @@ func TestShowNoDBNoSitesAndExtrasInstalled(t *testing.T) {
 		"No sites yet. Add one: meow site add DOMAIN",
 		"certbot: yes",
 		"phpMyAdmin: yes",
-		"panel: panel.example.com",
+		"panel: no",
 	}
 	for _, w := range wants {
 		if !strings.Contains(got, w) {
@@ -141,8 +143,7 @@ func TestShowTTYTableStaticSiteAndUnknownDBVersion(t *testing.T) {
 
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out, TTY: true})
-	err := ShowStatus(context.Background(), StatusDeps{
-		UI:     u,
+	err := printCollectedStatus(u, statusDeps{
 		Runner: fake,
 		Info:   sys.OSInfo{ID: "almalinux", Version: "9", Family: "rhel", Arch: "x86_64"},
 		Env: state.Env{
@@ -156,7 +157,7 @@ func TestShowTTYTableStaticSiteAndUnknownDBVersion(t *testing.T) {
 		CertbotInstalled: func() bool { return false },
 	})
 	if err != nil {
-		t.Fatalf("ShowStatus failed: %v", err)
+		t.Fatalf("printing status failed: %v", err)
 	}
 
 	got := out.String()
@@ -176,25 +177,18 @@ func TestShowTTYTableStaticSiteAndUnknownDBVersion(t *testing.T) {
 
 func TestShowPropagatesErrors(t *testing.T) {
 	listErr := errors.New("read failed")
-	if err := ShowStatus(context.Background(), StatusDeps{
+	if _, err := collectStatus(context.Background(), statusDeps{
 		Sites:            stubSites{err: listErr},
 		CertbotInstalled: func() bool { return false },
 	}); !errors.Is(err, listErr) {
 		t.Fatalf("expected Sites error, got %v", err)
-	}
-
-	panelErr := errors.New("panel failed")
-	if err := ShowStatus(context.Background(), StatusDeps{
-		PanelDomain:      func() (string, error) { return "", panelErr },
-		CertbotInstalled: func() bool { return false },
-	}); !errors.Is(err, panelErr) {
-		t.Fatalf("expected PanelDomain error, got %v", err)
 	}
 }
 
 func TestCollectStatus(t *testing.T) {
 	fake := sys.NewFake()
 	fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.26.2\n")}, nil)
+	fake.On("systemctl is-active lemp-panel", sys.Result{Stdout: []byte("active\n")}, nil)
 	fake.On("systemctl is-active nginx", sys.Result{Stdout: []byte("active\n")}, nil)
 	fake.On("systemctl is-active mariadb", sys.Result{Stdout: []byte("active\n")}, nil)
 	fake.On("systemctl is-active php8.3-fpm", sys.Result{Stdout: []byte("inactive\n"), ExitCode: 3}, &sys.ExitError{Code: 3})
@@ -206,7 +200,7 @@ func TestCollectStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := CollectStatus(context.Background(), StatusDeps{
+	rep, err := collectStatus(context.Background(), statusDeps{
 		Runner: fake,
 		Info:   info,
 		Env: state.Env{
@@ -218,9 +212,9 @@ func TestCollectStatus(t *testing.T) {
 		Distro: d,
 		Sites: stubSites{entries: []site.Entry{
 			{Domain: "a.example.com", Type: "php", PHP: "8.3", Root: "/var/www/a.example.com"},
+			{Domain: "panel.example.com", Type: "panel"},
 		}},
 		PMAInstalled:     func() bool { return true },
-		PanelDomain:      func() (string, error) { return "panel.example.com", nil },
 		CertbotInstalled: func() bool { return true },
 	})
 	if err != nil {
@@ -242,10 +236,10 @@ func TestCollectStatus(t *testing.T) {
 	if svcs := rep.Services(); len(svcs) != 3 {
 		t.Errorf("Services() len = %d, want 3", len(svcs))
 	}
-	if len(rep.Sites) != 1 || rep.Sites[0].Domain != "a.example.com" {
+	if len(rep.Sites) != 2 || rep.Sites[0].Domain != "a.example.com" {
 		t.Errorf("unexpected Sites: %+v", rep.Sites)
 	}
-	if !rep.Certbot || !rep.PhpMyAdmin || rep.PanelDomain != "panel.example.com" {
+	if !rep.Certbot || !rep.PhpMyAdmin || rep.PanelDomain != "panel.example.com" || !rep.PanelActive {
 		t.Errorf("unexpected extras: certbot=%v pma=%v panel=%q", rep.Certbot, rep.PhpMyAdmin, rep.PanelDomain)
 	}
 }
@@ -255,7 +249,7 @@ func TestCollectStatusNoDBAndUnitHelpers(t *testing.T) {
 	fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.27.0\n")}, nil)
 	fake.On("systemctl is-active nginx", sys.Result{Stdout: []byte("active\n")}, nil)
 
-	rep, err := CollectStatus(context.Background(), StatusDeps{
+	rep, err := collectStatus(context.Background(), statusDeps{
 		Runner:           fake,
 		Info:             sys.OSInfo{ID: "rocky", Version: "9", Family: "rhel", Arch: "aarch64"},
 		Env:              state.Env{Family: "rhel"},

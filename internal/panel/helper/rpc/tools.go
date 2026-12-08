@@ -14,8 +14,7 @@ import (
 var toolCatalog = []ToolSpec{
 	{ID: ToolWPInstall, Domain: "new", PHP: true, Admin: true},
 	{ID: ToolLaravelNew, Domain: "new", PHP: true, DB: true},
-	{ID: ToolPMAInstall},
-	{ID: ToolPMAAttach, Domain: "site"},
+	{ID: ToolPMAInstall, Domain: "new"},
 	{ID: ToolPMARemove},
 	{ID: ToolPHPSet, PHP: true, Settings: true},
 	{ID: ToolPHPShow, PHP: true},

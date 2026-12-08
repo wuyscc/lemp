@@ -1,7 +1,7 @@
 import { api } from './client.js';
 
 export type ToolArg = {
-	name: 'domain' | 'php' | 'db' | 'pma' | 'admin' | 'settings';
+	name: 'domain' | 'php' | 'db' | 'admin' | 'settings';
 	type: 'domain' | 'php' | 'bool' | 'wp_admin' | 'php_settings';
 	label: string;
 	help?: string;

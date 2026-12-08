@@ -762,7 +762,6 @@ const (
 	ToolLaravelNew      = "laravel_new"
 	ToolPMAInstall      = "pma_install"
 	ToolPMARemove       = "pma_remove"
-	ToolPMAAttach       = "pma_attach"
 	ToolComposerInstall = "composer_install"
 	ToolPHPSet          = "php_set"
 	ToolPHPShow         = "php_show"

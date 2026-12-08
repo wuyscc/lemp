@@ -49,8 +49,11 @@ func TestToolsCatalog(t *testing.T) {
 		t.Errorf("catalog has %d tools, helper %d", len(seen), len(rpc.ToolIDs()))
 	}
 	wp := seen[rpc.ToolWPInstall]
-	if wp["site"] != "new" || seen[rpc.ToolPMAAttach]["site"] != "existing" || seen[rpc.ToolStatus]["site"] != "" {
+	if wp["site"] != "new" || seen[rpc.ToolPMAInstall]["site"] != "new" || seen[rpc.ToolStatus]["site"] != "" {
 		t.Fatalf("site kinds: %v", wp)
+	}
+	if _, ok := seen["pma_attach"]; ok {
+		t.Fatal("pma_attach should not be in the tool catalog")
 	}
 	var php map[string]any
 	for _, a := range wp["args"].([]any) {

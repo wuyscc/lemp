@@ -93,7 +93,7 @@
 					</Field>
 				{:else if a.type === 'bool'}
 					<label class={check}>
-						<Checkbox class="mt-0.5 size-4 accent-primary" bind:checked={f[a.name as 'db' | 'pma']} />
+						<Checkbox class="mt-0.5 size-4 accent-primary" bind:checked={f.db} />
 						<span>{a.label}{#if a.help}<span class="block text-xs text-muted-foreground">{a.help}</span>{/if}</span>
 					</label>
 				{:else if a.type === 'wp_admin'}

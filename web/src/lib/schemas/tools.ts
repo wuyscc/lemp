@@ -18,7 +18,6 @@ export type ToolForm = {
 	domain: string;
 	php: string;
 	db: boolean;
-	pma: boolean;
 	admin: { enabled: boolean; user: string; email: string; password: string; title: string };
 	settings: Record<string, string>;
 };
@@ -27,7 +26,6 @@ export const emptyToolForm = (): ToolForm => ({
 	domain: '',
 	php: '',
 	db: false,
-	pma: false,
 	admin: { enabled: false, user: '', email: '', password: '', title: '' },
 	settings: {}
 });
@@ -89,8 +87,8 @@ export function toolRunBody(tool: Tool, f: ToolForm): Record<string, unknown> {
 		if (a.name === 'domain') body.domain = f.domain;
 		else if (a.name === 'php') {
 			if (f.php) body.php = f.php;
-		} else if (a.name === 'db' || a.name === 'pma') {
-			if (f[a.name]) body[a.name] = true;
+		} else if (a.name === 'db') {
+			if (f.db) body.db = true;
 		} else if (a.name === 'admin') {
 			if (f.admin.enabled) {
 				const { enabled: _, ...rest } = f.admin;

@@ -250,11 +250,11 @@ location ^~ /.well-known/acme-challenge/ { auth_basic off; root /var/lib/meow-le
 
 **Files:** Modify `internal/panel/server/tools.go`, `internal/panel/helper/tools.go`, `rpc/protocol.go`, `templates/panel/meow-helper.service`, `web/src/routes/tools/+page.svelte`
 
-- [ ] **Step 1: Failing tests:** `pma_install` requires a valid domain and passes it through; `pma_attach` is gone from the tool list; creating `meow-pma` goes through `systemd-run` like site accounts (reuse the hidden command: `meow isolation account pma add|remove`).
-- [ ] **Step 2:** Run, expect failure.
-- [ ] **Step 3:** Implement; drop the phpMyAdmin checkbox from the app-install forms.
-- [ ] **Step 4:** `go test ./internal/panel/...`; `cd web && pnpm check && pnpm test && pnpm build`.
-- [ ] **Step 5:** Commit `feat(web)!: install phpMyAdmin on its own domain`.
+- [x] **Step 1: Failing tests:** `pma_install` requires a valid domain and passes it through; `pma_attach` is gone from the tool list; creating `meow-pma` goes through `systemd-run` like site accounts (reuse the hidden command: `meow isolation account pma add|remove`).
+- [x] **Step 2:** Run, expect failure.
+- [x] **Step 3:** Implement; drop the phpMyAdmin checkbox from the app-install forms.
+- [x] **Step 4:** `go test ./internal/panel/...`; `cd web && pnpm check && pnpm test && pnpm build`.
+- [x] **Step 5:** Commit `feat(web)!: install phpMyAdmin on its own domain`.
 
 ---
 

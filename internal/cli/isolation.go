@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/sys"
 )
 
 func newIsolationCmd(h Host) *cobra.Command {
@@ -81,7 +82,31 @@ func newIsolationAccountCmd(h Host) *cobra.Command {
 		}),
 	}
 
-	cmd.AddCommand(add, remove)
+	pmaCmd := &cobra.Command{
+		Use:    "pma",
+		Short:  "create or remove the meow-pma system user",
+		Hidden: true,
+	}
+	pmaCmd.AddCommand(
+		&cobra.Command{
+			Use:   "add",
+			Short: "create the meow-pma system user",
+			Args:  cobra.NoArgs,
+			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
+				return sys.EnsureSystemUser(e.ctx, e.runner, "meow-pma", "")
+			}),
+		},
+		&cobra.Command{
+			Use:   "remove",
+			Short: "remove the meow-pma system user",
+			Args:  cobra.NoArgs,
+			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
+				return sys.RemoveSystemUser(e.ctx, e.runner, "meow-pma")
+			}),
+		},
+	)
+
+	cmd.AddCommand(add, remove, pmaCmd)
 	return cmd
 }
 

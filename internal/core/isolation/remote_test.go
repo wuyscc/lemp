@@ -123,3 +123,23 @@ func TestRemoteRemove(t *testing.T) {
 		t.Errorf("expected no commands run, got %d", len(r2.cmds))
 	}
 }
+
+func TestRemotePMA(t *testing.T) {
+	r := &recordingRunner{}
+	rem := Remote{Runner: r}
+	if err := rem.AddPMA(context.Background()); err != nil {
+		t.Fatalf("AddPMA: %v", err)
+	}
+	if err := rem.RemovePMA(context.Background()); err != nil {
+		t.Fatalf("RemovePMA: %v", err)
+	}
+	if len(r.cmds) != 2 {
+		t.Fatalf("ran %d commands, want 2", len(r.cmds))
+	}
+	if got, want := r.cmds[0].String(), "systemd-run --wait --pipe --collect --quiet /usr/local/bin/meow isolation account pma add"; got != want {
+		t.Errorf("cmd[0] = %q, want %q", got, want)
+	}
+	if got, want := r.cmds[1].String(), "systemd-run --wait --pipe --collect --quiet /usr/local/bin/meow isolation account pma remove"; got != want {
+		t.Errorf("cmd[1] = %q, want %q", got, want)
+	}
+}

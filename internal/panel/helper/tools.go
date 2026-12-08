@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"meow/internal/core/stack"
+	"meow/internal/core/stack/pma"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/stack/wp"
 	"meow/internal/core/sys"
@@ -251,9 +252,16 @@ func (s *Server) runCoreTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writ
 	case rpc.ToolComposerInstall:
 		return stk.Composer().Install(ctx, stk.DefaultPHP())
 	case rpc.ToolPMAInstall:
-		return stk.PMA().Install(ctx, a.Domain)
+		pmaMgr := stk.PMA()
+		if pa, ok := s.accounts().(pma.Accounts); ok {
+			pmaMgr.Accounts = pa
+		}
+		return pmaMgr.Install(ctx, a.Domain)
 	case rpc.ToolPMARemove:
 		pmaMgr := stk.PMA()
+		if pa, ok := s.accounts().(pma.Accounts); ok {
+			pmaMgr.Accounts = pa
+		}
 		pmaMgr.ConfirmRemove = true
 		return pmaMgr.Remove(ctx)
 	case rpc.ToolWPInstall:

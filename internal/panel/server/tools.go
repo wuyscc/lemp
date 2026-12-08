@@ -59,16 +59,12 @@ var toolCatalogMeta = map[string]toolMeta{
 		Description: "Creates a new site with a Laravel project via Composer (meow laravel new). The domain must not have a site yet.",
 	},
 	rpc.ToolPMAInstall: {
-		Label: "Install phpMyAdmin", Group: "pma",
-		Description: "Downloads phpMyAdmin (checksum verified) and creates its /pma login. Attach it to sites afterwards.",
-	},
-	rpc.ToolPMAAttach: {
-		Label: "Attach phpMyAdmin to a site", Group: "pma", DomainHelp: "A site that already exists.",
-		Description: "Adds /pma to the site's nginx config. A later save of the site in the panel drops it again.",
+		Label: "Install phpMyAdmin", Group: "pma", DomainHelp: "A new domain for phpMyAdmin.",
+		Description: "Downloads phpMyAdmin (checksum verified) and serves it on its own domain behind basic auth.",
 	},
 	rpc.ToolPMARemove: {
 		Label: "Remove phpMyAdmin", Group: "pma", Confirm: true,
-		Description: "Removes phpMyAdmin, its /pma login and the include from every site.",
+		Description: "Removes phpMyAdmin, its vhost, pool, user, and basic-auth login.",
 	},
 	rpc.ToolPHPSet: {
 		Label: "Change PHP settings", Group: "php",

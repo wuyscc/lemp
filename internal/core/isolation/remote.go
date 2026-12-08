@@ -82,3 +82,23 @@ func remoteErr(res sys.Result, err error) error {
 	}
 	return err
 }
+
+// AddPMA creates the dedicated meow-pma system user outside the caller's sandbox.
+func (r Remote) AddPMA(ctx context.Context) error {
+	args := []string{"--wait", "--pipe", "--collect", "--quiet", r.meowBin(), "isolation", "account", "pma", "add"}
+	res, err := r.runner().Run(ctx, sys.Cmd{Name: "systemd-run", Args: args})
+	if err != nil {
+		return remoteErr(res, err)
+	}
+	return nil
+}
+
+// RemovePMA removes the dedicated meow-pma system user outside the caller's sandbox.
+func (r Remote) RemovePMA(ctx context.Context) error {
+	args := []string{"--wait", "--pipe", "--collect", "--quiet", r.meowBin(), "isolation", "account", "pma", "remove"}
+	res, err := r.runner().Run(ctx, sys.Cmd{Name: "systemd-run", Args: args})
+	if err != nil {
+		return remoteErr(res, err)
+	}
+	return nil
+}

@@ -141,9 +141,8 @@ func TestToolsDispatch(t *testing.T) {
 	}{
 		{rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "wp.example.com", PHP: "8.2"}, false},
 		{rpc.ToolRunArgs{Tool: rpc.ToolLaravelNew, Domain: "app.example.com", DB: true}, false},
-		{rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall}, false},
+		{rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall, Domain: "pma.example.com"}, false},
 		{rpc.ToolRunArgs{Tool: rpc.ToolPMARemove}, false},
-		{rpc.ToolRunArgs{Tool: rpc.ToolPMAAttach, Domain: "a.example.com"}, true},
 		{rpc.ToolRunArgs{Tool: rpc.ToolComposerInstall}, false},
 		{rpc.ToolRunArgs{Tool: rpc.ToolPHPSet, PHP: "8.3", Settings: map[string]string{"upload_max_filesize": "128M", "display_errors": "Off", "date.timezone": "Europe/Berlin"}}, false},
 		{rpc.ToolRunArgs{Tool: rpc.ToolPHPShow}, false},
@@ -207,9 +206,9 @@ func TestToolsValidation(t *testing.T) {
 		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{User: "admin", Password: long}},
 		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{User: "admin", Title: "x\ny"}},
 		{Tool: rpc.ToolWPInstall, Domain: "a.example.com", Admin: &rpc.WPAdmin{}},
-		{Tool: rpc.ToolPMAInstall, Domain: "a.example.com"},
-		{Tool: rpc.ToolPMAInstall, PHP: "8.3"},
-		{Tool: rpc.ToolPMAAttach},
+		{Tool: rpc.ToolPMAInstall},
+		{Tool: rpc.ToolPMAInstall, Domain: "pma.example.com", PHP: "8.3"},
+		{Tool: "pma_attach", Domain: "a.example.com"},
 		{Tool: rpc.ToolPHPSet},
 		{Tool: rpc.ToolPHPSet, Settings: map[string]string{}},
 		{Tool: rpc.ToolPHPSet, Settings: map[string]string{"disable_functions": ""}},
@@ -249,12 +248,10 @@ func TestToolsValidation(t *testing.T) {
 func TestToolsVhostRules(t *testing.T) {
 	f := newToolFix(t, nil)
 	f.vhost("have.example.com")
-	// wp_install / laravel_new create the vhost: it must not exist yet
+	// wp_install / laravel_new / pma_install create the vhost: it must not exist yet
 	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "have.example.com"}, rpc.CodeConflict)
 	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolLaravelNew, Domain: "have.example.com"}, rpc.CodeConflict)
-	// pma_attach edits an existing vhost: it must exist
-	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAAttach, Domain: "none.example.com"}, rpc.CodeNoSite)
-	f.wait(t, f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAAttach, Domain: "have.example.com"}, ""))
+	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall, Domain: "have.example.com"}, rpc.CodeConflict)
 }
 
 func TestToolsOutputOffsetAndStates(t *testing.T) {
@@ -401,7 +398,7 @@ func TestToolsCredsIgnoredWhenUnchangedOrFailed(t *testing.T) {
 	f := newToolFix(t, nil)
 	_ = f.store.Set("pma_htpasswd_user", "pma")
 	_ = f.store.Set("pma_htpasswd_password", "PMAPASS99")
-	if st := f.wait(t, f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall}, "")); len(st.Secrets) != 0 {
+	if st := f.wait(t, f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall, Domain: "pma.example.com"}, "")); len(st.Secrets) != 0 {
 		t.Fatalf("unchanged creds surfaced: %+v", st.Secrets)
 	}
 
@@ -411,7 +408,7 @@ func TestToolsCredsIgnoredWhenUnchangedOrFailed(t *testing.T) {
 		_ = g.store.Set("pma_htpasswd_user", "pma")
 		_ = g.store.Set("pma_htpasswd_password", "PMAPASS99")
 	}
-	st := g.wait(t, g.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall}, ""))
+	st := g.wait(t, g.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall, Domain: "pma.example.com"}, ""))
 	if len(st.Secrets) != 2 {
 		t.Fatalf("%+v", st.Secrets)
 	}
@@ -420,7 +417,7 @@ func TestToolsCredsIgnoredWhenUnchangedOrFailed(t *testing.T) {
 	h := newToolFix(t, nil)
 	h.x.err = os.ErrInvalid
 	h.x.after = func() { _ = h.store.Set("pma_htpasswd_password", "PMAPASS99") }
-	if st := h.wait(t, h.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall}, "")); st.State != rpc.ToolFailed || len(st.Secrets) != 0 {
+	if st := h.wait(t, h.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall, Domain: "pma.example.com"}, "")); st.State != rpc.ToolFailed || len(st.Secrets) != 0 {
 		t.Fatalf("%+v", st)
 	}
 }

@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { PHPRules, SiteRules } from '#lib/api/rules.js';
 import type { Redirect, Site } from '#lib/api/sites.js';
-import { applyApiError, type SuperForm } from '#lib/errors.js';
+import { ApiError } from '#lib/api/client.js';
+import { applyApiError, requestError, type SuperForm } from '#lib/errors.js';
 import { iniSchema } from './php.js';
 
 export type { Redirect };
@@ -150,7 +151,17 @@ export const SITE_FIELD_RENAMES: Record<string, string> = {
 	'pool.max_children': 'max_children'
 };
 
-/** Maps site API field errors onto a site form using `SITE_FIELD_RENAMES`. */
+const PHP_TAB_FIELDS = ['php_version', 'pm', 'max_children', 'ini'];
+
+/**
+ * Maps site API field errors onto a site form using `SITE_FIELD_RENAMES`. Errors for fields the
+ * form does not show are listed in the returned message, since every save sends the whole site.
+ */
 export function siteFormError(form: SuperForm, e: unknown): string {
-	return applyApiError(form, e, SITE_FIELD_RENAMES);
+	const msg = applyApiError(form, e, SITE_FIELD_RENAMES);
+	if (!msg || !(e instanceof ApiError)) return msg;
+	const root = (field: string) => (SITE_FIELD_RENAMES[field] ?? field).split(/[.[]/)[0];
+	const hidden = e.fields.filter((f) => !(root(f.field) in form.data));
+	const detail = requestError(new ApiError(e.status, e.code, e.message, hidden), true);
+	return hidden.some((f) => PHP_TAB_FIELDS.includes(root(f.field))) ? `${detail}. Fix it on the PHP tab.` : detail;
 }

@@ -250,6 +250,8 @@
 		<Field id="job-site" label="Site" error={$errors.site_id}>
 			<NativeSelect id="job-site" class="w-full" disabled={editing !== null} bind:value={$form.site_id} aria-invalid={$errors.site_id ? 'true' : undefined}>
 				{#each sites as s}<option value={s.id}>{s.domain}</option>{/each}
+				<!-- The lists are capped at 100 rows: keep an option for what this job already uses. -->
+				{#if editing && !sites.some((s) => s.id === editing?.site_id)}<option value={editing.site_id}>{editing.domain}</option>{/if}
 			</NativeSelect>
 		</Field>
 		<Field id="job-preset" label="Schedule" error={$errors.schedule} hint={preview}>
@@ -284,6 +286,7 @@
 			<NativeSelect id="job-target" class="w-full" bind:value={$form.target_id} onchange={onTarget} disabled={targets.length === 0 && $form.target_id === null}>
 				<option value={null}>None (local only)</option>
 				{#each targets as t}<option value={t.id}>{t.name}</option>{/each}
+				{#if editing && editing.target_id !== null && !targets.some((t) => t.id === editing?.target_id)}<option value={editing.target_id}>{editing.target_name}</option>{/if}
 			</NativeSelect>
 		</Field>
 		{#if $form.target_id !== null}

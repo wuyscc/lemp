@@ -16,6 +16,8 @@
 
 	let { site, php, rules, saved }: { site: Site; php: PhpInfo; rules: PHPRules; saved: () => Promise<void> } = $props();
 	let formError = $state('');
+	// The site's version can be missing from the server. It still needs an option, or the select renders blank.
+	const missing = $derived(site.php_version !== '' && !php.versions.some((v) => v.version === site.php_version));
 
 	// Initial values only: the parent remounts this tab when the site changes.
 	// svelte-ignore state_referenced_locally
@@ -48,13 +50,22 @@
 			await saved();
 		}
 	});
+	const versionHint = $derived(
+		missing && $form.php_version === site.php_version
+			? `PHP ${site.php_version} is not installed. Install it under PHP, or choose another version and save.`
+			: undefined
+	);
+	const versionDescribedBy = $derived(
+		[versionHint && 'p-version-hint', $errors.php_version && 'p-version-err'].filter(Boolean).join(' ') || undefined
+	);
 </script>
 
 <form method="POST" use:enhance novalidate class="grid gap-4 max-w-2xl">
-	<Field id="p-version" label="PHP version" error={$errors.php_version}>
-		<NativeSelect id="p-version" class="w-full" bind:value={$form.php_version}>
+	<Field id="p-version" label="PHP version" error={$errors.php_version} hint={versionHint}>
+		<NativeSelect id="p-version" class="w-full" bind:value={$form.php_version} aria-invalid={$errors.php_version ? 'true' : undefined} aria-describedby={versionDescribedBy}>
 			<option value="">None (static site)</option>
 			{#each php.versions as v}<option value={v.version}>{v.version}</option>{/each}
+			{#if missing}<option value={site.php_version}>{site.php_version} (not installed)</option>{/if}
 		</NativeSelect>
 	</Field>
 	<div class="grid gap-4 sm:grid-cols-2">

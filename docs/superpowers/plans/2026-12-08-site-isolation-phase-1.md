@@ -132,7 +132,7 @@ CLI: `meow isolation status|enable|disable`. `enable` lists risky links and asks
 
 **Interfaces:**
 - Consumes: Tasks 1-3.
-- Produces: `AddOptions.Isolated bool`, `AddOptions.User string`; `Site.User string` (empty for ordinary sites); `Manager.Lookup func(name string)(int,int,error)` passed to the provisioner; `PoolConfig` gains `ListenGroup`, `OpenBasedir`, `TmpDir`, `ErrorLog`, `AdminIni []IniPair` (use the existing ini pair type), all optional so existing output is unchanged; `func ParseSiteIni(b []byte) (pairs, ignored []string)` in `isolated.go` returning the existing pair type.
+- Produces: `AddOptions.Isolated bool`, `AddOptions.User string`; `Site.User string` (empty for ordinary sites); `Manager.Lookup func(name string)(int,int,error)` passed to the provisioner; `PoolConfig` gains `ListenGroup`, `OpenBasedir`, `TmpDir`, `ErrorLog`, `AdminIni []IniPair` (use the existing ini pair type), all optional so existing output is unchanged; `func ParseSiteIni(b []byte) (pairs []IniPair, ignored []string)` in `isolated.go` (`IniPair` meaning the existing ini pair type).
 
 Behaviour: `--user` needs `--isolated`; `--isolated` rejects `--root`; requires `Host.Enabled()`, else error "Run 'sudo meow isolation enable' first.". `Site.Base` = `Paths.Code`; doc root is `Code` (`Code/public` for laravel). Provision happens **before** `AppHook`; after files exist call `Repair`; on any later error call `Remove` and delete a vhost/pool written. `Activate` last. Templates take `@ACCESSLOG@`, `@ERRORLOG@`, `@CUSTOM@`; for isolated sites logs are `logs/nginx/{access,error}.log` and `@CUSTOM@` is `include <NginxConf>/*.conf;`, for others exactly today's text. Pool: `pm = ondemand`, `max_children 5`, `open_basedir` = Base/public_html, tmp, sessions only (no `/tmp`); `session.save_path`, `upload_tmp_dir`, `sys_temp_dir`, `soap.wsdl_cache_dir`, `error_log` inside the tree; `session.gc_probability = 1`. `conf.d/php.ini` is parsed against the allowlist `memory_limit, upload_max_filesize, post_max_size, max_execution_time, max_input_time, max_input_vars, display_errors, date.timezone`, values matching `^[A-Za-z0-9_/+.-]{1,64}$`, rendered as `php_admin_value`; the raw file is never included. A starter `conf.d/php.ini` holding only comments is written.
 
@@ -164,6 +164,7 @@ Behaviour when `Site.User != ""`:
 - Composer `create-project` runs as the user with `HOME` and `COMPOSER_HOME` under `<base>/tmp`, no `COMPOSER_ALLOW_SUPERUSER`.
 - `.env` is handed back to the user after editing; the scheduler cron line names the site user.
 - Ordinary sites: identical commands to today.
+- CLI: `meow wp install` and `meow laravel new` (`internal/cli/apps.go`) gain `--isolated` and `--user`, passed through `AddOptions`.
 
 - [ ] Tests assert `Calls()[i].User`, that no `Args` element contains the admin password, the cron line, and that ordinary-site tests are unchanged. `Exec` with an unknown `User` errors without running.
 - [ ] Implement, `go test ./...`, commit `feat(site): install WordPress and Laravel as the site user`.

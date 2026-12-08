@@ -444,6 +444,15 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	if opts.Isolated {
 		return m.addIsolated(ctx, opts, domain, siteType, phpv, conf)
 	}
+	// The isolated site <d> has the pool file and section meow-<d>, in any
+	// PHP version.
+	if d, ok := strings.CutPrefix(domain, "meow-"); ok {
+		if _, isolated, err := isolation.RegistryAt(m.State.Root).Get(d); err != nil {
+			return AddResult{}, err
+		} else if isolated {
+			return AddResult{}, fmt.Errorf("%s would share the PHP pool of the isolated site %s; choose another name.", domain, d)
+		}
+	}
 
 	base := root
 	if base == "" {

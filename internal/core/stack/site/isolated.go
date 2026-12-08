@@ -94,6 +94,15 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		docroot = filepath.Join(paths.Code, "public")
 	}
 	s := Site{Domain: domain, Base: paths.Code, DocRoot: docroot, PHP: phpv}
+	// An ordinary site named meow-<domain> has the same pool file and section.
+	for _, p := range m.Env.PHP {
+		pool := m.isolatedPoolFile(p.Ver, domain)
+		if _, err := os.Lstat(pool); err == nil {
+			return AddResult{}, fmt.Errorf("%s already exists and is the PHP pool of another site; %s cannot be isolated under this name.", pool, domain)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return AddResult{}, err
+		}
+	}
 	if m.drySkip(fmt.Sprintf("isolated site %s: type=%s php=%s db=%v pma=%v -> %s, %s", domain, siteType, phpv, opts.DB, opts.PMA, docroot, conf)) {
 		return AddResult{Site: s, Vhost: conf}, nil
 	}
@@ -115,6 +124,11 @@ func (m *Manager) addIsolated(ctx context.Context, opts AddOptions, domain, site
 		// Provision left public_html empty, so all that is in it now is ours.
 		// Still undo when the failure is the user pressing Ctrl-C.
 		undo := context.WithoutCancel(ctx)
+		var kept *poolKeptError
+		if errors.As(err, &kept) {
+			// A pool whose user is gone stops every site on its PHP version.
+			return AddResult{}, errors.Join(err, isolation.EmptyDir(paths.Code))
+		}
 		return AddResult{}, errors.Join(err, isolation.EmptyDir(paths.Code), prov.Remove(undo, domain))
 	}
 	m.summary(s, siteType, opts.PMA)
@@ -159,7 +173,7 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 	targets := []string{"nginx"}
 	if siteType != "static" {
 		sock = filepath.Join(m.sockDir(s.PHP), "meow-"+e.ID+"-"+strings.ReplaceAll(s.PHP, ".", "")+".sock")
-		poolFile = filepath.Join(m.poolDir(s.PHP), "meow-"+s.Domain+".conf")
+		poolFile = m.isolatedPoolFile(s.PHP, s.Domain)
 		poolBody, err = m.isolatedPool(e, paths, sock)
 		if err != nil {
 			return err
@@ -198,10 +212,31 @@ func (m *Manager) fillIsolated(ctx context.Context, opts AddOptions, prov isolat
 		return err
 	}
 	if err := prov.Activate(s.Domain); err != nil {
-		return errors.Join(err, m.dropConfigs(context.WithoutCancel(ctx), files, targets))
+		dropErr := m.dropConfigs(context.WithoutCancel(ctx), poolFile, conf, targets)
+		if _, statErr := os.Lstat(poolFile); poolFile != "" && statErr == nil {
+			return &poolKeptError{pool: poolFile, user: e.User, err: errors.Join(err, dropErr)}
+		}
+		return errors.Join(err, dropErr)
 	}
 	return nil
 }
+
+func (m *Manager) isolatedPoolFile(ver, domain string) string {
+	return filepath.Join(m.poolDir(ver), "meow-"+domain+".conf")
+}
+
+// poolKeptError is a failure that left the site's pool behind, so its account
+// must stay.
+type poolKeptError struct {
+	pool, user string
+	err        error
+}
+
+func (e *poolKeptError) Error() string {
+	return fmt.Sprintf("%v\n%s could not be deleted, so user %s is kept; delete the file, then run the command again.", e.err, e.pool, e.user)
+}
+
+func (e *poolKeptError) Unwrap() error { return e.err }
 
 // isolatedPool renders the pool of e. PHP may only open the site's own tree,
 // and keeps its temp files, sessions and errors there.
@@ -232,15 +267,22 @@ func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock st
 	}), nil
 }
 
-// dropConfigs deletes files that were committed and reloads targets.
-func (m *Manager) dropConfigs(ctx context.Context, files, targets []string) error {
-	if err := m.Txn.Begin(files...); err != nil {
-		return err
-	}
-	for _, f := range files {
+// dropConfigs deletes the committed vhost and pool ("" = none) and reloads
+// targets. They are deleted outside the transaction: a check that fails on
+// someone else's config must not put them back.
+func (m *Manager) dropConfigs(ctx context.Context, poolFile, conf string, targets []string) error {
+	var errs []error
+	for _, f := range []string{poolFile, conf} {
+		if f == "" {
+			continue
+		}
 		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return errors.Join(err, m.Txn.Rollback())
+			errs = append(errs, err)
 		}
 	}
-	return m.Txn.Commit(ctx, false, targets...)
+	// With no files snapshotted, a failed check has nothing to roll back.
+	if err := m.Txn.Begin(); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	return errors.Join(append(errs, m.Txn.Commit(ctx, false, targets...))...)
 }

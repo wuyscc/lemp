@@ -537,3 +537,132 @@ func TestAddIsolatedActivateFailureDropsTheConfig(t *testing.T) {
 		t.Errorf("registered=%v accounts=%v", ok, acc.uids)
 	}
 }
+
+// An ordinary site named meow-<d> has the pool file and section of the
+// isolated site <d>, so neither may be added over the other.
+func TestIsolatedAndOrdinaryPoolsNeverCollide(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("isolated after ordinary", func(t *testing.T) {
+		te := newTestEnv(t, false)
+		acc := enableIsolation(t, te)
+		if _, err := te.mgr.Add(ctx, AddOptions{Domain: "meow-" + isoDomain, PHP: "8.2"}); err != nil {
+			t.Fatal(err)
+		}
+		pool := isoPoolFile(te, "8.2")
+		before := readFile(t, pool)
+		n := len(te.runner.Lines())
+		_, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true})
+		if err == nil || !strings.Contains(err.Error(), pool) {
+			t.Fatalf("err = %v, want it to name %s", err, pool)
+		}
+		if got := readFile(t, pool); got != before {
+			t.Errorf("pool overwritten:\n%s", got)
+		}
+		if lines := te.runner.Lines()[n:]; len(lines) != 0 {
+			t.Errorf("ran %q", lines)
+		}
+		if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || acc.uids["s_a_example_com"] != 0 {
+			t.Errorf("registered=%v accounts=%v", ok, acc.uids)
+		}
+		if _, err := os.Stat(isolation.Home(te.tmp)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("home created: %v", err)
+		}
+	})
+
+	t.Run("ordinary after isolated", func(t *testing.T) {
+		te := newTestEnv(t, false)
+		enableIsolation(t, te)
+		if _, err := te.mgr.Add(ctx, AddOptions{Domain: isoDomain, Isolated: true}); err != nil {
+			t.Fatal(err)
+		}
+		pool := isoPoolFile(te, "8.3")
+		before := readFile(t, pool)
+		for _, ver := range []string{"8.3", "8.2"} {
+			_, err := te.mgr.Add(ctx, AddOptions{Domain: "meow-" + isoDomain, PHP: ver})
+			if err == nil || !strings.Contains(err.Error(), isoDomain) {
+				t.Errorf("PHP %s: err = %v", ver, err)
+			}
+		}
+		if got := readFile(t, pool); got != before {
+			t.Errorf("pool overwritten:\n%s", got)
+		}
+		if _, err := os.Stat(te.mgr.Layout.Vhost("meow-" + isoDomain)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("vhost written: %v", err)
+		}
+	})
+}
+
+// Taking our own vhost and pool out again must stick even when the check of
+// what is left fails: a pool whose user is deleted stops every site on that
+// PHP version.
+func TestAddIsolatedDropSticksWhenTheCheckFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to a read-only directory")
+	}
+	te := newTestEnv(t, false)
+	acc := enableIsolation(t, te)
+	regDir := filepath.Dir(isolation.RegistryAt(te.tmp).Path)
+	t.Cleanup(func() { _ = os.Chmod(regDir, 0o755) })
+	te.svc.onReload = func(svc string) {
+		if svc == "nginx" {
+			if err := os.Chmod(regDir, 0o555); err != nil { // Activate fails
+				t.Fatal(err)
+			}
+			te.runner.On("php-fpm8.3 -t", sys.Result{}, errors.New("another pool is broken"))
+		}
+	}
+	if _, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true}); err == nil {
+		t.Fatal("Add succeeded")
+	}
+	for _, f := range []string{te.mgr.Layout.Vhost(isoDomain), isoPoolFile(te, "8.3")} {
+		if _, err := os.Stat(f); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was put back: %v", f, err)
+		}
+	}
+	if len(acc.uids) != 0 {
+		t.Errorf("accounts left: %v", acc.uids)
+	}
+}
+
+// If the pool cannot be deleted, its user must stay.
+func TestAddIsolatedKeepsTheAccountOfAPoolLeftBehind(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to a read-only directory")
+	}
+	te := newTestEnv(t, false)
+	acc := enableIsolation(t, te)
+	regDir := filepath.Dir(isolation.RegistryAt(te.tmp).Path)
+	poolDir := te.mgr.poolDir("8.3")
+	t.Cleanup(func() { _ = os.Chmod(regDir, 0o755); _ = os.Chmod(poolDir, 0o755) })
+	reloads := 0
+	te.svc.onReload = func(svc string) {
+		if svc != "nginx" {
+			return
+		}
+		reloads++
+		if reloads == 1 {
+			for _, d := range []string{regDir, poolDir} {
+				if err := os.Chmod(d, 0o555); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	_, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Isolated: true})
+	if err == nil || !strings.Contains(err.Error(), isoPoolFile(te, "8.3")) || !strings.Contains(err.Error(), "is kept") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(isoPoolFile(te, "8.3")); err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	if _, ok := acc.uids["s_a_example_com"]; !ok {
+		t.Errorf("the pool's account was deleted: %v", acc.uids)
+	}
+	if slices.ContainsFunc(te.runner.Lines(), func(l string) bool { return strings.HasPrefix(l, "userdel") }) {
+		t.Error("userdel ran")
+	}
+	if _, err := os.Stat(te.mgr.Layout.Vhost(isoDomain)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("vhost left: %v", err)
+	}
+}

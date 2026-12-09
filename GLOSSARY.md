@@ -1,10 +1,10 @@
 # meow glossary
 
-- **Install plan** — the chosen stack settings and optional work shown for review before a fresh install. The core install plan is the subset used to provision and finalize the stack.
+- **Install plan** — the chosen stack settings and ordered optional work shown for review before a fresh install. Each optional choice carries its reviewed settings. The core install plan is the subset used to provision and finalize the stack.
 - **Status report** — a snapshot of the configured host and observed runtime health. Text, JSON, and the terminal dashboard present that snapshot.
 - **Checked release** — the edition and architecture archive identified by an update check, with the checksum that installation must verify.
 - **Release publication** — making the notes and verified archives for a version tag public on GitHub.
-- **Panel setup** — the panel choices reviewed before installation, including administrator credentials, optional nginx Basic Auth, and requested panel access.
+- **Panel setup** — the panel choices reviewed before installation, including administrator credentials, optional nginx Basic Auth, and requested panel access. When HTTPS needs a new certificate, review can include DNS observations and the choice to defer certificate issuance.
 - **Panel access** — the requested HTTP or HTTPS mode together with the resulting configured URL or pending HTTPS state. A DNS check is an observation used during setup.
 - **PHP catalog** — the versions known for a host, with upstream lifecycle and the repository evidence available for each version.
 - **Legacy PHP** — a PHP version past upstream support. Installation requires a verified package recipe and explicit operator acknowledgement.

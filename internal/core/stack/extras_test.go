@@ -182,7 +182,7 @@ func TestRunAllExtras(t *testing.T) {
 		t.Fatalf("called %v, want %v", target.called, want)
 	}
 	for _, x := range AllExtras {
-		if !strings.Contains(out.String(), "Extra: "+x) {
+		if !strings.Contains(out.String(), "Installing "+ExtraLabel(x)) {
 			t.Errorf("missing title for %s in output:\n%s", x, out.String())
 		}
 	}
@@ -268,5 +268,21 @@ func TestPreparedExtrasRunsCapturedChoices(t *testing.T) {
 	var failure *ExtraFailure
 	if !errors.As(err, &failure) || failure.Extra != "wp" || failure.Domain != "blog.example.com" || !errors.Is(err, cause) {
 		t.Fatalf("got %v, want installation failure for wp at blog.example.com wrapping %v", err, cause)
+	}
+}
+func TestPreparedExtrasWithPanelDomainKeepsOriginalAndChecksAliases(t *testing.T) {
+	choices := PreparedExtras{choices: []PreparedExtra{
+		{Name: "panel", Domain: "old.example.com"},
+		{Name: "wp", Domain: "blog.example.com"},
+	}}
+	if _, err := choices.WithPanelDomain("old.example.com", "www.blog.example.com"); err == nil {
+		t.Fatal("edited panel domain collided with a WordPress alias")
+	}
+	updated, err := choices.WithPanelDomain("old.example.com", " PANEL.Example.COM ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Choices()[0].Domain != "panel.example.com" || choices.Choices()[0].Domain != "old.example.com" {
+		t.Fatalf("edited choices = %v, original = %v", updated.Choices(), choices.Choices())
 	}
 }

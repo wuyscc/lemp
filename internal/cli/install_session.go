@@ -21,7 +21,13 @@ const (
 	installSectionPHP    = "php"
 	installSectionPanel  = "panel"
 	installSectionSystem = "system"
+	installSectionExtras = "extras"
 )
+
+type installSections struct {
+	php, system, extras, panel bool
+	checkPanelDNS              panelDNSReview
+}
 
 type installAnswer struct {
 	key     installQuestionKey
@@ -46,28 +52,33 @@ type installAttempt struct {
 }
 
 type installSession struct {
-	ctx        context.Context
-	prepare    func(context.Context, func(ui.Question) ([]string, error)) (preparedInstallPlan, error)
-	dry        bool
-	refreshDNS func(preparedPanel) preparedPanel
-	attempt    installAttempt
-	page       installPage
-	saved      map[installQuestionKey][]string
-	applied    bool
+	ctx     context.Context
+	prepare func(context.Context, func(ui.Question) ([]string, error), installSections) (preparedInstallPlan, error)
+	dry     bool
+	dns     *installPanelDNS
+	attempt installAttempt
+	page    installPage
+	saved   map[installQuestionKey][]string
+	applied bool
+	edits   installSections
 }
 
 func (e *cliEnv) newInstallSession(upgrade bool) *installSession {
+	dns := &installPanelDNS{refresh: e.panelPreview}
 	return &installSession{
 		ctx: e.ctx, dry: e.dry,
-		refreshDNS: e.panelPreview,
-		prepare: func(ctx context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
+		dns: dns,
+		prepare: func(ctx context.Context, present func(ui.Question) ([]string, error), edits installSections) (preparedInstallPlan, error) {
 			env := *e
 			env.ctx = ctx
 			prompter := *e.prompter
 			prompter.UI = ui.New(ui.Options{Out: io.Discard, Err: io.Discard})
 			prompter.Present = present
 			env.prompter = &prompter
-			return env.prepareInstall(true, upgrade)
+			edits.checkPanelDNS = dns.lookupAttempt(env.stack.Certbot().CheckDNS)
+			plan, err := env.prepareInstall(true, upgrade, edits)
+			dns.applyReview(&plan)
+			return plan, err
 		},
 	}
 }
@@ -87,14 +98,14 @@ func (s *installSession) replay(path []installAnswer, editing bool) func() insta
 	for _, answer := range path {
 		replay[answer.key] = answer.values
 	}
-	prepare, dry := s.prepare, s.dry
+	prepare, dry, edits := s.prepare, s.dry, s.edits
 	return func() installPage {
-		go a.run(prepare, replay, dry, editing)
+		go a.run(prepare, replay, dry, editing, edits)
 		return a.next()
 	}
 }
 
-func (a installAttempt) run(prepare func(context.Context, func(ui.Question) ([]string, error)) (preparedInstallPlan, error), replay map[installQuestionKey][]string, dry, editing bool) {
+func (a installAttempt) run(prepare func(context.Context, func(ui.Question) ([]string, error), installSections) (preparedInstallPlan, error), replay map[installQuestionKey][]string, dry, editing bool, edits installSections) {
 	var path []installAnswer
 	occurrences := make(map[installQuestionKey]int)
 	publish := func(page installPage) bool {
@@ -126,6 +137,9 @@ func (a installAttempt) run(prepare func(context.Context, func(ui.Question) ([]s
 			}
 			select {
 			case answer = <-a.replies:
+				if q.OnSubmit != nil && a.ctx.Err() == nil {
+					q.OnSubmit(answer)
+				}
 			case <-a.ctx.Done():
 				return nil, a.ctx.Err()
 			}
@@ -133,14 +147,14 @@ func (a installAttempt) run(prepare func(context.Context, func(ui.Question) ([]s
 		delete(replay, key)
 		path = append(path, installAnswer{key: key, section: q.Section, values: answer})
 		return slices.Clone(answer), nil
-	})
+	}, edits)
 	if err != nil {
 		publish(installPage{err: err})
 		return
 	}
 	action := "Install"
 	if dry {
-		action = "Preview"
+		action = "Preview changes"
 	}
 	publish(installPage{plan: &plan, review: renderInstallReview(plan), question: ui.Question{
 		Text: "Apply this install plan?", Default: "cancel", Options: []ui.Option{
@@ -159,6 +173,9 @@ func (a installAttempt) next() installPage {
 }
 
 func (s *installSession) back() func() installPage {
+	if len(s.page.path) == 1 && s.page.path[0].key.name == "INSTALL_PROFILE" {
+		s.edits = installSections{}
+	}
 	return s.restart(s.page.path[:len(s.page.path)-1])
 }
 
@@ -179,18 +196,20 @@ func (s *installSession) reviewActions() []installReviewAction {
 	}
 	var actions []installReviewAction
 	for _, section := range []struct{ name, key, label string }{
-		{installSectionPHP, "p", "P edit PHP"},
-		{installSectionPanel, "a", "A edit panel"},
-		{installSectionSystem, "s", "S edit system"},
+		{installSectionPHP, "p", "Edit PHP"},
+		{installSectionPanel, "a", "Edit panel settings"},
+		{installSectionSystem, "s", "Edit stack settings"},
+		{installSectionExtras, "o", "Edit optional apps"},
 	} {
-		if slices.ContainsFunc(s.page.path, func(answer installAnswer) bool { return answer.section == section.name }) {
+		available := slices.ContainsFunc(s.page.path, func(answer installAnswer) bool { return answer.section == section.name })
+		if available || s.page.plan.editable && (section.name != installSectionPanel || s.page.plan.extras.hasPanel()) {
 			actions = append(actions, installReviewAction{key: section.key, label: section.label, run: func() func() installPage {
 				return s.edit(section.name)
 			}})
 		}
 	}
-	if s.canRecheckDNS() {
-		actions = append(actions, installReviewAction{key: "r", label: "R recheck DNS", run: s.recheckDNS})
+	if s.dns != nil && s.dns.canRefresh(*s.page.plan) {
+		actions = append(actions, installReviewAction{key: "r", label: "Recheck DNS", run: s.recheckDNS})
 	}
 	return actions
 }
@@ -205,6 +224,19 @@ func (s *installSession) runReviewAction(key string) func() installPage {
 }
 
 func (s *installSession) edit(section string) func() installPage {
+	switch section {
+	case installSectionPHP:
+		s.edits.php = true
+	case installSectionSystem:
+		s.edits.system = true
+	case installSectionExtras:
+		s.edits.extras = true
+	case installSectionPanel:
+		s.edits.panel = true
+		if s.dns != nil {
+			s.dns.reset()
+		}
+	}
 	path := slices.Clone(s.page.path)
 	path = slices.DeleteFunc(path, func(answer installAnswer) bool {
 		return answer.section == section
@@ -212,37 +244,75 @@ func (s *installSession) edit(section string) func() installPage {
 	return s.replay(path, true)
 }
 
-func (s *installSession) canRecheckDNS() bool {
-	if s.refreshDNS == nil || s.page.plan == nil {
-		return false
-	}
-	for _, panel := range s.page.plan.extras.panels {
-		if panel.access.NeedsCertificate() {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *installSession) recheckDNS() func() installPage {
-	if !s.canRecheckDNS() {
-		return nil
-	}
 	page := s.page
-	plan := *page.plan
-	refresh := s.refreshDNS
 	return func() installPage {
-		panels := make(map[string]preparedPanel, len(plan.extras.panels))
-		for domain, panel := range plan.extras.panels {
-			if panel.access.NeedsCertificate() {
-				panel = refresh(panel)
-			}
-			panels[domain] = panel
-		}
-		plan.extras.panels = panels
+		plan := s.dns.refreshReview(*page.plan)
 		page.plan, page.review = &plan, renderInstallReview(plan)
 		return page
 	}
+}
+
+func (s *installSession) showPage(page installPage) {
+	s.page = page
+	if page.plan == nil {
+		return
+	}
+	s.page.question.Options = slices.Clone(page.question.Options)
+	s.page.question.Options = slices.DeleteFunc(s.page.question.Options, func(o ui.Option) bool {
+		return strings.HasPrefix(o.Value, "edit:")
+	})
+	for _, action := range s.reviewActions() {
+		s.page.question.Options = append(s.page.question.Options, ui.Option{Value: "edit:" + action.key, Label: action.label})
+	}
+}
+
+func (e *cliEnv) installPlain(title string, upgrade bool) (preparedInstallPlan, error) {
+	e.ui.Title(title)
+	session := e.newInstallSession(upgrade)
+	defer session.stop()
+	next := session.restart(nil)
+	for next != nil {
+		session.showPage(next())
+		page := session.page
+		if page.err != nil {
+			return preparedInstallPlan{}, page.err
+		}
+		if page.plan != nil {
+			fmt.Fprintln(e.ui.Stdout(), page.review)
+		}
+		q := page.question
+		if !q.Multiple && !q.Secret {
+			q.Default = session.defaults()[0]
+		}
+		for {
+			var answer []string
+			var value string
+			var err error
+			switch {
+			case q.Secret:
+				value, err = e.prompter.AskValidatedSecret(q.Name, q.Text, q.Validate)
+			case q.Multiple:
+				answer, err = e.prompter.MultiChooseNamed(q.Name, q.Text, q.Default, q.Options)
+			case len(q.Options) != 0:
+				value, err = e.prompter.Choose(q.Name, q.Text, q.Default, q.Options)
+			default:
+				value, err = e.prompter.AskQuestion(q)
+			}
+			if err != nil {
+				return preparedInstallPlan{}, err
+			}
+			if !q.Multiple {
+				answer = []string{value}
+			}
+			next, err = session.submit(answer)
+			if err == nil {
+				break
+			}
+			e.ui.Warn("%v", err)
+		}
+	}
+	return session.result()
 }
 
 func (s *installSession) defaults() []string {
@@ -261,6 +331,9 @@ func (s *installSession) submit(values []string) (func() installPage, error) {
 		return nil, err
 	}
 	if s.page.plan != nil {
+		if strings.HasPrefix(values[0], "edit:") {
+			return s.runReviewAction(strings.TrimPrefix(values[0], "edit:")), nil
+		}
 		s.applied = values[0] == "apply"
 		return nil, nil
 	}
@@ -335,7 +408,9 @@ func sectionInstallPrompt(p *ui.Prompter, section string) *ui.Prompter {
 	}
 	scoped := *p
 	scoped.Present = func(q ui.Question) ([]string, error) {
-		q.Section = section
+		if section != installSectionExtras || q.Section != installSectionPanel {
+			q.Section = section
+		}
 		return p.Present(q)
 	}
 	return &scoped

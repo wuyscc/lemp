@@ -2,6 +2,7 @@ package stack
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -36,52 +37,92 @@ type InstallResult struct {
 	PHPVersions  []string
 }
 
-type installPhase uint8
-
-const (
-	prepareSystem installPhase = iota
-	installNginx
-	installDatabase
-	installPHP
-	tuneInstall
-	configureInstallFail2ban
-	installPhaseCount
-)
-
-// InstallPhaseCount is the number of core phases in a fresh installation.
-const InstallPhaseCount = int(installPhaseCount)
-
-// InstallProgress identifies the core phase that is about to run.
+// InstallProgress describes an installer milestone or its current activity.
 type InstallProgress struct {
-	Number int
-	Total  int
-	Name   string
+	ID, Name, Detail string
+	Next             string // next milestone when the plan determines it
+	State            InstallProgressState
+	Extra            PreparedExtra // populated for optional install milestones
+	ExtraIndex       int           // position in the optional setup plan when Extra is populated
+	ReadOnly         bool          // the milestone only checks existing state
 }
 
+type InstallProgressState string
+
+const (
+	InstallRunning   InstallProgressState = "Running"
+	InstallDone      InstallProgressState = "Done"
+	InstallSkipped   InstallProgressState = "Skipped"
+	InstallFailed    InstallProgressState = "Failed"
+	InstallStopped   InstallProgressState = "Stopped"
+	InstallAttention InstallProgressState = "Needs attention"
+	InstallPreviewed InstallProgressState = "Previewed"
+)
+
 type installProgress struct {
-	ui          *ui.UI
-	phpVersions []string
-	report      func(InstallProgress)
+	ui     *ui.UI
+	report func(InstallProgress)
+	active InstallProgress
 }
 
 const fail2banPhaseName = "Configuring fail2ban"
 
-func (p installProgress) enter(phase installPhase) {
-	names := [installPhaseCount]string{
-		prepareSystem:            "Preparing the system",
-		installNginx:             "Installing nginx",
-		installDatabase:          "Installing the database",
-		installPHP:               "Installing PHP " + strings.Join(p.phpVersions, ", "),
-		tuneInstall:              "Tuning for this server",
-		configureInstallFail2ban: fail2banPhaseName,
-	}
-	name := names[phase]
+// InstallFinalizePhase marks the last core milestone.
+const InstallFinalizePhase = "finalize"
+
+func (p *installProgress) emit(event InstallProgress) {
 	if p.report != nil {
-		p.report(InstallProgress{Number: int(phase) + 1, Total: InstallPhaseCount, Name: name})
+		p.report(event)
+	} else if p.ui != nil {
+		if event.Detail != "" {
+			p.ui.Info("%s", event.Detail)
+		} else if event.State == InstallRunning {
+			p.ui.Title(event.Name)
+		} else {
+			p.ui.Info("[%s] %s", event.State, event.Name)
+		}
 	}
-	if p.ui != nil {
-		p.ui.Step(name)
+}
+
+func (p *installProgress) enter(id, name, next string) {
+	p.enterPhase(InstallProgress{ID: id, Name: name, Next: next})
+}
+
+func (p *installProgress) enterPhase(phase InstallProgress) {
+	p.finish(nil)
+	phase.State = InstallRunning
+	p.active = phase
+	p.emit(phase)
+}
+
+func (p *installProgress) detail(detail string) {
+	event := p.active
+	event.Detail = detail
+	p.emit(event)
+}
+
+func (p *installProgress) finish(err error) {
+	state := InstallDone
+	if errors.Is(err, context.Canceled) {
+		state = InstallStopped
+	} else if err != nil {
+		state = InstallFailed
 	}
+	p.complete(state)
+}
+
+func (p *installProgress) complete(state InstallProgressState) {
+	if p.active.ID == "" {
+		return
+	}
+	event := p.active
+	if state == InstallDone && p.ui != nil && p.ui.DryRun() {
+		state = InstallPreviewed
+	}
+	event.State = state
+	event.Next = ""
+	p.active = InstallProgress{}
+	p.emit(event)
 }
 
 func (s *Stack) step(msg string) {
@@ -153,7 +194,7 @@ func (s *Stack) InstallFresh(ctx context.Context, plan InstallPlan) (InstallResu
 }
 
 // InstallFreshWithProgress runs a fresh install and reports each core phase
-// synchronously before running it. A nil reporter preserves plain output.
+// synchronously as work starts and finishes. A nil reporter preserves plain output.
 func (s *Stack) InstallFreshWithProgress(ctx context.Context, plan InstallPlan, report func(InstallProgress)) (InstallResult, error) {
 	return s.install(ctx, plan, true, report)
 }
@@ -167,7 +208,10 @@ func (s *Stack) installDryRun() (bool, error) {
 	return dry, nil
 }
 
-func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool, report func(InstallProgress)) (InstallResult, error) {
+func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool, report func(InstallProgress)) (_ InstallResult, err error) {
+	progress := &installProgress{ui: s.opts.UI, report: report}
+	progress.enterPhase(InstallProgress{ID: "check", Name: "Checking the server", Next: "Prepare the system", ReadOnly: true})
+	defer func() { progress.finish(err) }()
 	dry, err := s.installDryRun()
 	if err != nil {
 		return InstallResult{}, err
@@ -204,10 +248,13 @@ func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool, 
 		}
 	}
 
-	progress := installProgress{ui: s.opts.UI, phpVersions: plan.PHPVersions, report: report}
 	envIn, err := s.provisionInstall(ctx, plan, progress)
 	if err != nil {
 		return InstallResult{}, err
+	}
+	progress.enter("checkpoint", "Saving the recovery checkpoint", "Tune for this server")
+	if dry {
+		progress.complete(InstallSkipped)
 	}
 	if err := s.publishInstallEnv(envIn, plan, dry); err != nil {
 		return InstallResult{}, s.withInstallRecovery(err)
@@ -219,14 +266,16 @@ func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool, 
 	return res, err
 }
 
-func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress installProgress) (state.EnvInput, error) {
+func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress *installProgress) (state.EnvInput, error) {
 	d := s.Distro
-	progress.enter(prepareSystem)
+	progress.enter("system", "Preparing the system", "Install nginx")
 	if plan.UpgradePackages {
+		progress.detail("Upgrading installed OS packages")
 		if err := d.PkgUpgrade(ctx); err != nil {
 			return state.EnvInput{}, fmt.Errorf("upgrading installed OS packages: %w", err)
 		}
 	}
+	progress.detail("Installing base packages")
 	if err := d.Base(ctx); err != nil {
 		return state.EnvInput{}, fmt.Errorf("preparing the system: %w", err)
 	}
@@ -236,16 +285,21 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress
 		}
 	}
 
-	progress.enter(installNginx)
+	next := "Install PHP"
+	if plan.DBEngine == "mariadb" || plan.DBEngine == "mysql" {
+		next = "Install the database"
+	}
+	progress.enter("nginx", fmt.Sprintf("Installing nginx (%s)", plan.NginxTrack), next)
 	if err := (nginx.Installer{D: d, S: s.Svc, UI: s.opts.UI, State: s.opts.State, Track: plan.NginxTrack}).Install(ctx); err != nil {
 		return state.EnvInput{}, fmt.Errorf("installing nginx: %w", err)
 	}
 
-	progress.enter(installDatabase)
+	progress.enter("database", "Installing the database", "Install PHP")
 	dbEngine := plan.DBEngine
 	var dbService string
 	switch dbEngine {
 	case "mariadb":
+		progress.detail("Installing MariaDB " + plan.DBVersion)
 		srv, err := (db.Installer{D: d, S: s.Svc, UI: s.opts.UI, Runner: s.opts.Runner, Creds: s.opts.Creds}).InstallMariaDB(ctx, plan.DBVersion)
 		if err != nil {
 			return state.EnvInput{}, fmt.Errorf("installing MariaDB: %w", err)
@@ -253,6 +307,7 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress
 		dbService = srv.Service
 		s.DB = &srv
 	case "mysql":
+		progress.detail("Installing MySQL " + plan.DBVersion)
 		srv, err := (db.Installer{D: d, S: s.Svc, UI: s.opts.UI, Runner: s.opts.Runner, Creds: s.opts.Creds}).InstallMySQL(ctx, plan.DBVersion)
 		if err != nil {
 			return state.EnvInput{}, fmt.Errorf("installing MySQL: %w", err)
@@ -261,12 +316,13 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress
 		s.DB = &srv
 	default:
 		dbEngine = ""
-		s.info("No database selected")
+		progress.complete(InstallSkipped)
 	}
 
-	progress.enter(installPHP)
+	progress.enter("php", "Installing PHP", "Save the recovery checkpoint")
 	phpEntries := make([]state.PHP, 0, len(plan.PHPVersions))
-	for _, ver := range plan.PHPVersions {
+	for i, ver := range plan.PHPVersions {
+		progress.detail(fmt.Sprintf("PHP %s (%d of %d)", ver, i+1, len(plan.PHPVersions)))
 		if err := s.PHPInstaller().Install(ctx, ver); err != nil {
 			return state.EnvInput{}, fmt.Errorf("installing PHP %s: %w", ver, err)
 		}
@@ -285,32 +341,35 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress
 	}, nil
 }
 
-func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool, progress installProgress) (InstallResult, error) {
-	progress.enter(tuneInstall)
-	if s.opts.UI != nil {
-		s.opts.UI.Title("Tuning")
-	}
+func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool, progress *installProgress) (InstallResult, error) {
+	progress.enter("tune", "Tuning for this server", "Prepare site isolation")
 	if err := s.TuneAll(ctx, TuneOptions{Role: plan.TuneRole}); err != nil {
 		return InstallResult{}, fmt.Errorf("tuning the stack: %w", err)
 	}
-	if !dry {
+	progress.enter("isolation", "Preparing site isolation", "Configure fail2ban")
+	if dry {
+		progress.complete(InstallSkipped)
+	} else {
 		if err := s.Isolation().Enable(ctx); err != nil {
 			return InstallResult{}, fmt.Errorf("preparing site isolation: %w", err)
 		}
 	}
 	active, _, _ := s.Distro.FirewallStatus(ctx)
 	sshPort := DetectSSHPort(s.opts.Root, ctx, s.opts.Runner)
-	progress.enter(configureInstallFail2ban)
+	progress.enter("fail2ban", fail2banPhaseName, "Finalize the core stack")
 	if err := s.configureFail2ban(ctx, sshPort, dry, active); err != nil {
 		return InstallResult{}, fmt.Errorf("configuring Fail2Ban: %w", err)
 	}
+	progress.enter(InstallFinalizePhase, "Finalizing the core stack", "")
 	if !dry {
+		progress.detail("Configuring log retention")
 		if err := applog.InstallRetention(s.opts.Root); err != nil {
 			return InstallResult{}, fmt.Errorf("installing log retention: %w", err)
 		}
 		if err := ctx.Err(); err != nil {
 			return InstallResult{}, fmt.Errorf("marking the stack installed: %w", err)
 		}
+		progress.detail("Recording the completed installation")
 		store := s.opts.State
 		if err := store.WriteInstalled(false); err != nil {
 			return InstallResult{}, fmt.Errorf("marking the stack installed: %w", err)

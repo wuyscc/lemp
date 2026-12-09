@@ -631,9 +631,9 @@ func TestInstallPlanSummaryDurationAndNoExtras(t *testing.T) {
 		t.Fatalf("install --dry-run failed: code=%d err=%q", code, errs)
 	}
 	planIdx := strings.Index(out, "Plan: nginx + PHP 8.3")
-	step1Idx := strings.Index(out, "[1/7] Preparing the system")
+	step1Idx := strings.Index(out, "Preparing the system")
 	if planIdx < 0 || step1Idx < 0 || planIdx > step1Idx {
-		t.Errorf("expected Plan line before [1/7] Preparing the system; planIdx=%d step1Idx=%d\nout:\n%s", planIdx, step1Idx, out)
+		t.Errorf("expected Plan line before Preparing the system; planIdx=%d step1Idx=%d\nout:\n%s", planIdx, step1Idx, out)
 	}
 	if !strings.Contains(out, "No extras selected") {
 		t.Errorf("expected 'No extras selected' in output:\n%s", out)

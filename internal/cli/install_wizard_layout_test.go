@@ -9,6 +9,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"meow/internal/core/stack"
+	"meow/internal/core/stack/panel"
 	"meow/internal/core/ui"
 )
 
@@ -80,5 +82,56 @@ func TestInstallWizardReviewPagesByMeasuredRowsAfterResize(t *testing.T) {
 	assertWizardFrameFits(t, view, 30, 10)
 	if !strings.Contains(view.Content, "Review item 30") || !strings.Contains(view.Content, "> Cancel") {
 		t.Fatalf("last review item or focused approval action hidden: %q", view.Content)
+	}
+}
+
+func TestInstallWizardCompactReviewKeepsDecisionsVisible(t *testing.T) {
+	wizard := &installWizard{session: &installSession{}, title: "Install meow"}
+	wizard.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	const domain = "panel.example.com"
+	plan := &preparedInstallPlan{
+		editable: true,
+		core: stack.InstallPlan{
+			DBEngine: "mariadb", DBVersion: "11.4",
+			PHPVersions: []string{"8.4", "8.3"},
+		},
+		extras: preparedInstallExtras{
+			{name: "panel", panel: &preparedPanel{
+				InstallOptions: panel.InstallOptions{Domain: domain, DeferHTTPS: true},
+			}},
+		},
+	}
+	wizard.Update(installPage{plan: plan, review: renderInstallReview(*plan), question: ui.Question{
+		Options: []ui.Option{{Value: "apply", Label: "Install"}, {Value: "cancel", Label: "Cancel"}},
+		Default: "cancel",
+	}})
+	view := wizard.View()
+	assertWizardFrameFits(t, view, 40, 10)
+	for _, line := range []string{
+		"nginx + mariadb 11.4", "PHP 8.4 (default) + 1 more",
+		"Panel HTTPS pending", domain, "Install  > Cancel", "Change settings",
+	} {
+		if !strings.Contains(view.Content, line) {
+			t.Fatalf("compact review lacks %q: %q", line, view.Content)
+		}
+	}
+	if strings.Contains(view.Content, "Edit PHP") {
+		t.Fatalf("edit controls took space in the overview: %q", view.Content)
+	}
+
+	wizard.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	wizard.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	view = wizard.View()
+	assertWizardFrameFits(t, view, 40, 10)
+	if !strings.Contains(view.Content, "> Back to review") || !strings.Contains(view.Content, "P  Edit PHP") {
+		t.Fatalf("settings menu hid navigation or shortcuts: %q", view.Content)
+	}
+	wizard.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if !strings.Contains(wizard.View().Content, "Install  > Cancel") {
+		t.Fatal("returning from settings did not restore the safe default")
+	}
+	wizard.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
+	if wizard.scroll == 0 || !strings.Contains(wizard.View().Content, "Install  > Cancel") {
+		t.Fatal("bringing details into view moved the installation decisions")
 	}
 }

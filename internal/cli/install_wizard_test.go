@@ -23,7 +23,7 @@ import (
 func TestInstallWizardBackRetainsChoiceAndReviewDefaultsToCancel(t *testing.T) {
 	session := &installSession{
 		ctx: context.Background(),
-		prepare: func(_ context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
+		prepare: func(_ context.Context, present func(ui.Question) ([]string, error), _ installSections) (preparedInstallPlan, error) {
 			_, err := present(ui.Question{Name: "PROFILE", Text: "Profile", Default: "web", Options: []ui.Option{
 				{Value: "web", Label: "Web"}, {Value: "panel", Label: "Panel"},
 			}})
@@ -146,8 +146,6 @@ func TestInstallSessionRebuildsPlanAfterProfileChange(t *testing.T) {
 		t.Fatalf("first prompt = %q, want INSTALL_PROFILE", got)
 	}
 	submit("panel")
-	submit("supported")
-	submit("8.4")
 	if got := s.page.question.Name; got != "PANEL_DOMAIN" {
 		t.Fatalf("panel prompt = %q, want PANEL_DOMAIN", got)
 	}
@@ -160,12 +158,14 @@ func TestInstallSessionRebuildsPlanAfterProfileChange(t *testing.T) {
 		t.Fatal("panel password prompt is not masked")
 	}
 	submit(password)
+	if _, err := s.submit([]string{"mismatched-confirmation"}); err == nil {
+		t.Fatal("password mismatch should keep the confirmation prompt open")
+	}
 	submit(password)
-	submit("n")
 	if strings.Contains(s.page.review, password) {
 		t.Fatal("password was exposed in the install review")
 	}
-	if s.page.plan == nil || len(s.page.plan.extras.choices.Choices()) != 1 {
+	if s.page.plan == nil || len(s.page.plan.extras) != 1 {
 		t.Fatal("panel plan was missing from review")
 	}
 	if _, err := s.result(); !errors.Is(err, ui.ErrPromptCancelled) {
@@ -175,11 +175,9 @@ func TestInstallSessionRebuildsPlanAfterProfileChange(t *testing.T) {
 		s.page = s.back()()
 	}
 	submit("web")
-	submit("supported")
-	submit("8.4")
 	submit("apply")
 	plan, err := s.result()
-	if err != nil || len(plan.extras.choices.Choices()) != 0 || plan.core.DBEngine != "none" {
+	if err != nil || len(plan.extras) != 0 || plan.core.DBEngine != "none" {
 		t.Fatalf("approved web plan = %+v, error = %v", plan, err)
 	}
 }
@@ -188,7 +186,7 @@ func TestInstallSessionCancelReleasesPlannerWaitingForAnswer(t *testing.T) {
 	finished := make(chan error, 1)
 	s := &installSession{
 		ctx: context.Background(),
-		prepare: func(_ context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
+		prepare: func(_ context.Context, present func(ui.Question) ([]string, error), _ installSections) (preparedInstallPlan, error) {
 			_, err := present(ui.Question{Name: "PROFILE"})
 			finished <- err
 			return preparedInstallPlan{}, err
@@ -213,7 +211,7 @@ func TestInstallSessionRevalidatesConfirmedAnswersWhenGoingBack(t *testing.T) {
 	version := "8.0"
 	s := &installSession{
 		ctx: context.Background(),
-		prepare: func(_ context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
+		prepare: func(_ context.Context, present func(ui.Question) ([]string, error), _ installSections) (preparedInstallPlan, error) {
 			_, err := present(ui.Question{Name: "DB_VERSION", Default: version, Options: []ui.Option{{Value: version}}})
 			if err == nil {
 				_, err = present(ui.Question{Name: "DOMAIN"})
@@ -248,26 +246,30 @@ func TestInstallReviewRechecksDNSWithoutRestartingPlanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := preparedInstallPlan{extras: preparedInstallExtras{panels: map[string]preparedPanel{
-		domain:             {InstallOptions: panel.InstallOptions{Domain: domain, AdminPass: "private-password"}},
-		"http.example.com": {InstallOptions: public, access: publicAccess},
-	}}}
+	original := preparedInstallPlan{extras: preparedInstallExtras{
+		{name: "panel", panel: &preparedPanel{
+			InstallOptions: panel.InstallOptions{Domain: domain, AdminPass: "private-password"},
+		}},
+		{name: "panel", panel: &preparedPanel{
+			InstallOptions: public, access: publicAccess,
+		}},
+	}}
 	calls := 0
 	s := &installSession{
 		page: installPage{plan: &original},
-		refreshDNS: func(p preparedPanel) preparedPanel {
+		dns: &installPanelDNS{refresh: func(p preparedPanel) preparedPanel {
 			calls++
 			if p.Domain != domain {
 				t.Fatalf("unexpected DNS check for %s", p.Domain)
 			}
 			p.dns = &certbot.DNSPreflight{Problems: []string{"A record differs"}}
 			return p
-		},
+		}},
 	}
 	page := s.runReviewAction("r")()
-	if calls != 1 || page.plan.extras.panels[domain].dns == nil ||
-		original.extras.panels[domain].dns != nil ||
-		page.plan.extras.panels[domain].AdminPass != "private-password" {
+	if calls != 1 || page.plan.extras[0].panel.dns == nil ||
+		original.extras[0].panel.dns != nil ||
+		page.plan.extras[0].panel.AdminPass != "private-password" {
 		t.Fatal("DNS refresh did not preserve the prepared plan")
 	}
 }
@@ -288,7 +290,7 @@ func TestInstallReviewEditPreservesUnrelatedAnswers(t *testing.T) {
 		})
 	}
 	s := &installSession{ctx: context.Background(),
-		prepare: func(_ context.Context, present func(ui.Question) ([]string, error)) (preparedInstallPlan, error) {
+		prepare: func(_ context.Context, present func(ui.Question) ([]string, error), _ installSections) (preparedInstallPlan, error) {
 			for _, question := range questions {
 				if _, err := present(question); err != nil {
 					return preparedInstallPlan{}, err

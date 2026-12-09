@@ -29,6 +29,8 @@ type Question struct {
 	Multiple      bool
 	Secret        bool
 	Validate      func(string) error
+	// OnSubmit is called by replaying presenters only for newly submitted answers.
+	OnSubmit func([]string)
 }
 
 // Prompter asks questions. In nil means any interactive read fails with
@@ -86,6 +88,27 @@ func (p *Prompter) read(prompt string) (string, error) {
 // AskSecret returns the preset (without echoing its value) or reads a line with
 // terminal echo disabled when input is a TTY. Returns "" under MEOW_YES.
 func (p *Prompter) AskSecret(name, question string) (string, error) {
+	return p.AskValidatedSecret(name, question, nil)
+}
+
+func (p *Prompter) AskValidatedSecret(name, question string, validate func(string) error) (string, error) {
+	for {
+		value, err := p.askSecret(name, question, validate)
+		if err != nil || validate == nil {
+			return value, err
+		}
+		if err := validate(value); err != nil {
+			if p.preset(name) != "" || p.yes() || p.Present != nil {
+				return "", err
+			}
+			p.UI.Warn("%s", err)
+			continue
+		}
+		return value, nil
+	}
+}
+
+func (p *Prompter) askSecret(name, question string, validate func(string) error) (string, error) {
 	if v := p.preset(name); v != "" {
 		p.echo(question, "(hidden)")
 		return v, nil
@@ -94,7 +117,7 @@ func (p *Prompter) AskSecret(name, question string) (string, error) {
 		return "", nil
 	}
 	if p.Present != nil {
-		answer, err := p.Present(Question{Name: name, Text: question, Secret: true})
+		answer, err := p.Present(Question{Name: name, Text: question, Secret: true, Validate: validate})
 		if err != nil {
 			return "", err
 		}

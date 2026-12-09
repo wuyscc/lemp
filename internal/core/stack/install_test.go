@@ -126,16 +126,20 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Install dry-run: %v", err)
 		}
-		want := []string{"Preparing the system", "Installing nginx", "Installing the database", "Installing PHP 8.3", "Tuning for this server", "Configuring fail2ban"}
-		names := make([]string, 0, len(progress))
-		for i, event := range progress {
-			if event.Number != i+1 || event.Total != len(want) {
-				t.Fatalf("incorrect install progress: %+v", progress)
+		want := []string{"check", "system", "nginx", "database", "php", "checkpoint", "tune", "isolation", "fail2ban", "finalize"}
+		var ids []string
+		var upgrade, version, skippedDB, nextPHP bool
+		for _, event := range progress {
+			if event.State == InstallRunning && event.Detail == "" {
+				ids = append(ids, event.ID)
 			}
-			names = append(names, event.Name)
+			upgrade = upgrade || event.ID == "system" && event.Detail == "Upgrading installed OS packages"
+			version = version || event.ID == "php" && event.Detail == "PHP 8.3 (1 of 1)"
+			skippedDB = skippedDB || event.ID == "database" && event.State == InstallSkipped
+			nextPHP = nextPHP || event.ID == "nginx" && event.State == InstallRunning && event.Next == "Install PHP"
 		}
-		if !slices.Equal(names, want) {
-			t.Fatalf("progress phases = %q, want %q", names, want)
+		if !slices.Equal(ids, want) || !upgrade || !version || !skippedDB || !nextPHP {
+			t.Fatalf("incorrect install progress: %+v", progress)
 		}
 		if !strings.Contains(out.String(), "apt-get upgrade -y --no-remove") {
 			t.Fatalf("dry-run omitted upgrade from preview: %s", &out)
@@ -583,6 +587,9 @@ func TestInstallReportsVerifiedRecoveryAfterFinalizationFailure(t *testing.T) {
 	if !errors.As(err, &interrupted) || !strings.Contains(err.Error(), "installing log retention") {
 		t.Fatalf("expected the finalization failure with a verified recovery checkpoint, got %v", err)
 	}
+	if _, err := stk.ResumeInstall(context.Background()); !errors.As(err, &interrupted) || !strings.Contains(err.Error(), "installing log retention") {
+		t.Fatalf("resume should report the verified checkpoint again after finalization fails: %v", err)
+	}
 	if err := os.Remove(retentionPath); err != nil {
 		t.Fatal(err)
 	}
@@ -602,8 +609,8 @@ func TestInstallEnablesIsolationAndChecksHardlinks(t *testing.T) {
 		seedOS(t, tmp)
 		seedSupportedPHPVersions(t, tmp)
 		for rel, body := range map[string]string{
-			"etc/nginx/nginx.conf":                   "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
-			"etc/php/8.3/fpm/pool.d/www.conf":        "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n",
+			"etc/nginx/nginx.conf":            "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
+			"etc/php/8.3/fpm/pool.d/www.conf": "[www]\nuser = www-data\ngroup = www-data\npm = dynamic\npm.max_children = 5\n",
 		} {
 			p := filepath.Join(tmp, rel)
 			os.MkdirAll(filepath.Dir(p), 0o755)
@@ -651,8 +658,8 @@ func TestInstallEnablesIsolationAndChecksHardlinks(t *testing.T) {
 		tmp := t.TempDir()
 		seedOS(t, tmp)
 		for rel, body := range map[string]string{
-			"etc/nginx/nginx.conf":                "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
-			"proc/sys/fs/protected_hardlinks":     "0\n",
+			"etc/nginx/nginx.conf":            "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n",
+			"proc/sys/fs/protected_hardlinks": "0\n",
 		} {
 			p := filepath.Join(tmp, rel)
 			os.MkdirAll(filepath.Dir(p), 0o755)

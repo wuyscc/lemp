@@ -58,6 +58,7 @@ type InstallOptions struct {
 	AdminPrepared bool   // blank prepared password requests generation
 	HTTP          bool   // explicit public HTTP, with no certificate issuance
 	ACMEmail      string // ACME contact collected before confirmation
+	DeferHTTPS    bool   // install HTTPS-only access, then obtain a certificate separately
 }
 
 // Manager installs, removes, and rotates credentials for meow-panel.
@@ -80,6 +81,9 @@ type Manager struct {
 	Certbot   *certbot.Manager
 	State     state.Store
 	CredsPath string // for summary display
+
+	InstallActivity   func(string)
+	DeferAdminHandoff func(func() error)
 }
 
 func (m *Manager) binPath() string {
@@ -289,6 +293,9 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 		}
 	}
 
+	if m.InstallActivity != nil {
+		m.InstallActivity("Starting panel services")
+	}
 	helperActive := m.Svc.Active(ctx, "meow-helper")
 	panelActive := m.Svc.Active(ctx, "meow-panel")
 	if err := m.Svc.Enable(ctx, "meow-helper"); err != nil {
@@ -307,16 +314,32 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 			return err
 		}
 	}
-	access, err := m.installAccess(ctx, accessPlan, opts.ACMEmail)
+	if m.InstallActivity != nil {
+		switch {
+		case accessPlan.NeedsCertificate() && opts.DeferHTTPS:
+			m.InstallActivity("Keeping panel access pending HTTPS")
+		case accessPlan.NeedsCertificate():
+			m.InstallActivity("Requesting a Let's Encrypt certificate")
+		case accessPlan.RetainsHTTPS():
+			m.InstallActivity("Checking HTTPS and certificate renewal")
+		default:
+			m.InstallActivity("Finishing panel access")
+		}
+	}
+	access, err := m.installAccess(ctx, accessPlan, opts.ACMEmail, opts.DeferHTTPS)
 	if err != nil {
 		return err
 	}
-	summaryKV := []string{"URL", access.URL(), "Retry HTTPS", access.RetryHTTPS(), "Status", access.Status(), "Automatic renewal", access.RenewalStatus()}
 	if htEnabled && !accessPlan.RetainsHTTPS() {
-		summaryKV = append(summaryKV, "Basic-auth credentials", m.credsPath())
+		access.BasicAuthCredentialsPath = m.credsPath()
 	}
-	u.Summary("Panel", summaryKV...)
 	*result = access
+	if m.DeferAdminHandoff != nil {
+		m.DeferAdminHandoff(func() error { return m.showAdminSetup(adminSetup) })
+		return nil
+	}
+	u.Summary("Panel", "URL", access.URL(), "Retry HTTPS", access.RetryHTTPS(), "Status", access.Status(),
+		"Automatic renewal", access.RenewalStatus(), "Basic-auth credentials", access.BasicAuthCredentialsPath)
 	return m.showAdminSetup(adminSetup)
 }
 

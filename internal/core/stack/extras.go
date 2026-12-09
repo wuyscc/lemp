@@ -111,6 +111,41 @@ func (p PreparedExtras) Choices() []PreparedExtra {
 	return slices.Clone(p.choices)
 }
 
+// WithPanelDomain returns the plan with an edited panel domain after checking
+// the new name against every other optional site's names and aliases.
+func (p PreparedExtras) WithPanelDomain(previous, domain string) (PreparedExtras, error) {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if !site.ValidDomain(domain) {
+		return PreparedExtras{}, fmt.Errorf("enter a valid domain such as panel.example.com")
+	}
+	index := -1
+	for i, choice := range p.choices {
+		if choice.Name == "panel" && choice.Domain == previous {
+			index = i
+			continue
+		}
+		if slices.Contains(choice.serverNames(), domain) {
+			return PreparedExtras{}, fmt.Errorf("server name %q conflicts with %s (%s)", domain, ExtraLabel(choice.Name), choice.Domain)
+		}
+	}
+	if index == -1 {
+		return PreparedExtras{}, fmt.Errorf("no panel selected for %s", previous)
+	}
+	choices := p.Choices()
+	choices[index].Domain = domain
+	return PreparedExtras{choices: choices}, nil
+}
+
+func (e PreparedExtra) serverNames() []string {
+	if e.Domain == "" {
+		return nil
+	}
+	if e.Name == "wp" || e.Name == "laravel" {
+		return []string{e.Domain, "www." + e.Domain}
+	}
+	return []string{e.Domain}
+}
+
 func unknownExtra(name string) error {
 	return fmt.Errorf("Unknown extra '%s'. Choose from: %s", name, strings.Join(AllExtras, " "))
 }
@@ -130,32 +165,30 @@ func PrepareExtras(list []string, p *ui.Prompter) (PreparedExtras, error) {
 				return PreparedExtras{}, ui.ErrNoInput
 			}
 			upper := strings.ToUpper(name)
-			raw, err := p.AskQuestion(ui.Question{Name: upper + "_DOMAIN", Text: "Domain for " + name, Section: name, Validate: func(raw string) error {
-				if !site.ValidDomain(strings.ToLower(strings.TrimSpace(raw))) {
-					return fmt.Errorf("Enter a valid domain, such as panel.example.com")
+			validate := func(raw string) error {
+				domain := strings.ToLower(strings.TrimSpace(raw))
+				if !site.ValidDomain(domain) {
+					return fmt.Errorf("enter a valid domain such as panel.example.com")
+				}
+				for _, serverName := range (PreparedExtra{Name: name, Domain: domain}).serverNames() {
+					if previous, exists := serverNames[serverName]; exists {
+						return fmt.Errorf("server name %q conflicts between %s (%s) and %s (%s)", serverName, previous.Name, previous.Domain, name, domain)
+					}
 				}
 				return nil
-			}})
+			}
+			raw, err := p.AskQuestion(ui.Question{Name: upper + "_DOMAIN", Text: ExtraLabel(name) + " domain", Section: name, Validate: validate})
 			if err != nil {
 				return PreparedExtras{}, err
 			}
-			choice.Domain = strings.ToLower(strings.TrimSpace(raw))
-			if choice.Domain == "" {
+			if strings.TrimSpace(raw) == "" {
 				return PreparedExtras{}, fmt.Errorf("A domain is required for %s (set MEOW_%s_DOMAIN).", name, upper)
 			}
-			if !site.ValidDomain(choice.Domain) {
-				return PreparedExtras{}, fmt.Errorf("invalid domain for %s: %q", name, raw)
+			if err := validate(raw); err != nil {
+				return PreparedExtras{}, fmt.Errorf("invalid %s domain: %w", name, err)
 			}
-			names := []string{choice.Domain}
-			// The WordPress and Laravel vhosts also serve a www alias.
-			if name != "panel" && name != "pma" {
-				names = append(names, "www."+choice.Domain)
-			}
-			for _, serverName := range names {
-				if previous, exists := serverNames[serverName]; exists {
-					return PreparedExtras{}, fmt.Errorf("server name %q conflicts between %s (%s) and %s (%s)",
-						serverName, previous.Name, previous.Domain, choice.Name, choice.Domain)
-				}
+			choice.Domain = strings.ToLower(strings.TrimSpace(raw))
+			for _, serverName := range choice.serverNames() {
 				serverNames[serverName] = choice
 			}
 		}
@@ -184,24 +217,61 @@ func (e *ExtraFailure) Unwrap() error {
 
 // Run installs the prepared choices without prompting and stops on failure.
 func (p PreparedExtras) Run(ctx context.Context, phpVer string, u *ui.UI, target ExtrasTarget) error {
-	for _, choice := range p.choices {
+	return p.RunWithProgress(ctx, phpVer, u, target, nil)
+}
+
+// RunWithProgress reports each optional install around the existing execution.
+func (p PreparedExtras) RunWithProgress(ctx context.Context, phpVer string, u *ui.UI, target ExtrasTarget, report func(InstallProgress)) error {
+	return RunPreparedExtras(ctx, p.choices, phpVer, u, target, report)
+}
+
+// RunPreparedExtras executes validated choices in order.
+func RunPreparedExtras(ctx context.Context, choices []PreparedExtra, phpVer string, u *ui.UI, target ExtrasTarget, report func(InstallProgress)) (err error) {
+	progress := &installProgress{ui: u, report: report}
+	defer func() { progress.finish(err) }()
+	for i, choice := range choices {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if u != nil {
-			u.Title("Extra: " + choice.Name)
+		name := "Installing " + ExtraLabel(choice.Name)
+		if choice.Domain != "" {
+			name += " for " + choice.Domain
 		}
+		var next string
+		if i+1 < len(choices) {
+			next = "Install " + ExtraLabel(choices[i+1].Name)
+		}
+		progress.enterPhase(InstallProgress{ID: "extra:" + choice.Name, Name: name, Next: next, Extra: choice, ExtraIndex: i})
 		if choice.Name == "certbot" && u != nil && u.DrySkip("install certbot") {
+			progress.complete(InstallSkipped)
 			continue
 		}
 		if err := choice.install(ctx, phpVer, target); err != nil {
 			return &ExtraFailure{Extra: choice.Name, Domain: choice.Domain, Err: err}
 		}
-		if u != nil && !u.DryRun() {
-			u.OK("Installed %s", choice.Name)
-		}
+		progress.finish(nil)
 	}
 	return nil
+}
+
+// ExtraLabel is the operator-facing name of an optional install.
+func ExtraLabel(name string) string {
+	switch name {
+	case "pma":
+		return "phpMyAdmin"
+	case "wp":
+		return "WordPress"
+	case "laravel":
+		return "Laravel"
+	case "panel":
+		return "Control panel"
+	case "composer":
+		return "Composer"
+	case "certbot":
+		return "Certbot"
+	default:
+		return name
+	}
 }
 
 func (e PreparedExtra) install(ctx context.Context, phpVer string, target ExtrasTarget) error {

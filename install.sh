@@ -24,7 +24,7 @@ BASE=${MEOW_BASE_URL:-$REL}
 
 c_cyan="" c_green="" c_red="" c_bold="" c_dim="" c_reset=""
 sym_info='*' sym_ok='+' sym_err='x'
-if [ -t 2 ]; then
+if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
   if [ -z "${NO_COLOR:-}" ]; then
     esc=$(printf '\033')
     c_cyan="${esc}[36m" c_green="${esc}[32m" c_red="${esc}[31m"
@@ -70,7 +70,7 @@ draw_editions() {
     cli) cli_mark='>' ;;
     full) full_mark='>' ;;
   esac
-  printf '%s cli   - meow command-line tool only\n%s full  - meow plus the meow-panel web UI\n' \
+  printf '%s Command line only\n%s Command line + control panel\n' \
     "$cli_mark" "$full_mark" >&2
 }
 
@@ -99,7 +99,10 @@ choose_edition() {
   fi
 
   ed=cli
-  printf '%s\n' 'Choose an edition (↑/↓ to move, Enter to select, Esc to cancel):' >&2
+  printf '%s\n' 'Choose what to download' \
+    'Server setup comes after this download.' \
+    'You can add the panel during server setup.' \
+    'Up/Down to move, Enter to select, Esc to cancel' >&2
   draw_editions
   while :; do
     edition_key
@@ -141,9 +144,11 @@ elif [ -z "$ed" ] && ( : <"$TTY" ) 2>/dev/null; then
   # Keep the descriptor open while the EXIT trap restores the terminal.
   exec 3<"$TTY"
   if ! choose_edition; then
-    printf '%s\n' "Choose an edition:" \
-      "  1) cli   - meow command-line tool only" \
-      "  2) full  - meow plus the meow-panel web UI" >&2
+    printf '%s\n' "Choose what to download" \
+      "Server setup comes after this download." \
+      "You can add the panel during server setup." \
+      "  1) Command line only (cli)" \
+      "  2) Command line + control panel (full)" >&2
     printf 'Edition [1]: ' >&2
     read -r choice <&3 || choice=
     case $choice in
@@ -172,7 +177,7 @@ trap "exit 130" INT
 trap "exit 143" TERM
 record "download started"
 info "[1/3] Downloading meow ${ed:-cli} ${c_dim}(linux/$arch)${c_reset}..."
-if [ -t 2 ]; then
+if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
   curl -fL --progress-bar "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
 else
   curl -fsSL "$BASE/$name.tar.gz" -o "$tmp/$name.tar.gz" || die "download failed"
@@ -204,6 +209,7 @@ cleanup; trap - EXIT
 if [ "${MEOW_NO_EXEC:-}" = "1" ]; then
   exit 0
 fi
+info "meow is installed. Next, choose what to set up on this server."
 export MEOW_EDITION="${ed:-cli}"
 export MEOW_BOOTSTRAPPED=1
 if [ ! -t 0 ] && ( : <"$TTY" ) 2>/dev/null; then

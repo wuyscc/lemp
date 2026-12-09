@@ -3512,6 +3512,56 @@
     }
    }
   },
+  "/db-server/sync": {
+   "post": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Sync the database registry",
+    "description": "Adds live databases and accounts already recorded in meow's ownership ledger to the panel registry and imports missing grants supported by the panel. Returns the same live inventory with registration and adoption flags after sync. Existing registry entries and live SQL objects are kept as-is.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Registry synced and live inventory projected",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/DBLive"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
   "/db-server/adopt": {
    "post": {
     "tags": [

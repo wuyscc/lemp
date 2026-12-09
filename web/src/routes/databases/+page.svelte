@@ -53,6 +53,11 @@
 		<p class="text-sm">No database server is installed on this host.</p>
 	</div>
 {:else}
+	{#if data.syncError}
+		<p role="alert" class="mb-4 rounded-md border border-destructive p-3 text-sm text-destructive">
+			Could not sync with the database server. {data.syncError}
+		</p>
+	{/if}
 	<SegTabs tabs={tabs.map(([value, label]) => ({ value, label }))} label="Databases and users" bind:value={() => data.tab, pick}>
  <div>
 		<form

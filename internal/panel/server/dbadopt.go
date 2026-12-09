@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"slices"
 	"strconv"
 	"time"
@@ -15,8 +14,7 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-// liveDatabase and friends are what GET /db-server/live returns: the
-// server's real contents, flagged against the panel's registry.
+// liveDatabase and friends show the server's real contents against the panel's registry.
 type liveDatabase struct {
 	Name       string `json:"name"`
 	Charset    string `json:"charset"`
@@ -51,35 +49,43 @@ type adoptReq struct {
 	Host string `json:"host" validate:"omitempty,db_host"` // users only; default localhost
 }
 
-// registered returns the registry's database names and "user@host" keys.
-func (d *dbs) registered() (dbNames, users map[string]bool, userNames map[string]bool, err error) {
-	dbNames, users, userNames = map[string]bool{}, map[string]bool{}, map[string]bool{}
-	rows, err := d.db.Query(`SELECT name FROM databases`)
+type registeredObjects struct {
+	databases map[string]bool
+	users     map[string]bool
+}
+
+func (r registeredObjects) hasUser(name, host string) bool {
+	return r.users[db.OwnedUser(name, host)]
+}
+
+func validRegistryUser(name, host string) bool {
+	return db.ValidUser(name) && db.ValidHost(host)
+}
+
+// registered reads both kinds of object in one registry snapshot, using the
+// sync transaction when the newly imported objects need to be visible.
+func registered(ctx context.Context, registry interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) (registeredObjects, error) {
+	r := registeredObjects{databases: map[string]bool{}, users: map[string]bool{}}
+	rows, err := registry.QueryContext(ctx, `SELECT name, NULL FROM databases UNION ALL SELECT name, host FROM db_users`)
 	if err != nil {
-		return nil, nil, nil, err
-	}
-	for rows.Next() {
-		var n string
-		if err = rows.Scan(&n); err != nil {
-			rows.Close()
-			return nil, nil, nil, err
-		}
-		dbNames[n] = true
-	}
-	rows.Close()
-	rows, err = d.db.Query(`SELECT name, host FROM db_users`)
-	if err != nil {
-		return nil, nil, nil, err
+		return registeredObjects{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var n, h string
-		if err = rows.Scan(&n, &h); err != nil {
-			return nil, nil, nil, err
+		var name string
+		var host sql.NullString
+		if err := rows.Scan(&name, &host); err != nil {
+			return registeredObjects{}, err
 		}
-		users[db.OwnedUser(n, h)], userNames[n] = true, true
+		if host.Valid {
+			r.users[db.OwnedUser(name, host.String)] = true
+		} else {
+			r.databases[name] = true
+		}
 	}
-	return dbNames, users, userNames, rows.Err()
+	return r, rows.Err()
 }
 
 // live lists the real server through the rpc.
@@ -89,28 +95,89 @@ func (d *dbs) live(c fiber.Ctx) error {
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	l, err := d.h.DBList(ctx)
+	inventory, err := d.h.DBList(ctx)
 	if err != nil {
 		return helperErr(err)
 	}
-	dbNames, users, userNames, err := d.registered()
+	registry, err := registered(ctx, d.db)
 	if err != nil {
 		return err
 	}
-	out := liveServer{Databases: []liveDatabase{}, Users: []liveUser{}, Grants: []liveGrant{}}
-	for _, x := range l.Databases {
-		reg := dbNames[x.Name]
+	return api.OK(c, registry.project(inventory))
+}
+
+func (r registeredObjects) project(inventory rpc.DBListResult) liveServer {
+	out := liveServer{
+		Databases: make([]liveDatabase, 0, len(inventory.Databases)),
+		Users:     make([]liveUser, 0, len(inventory.Users)),
+		Grants:    make([]liveGrant, 0, len(inventory.Grants)),
+	}
+	for _, x := range inventory.Databases {
+		reg := r.databases[x.Name]
 		out.Databases = append(out.Databases, liveDatabase{x.Name, x.Charset, x.Collation, reg, !reg && db.ValidName(x.Name)})
 	}
-	for _, u := range l.Users {
-		reg := users[db.OwnedUser(u.User, u.Host)]
-		ok := !reg && !userNames[u.User] && db.ValidUser(u.User) && db.ValidHost(u.Host)
+	for _, u := range inventory.Users {
+		reg := r.hasUser(u.User, u.Host)
+		ok := !reg && validRegistryUser(u.User, u.Host)
 		out.Users = append(out.Users, liveUser{u.User, u.Host, reg, ok})
 	}
-	for _, g := range l.Grants {
+	for _, g := range inventory.Grants {
 		out.Grants = append(out.Grants, liveGrant{g.DB, g.User, g.Host, g.Privileges})
 	}
-	return api.OK(c, out)
+	return out
+}
+
+func (d *dbs) syncRegistry(c fiber.Ctx) error {
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	view, err := mutateResult(&d.mu, d.reconcileRegistry)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, view)
+}
+
+func (d *dbs) reconcileRegistry(ctx context.Context) (liveServer, error) {
+	inventory, err := d.h.DBList(ctx)
+	if err != nil {
+		return liveServer{}, helperErr(err)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return liveServer{}, err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	for _, x := range inventory.Databases {
+		if !x.Managed || !db.ValidName(x.Name) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (name) DO NOTHING`, x.Name, x.Charset, x.Collation, now); err != nil {
+			return liveServer{}, err
+		}
+	}
+	for _, u := range inventory.Users {
+		if !u.Managed || !validRegistryUser(u.User, u.Host) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (name, host) DO NOTHING`, u.User, u.Host, now, now); err != nil {
+			return liveServer{}, err
+		}
+	}
+	if err := importGrants(ctx, tx, inventory.Grants); err != nil {
+		return liveServer{}, err
+	}
+	registry, err := registered(ctx, tx)
+	if err != nil {
+		return liveServer{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return liveServer{}, err
+	}
+	return registry.project(inventory), nil
 }
 
 // adopt registers an object that already exists on the server: it checks the
@@ -130,7 +197,7 @@ func (d *dbs) adopt(c fiber.Ctx) error {
 	if in.Type == "database" && !db.ValidName(in.Name) {
 		return invalid(api.FieldError{Field: "name", Message: "is not a valid or allowed database name (reserved and system names cannot be adopted)"})
 	}
-	if in.Type == "user" && !db.ValidUser(in.Name) {
+	if in.Type == "user" && !validRegistryUser(in.Name, in.Host) {
 		return invalid(api.FieldError{Field: "name", Message: "is not a valid or allowed user name (reserved and system names cannot be adopted)"})
 	}
 	out, err := d.adoptObject(in)
@@ -145,11 +212,11 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 		return nil, err
 	}
 	return mutateResult(&d.mu, func(ctx context.Context) (any, error) {
-		dbNames, _, userNames, err := d.registered()
+		registry, err := registered(ctx, d.db)
 		if err != nil {
 			return nil, err
 		}
-		if (in.Type == "database" && dbNames[in.Name]) || (in.Type == "user" && userNames[in.Name]) {
+		if (in.Type == "database" && registry.databases[in.Name]) || (in.Type == "user" && registry.hasUser(in.Name, in.Host)) {
 			return nil, conflict("name", "is already managed by the panel")
 		}
 		l, err := d.h.DBList(ctx)
@@ -189,7 +256,7 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 		if err := plan.run(); err != nil {
 			return nil, err
 		}
-		if err := d.importGrants(l.Grants); err != nil {
+		if err := importGrants(ctx, d.db, l.Grants); err != nil {
 			return nil, err
 		}
 		s := strconv.FormatInt(id, 10)
@@ -204,22 +271,17 @@ func lastID(r sql.Result) int64 { id, _ := r.LastInsertId(); return id }
 
 // importGrants registers live grants whose database and user are both in the
 // registry and not yet recorded there.
-func (d *dbs) importGrants(grants []rpc.DBListGrant) error {
+func importGrants(ctx context.Context, registry interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, grants []rpc.DBListGrant) error {
 	for _, g := range grants {
 		privs, ok := db.ClassifyLive(g.Privileges)
 		if !ok {
 			continue
 		}
-		var dbID, userID int64
-		err := d.db.QueryRow(`SELECT d.id, u.id FROM databases d, db_users u WHERE d.name = ? AND u.name = ? AND u.host = ?`,
-			g.DB, g.User, g.Host).Scan(&dbID, &userID)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := d.db.Exec(`INSERT OR IGNORE INTO db_grants (database_id, user_id, privileges) VALUES (?, ?, ?)`, dbID, userID, privs); err != nil {
+		if _, err := registry.ExecContext(ctx, `INSERT INTO db_grants (database_id, user_id, privileges)
+			SELECT d.id, u.id, ? FROM databases d, db_users u WHERE d.name = ? AND u.name = ? AND u.host = ?
+			ON CONFLICT (database_id, user_id) DO NOTHING`, privs, g.DB, g.User, g.Host); err != nil {
 			return err
 		}
 	}

@@ -38,7 +38,7 @@ export type DbServer = {
 
 export type LiveDatabase = { name: string; charset: string; collation: string; registered: boolean; adoptable: boolean };
 export type LiveUser = { user: string; host: string; registered: boolean; adoptable: boolean };
-/** What is really on the database server (GET /db-server/live). */
+/** Live inventory with flags from the panel registry. */
 export type DbLive = {
 	databases: LiveDatabase[];
 	users: LiveUser[];
@@ -61,6 +61,7 @@ export const joinPrivList = (picked: string[], all: string[]) => all.filter((x) 
 
 export const getDbServer = (f: typeof fetch = fetch) => api<DbServer>('GET', 'db-server', undefined, f);
 export const getDbLive = (f: typeof fetch = fetch) => api<DbLive>('GET', 'db-server/live', undefined, f);
+export const syncDbRegistry = (f: typeof fetch = fetch) => api<DbLive>('POST', 'db-server/sync', undefined, f);
 export const adoptDbObject = (
 	body: { type: 'database'; name: string } | { type: 'user'; name: string; host: string },
 	f: typeof fetch = fetch

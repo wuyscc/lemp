@@ -556,7 +556,7 @@ func (d *dbs) createDBUser(in dbUserReq, pw string) (*DBUser, error) {
 			return nil, err
 		}
 		var n int
-		if err := d.db.QueryRow(`SELECT COUNT(*) FROM db_users WHERE name = ?`, in.Name).Scan(&n); err != nil {
+		if err := d.db.QueryRow(`SELECT COUNT(*) FROM db_users WHERE name = ? AND host = ?`, in.Name, in.Host).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n > 0 {

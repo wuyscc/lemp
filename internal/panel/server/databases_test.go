@@ -39,7 +39,8 @@ func (x *sqlExec) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 
 type dbEnv struct {
 	*siteEnv
-	x *sqlExec
+	x         *sqlExec
+	ownedFile string
 }
 
 // newDBEnv is newSiteEnv with a helper that has a DB engine, so every
@@ -48,13 +49,14 @@ func newDBEnv(t *testing.T) *dbEnv {
 	t.Helper()
 	se := newSiteEnv(t)
 	x := &sqlExec{}
+	ownedFile := filepath.Join(t.TempDir(), "db-owned.json")
 	srv, err := helper.New(helper.Config{DB: state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"},
-		OwnedFile: filepath.Join(t.TempDir(), "db-owned.json"), Runner: x})
+		OwnedFile: ownedFile, Runner: x})
 	if err != nil {
 		t.Fatal(err)
 	}
 	se.h.srv = srv
-	return &dbEnv{se, x}
+	return &dbEnv{se, x, ownedFile}
 }
 
 func (de *dbEnv) mustCreate(t *testing.T, url string, body any) map[string]any {
@@ -70,7 +72,7 @@ func idOf(m map[string]any) string { return fmt.Sprint(int(m["id"].(float64))) }
 
 func TestDBRoutesRequireAuth(t *testing.T) {
 	de := newDBEnv(t)
-	for _, r := range [][2]string{{"GET", "/api/v1/db-server"}, {"GET", "/api/v1/databases"}, {"POST", "/api/v1/databases"},
+	for _, r := range [][2]string{{"GET", "/api/v1/db-server"}, {"POST", "/api/v1/db-server/sync"}, {"GET", "/api/v1/databases"}, {"POST", "/api/v1/databases"},
 		{"GET", "/api/v1/databases/1"}, {"DELETE", "/api/v1/databases/1?confirm=x"}, {"GET", "/api/v1/db-users"},
 		{"POST", "/api/v1/db-users"}, {"GET", "/api/v1/db-users/1"}, {"POST", "/api/v1/db-users/1/password"},
 		{"PUT", "/api/v1/db-users/1/grants"}, {"DELETE", "/api/v1/db-users/1"}} {

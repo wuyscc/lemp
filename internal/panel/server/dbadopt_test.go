@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/stack/db"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -43,6 +44,100 @@ func TestDBLive(t *testing.T) {
 		if strings.Contains(in, "GRANT") || strings.Contains(in, "CREATE") || strings.Contains(in, "DROP") {
 			t.Fatal(in)
 		}
+	}
+}
+
+func TestDBSyncRegistry(t *testing.T) {
+	de := newDBEnv(t)
+	shop := de.mustCreate(t, "/api/v1/databases", map[string]any{"name": "shop_db"})
+	existing := de.mustCreate(t, "/api/v1/db-users", map[string]any{"name": "wp", "generate_password": true,
+		"grants": []any{map[string]any{"database_id": shop["id"], "privileges": "all"}}})
+	owned := db.Owned{
+		DBs:   []string{"shop_db", "wordpress", "stale_db", "mysql"},
+		Users: []string{"wp@localhost", "wp@127.0.0.1", "stale@localhost", "invalid@%", "mysql@localhost"},
+	}
+	if err := db.SaveOwned(de.ownedFile, owned); err != nil {
+		t.Fatal(err)
+	}
+	de.x.out = liveSQLOut + "D\texternal\tutf8mb4\tutf8mb4_bin\n" +
+		"U\t'wp'@'127.0.0.1'\t\t\nU\t'invalid'@'%'\t\t\n" +
+		"G\t'wp'@'127.0.0.1'\twordpress\tINSERT\n" +
+		"G\t'wp'@'127.0.0.1'\tshop\\_db\tGRANT OPTION\n" +
+		"G\t'wp'@'localhost'\tshop\\_db\tSELECT\n"
+	if _, err := de.db.Exec(`CREATE TRIGGER reject_sync_grant BEFORE INSERT ON db_grants
+		WHEN NEW.privileges = 'INSERT' BEGIN SELECT RAISE(ABORT, 'test grant failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := de.req(t, "POST", "/api/v1/db-server/sync", nil); code != 500 {
+		t.Fatalf("sync with failed grant insert: %d %v", code, out)
+	}
+	var dbCount, userCount int
+	if err := de.db.QueryRow(`SELECT (SELECT count(*) FROM databases), (SELECT count(*) FROM db_users)`).Scan(&dbCount, &userCount); err != nil ||
+		dbCount != 1 || userCount != 1 {
+		t.Fatalf("partial sync left %d databases and %d users: %v", dbCount, userCount, err)
+	}
+	if _, err := de.db.Exec(`DROP TRIGGER reject_sync_grant`); err != nil {
+		t.Fatal(err)
+	}
+	var synced any
+	for range 2 {
+		code, out := de.req(t, "POST", "/api/v1/db-server/sync", nil)
+		if code != 200 {
+			t.Fatalf("sync: %d %v", code, out)
+		}
+		if !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBList}) {
+			t.Fatalf("sync must only read live SQL objects: %v", de.h.calls)
+		}
+		got := out["data"].(map[string]any)
+		flags := map[string]string{}
+		for _, row := range got["databases"].([]any) {
+			d := row.(map[string]any)
+			flags[d["name"].(string)] = fmt.Sprint(d["registered"], d["adoptable"])
+		}
+		if flags["shop_db"] != "true false" || flags["wordpress"] != "true false" ||
+			flags["external"] != "false true" || flags["mysql"] != "false false" {
+			t.Fatalf("sync database flags = %v", flags)
+		}
+		for _, row := range got["users"].([]any) {
+			u := row.(map[string]any)
+			if u["user"] == "wp" && (u["registered"] != true || u["adoptable"] != false) {
+				t.Fatalf("sync user flags = %v", u)
+			}
+		}
+		synced = got
+	}
+	_, out := de.req(t, "GET", "/api/v1/databases", nil)
+	databases := out["data"].([]any)
+	if len(databases) != 2 || databases[1].(map[string]any)["name"] != "wordpress" {
+		t.Fatalf("databases = %v", databases)
+	}
+	_, out = de.req(t, "GET", "/api/v1/db-users", nil)
+	users := out["data"].([]any)
+	if len(users) != 2 {
+		t.Fatalf("users = %v", users)
+	}
+	for _, row := range users {
+		u := row.(map[string]any)
+		g := u["grants"].([]any)
+		if u["host"] == "localhost" {
+			if u["id"] != existing["id"] || len(g) != 2 ||
+				g[0].(map[string]any)["privileges"] != "all" || g[1].(map[string]any)["privileges"] != "read_only" {
+				t.Fatalf("existing account = %v", u)
+			}
+		} else if u["host"] != "127.0.0.1" || len(g) != 1 || g[0].(map[string]any)["privileges"] != "INSERT" {
+			t.Fatalf("synced account = %v", u)
+		}
+	}
+	_, out = de.req(t, "GET", "/api/v1/db-server/live", nil)
+	if !reflect.DeepEqual(synced, out["data"]) {
+		t.Fatalf("sync inventory differs from read-only discovery: sync %v, discovery %v", synced, out["data"])
+	}
+	de.h.fail[rpc.ActionDBList] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "unavailable"}
+	if code, out := de.req(t, "POST", "/api/v1/db-server/sync", nil); code != 502 {
+		t.Fatalf("failed sync: %d %v", code, out)
+	}
+	if code, out := de.req(t, "GET", "/api/v1/db-users", nil); code != 200 || len(out["data"].([]any)) != 2 {
+		t.Fatalf("registry after failed sync: %d %v", code, out)
 	}
 }
 

@@ -46,87 +46,70 @@ type liveServer struct {
 }
 
 type adoptReq struct {
-	Type string `json:"type" validate:"required,oneof=database user"`
-	Name string `json:"name" validate:"required,max=64"`
-	Host string `json:"host" validate:"omitempty,db_host"` // users only; default localhost
+	Type registryKind `json:"type" validate:"required,oneof=database user"`
+	Name string       `json:"name" validate:"required,max=64"`
+	Host string       `json:"host" validate:"omitempty,db_host"` // users only; default localhost
 }
 
-type registeredObjects struct {
-	databases map[string]bool
-	users     map[string]bool
+type registryKind string
+
+const (
+	registryDatabase registryKind = "database"
+	registryUser     registryKind = "user"
+)
+
+// registryObject identifies a database by name and an account by both name
+// and host. The same identity is used for discovery, sync, and adoption.
+type registryObject struct {
+	kind       registryKind
+	name, host string
 }
 
-func (r registeredObjects) hasUser(name, host string) bool {
-	return r.users[db.OwnedUser(name, host)]
+func (o registryObject) valid() bool {
+	switch o.kind {
+	case registryDatabase:
+		return db.ValidName(o.name)
+	case registryUser:
+		return db.ValidUser(o.name) && db.ValidHost(o.host)
+	default:
+		return false
+	}
 }
 
-func validRegistryUser(name, host string) bool {
-	return db.ValidUser(name) && db.ValidHost(host)
-}
+type registeredObjects map[registryObject]bool
 
 // registered reads both kinds of object in one registry snapshot, using the
 // sync transaction when the newly imported objects need to be visible.
 func registered(ctx context.Context, registry interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }) (registeredObjects, error) {
-	r := registeredObjects{databases: map[string]bool{}, users: map[string]bool{}}
+	r := make(registeredObjects)
 	rows, err := registry.QueryContext(ctx, `SELECT name, NULL FROM databases UNION ALL SELECT name, host FROM db_users`)
 	if err != nil {
-		return registeredObjects{}, err
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var name string
 		var host sql.NullString
 		if err := rows.Scan(&name, &host); err != nil {
-			return registeredObjects{}, err
+			return nil, err
 		}
 		if host.Valid {
-			r.users[db.OwnedUser(name, host.String)] = true
+			r[registryObject{kind: registryUser, name: name, host: host.String}] = true
 		} else {
-			r.databases[name] = true
+			r[registryObject{kind: registryDatabase, name: name}] = true
 		}
 	}
 	return r, rows.Err()
 }
 
-// live lists the real server through the rpc.
 func (d *dbs) live(c fiber.Ctx) error {
-	if err := d.needEngine(); err != nil {
-		return err
-	}
-	ctx, cancel := ctxHelper()
-	defer cancel()
-	inventory, err := d.h.DBList(ctx)
-	if err != nil {
-		return helperErr(err)
-	}
-	registry, err := registered(ctx, d.db)
+	view, err := d.liveRegistry()
 	if err != nil {
 		return err
 	}
-	return api.OK(c, registry.project(inventory))
-}
-
-func (r registeredObjects) project(inventory rpc.DBListResult) liveServer {
-	out := liveServer{
-		Databases: make([]liveDatabase, 0, len(inventory.Databases)),
-		Users:     make([]liveUser, 0, len(inventory.Users)),
-		Grants:    make([]liveGrant, 0, len(inventory.Grants)),
-	}
-	for _, x := range inventory.Databases {
-		reg := r.databases[x.Name]
-		out.Databases = append(out.Databases, liveDatabase{x.Name, x.Charset, x.Collation, reg, !reg && db.ValidName(x.Name)})
-	}
-	for _, u := range inventory.Users {
-		reg := r.hasUser(u.User, u.Host)
-		ok := !reg && validRegistryUser(u.User, u.Host)
-		out.Users = append(out.Users, liveUser{u.User, u.Host, reg, ok})
-	}
-	for _, g := range inventory.Grants {
-		out.Grants = append(out.Grants, liveGrant{g.DB, g.User, g.Host, g.Privileges})
-	}
-	return out
+	return api.OK(c, view)
 }
 
 func (d *dbs) syncRegistry(c fiber.Ctx) error {
@@ -140,42 +123,10 @@ func (d *dbs) syncRegistry(c fiber.Ctx) error {
 	return api.OK(c, view)
 }
 
-func (d *dbs) reconcileRegistry(ctx context.Context) (liveServer, error) {
-	inventory, err := d.h.DBList(ctx)
-	if err != nil {
-		return liveServer{}, helperErr(err)
-	}
-	selected := rpc.DBListResult{
-		Databases: slices.DeleteFunc(slices.Clone(inventory.Databases), func(x rpc.DBListDatabase) bool {
-			return !x.Managed || !db.ValidName(x.Name)
-		}),
-		Users: slices.DeleteFunc(slices.Clone(inventory.Users), func(u rpc.DBListUser) bool {
-			return !u.Managed || !validRegistryUser(u.User, u.Host)
-		}),
-		Grants: inventory.Grants,
-	}
-	result, err := d.importRegistry(ctx, selected, nil)
-	if err != nil {
-		return liveServer{}, err
-	}
-	return result.objects.project(inventory), nil
-}
-
-// adopt registers an existing server object with the panel and claims it in
-// the ownership ledger.
 func (d *dbs) adopt(c fiber.Ctx) error {
 	in, err := api.Bind[adoptReq](c)
 	if err != nil {
 		return err
-	}
-	if in.Host == "" {
-		in.Host = "localhost"
-	}
-	if in.Type == "database" && !db.ValidName(in.Name) {
-		return invalid(api.FieldError{Field: "name", Message: "is not a valid or allowed database name (reserved and system names cannot be adopted)"})
-	}
-	if in.Type == "user" && !validRegistryUser(in.Name, in.Host) {
-		return invalid(api.FieldError{Field: "name", Message: "is not a valid or allowed user name (reserved and system names cannot be adopted)"})
 	}
 	out, err := d.adoptObject(in)
 	if err != nil {
@@ -184,7 +135,115 @@ func (d *dbs) adopt(c fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
 }
 
+func (d *dbs) liveRegistry() (liveServer, error) {
+	if err := d.needEngine(); err != nil {
+		return liveServer{}, err
+	}
+	ctx, cancel := ctxHelper()
+	defer cancel()
+	inventory, err := d.listRegistryInventory(ctx)
+	if err != nil {
+		return liveServer{}, err
+	}
+	registry, err := registered(ctx, d.db)
+	if err != nil {
+		return liveServer{}, err
+	}
+	return inventory.project(registry), nil
+}
+
+type registryInventory rpc.DBListResult
+
+func (d *dbs) listRegistryInventory(ctx context.Context) (registryInventory, error) {
+	inventory, err := d.h.DBList(ctx)
+	if err != nil {
+		return registryInventory{}, helperErr(err)
+	}
+	return registryInventory(inventory), nil
+}
+
+func (inventory registryInventory) project(r registeredObjects) liveServer {
+	out := liveServer{
+		Databases: make([]liveDatabase, 0, len(inventory.Databases)),
+		Users:     make([]liveUser, 0, len(inventory.Users)),
+		Grants:    make([]liveGrant, 0, len(inventory.Grants)),
+	}
+	for _, x := range inventory.Databases {
+		object := registryObject{kind: registryDatabase, name: x.Name}
+		registered := r[object]
+		out.Databases = append(out.Databases, liveDatabase{x.Name, x.Charset, x.Collation, registered, !registered && object.valid()})
+	}
+	for _, u := range inventory.Users {
+		object := registryObject{kind: registryUser, name: u.User, host: u.Host}
+		registered := r[object]
+		out.Users = append(out.Users, liveUser{u.User, u.Host, registered, !registered && object.valid()})
+	}
+	for _, g := range inventory.Grants {
+		out.Grants = append(out.Grants, liveGrant{g.DB, g.User, g.Host, g.Privileges})
+	}
+	return out
+}
+
+func (inventory registryInventory) ownedForImport() registryInventory {
+	return registryInventory{
+		Databases: slices.DeleteFunc(slices.Clone(inventory.Databases), func(x rpc.DBListDatabase) bool {
+			object := registryObject{kind: registryDatabase, name: x.Name}
+			return !x.Managed || !object.valid()
+		}),
+		Users: slices.DeleteFunc(slices.Clone(inventory.Users), func(u rpc.DBListUser) bool {
+			object := registryObject{kind: registryUser, name: u.User, host: u.Host}
+			return !u.Managed || !object.valid()
+		}),
+		Grants: inventory.Grants,
+	}
+}
+
+func (inventory registryInventory) selectObject(object registryObject) (registryInventory, rpc.DBAdoptArgs, error) {
+	selected := registryInventory{Grants: inventory.Grants}
+	if object.kind == registryDatabase {
+		i := slices.IndexFunc(inventory.Databases, func(x rpc.DBListDatabase) bool { return x.Name == object.name })
+		if i < 0 {
+			return registryInventory{}, rpc.DBAdoptArgs{}, dbNotFound("database on the server")
+		}
+		selected.Databases = inventory.Databases[i : i+1]
+		return selected, rpc.DBAdoptArgs{DB: object.name}, nil
+	}
+	i := slices.IndexFunc(inventory.Users, func(u rpc.DBListUser) bool { return u.User == object.name && u.Host == object.host })
+	if i < 0 {
+		return registryInventory{}, rpc.DBAdoptArgs{}, dbNotFound("user on the server")
+	}
+	selected.Users = inventory.Users[i : i+1]
+	return selected, rpc.DBAdoptArgs{User: object.name, Host: object.host}, nil
+}
+
+func (d *dbs) reconcileRegistry(ctx context.Context) (liveServer, error) {
+	inventory, err := d.listRegistryInventory(ctx)
+	if err != nil {
+		return liveServer{}, err
+	}
+	result, err := d.writeRegistryImport(ctx, inventory.ownedForImport(), false)
+	if err != nil {
+		return liveServer{}, err
+	}
+	return inventory.project(result.objects), nil
+}
+
+func (in adoptReq) object() registryObject {
+	object := registryObject{kind: in.Type, name: in.Name}
+	if object.kind == registryUser {
+		object.host = in.Host
+		if object.host == "" {
+			object.host = "localhost"
+		}
+	}
+	return object
+}
+
 func (d *dbs) adoptObject(in adoptReq) (any, error) {
+	object := in.object()
+	if !object.valid() {
+		return nil, invalid(api.FieldError{Field: "name", Message: "is not a valid or allowed " + string(object.kind) + " name (reserved and system names cannot be adopted)"})
+	}
 	if err := d.needEngine(); err != nil {
 		return nil, err
 	}
@@ -193,37 +252,23 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if (in.Type == "database" && registry.databases[in.Name]) || (in.Type == "user" && registry.hasUser(in.Name, in.Host)) {
+		if registry[object] {
 			return nil, conflict("name", "is already managed by the panel")
 		}
-		inventory, err := d.h.DBList(ctx)
-		if err != nil {
-			return nil, helperErr(err)
-		}
-		selected := rpc.DBListResult{Grants: inventory.Grants}
-		var args rpc.DBAdoptArgs
-		switch in.Type {
-		case "database":
-			i := slices.IndexFunc(inventory.Databases, func(x rpc.DBListDatabase) bool { return x.Name == in.Name })
-			if i < 0 {
-				return nil, dbNotFound("database on the server")
-			}
-			selected.Databases = inventory.Databases[i : i+1]
-			args = rpc.DBAdoptArgs{DB: in.Name}
-		default:
-			i := slices.IndexFunc(inventory.Users, func(x rpc.DBListUser) bool { return x.User == in.Name && x.Host == in.Host })
-			if i < 0 {
-				return nil, dbNotFound("user on the server")
-			}
-			selected.Users = inventory.Users[i : i+1]
-			args = rpc.DBAdoptArgs{User: in.Name, Host: in.Host}
-		}
-		imported, err := d.importRegistry(ctx, selected, &args)
+		inventory, err := d.listRegistryInventory(ctx)
 		if err != nil {
 			return nil, err
 		}
-		s := strconv.FormatInt(imported.adoptedID, 10)
-		if in.Type == "database" {
+		selected, claim, err := inventory.selectObject(object)
+		if err != nil {
+			return nil, err
+		}
+		id, err := d.importClaimedObject(ctx, selected, claim)
+		if err != nil {
+			return nil, err
+		}
+		s := strconv.FormatInt(id, 10)
+		if object.kind == registryDatabase {
 			return d.getDB(s)
 		}
 		return d.getUser(s)
@@ -235,26 +280,24 @@ type registryImportResult struct {
 	adoptedID int64             // new row for explicit adoption
 }
 
-// importRegistry writes selected objects and their grants together. Adoption
-// records ownership first so a helper call never holds the SQLite connection.
+// importClaimedObject records ownership before writing the selected object
+// and its grants, so a helper call never holds the SQLite connection.
 // If the local write fails, adoption can repeat the idempotent claim, or sync
 // can import the object from the ledger.
-func (d *dbs) importRegistry(ctx context.Context, selected rpc.DBListResult, adopt *rpc.DBAdoptArgs) (registryImportResult, error) {
-	if adopt != nil {
-		if err := d.h.DBAdopt(ctx, *adopt); err != nil {
-			return registryImportResult{}, helperErr(err)
-		}
+func (d *dbs) importClaimedObject(ctx context.Context, selected registryInventory, claim rpc.DBAdoptArgs) (int64, error) {
+	if err := d.h.DBAdopt(ctx, claim); err != nil {
+		return 0, helperErr(err)
 	}
-	result, err := d.writeRegistryImport(ctx, selected, adopt != nil)
-	if err != nil && adopt != nil {
+	result, err := d.writeRegistryImport(ctx, selected, true)
+	if err != nil {
 		log.Printf("save adopted database registry entry: %v", err)
-		return registryImportResult{}, api.Err(fiber.StatusInternalServerError, "internal",
+		return 0, api.Err(fiber.StatusInternalServerError, "internal",
 			"Ownership was recorded, but the panel could not save the registry entry. Retry adoption or sync the database registry.")
 	}
-	return result, err
+	return result.adoptedID, nil
 }
 
-func (d *dbs) writeRegistryImport(ctx context.Context, selected rpc.DBListResult, adopting bool) (registryImportResult, error) {
+func (d *dbs) writeRegistryImport(ctx context.Context, selected registryInventory, adopting bool) (registryImportResult, error) {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
 		return registryImportResult{}, err

@@ -92,7 +92,7 @@
 	<div class="grid gap-px border bg-border sm:grid-cols-3">
 		<StatCard label="Failing checks" icon={Activity} value={failing} caption={`${st.checks.length} checks in total`} />
 		<StatCard label="Open incidents" icon={Bell} value={st.open_incidents.length} caption={st.channels === 0 ? 'No channel enabled: nobody is notified' : `${st.channels} ${st.channels === 1 ? 'channel' : 'channels'} enabled`} />
-		<StatCard label="Last check" icon={Clock} value={st.last_run ? ago(st.last_run) : undefined} unit={st.last_run ? 'ago' : undefined} caption={st.enabled ? `Every ${data.settings.interval_seconds} s` : 'Monitoring is turned off'} />
+		<StatCard label="Last check" icon={Clock} value={st.last_run ? ago(st.last_run) : 'No checks yet'} unit={st.last_run ? 'ago' : undefined} caption={st.enabled ? `Every ${data.settings.interval_seconds} s` : 'Monitoring is turned off'} />
 	</div>
 
 	<div class="mt-6 grid gap-6">

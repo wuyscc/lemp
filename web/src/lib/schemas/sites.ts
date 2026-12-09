@@ -86,6 +86,11 @@ export function suggestedUser(domain: string): string {
 	return 's_' + d.replace(/[^a-z0-9]/g, '_');
 }
 
+export function acmeEmailSchema(r: SiteRules) {
+	const email = new RegExp(`^[A-Za-z0-9._%+-]{1,64}@${r.domain_pattern}$`);
+	return z.string().max(254).refine((value) => email.test(value), 'Enter an email address with a lowercase domain.');
+}
+
 export function createSiteSchema(r: SiteRules) {
 	return z
 		.object({
@@ -95,10 +100,17 @@ export function createSiteSchema(r: SiteRules) {
 				.refine((v) => v === '' || /^[a-z][a-z0-9_-]{2,31}$/.test(v), 'use 3-32 lowercase letters, digits, _ or - (start with a letter)'),
 			php_version: z.string(),
 			root: rootSchema(r),
+			enable_https: z.boolean(),
+			https_email: z.string(),
 			redirects: redirectsSchema(r),
 			...authFields
 		})
-		.superRefine((v, ctx) => checkAuth(v, ctx, false, r));
+		.superRefine((v, ctx) => {
+			checkAuth(v, ctx, false, r);
+			if (v.enable_https && !acmeEmailSchema(r).safeParse(v.https_email.trim()).success) {
+				ctx.addIssue({ code: 'custom', path: ['https_email'], message: 'Enter an email address with a lowercase domain.' });
+			}
+		});
 }
 
 export function generalSchema(r: SiteRules) {
@@ -106,7 +118,6 @@ export function generalSchema(r: SiteRules) {
 	return z.object({
 		status: z.enum(['active', 'disabled']),
 		root: rootSchema(r),
-		ssl: z.boolean(),
 		monitor: z.boolean(),
 		monitor_path: z
 			.string()
@@ -139,7 +150,6 @@ export function siteBody(s: Site, patch: Record<string, unknown>) {
 		php_version: s.php_version,
 		root: s.root,
 		redirects: s.redirects,
-		ssl: s.ssl,
 		monitor: s.monitor,
 		monitor_path: s.monitor_path,
 		basic_auth: s.basic_auth ? { user: s.basic_auth.user, password: '' } : null,
@@ -157,7 +167,8 @@ export const SITE_FIELD_RENAMES: Record<string, string> = {
 	'basic_auth.user': 'auth_user',
 	'basic_auth.password': 'auth_password',
 	'pool.pm': 'pm',
-	'pool.max_children': 'max_children'
+	'pool.max_children': 'max_children',
+	'lets_encrypt.email': 'https_email'
 };
 
 const PHP_TAB_FIELDS = ['php_version', 'pm', 'max_children', 'ini'];

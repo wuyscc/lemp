@@ -8,7 +8,7 @@
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import { Pencil, Play, Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -64,6 +64,7 @@
 	const initial = { site_id: 0, schedule: '@daily', keep_last: 7, keep_days: 0, databases: [] as string[], encrypted: false, passphrase: '', target_id: null as number | null, keep_local: true, enabled: true };
 	const jf = superForm(defaults(initial, zod4(jobSch)), {
 		SPA: true,
+		invalidateAll: false,
 		dataType: 'json',
 		validators: zod4Client(jobSch),
 		resetForm: false,
@@ -79,7 +80,7 @@
 				return;
 			}
 			jobOpen = false;
-			await invalidateAll();
+			await invalidate('app:backups');
 			toast.success(wasEditing ? 'Backup job updated' : 'Backup job created');
 		}
 	});
@@ -139,7 +140,7 @@
 			toggleError = requestError(e);
 			toast.error(toggleError);
 		}
-		await invalidateAll();
+		await invalidate('app:backups');
 	}
 	async function runNow(j: BackupJob) {
 		toggleError = '';
@@ -150,7 +151,7 @@
 			toggleError = requestError(e);
 			toast.error(toggleError);
 		}
-		await invalidateAll();
+		await invalidate('app:backups');
 	}
 
 	let jobToDelete = $state<BackupJob | null>(null);
@@ -171,7 +172,7 @@
 			busy = false;
 		}
 		jobToDelete = null;
-		await invalidateAll();
+		await invalidate('app:backups');
 		toast.success(`Deleted backup job for ${domain}`);
 	}
 </script>

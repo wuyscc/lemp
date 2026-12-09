@@ -9,8 +9,8 @@
 	import Panel from '#lib/components/Panel.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
 	import { ApiError } from '#lib/api/client.js';
-	import { importSites, type Site } from '#lib/api/sites.js';
-	import { duration, toolLabel } from '#lib/api/tools.js';
+	import { HTTPS_STEP, importSites, pendingHTTPS, type Site } from '#lib/api/sites.js';
+	import { duration, getToolHTTPS, toolLabel, type ToolHTTPS } from '#lib/api/tools.js';
 	import { createJobPoller } from '#lib/jobs.svelte.js';
 
 	let { data } = $props();
@@ -30,6 +30,7 @@
 	let importing = $state(false);
 	let imported = $state<Site | null>(null);
 	let importError = $state('');
+ let httpsSetup = $state<ToolHTTPS | null>();
 
 	async function toBottom() {
 		await tick();
@@ -59,15 +60,30 @@
 		imported = null;
 		secret = null;
 		let active = true;
-		void poller.start(id).then((result) => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		httpsSetup = undefined;
+		async function refreshHTTPS() {
+			try {
+				const setup = await getToolHTTPS(id);
+				if (!active) return;
+				httpsSetup = setup;
+				if (setup && pendingHTTPS(setup.state)) timer = setTimeout(refreshHTTPS, 2000);
+			} catch {
+				if (active) timer = setTimeout(refreshHTTPS, 4000);
+			}
+		}
+		const initialHTTPS = refreshHTTPS();
+		void poller.start(id).then(async (result) => {
+			await initialHTTPS;
 			if (!active || result.kind === 'cancelled') return;
 			if (poller.secrets?.length) secret = { user: '', password: '', items: poller.secrets };
-			if (result.kind === 'ok' && sawRunning && result.status.domain && SITE_TOOLS.includes(result.status.tool)) {
+			if (result.kind === 'ok' && httpsSetup === null && sawRunning && result.status.domain && SITE_TOOLS.includes(result.status.tool)) {
 				void importSite();
 			}
 		});
 		return () => {
 			active = false;
+			clearTimeout(timer);
 			poller.cancel();
 		};
 	});
@@ -114,7 +130,7 @@
 
 {#if poller.result?.kind === 'gone'}
 	<Alert.Root class="justify-items-center gap-4 p-8 text-center text-sm">
-		<p>The helper no longer knows this job. Jobs are kept in memory only and are forgotten when the helper restarts.</p>
+		<p>Installer output is no longer available for this job.</p>
 		<Button variant="outline" href="/tools" class="h-9 text-[11px] tracking-[0.14em] uppercase">Back to Tools</Button>
 	</Alert.Root>
 {:else}
@@ -154,7 +170,7 @@
 				<Button variant="outline" size="icon-sm" aria-label="Scroll to bottom" onclick={toBottom} class="absolute right-3 bottom-3 bg-card"><ArrowDown /></Button>
 			</div>
 
-			{#if poller.job && SITE_TOOLS.includes(poller.job.tool) && poller.job.state === 'ok' && poller.job.domain}
+			{#if (!httpsSetup || httpsSetup.state === 'failed' && !httpsSetup.site_id) && poller.job && SITE_TOOLS.includes(poller.job.tool) && poller.job.state === 'ok' && poller.job.domain}
 				<Alert.Root role="status" layout="bar" class="text-sm">
 					{#if imported}
 						<p>{imported.domain} is in the panel.</p>
@@ -170,6 +186,15 @@
 			{/if}
 		</div>
 	</Panel>
+{/if}
+
+{#if httpsSetup}
+	<Alert.Root role="status" layout="bar" class="mt-4 text-sm">
+		<p>{httpsSetup.error || HTTPS_STEP[httpsSetup.state] || 'Site installed'}</p>
+		{#if httpsSetup.site_id}
+			<Button variant="outline" size="sm" href="/sites/{httpsSetup.site_id}?tab=network">Open site HTTPS settings</Button>
+		{/if}
+	</Alert.Root>
 {/if}
 
 <SecretDialog bind:secret />

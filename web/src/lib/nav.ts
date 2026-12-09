@@ -1,20 +1,24 @@
-/** `more` items live in the top bar's "More" menu: pages used less often than the rest. */
-export const nav = [
-	{ href: '/', label: 'Dashboard' },
-	{ href: '/sites', label: 'Sites' },
-	{ href: '/databases', label: 'Databases' },
-	{ href: '/certificates', label: 'Certificates' },
-	{ href: '/php', label: 'PHP' },
-	{ href: '/nginx', label: 'Nginx' },
-	{ href: '/services', label: 'Services' },
-	{ href: '/backups', label: 'Backups' },
-	{ href: '/tools', label: 'Tools' },
-	{ href: '/security', label: 'Security' },
-	{ href: '/logs', label: 'Logs', more: true },
-	{ href: '/cron', label: 'Cron', more: true },
-	{ href: '/monitoring', label: 'Monitoring', more: true },
-	{ href: '/files', label: 'Files', more: true }
-] as { href: string; label: string; more?: boolean }[];
+export const navGroups = [
+	{ items: [{ href: '/', label: 'Dashboard' }] },
+	{ label: 'Hosting', items: [
+		{ href: '/sites', label: 'Sites' },
+		{ href: '/certificates', label: 'Certificates' },
+		{ href: '/databases', label: 'Databases' },
+		{ href: '/files', label: 'Files' }
+	] },
+	{ label: 'Server', items: [
+		{ href: '/php', label: 'PHP' },
+		{ href: '/nginx', label: 'Nginx' },
+		{ href: '/services', label: 'Services' },
+		{ href: '/logs', label: 'Logs' }
+	] },
+	{ label: 'Operations', items: [
+		{ href: '/backups', label: 'Backups' },
+		{ href: '/cron', label: 'Cron' },
+		{ href: '/monitoring', label: 'Monitoring' },
+		{ href: '/tools', label: 'Tools' }
+	] },
+	{ items: [{ href: '/security', label: 'Security' }] }
+];
 
-export const primaryNav = nav.filter((n) => !n.more);
-export const moreNav = nav.filter((n) => n.more);
+export const nav = navGroups.flatMap((group) => group.items);

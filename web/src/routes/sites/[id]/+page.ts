@@ -1,10 +1,11 @@
+import { pageRequest } from '#lib/page-request.js';
+import type { PageLoadEvent } from './$types';
 import { getPhpInfo } from '#lib/api/php.js';
 import { getSite } from '#lib/api/sites.js';
 
-export async function load({ fetch, params }) {
-	const [site, php] = await Promise.all([
-		getSite(params.id, fetch),
-		getPhpInfo(fetch)
-	]);
-	return { site, php };
+async function getPage({ fetch, params }: PageLoadEvent) {
+	const php = getPhpInfo(fetch).catch(() => null);
+	return { site: await getSite(params.id, fetch), php };
 }
+
+export const load = (event: PageLoadEvent) => ({ request: pageRequest(getPage(event)) });

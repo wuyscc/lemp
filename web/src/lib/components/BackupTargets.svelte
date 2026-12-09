@@ -5,7 +5,7 @@
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, setError, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import { ListChecks, Pencil, Plus, ShieldCheck, Trash2, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -51,6 +51,7 @@
 	const schema = targetSchema(rules);
 	const tf = superForm(defaults(initial, zod4(schema)), {
 		SPA: true,
+		invalidateAll: false,
 		dataType: 'json',
 		validators: zod4Client(schema),
 		resetForm: false,
@@ -72,7 +73,7 @@
 				return;
 			}
 			open = false;
-			await invalidateAll();
+			await invalidate('app:backups');
 		}
 	});
 	const { form, errors, enhance, submitting, reset } = tf;
@@ -162,7 +163,7 @@
 			busy = false;
 		}
 		toDelete = null;
-		await invalidateAll();
+		await invalidate('app:backups');
 	}
 
 	const where = (t: BackupTarget) =>

@@ -4,7 +4,7 @@
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import { KeyRound, Plus, ShieldCheck, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -57,6 +57,7 @@
 	const createSchema = createUserSchema(boot, boot);
 	const create = superForm(defaults({ name: '', host: boot.hosts[0] ?? 'localhost', generate: true, password: '' }, zod4(createSchema)), {
 		SPA: true,
+		invalidateAll: false,
 		dataType: 'json',
 		validators: zod4Client(createSchema),
 		resetForm: false,
@@ -79,7 +80,7 @@
 			create.form.update((f) => ({ ...f, password: '' }), { taint: false });
 			if (u.password) secret = { user: `${u.name}@${u.host}`, password: u.password };
 			createOpen = false;
-			await invalidateAll();
+			await invalidate('app:database-registry');
 		}
 	});
 	const { form: cf, errors: ce, enhance: cenhance, submitting: csub } = create;
@@ -102,6 +103,7 @@
 	const pwSchema = setPasswordSchema(boot);
 	const pw = superForm(defaults({ generate: true, password: '' }, zod4(pwSchema)), {
 		SPA: true,
+		invalidateAll: false,
 		dataType: 'json',
 		validators: zod4Client(pwSchema),
 		resetForm: false,
@@ -119,7 +121,7 @@
 			pw.form.update((f) => ({ ...f, password: '' }), { taint: false });
 			if (u.password) secret = { user: `${u.name}@${u.host}`, password: u.password };
 			pwUser = null;
-			await invalidateAll();
+			await invalidate('app:database-registry');
 		}
 	});
 	const { form: pf, errors: pe, enhance: penhance, submitting: psub } = pw;
@@ -159,7 +161,7 @@
 			grantBusy = false;
 		}
 		grantUser = null;
-		await invalidateAll();
+		await invalidate('app:database-registry');
 	}
 
 	// --- adopt ---
@@ -172,7 +174,7 @@
 		const u = found.find((f) => f.id === id)?.user;
 		if (!u) return;
 		await adoptDbObject({ type: 'user', name: u.user, host: u.host });
-		await invalidateAll();
+		await invalidate('app:database-registry');
 	}
 
 	// --- delete ---
@@ -192,7 +194,7 @@
 			delBusy = false;
 		}
 		toDelete = null;
-		await invalidateAll();
+		await invalidate('app:database-registry');
 	}
 </script>
 

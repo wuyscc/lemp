@@ -374,6 +374,9 @@ func TestMonitorDiskAndCerts(t *testing.T) {
 func TestMonitorSiteProbe(t *testing.T) {
 	e := newMonTestEnv(t, true)
 	e.addSite(t, "up.example.com", true, "/health?x=1")
+	if _, err := e.db.Exec(`UPDATE sites SET https_port = 10443 WHERE domain = 'up.example.com'`); err != nil {
+		t.Fatal(err)
+	}
 	e.addSite(t, "five.example.com", false, "/")
 	e.addSite(t, "tls.example.com", true, "/")
 	e.addSite(t, "slow.example.com", true, "/")
@@ -423,7 +426,7 @@ func TestMonitorSiteProbe(t *testing.T) {
 		}
 	}
 	joined := strings.Join(seen, "\n")
-	if !strings.Contains(joined, "GET https://up.example.com/health?x=1") || strings.Contains(joined, "169.254") || strings.Contains(joined, "off.example.com") {
+	if !strings.Contains(joined, "GET https://up.example.com:10443/health?x=1") || strings.Contains(joined, "169.254") || strings.Contains(joined, "off.example.com") {
 		t.Errorf("requests:\n%s", joined)
 	}
 	for _, b := range e.hook.bodies {

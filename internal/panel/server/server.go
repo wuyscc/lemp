@@ -27,10 +27,11 @@ import (
 type Option func(*options)
 
 type options struct {
-	sealer   *secrets.Sealer
-	backups  *backups.Backups
-	monitor  *monitoring.Monitor
-	notifier *monitoring.Notifier
+	sealer      *secrets.Sealer
+	backups     *backups.Backups
+	monitor     *monitoring.Monitor
+	notifier    *monitoring.Notifier
+	httpsWorker context.Context
 }
 
 // WithSealer sets the secrets sealer shared across auth, backups and monitoring.
@@ -48,6 +49,9 @@ func WithMonitor(m *monitoring.Monitor) Option { return func(o *options) { o.mon
 // WithNotifier uses n for /api/v1/monitoring/channels and alert delivery.
 // Without it New builds one using the shared sealer and the system clock.
 func WithNotifier(n *monitoring.Notifier) Option { return func(o *options) { o.notifier = n } }
+
+// WithHTTPSWorker runs durable site HTTPS setup until ctx is cancelled.
+func WithHTTPSWorker(ctx context.Context) Option { return func(o *options) { o.httpsWorker = ctx } }
 
 // New builds the app. db holds panel state (sites, database registry); h is the root helper client.
 func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Option) *fiber.App {
@@ -113,6 +117,10 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Get("/security/sessions", sessionOnly, sec.listSessions)
 	v1.Delete("/security/sessions/:id", sessionOnly, sec.revokeSession)
 	st := &sites{db: db, env: e, h: h}
+	https := &httpsSetup{sites: st}
+	if o.httpsWorker != nil {
+		go https.run(o.httpsWorker)
+	}
 	v1.Get("/system/env", func(c fiber.Ctx) error {
 		ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 		defer cancel()
@@ -129,6 +137,9 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Post("/sites/import", st.importSites)
 	v1.Post("/sites", st.create)
 	v1.Get("/sites/:id", st.show)
+	v1.Get("/sites/:id/https", https.status)
+	v1.Post("/sites/:id/https", https.queue)
+	v1.Delete("/sites/:id/https", https.disable)
 	v1.Put("/sites/:id", st.update)
 	v1.Delete("/sites/:id", st.remove)
 	fm := &fileMgr{sites: st, h: h}
@@ -210,11 +221,12 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Get("/logs", lg.list)
 	v1.Get("/logs/:id", lg.tail)
 	v1.Get("/logs/:id/stream", lg.stream)
-	tl := newTools(e, h)
+	tl := newTools(e, h, https)
 	v1.Get("/tools", sessionOnly, tl.list)
 	v1.Post("/tools/:tool/run", sessionOnly, tl.run)
 	v1.Get("/tools/jobs", sessionOnly, tl.jobs)
 	v1.Get("/tools/jobs/:id", sessionOnly, tl.job)
+	v1.Get("/tools/jobs/:id/https", sessionOnly, tl.jobHTTPS)
 	mh := &monitorHandler{mon: o.monitor}
 	v1.Get("/monitoring/status", mh.status)
 	v1.Get("/monitoring/settings", mh.getSettings)

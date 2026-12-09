@@ -36,7 +36,7 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 		}
 		nextPHP = a.Vhost.PHP
 		a.Vhost.Adopt = a.Adopt
-		vhost, err = s.writeVhostSteps(*a.Vhost)
+		vhost, err = s.writeVhostSteps(ctx, *a.Vhost)
 	} else {
 		vhost, err = s.deleteVhostSteps(rpc.DeleteVhostArgs{Domain: a.Domain, Adopt: a.Adopt})
 	}
@@ -47,6 +47,9 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 		return nil, errf(rpc.CodeInvalidArgs, "pool does not match the site and vhost PHP version")
 	}
 	adapter := helperTxn{s: s, sitePHP: make(map[string]*state.PHP, 2)}
+	if a.Vhost != nil {
+		adapter.afterNginxReload = s.verifySitePorts(*a.Vhost)
+	}
 	var steps []txn.Step
 	var targets []string
 	if a.Pool != nil {

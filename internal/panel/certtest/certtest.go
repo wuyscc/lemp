@@ -128,6 +128,7 @@ type FakeCertbot struct {
 	Argv     [][]string    // every certbot argv
 	Inner    func(name string, args []string) ([]byte, error)
 	n        int
+	names    map[string][]string
 }
 
 func flagVal(args []string, flag string) string {
@@ -175,7 +176,21 @@ func (f *FakeCertbot) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 	}
 	k := ECKey(elliptic.P256())
 	now := time.Now()
-	leaf := f.CA.Leaf(k, []string{domain}, now.Add(-time.Minute), now.Add(validity))
+	names := []string{domain}
+	if len(args) > 0 && args[0] == "certonly" {
+		for i := 0; i+1 < len(args); i++ {
+			if args[i] == "-d" && args[i+1] != domain {
+				names = append(names, args[i+1])
+			}
+		}
+		if f.names == nil {
+			f.names = make(map[string][]string)
+		}
+		f.names[domain] = names
+	} else if len(f.names[domain]) > 0 {
+		names = f.names[domain]
+	}
+	leaf := f.CA.Leaf(k, names, now.Add(-time.Minute), now.Add(validity))
 	f.n++
 	os.MkdirAll(live, 0o755)
 	os.MkdirAll(arch, 0o755)

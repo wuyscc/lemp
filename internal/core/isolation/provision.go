@@ -34,6 +34,11 @@ type Provisioner struct {
 // StateProvisioning; Activate marks it done. An empty wantUser picks a name.
 // A failure leaves no account and no entry behind.
 func (p Provisioner) Provision(ctx context.Context, domain, wantUser string) (Entry, Paths, error) {
+	return p.ProvisionForCreation(ctx, domain, wantUser, "")
+}
+
+// ProvisionForCreation can recover the account prepared for the same panel request.
+func (p Provisioner) ProvisionForCreation(ctx context.Context, domain, wantUser, key string) (Entry, Paths, error) {
 	fail := func(err error) (Entry, Paths, error) { return Entry{}, Paths{}, err }
 	paths, err := PathsFor(p.Root, domain)
 	if err != nil {
@@ -42,12 +47,28 @@ func (p Provisioner) Provision(ctx context.Context, domain, wantUser string) (En
 	if wantUser != "" && !ValidUser(wantUser) {
 		return fail(fmt.Errorf("invalid user name %q", wantUser))
 	}
+	if key != "" && !ValidCreationKey(key) {
+		return fail(errors.New("invalid site creation key"))
+	}
 	reg := RegistryAt(p.Root)
 	old, registered, err := reg.Get(domain)
 	if err != nil {
 		return fail(err)
 	}
-	if old.State == StateActive {
+	if key != "" && old.CreationKey == key && old.State == StateActive {
+		if wantUser != "" && old.User != wantUser {
+			return fail(fmt.Errorf("site account was already prepared with user %s", old.User))
+		}
+		owns, err := p.ownsAccount(old)
+		if err != nil {
+			return fail(err)
+		}
+		if !owns {
+			return fail(fmt.Errorf("site account %s no longer matches the registry", old.User))
+		}
+		return old, paths, nil
+	}
+	if old.State == StateActive || registered && old.CreationKey != key {
 		return fail(fmt.Errorf("%s is already an isolated site", domain))
 	}
 	if err := checkNoCode(paths.Code); err != nil {
@@ -68,8 +89,8 @@ func (p Provisioner) Provision(ctx context.Context, domain, wantUser string) (En
 	}
 	// Registered before useradd: this reserves the name against another run,
 	// and a killed run leaves a trace to clean up.
-	e := Entry{Domain: domain, ID: id, User: name, State: StateProvisioning}
-	if err := reg.Put(e); err != nil {
+	e := Entry{Domain: domain, ID: id, User: name, State: StateProvisioning, CreationKey: key}
+	if err := reg.reserve(e); err != nil {
 		return fail(err)
 	}
 	if err := sys.CreateSystemUser(ctx, p.Runner, name, paths.Base); err != nil {

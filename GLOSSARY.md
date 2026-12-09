@@ -10,5 +10,6 @@
 - **Legacy PHP** — a PHP version past upstream support. Installation requires a verified package recipe and explicit operator acknowledgement.
 - **Isolated site** — a site with its own system account and directory tree. An isolated PHP site also has its own PHP-FPM pool.
 - **Serving configuration** — the nginx vhost, optional HTTP authentication, and optional PHP-FPM pool that make an **isolated site** available over HTTP or HTTPS.
+- **Site HTTPS setup** — the process of finding or obtaining a certificate and enabling HTTPS in an **isolated site**’s **Serving configuration**. It can start during site creation, during an application install, or from an existing site.
 - **Managed site schedule** — a recurring task configured by meow for an **isolated site**, such as the Laravel scheduler or a script scheduled in the panel.
 - **Database registry** — the databases, accounts identified by username and host, and grants that the panel can manage. The ownership ledger records which live objects meow owns.

@@ -1831,7 +1831,7 @@
      "sites"
     ],
     "summary": "Create a site (vhost and PHP-FPM pool)",
-    "description": "422 nginx_test_failed / php_test_failed mean the change was rolled back.",
+    "description": "422 nginx_test_failed / php_test_failed mean the serving change was rolled back. If the host change succeeds but the panel record cannot be saved, retry creation for the same domain.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -1881,6 +1881,9 @@
      },
      "409": {
       "$ref": "#/components/responses/Conflict"
+     },
+     "500": {
+      "description": "site_record_pending: the host change succeeded. Retry creation for the same domain to save the panel record."
      },
      "502": {
       "$ref": "#/components/responses/BadGateway"
@@ -2165,6 +2168,166 @@
      },
      "404": {
       "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/sites/{id}/https": {
+   "get": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "Read site HTTPS setup and certificate status",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "HTTPS setup state and installed certificate metadata",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "$ref": "#/components/schemas/SiteHTTPSSetup"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "Queue HTTPS setup for an active site",
+    "description": "Uses an existing usable certificate or issues one with Certbot. Supply the contact email if issuance is needed. Progress is available from GET on this route.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string",
+          "format": "email"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Setup queued",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "$ref": "#/components/schemas/SiteHTTPSSetup"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "Turn off site HTTPS and keep the installed certificate",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "HTTPS turned off",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "$ref": "#/components/schemas/SiteHTTPSSetup"
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
      },
      "422": {
       "$ref": "#/components/responses/Unprocessable"
@@ -3065,16 +3228,25 @@
            "properties": {
             "data": {
              "type": "object",
-             "required": ["versions"],
+             "required": [
+              "versions"
+             ],
              "properties": {
               "versions": {
                "type": "array",
                "items": {
                 "type": "object",
-                "required": ["version"],
+                "required": [
+                 "version"
+                ],
                 "properties": {
-                 "version": {"type": "string"},
-                 "eol": {"type": "string", "description": "End of upstream support date, when known"}
+                 "version": {
+                  "type": "string"
+                 },
+                 "eol": {
+                  "type": "string",
+                  "description": "End of upstream support date, when known"
+                 }
                 }
                }
               }
@@ -3090,7 +3262,9 @@
      "401": {
       "$ref": "#/components/responses/Unauthorized"
      },
-     "502": {"description": "Repository verification failed"}
+     "502": {
+      "description": "Repository verification failed"
+     }
     }
    }
   },
@@ -3106,10 +3280,17 @@
       "application/json": {
        "schema": {
         "type": "object",
-        "required": ["version"],
+        "required": [
+         "version"
+        ],
         "properties": {
-         "version": {"type": "string"},
-         "allow_eol": {"type": "boolean", "description": "Explicit acknowledgement required for a verified end-of-life release"}
+         "version": {
+          "type": "string"
+         },
+         "allow_eol": {
+          "type": "boolean",
+          "description": "Explicit acknowledgement required for a verified end-of-life release"
+         }
         }
        }
       }
@@ -4342,6 +4523,14 @@
       }
      },
      {
+      "name": "filter[domain]",
+      "in": "query",
+      "description": "Comma-separated exact certificate domains, matched case-insensitively before pagination.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
       "name": "filter[source]",
       "in": "query",
       "description": "acme or custom",
@@ -4400,7 +4589,7 @@
      "certificates"
     ],
     "summary": "Issue a Let's Encrypt certificate (HTTP-01)",
-    "description": "The domain needs a site (panel or installer vhost). Runs `certbot certonly --webroot` through the helper, so certbot stays the only ACME client and renews the certificate (its timer; the panel's scheduler also calls `certbot renew`). The certificate is attached to a site by saving it with `ssl: true`. 422 certbot_missing when certbot is not installed (run `meow ssl DOMAIN` once), custom_exists when an uploaded certificate exists for the domain. Runs synchronously and can take a while.",
+    "description": "The domain needs a site (panel or installer vhost). Runs `certbot certonly --webroot` through the helper, so certbot stays the only ACME client and renews the certificate (its timer; the panel's scheduler also calls `certbot renew`). The certificate is attached to a site by saving it with `ssl: true`. 422 certbot_missing when certbot is not installed (install the certbot package), custom_exists when an uploaded certificate exists for the domain. Runs synchronously and can take a while.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -6152,6 +6341,57 @@
      },
      "422": {
       "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/tools/jobs/{id}/https": {
+   "get": {
+    "tags": [
+     "tools"
+    ],
+    "summary": "Read the site HTTPS setup requested with an application installer job",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "HTTPS setup state, or null if HTTPS was not requested",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "oneOf": [
+            {
+             "$ref": "#/components/schemas/ToolHTTPSSetup"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
      }
     }
    }
@@ -8366,6 +8606,18 @@
         }
        }
       }
+     },
+     "http_port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 80
+     },
+     "https_port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 443
      }
     }
    },
@@ -8402,7 +8654,7 @@
      },
      "ssl": {
       "type": "boolean",
-      "description": "Serve the domain's certificate over HTTPS; needs an installed certificate (422 no_certificate). Send the site's current value on update"
+      "description": "Serve the domain's certificate over HTTPS. Requires an installed certificate. Omit on update to keep the current setting."
      },
      "basic_auth": {
       "oneOf": [
@@ -8453,6 +8705,33 @@
      "reset_edited": {
       "type": "boolean",
       "description": "Discard hand edits of the vhost and render it from the template again"
+     },
+     "http_port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 80,
+      "description": "Default 80 on creation. Omit on update to keep the stored port."
+     },
+     "https_port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 443,
+      "description": "Default 443 on creation. Omit on update to keep the stored port."
+     },
+     "lets_encrypt": {
+      "type": "object",
+      "description": "Queue Let’s Encrypt after creating an active HTTP site. Accepted on POST only.",
+      "properties": {
+       "email": {
+        "type": "string",
+        "format": "email"
+       }
+      },
+      "required": [
+       "email"
+      ]
      }
     },
     "required": [
@@ -8655,7 +8934,9 @@
      },
      "current_ini": {
       "type": "object",
-      "additionalProperties": { "type": "string" },
+      "additionalProperties": {
+       "type": "string"
+      },
       "description": "Current FPM values for the managed settings when available."
      },
      "ini": {
@@ -9581,6 +9862,18 @@
      "reason": {
       "type": "string",
       "description": "Why it cannot be imported"
+     },
+     "http_port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 80
+     },
+     "https_port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 443
      }
     }
    },
@@ -9771,6 +10064,19 @@
        "type": "string"
       },
       "description": "php_set: KEY to VALUE, keys from the tool's `settings` fields, e.g. {\"upload_max_filesize\":\"128M\"}"
+     },
+     "lets_encrypt": {
+      "type": "object",
+      "description": "For WordPress and Laravel, import the new site and queue Let’s Encrypt after installation.",
+      "properties": {
+       "email": {
+        "type": "string",
+        "format": "email"
+       }
+      },
+      "required": [
+       "email"
+      ]
      }
     }
    },
@@ -10553,6 +10859,71 @@
       "description": "The warning's text for the UI (empty when there is no warning)."
      }
     }
+   },
+   "SiteHTTPSSetup": {
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "idle",
+       "queued",
+       "issuing",
+       "activating",
+       "ready",
+       "failed"
+      ]
+     },
+     "error": {
+      "type": "string"
+     },
+     "certificate": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/Certificate"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "can_activate": {
+      "type": "boolean",
+      "description": "An installed certificate is current and covers the site hostnames."
+     }
+    },
+    "required": [
+     "state",
+     "certificate",
+     "can_activate"
+    ]
+   },
+   "ToolHTTPSSetup": {
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "waiting_for_app",
+       "idle",
+       "queued",
+       "issuing",
+       "activating",
+       "ready",
+       "failed"
+      ]
+     },
+     "error": {
+      "type": "string"
+     },
+     "site_id": {
+      "type": "integer",
+      "description": "The site ID once the application has been imported."
+     }
+    },
+    "required": [
+     "state"
+    ]
    }
   }
  }

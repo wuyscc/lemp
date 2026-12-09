@@ -92,7 +92,14 @@ func helperErr(err error) error {
 		return api.FieldErr("domain", "folder in /meow already has files; move or delete them first")
 	case rpc.CodeUserTaken:
 		return api.FieldErr("user", "system user name is already taken")
-	case rpc.CodeInvalidArgs, rpc.CodePathEscape:
+	case rpc.CodeCertUnusable, rpc.CodeAppURL:
+		return api.Err(fiber.StatusUnprocessableEntity, he.Code, he.Message)
+	case rpc.CodeInvalidArgs:
+		if he.Field == "http_port" || he.Field == "https_port" {
+			return api.FieldErr(he.Field, he.Message)
+		}
+		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")
+	case rpc.CodePathEscape:
 		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")
 	}
 	return api.Err(fiber.StatusBadGateway, "helper_failed", "the privileged helper failed to apply the change")

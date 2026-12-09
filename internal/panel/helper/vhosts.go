@@ -86,6 +86,7 @@ func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error)
 // scanned turns a parsed installer vhost into an import candidate.
 func (s *Server) scanned(domain string, v site.Vhost, e isolation.Entry, paths isolation.Paths, inventory phpInventory) rpc.ScannedSite {
 	c := site.ScanImportableAt(domain, v, paths.Code, inventory.has)
+	http, https := site.Ports(v.HTTPPort, v.HTTPSPort)
 	return rpc.ScannedSite{
 		Domain:     c.Domain,
 		User:       e.User,
@@ -94,6 +95,8 @@ func (s *Server) scanned(domain string, v site.Vhost, e isolation.Entry, paths i
 		PHP:        c.PHP,
 		Root:       c.Root,
 		SSL:        c.SSL,
+		HTTPPort:   http,
+		HTTPSPort:  https,
 		Importable: c.Importable,
 		Reason:     c.Reason,
 	}

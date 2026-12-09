@@ -261,6 +261,16 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 		}
 		args = []string{"certonly", "--webroot", "-w", webroot, "--cert-name", domain, "-d", domain, "--non-interactive",
 			"--agree-tos", "--keep-until-expiring", "--config-dir", s.cfg.LEDir}
+		vhost, _, err := s.existing(domain)
+		if err != nil {
+			return nil, err
+		}
+		if alias := "www." + domain; vhost.HasName(alias) {
+			args = append(args, "-d", alias)
+			if ok && !certificateCovers(info, alias) {
+				args = append(args, "--expand")
+			}
+		}
 		if email == "" {
 			email = s.stateEmail()
 		}
@@ -270,11 +280,12 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 			args = append(args, "--register-unsafely-without-email")
 		}
 	}
+	if err := s.ensureReloadHook(); err != nil {
+		log.Printf("helper: certbot reload hook: %v", err)
+		return nil, errf(rpc.CodeCertUnusable, "Could not install the Certbot renewal hook. Check the permissions of the Certbot configuration directory.")
+	}
 	if err := s.certbot(ctx, args); err != nil {
 		return nil, err
-	}
-	if !renew {
-		s.ensureReloadHook()
 	}
 	info, _, ok, err = s.lookupCert(domain)
 	if err != nil {
@@ -348,27 +359,29 @@ func (s *Server) stateEmail() string {
 
 // ensureReloadHook installs the installer's certbot deploy hook (same path
 // and content as `meow ssl`) unless it exists, so renewals reload nginx.
-func (s *Server) ensureReloadHook() {
+func (s *Server) ensureReloadHook() error {
 	r, err := os.OpenRoot(s.cfg.LEDir)
 	if err != nil {
-		return
+		return err
 	}
 	defer r.Close()
-	if _, err := r.Lstat(reloadHook); err == nil {
-		return
+	if st, err := r.Lstat(reloadHook); err == nil {
+		if !st.Mode().IsRegular() || st.Mode().Perm()&0o100 == 0 {
+			return errors.New("renewal hook is not a regular executable file")
+		}
+		return nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	if err := r.MkdirAll(path.Dir(reloadHook), 0o755); err != nil {
-		log.Printf("helper: certbot reload hook: %v", err)
-		return
+		return err
 	}
-	f, err := r.OpenFile(reloadHook, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	d, err := r.OpenRoot(path.Dir(reloadHook))
 	if err != nil {
-		log.Printf("helper: certbot reload hook: %v", err)
-		return
+		return err
 	}
-	defer f.Close()
-	f.WriteString("#!/bin/sh\nsystemctl reload nginx\n")
-	f.Chmod(0o755)
+	defer d.Close()
+	return sys.WriteFileRoot(d, path.Base(reloadHook), []byte("#!/bin/sh\nsystemctl reload nginx\n"), 0o755, -1, -1)
 }
 
 // readLive parses certbot's certificate for domain (live/<domain>/fullchain.pem,
@@ -487,6 +500,27 @@ func certNames(root, dir string) []string {
 	return out
 }
 
+func (s *Server) certGet(_ context.Context, raw json.RawMessage) (any, error) {
+	a, err := decodeArgs[rpc.DomainArgs](raw)
+	if err != nil {
+		return nil, err
+	}
+	if !rpc.ValidDomain(a.Domain) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+	}
+	info, _, ok, err := s.lookupCert(a.Domain)
+	if err != nil || !ok {
+		return rpc.CertGetResult{}, err
+	}
+	vhost, _, err := s.existing(a.Domain)
+	if err != nil {
+		return nil, err
+	}
+	alias := "www." + a.Domain
+	coversSite := certificateCovers(info, a.Domain) && (!vhost.HasName(alias) || certificateCovers(info, alias))
+	return rpc.CertGetResult{Certificate: &info, CoversSite: coversSite}, nil
+}
+
 func (s *Server) certList(ctx context.Context, raw json.RawMessage) (any, error) {
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
@@ -515,4 +549,14 @@ func (s *Server) certList(ctx context.Context, raw json.RawMessage) (any, error)
 		}
 	}
 	return out, nil
+}
+
+func certificateCovers(info rpc.CertInfo, host string) bool {
+	_, rest, _ := strings.Cut(host, ".")
+	for _, name := range info.Names {
+		if strings.EqualFold(name, host) || rest != "" && strings.EqualFold(name, "*."+rest) {
+			return true
+		}
+	}
+	return false
 }

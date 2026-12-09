@@ -2,6 +2,7 @@ package isolation
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -74,6 +75,30 @@ func TestRemoteProvisionWithUser(t *testing.T) {
 	args := r.cmds[0].Args
 	if len(args) < len(wantTail) || !slices.Equal(args[len(args)-len(wantTail):], wantTail) {
 		t.Errorf("args = %v, want tail %v", args, wantTail)
+	}
+}
+
+func TestRemoteProvisionResumesAccountWithCreationKey(t *testing.T) {
+	const domain = "a.example.com"
+	key := rand.Text()
+	entry := Entry{Domain: domain, CreationKey: key, User: "shop", State: StateActive}
+	payload, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &recordingRunner{res: sys.Result{Stdout: payload}}
+	remote := Remote{Runner: r}
+	got, _, err := remote.ProvisionForCreation(context.Background(), domain, "shop", key)
+	if err != nil || got != entry {
+		t.Fatalf("resume: %+v, %v", got, err)
+	}
+	args := r.cmds[0].Args
+	wantTail := []string{domain, "--user", "shop", "--creation-key", key}
+	if len(args) < len(wantTail) || !slices.Equal(args[len(args)-len(wantTail):], wantTail) {
+		t.Errorf("args = %v, want tail %v", args, wantTail)
+	}
+	if _, _, err := remote.ProvisionForCreation(context.Background(), domain, "shop", rand.Text()); err == nil {
+		t.Fatal("accepted an account entry for a different creation")
 	}
 }
 

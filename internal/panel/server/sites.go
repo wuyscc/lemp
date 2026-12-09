@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"path"
 	"regexp"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"golang.org/x/crypto/bcrypt"
 
+	coresite "meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
@@ -36,7 +36,11 @@ type Site struct {
 	Root        string         `json:"root"`
 	DocRoot     string         `json:"doc_root"`
 	Redirects   []rpc.Redirect `json:"redirects"`
-	SSL         bool           `json:"ssl"`          // serve the domain's certificate over HTTPS
+	SSL         bool           `json:"ssl"`
+	HTTPPort    int            `json:"http_port"`
+	HTTPSPort   int            `json:"https_port"`
+	AppType     string         `json:"-"`
+	AppOrigin   string         `json:"-"`
 	Imported    bool           `json:"imported"`     // installer vhost adopted as is; the first save re-renders it
 	BasicAuth   *siteAuth      `json:"basic_auth"`   // null = off
 	Monitor     bool           `json:"monitor"`      // opt-in uptime probe of the site's own domain
@@ -80,7 +84,10 @@ type siteReq struct {
 	PHPVersion  string         `json:"php_version" validate:"max=8"`
 	Root        string         `json:"root" validate:"site_root"`
 	Redirects   []redirectReq  `json:"redirects" validate:"dive"`
-	SSL         bool           `json:"ssl"`
+	SSL         *bool          `json:"ssl"`
+	HTTPPort    *int           `json:"http_port"`
+	HTTPSPort   *int           `json:"https_port"`
+	LetsEncrypt *httpsRequest  `json:"lets_encrypt" validate:"omitempty"`
 	Monitor     bool           `json:"monitor"`
 	MonitorPath string         `json:"monitor_path" validate:"omitempty,monitor_path"` // "" = /
 	BasicAuth   *basicAuthReq  `json:"basic_auth"`
@@ -97,7 +104,7 @@ type sites struct {
 	mu  sync.Mutex // serialises mutations so DB and helper state stay in step
 }
 
-const siteCols = `id, domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at`
+const siteCols = `id, domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at`
 
 var siteSort = []string{"domain", "status", "php_version", "created_at", "updated_at"}
 
@@ -106,7 +113,7 @@ func (s *sites) scan(row interface{ Scan(...any) error }) (*Site, error) {
 	var redirects, user, ini, snips string
 	var created, updated int64
 	err := row.Scan(&st.ID, &st.Domain, &st.User, &st.Dir, &st.Status, &st.PHPVersion, &st.Root, &redirects, &user, &st.authHash,
-		&st.Pool.PM, &st.Pool.MaxChildren, &ini, &st.SSL, &st.Imported, &st.Monitor, &st.MonitorPath, &snips, &created, &updated)
+		&st.Pool.PM, &st.Pool.MaxChildren, &ini, &st.SSL, &st.Imported, &st.Monitor, &st.MonitorPath, &snips, &st.HTTPPort, &st.HTTPSPort, &st.AppType, &st.AppOrigin, &created, &updated)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +209,7 @@ func (s *sites) show(c fiber.Ctx) error {
 // the stored site on update (for the kept password hash).
 func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	var bad []api.FieldError
-	st := &Site{Domain: in.Domain, Status: in.Status, PHPVersion: in.PHPVersion, Root: in.Root, SSL: in.SSL,
+	st := &Site{Domain: in.Domain, Status: in.Status, PHPVersion: in.PHPVersion, Root: in.Root,
 		Monitor: in.Monitor, MonitorPath: in.MonitorPath, resetEdited: in.ResetEdited, Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
 	if st.Status == "" {
 		st.Status = "active"
@@ -210,7 +217,10 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	if st.MonitorPath == "" {
 		st.MonitorPath = "/"
 	}
+	st.HTTPPort, st.HTTPSPort = coresite.Ports(0, 0)
 	if prev != nil {
+		st.HTTPPort, st.HTTPSPort, st.AppType, st.AppOrigin = prev.HTTPPort, prev.HTTPSPort, prev.AppType, prev.AppOrigin
+		st.SSL = prev.SSL
 		st.ID, st.CreatedAt = prev.ID, prev.CreatedAt
 		st.User, st.Dir = prev.User, prev.Dir
 		st.Snippets = prev.Snippets
@@ -219,6 +229,28 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 		}
 	} else {
 		st.User = in.User
+	}
+	if in.SSL != nil {
+		st.SSL = *in.SSL
+	}
+	if in.HTTPPort != nil {
+		st.HTTPPort = *in.HTTPPort
+	}
+	if in.HTTPSPort != nil {
+		st.HTTPSPort = *in.HTTPSPort
+	}
+	if field, msg := coresite.PortError(st.HTTPPort, st.HTTPSPort); field != "" {
+		bad = append(bad, api.FieldError{Field: field, Message: msg})
+	}
+	if in.LetsEncrypt != nil {
+		switch {
+		case prev != nil:
+			bad = append(bad, api.FieldError{Field: "lets_encrypt", Message: "use the site HTTPS setup endpoint"})
+		case st.Status != "active" || st.SSL:
+			bad = append(bad, api.FieldError{Field: "lets_encrypt", Message: "requires an active site with HTTPS setup pending"})
+		case !rpc.ValidEmail(in.LetsEncrypt.Email):
+			bad = append(bad, api.FieldError{Field: "lets_encrypt.email", Message: "must be a valid email address"})
+		}
 	}
 	if st.PHPVersion != "" && !s.hasPHP(st.PHPVersion) {
 		bad = append(bad, api.FieldError{Field: "php_version", Message: "is not installed"})
@@ -267,6 +299,9 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	if len(bad) > 0 {
 		return nil, &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed", Fields: bad}
 	}
+	if st.Status == "active" {
+		st.recordAppOrigin()
+	}
 	return st, nil
 }
 
@@ -294,55 +329,6 @@ func (s *sites) create(c fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: st})
 }
 
-func (s *sites) createSite(in siteReq) (*Site, error) {
-	st, err := s.build(in, nil)
-	if err != nil {
-		return nil, err
-	}
-	return mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
-		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM sites WHERE domain = ?`, st.Domain).Scan(&n); err != nil {
-			return nil, err
-		}
-		if n > 0 {
-			return nil, &api.Error{Status: fiber.StatusConflict, Code: "conflict", Message: "a site with this domain already exists",
-				Fields: []api.FieldError{{Field: "domain", Message: "already exists"}}}
-		}
-		var id int64
-		plan := newStepPlan(ctx, helperErr)
-		plan.call("create site account "+st.Domain,
-			func(ctx context.Context) error {
-				info, err := s.h.CreateSite(ctx, rpc.SiteCreateArgs{Domain: st.Domain, User: st.User})
-				if err != nil {
-					return err
-				}
-				st.User = info.User
-				st.Dir = info.Dir
-				return nil
-			},
-			func(ctx context.Context) error {
-				return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain})
-			})
-		plan.do("insert site row", func() error {
-			now := time.Now().Unix()
-			res, err := s.db.ExecContext(ctx, `INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
-			if err == nil {
-				id, err = res.LastInsertId()
-			}
-			return err
-		}, func(ctx context.Context) error {
-			_, err := s.db.ExecContext(ctx, `DELETE FROM sites WHERE id = ?`, id)
-			return err
-		})
-		s.planTransition(plan, nil, st)
-		if err := plan.run(); err != nil {
-			return nil, err
-		}
-		return s.get(strconv.FormatInt(id, 10))
-	})
-}
-
 func (s *sites) update(c fiber.Ctx) error {
 	in, err := api.Bind[siteReq](c)
 	if err != nil {
@@ -353,46 +339,6 @@ func (s *sites) update(c fiber.Ctx) error {
 		return err
 	}
 	return api.OK(c, st)
-}
-
-func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
-	return mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
-		prev, err := s.get(id)
-		if err != nil {
-			return nil, err
-		}
-		st, err := s.build(in, prev)
-		if err != nil {
-			return nil, err
-		}
-		plan := newStepPlan(ctx, helperErr)
-		if prev.PHPVersion != st.PHPVersion && cronCount(s.db, prev.ID) > 0 {
-			cj := &cronJobs{sites: s, h: s.h}
-			if entries, err := cj.load(prev); err == nil && len(entries) > 0 {
-				es := make([]rpc.CronEntry, 0, len(entries))
-				for _, e := range entries {
-					es = append(es, rpc.CronEntry{Schedule: e.Schedule, Kind: e.Kind, Script: e.Script, Enabled: e.Enabled})
-				}
-				plan.call("update cron php "+st.Domain,
-					func(ctx context.Context) error {
-						return s.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: st.Domain, PHP: st.PHPVersion, Entries: es})
-					},
-					func(ctx context.Context) error {
-						return s.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: prev.Domain, PHP: prev.PHPVersion, Entries: es})
-					})
-			}
-		}
-		servingChanged := s.planTransition(plan, prev, st)
-		plan.do("update site row", func() error {
-			_, err := s.db.Exec(`UPDATE sites SET domain = ?, user = ?, dir = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
-		pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, updated_at = ? WHERE id = ?`, append(s.values(st), time.Now().Unix(), prev.ID)...)
-			return siteRecordError(st.Domain, "update", servingChanged, err)
-		}, nil)
-		if err := plan.run(); err != nil {
-			return nil, err
-		}
-		return s.get(id)
-	})
 }
 
 // importable lists the installer's vhosts the panel does not manage yet.
@@ -453,57 +399,64 @@ func (s *sites) importSites(c fiber.Ctx) error {
 
 func (s *sites) importScanned(domains []string) ([]*Site, error) {
 	return mutateResult(&s.mu, func(ctx context.Context) ([]*Site, error) {
-		cands, err := s.importable(ctx)
-		if err != nil {
-			return nil, err
-		}
-		byDomain := map[string]rpc.ScannedSite{}
-		for _, c := range cands {
-			byDomain[c.Domain] = c
-		}
-		var bad []api.FieldError
-		seen := map[string]bool{}
-		for i, d := range domains {
-			if c, ok := byDomain[d]; !ok || !c.Importable || seen[d] {
-				bad = append(bad, api.FieldError{Field: fmt.Sprintf("domains[%d]", i), Message: "is not an importable installer site"})
-			}
-			seen[d] = true
-		}
-		if len(bad) > 0 {
-			return nil, &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed", Fields: bad}
-		}
-		tx, err := s.db.Begin()
-		if err != nil {
-			return nil, err
-		}
-		defer tx.Rollback()
-		now := time.Now().Unix()
-		for _, d := range domains {
-			c := byDomain[d]
-			dir := c.Dir
-			if dir == "" {
-				dir = path.Join("/meow", d)
-			}
-			st := &Site{Domain: d, User: c.User, Dir: dir, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
-				Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
-			if _, err := tx.Exec(`INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
-				return nil, err
-			}
-		}
-		if err := tx.Commit(); err != nil {
-			return nil, err
-		}
-		out := make([]*Site, 0, len(domains))
-		for _, d := range domains {
-			st, err := s.scan(s.db.QueryRow(`SELECT `+siteCols+` FROM sites WHERE domain = ?`, d))
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, st)
-		}
-		return out, nil
+		return s.importScannedLocked(ctx, domains)
 	})
+}
+
+func (s *sites) importScannedLocked(ctx context.Context, domains []string) ([]*Site, error) {
+	cands, err := s.importable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byDomain := map[string]rpc.ScannedSite{}
+	for _, c := range cands {
+		byDomain[c.Domain] = c
+	}
+	var bad []api.FieldError
+	seen := map[string]bool{}
+	for i, d := range domains {
+		if c, ok := byDomain[d]; !ok || !c.Importable || seen[d] {
+			bad = append(bad, api.FieldError{Field: fmt.Sprintf("domains[%d]", i), Message: "is not an importable installer site"})
+		}
+		seen[d] = true
+	}
+	if len(bad) > 0 {
+		return nil, &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed", Fields: bad}
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	for _, d := range domains {
+		c := byDomain[d]
+		dir := c.Dir
+		if dir == "" {
+			dir = path.Join("/meow", d)
+		}
+		st := &Site{Domain: d, User: c.User, Dir: dir, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
+			Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
+		st.HTTPPort, st.HTTPSPort = coresite.Ports(c.HTTPPort, c.HTTPSPort)
+		st.AppType = c.Type
+		st.recordAppOrigin()
+		if _, err := tx.Exec(`INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	out := make([]*Site, 0, len(domains))
+	for _, d := range domains {
+		st, err := s.scan(s.db.QueryRow(`SELECT `+siteCols+` FROM sites WHERE domain = ?`, d))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, nil
 }
 
 // remove deletes the vhost and pool; the site's files under sites_root stay.
@@ -514,33 +467,6 @@ func (s *sites) remove(c fiber.Ctx) error {
 	return api.OK(c, fiber.Map{})
 }
 
-func (s *sites) deleteSite(id string) error {
-	return mutate(&s.mu, func(ctx context.Context) error {
-		prev, err := s.get(id)
-		if err != nil {
-			return err
-		}
-		hadCron := cronCount(s.db, prev.ID) > 0
-		plan := newStepPlan(ctx, helperErr)
-		s.planTransition(plan, prev, nil)
-		plan.call("remove site account "+prev.Domain,
-			func(ctx context.Context) error {
-				return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: prev.Domain})
-			}, nil)
-		plan.do("delete site row", func() error {
-			_, err := s.db.Exec(`DELETE FROM sites WHERE id = ?`, prev.ID)
-			return siteRecordError(prev.Domain, "delete", true, err)
-		}, nil)
-		if err := plan.run(); err != nil {
-			return err
-		}
-		if hadCron {
-			dropCron(ctx, s.h, prev)
-		}
-		return nil
-	})
-}
-
 func (s *sites) values(st *Site) []any {
 	r, _ := json.Marshal(st.Redirects)
 	i, _ := json.Marshal(st.Ini)
@@ -549,52 +475,7 @@ func (s *sites) values(st *Site) []any {
 	if st.BasicAuth != nil {
 		user = st.BasicAuth.User
 	}
-	return []any{st.Domain, st.User, st.Dir, st.Status, st.PHPVersion, st.Root, string(r), user, st.authHash, st.Pool.PM, st.Pool.MaxChildren, string(i), st.SSL, st.Imported, st.Monitor, st.MonitorPath, string(sn)}
-}
-
-// files reports what an active site needs: a vhost and maybe a pool. An
-// imported site's vhost is the installer's, and it runs on the installer's
-// shared pool: the panel manages neither until the site is saved.
-func files(st *Site) (vhost bool, php string) {
-	if st == nil || st.Status != "active" {
-		return false, ""
-	}
-	return true, st.PHPVersion
-}
-
-// planTransition hands the desired configuration to the helper, which owns
-// validation, reload ordering and rollback of the host artifacts.
-func (s *sites) planTransition(plan *stepPlan, old, next *Site) bool {
-	wasServing, previousPHP := files(old)
-	serving, php := files(next)
-	if !wasServing && !serving {
-		return false
-	}
-	a := rpc.SiteServingArgs{PreviousPHP: previousPHP, Adopt: old != nil && old.Imported}
-	if serving {
-		a.Domain = next.Domain
-		vhost := vhostArgs(next, php, false)
-		a.Vhost = &vhost
-		if php != "" {
-			pool := poolArgs(next, php)
-			a.Pool = &pool
-		}
-	} else {
-		a.Domain = old.Domain
-	}
-	plan.call("apply serving configuration for "+a.Domain, func(ctx context.Context) error {
-		return s.h.ApplySiteServing(ctx, a)
-	}, nil)
-	return true
-}
-
-func siteRecordError(domain, operation string, changed bool, err error) error {
-	if err == nil || !changed {
-		return err
-	}
-	log.Printf("save panel record after site %s %s: %v", operation, domain, err)
-	return api.Err(fiber.StatusInternalServerError, "site_record_pending",
-		"The host change succeeded, but the panel could not save the site record. Retry the "+operation+".")
+	return []any{st.Domain, st.User, st.Dir, st.Status, st.PHPVersion, st.Root, string(r), user, st.authHash, st.Pool.PM, st.Pool.MaxChildren, string(i), st.SSL, st.Imported, st.Monitor, st.MonitorPath, string(sn), st.HTTPPort, st.HTTPSPort, st.AppType, st.AppOrigin}
 }
 
 func poolArgs(st *Site, php string) rpc.PoolArgs {
@@ -604,7 +485,7 @@ func poolArgs(st *Site, php string) rpc.PoolArgs {
 // vhostArgs is what the helper needs to render a site's vhost.
 func vhostArgs(st *Site, php string, adopt bool) rpc.VhostArgs {
 	a := rpc.VhostArgs{Domain: st.Domain, PHP: php, Root: st.Root, Redirects: st.Redirects, SSL: st.SSL, Adopt: adopt,
-		ResetEdited: st.resetEdited, Snippets: snippetNames(st.Snippets)}
+		ResetEdited: st.resetEdited, HTTPPort: st.HTTPPort, HTTPSPort: st.HTTPSPort, AppType: st.AppType, Snippets: snippetNames(st.Snippets)}
 	if st.BasicAuth != nil {
 		a.BasicAuth = &rpc.BasicAuth{User: st.BasicAuth.User, Hash: st.authHash}
 	}
@@ -629,4 +510,10 @@ func snippetNames(l []SiteSnippet) []string {
 		out = append(out, s.Name)
 	}
 	return out
+}
+
+func (s *Site) recordAppOrigin() {
+	if s.AppType == "wordpress" || s.AppType == "laravel" {
+		s.AppOrigin = coresite.Origin(s.Domain, s.SSL, s.HTTPPort, s.HTTPSPort)
+	}
 }

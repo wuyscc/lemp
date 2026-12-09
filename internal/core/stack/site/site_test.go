@@ -14,7 +14,7 @@ func TestHeaderParseRoundTrip(t *testing.T) {
 	conf := Header("wordpress", "8.3", "/var/www/a.com") + "server {\n    server_name a.com www.a.com;\n    root /var/www/a.com/public;\n    listen 443 ssl;\n}\n"
 	v := Parse(conf)
 	want := Vhost{Meow: true, Managed: true, Type: "wordpress", PHP: "8.3", Base: "/var/www/a.com",
-		Names: []string{"a.com", "www.a.com"}, DocRoot: "/var/www/a.com/public", SSL: true}
+		Names: []string{"a.com", "www.a.com"}, DocRoot: "/var/www/a.com/public", SSL: true, HTTPPort: 80, HTTPSPort: 443}
 	if !reflect.DeepEqual(v, want) {
 		t.Fatalf("%+v", v)
 	}

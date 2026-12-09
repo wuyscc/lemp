@@ -376,9 +376,9 @@ type stubAccounts struct {
 	removed     int
 }
 
-func (s *stubAccounts) Provision(ctx context.Context, domain, wantUser string) (isolation.Entry, isolation.Paths, error) {
+func (s *stubAccounts) ProvisionForCreation(ctx context.Context, domain, wantUser, key string) (isolation.Entry, isolation.Paths, error) {
 	s.provisioned++
-	return s.inner.Provision(ctx, domain, wantUser)
+	return s.inner.ProvisionForCreation(ctx, domain, wantUser, key)
 }
 
 func (s *stubAccounts) Remove(ctx context.Context, domain string) error {

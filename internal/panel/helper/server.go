@@ -251,6 +251,7 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionCertRenew:  s.certRenew,
 		rpc.ActionCertUpload: s.certUpload,
 		rpc.ActionCertRemove: s.certRemove,
+		rpc.ActionCertGet:    s.certGet,
 		rpc.ActionCertList:   s.certList,
 
 		rpc.ActionLogList: s.logList,

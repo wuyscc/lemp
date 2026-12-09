@@ -45,7 +45,6 @@ const (
 var Types = map[string]bool{"php": true, "static": true, "wordpress": true, "laravel": true}
 
 var (
-	listenSSLRe  = regexp.MustCompile(`(?m)^\s*listen\s[^;]*\b443\b[^;]*\bssl\b`)
 	docRootRe    = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+$`)
 	relDocRootRe = regexp.MustCompile(RelDocRootPattern)
 	digitsRe     = regexp.MustCompile(`^[0-9]+$`)
@@ -65,13 +64,16 @@ type Vhost struct {
 	Managed bool // carries ManagedMark (also when UserEdited)
 	// UserEdited: the mark says a person owns the content now; a panel
 	// re-render would destroy their edits, so it is refused.
-	UserEdited bool
-	Type       string
-	PHP        string
-	Base       string   // "# root:" value, "" if absent
-	Names      []string // first server_name
-	DocRoot    string   // first root directive
-	SSL        bool
+	UserEdited     bool
+	Type           string
+	PHP            string
+	Base           string   // "# root:" value, "" if absent
+	Names          []string // first server_name
+	DocRoot        string   // first root directive
+	SSL            bool
+	HTTPPort       int
+	HTTPSPort      int
+	AmbiguousPorts bool
 }
 
 // Parse reads the header and the first server_name / root of conf.
@@ -98,11 +100,20 @@ func Parse(conf string) Vhost {
 		switch {
 		case len(f) > 1 && f[0] == "server_name" && v.Names == nil:
 			v.Names = f[1:]
-		case len(f) == 2 && f[0] == "root" && v.DocRoot == "":
+		case len(f) == 2 && f[0] == "root" && v.DocRoot == "" && !strings.HasSuffix(f[1], "/var/lib/meow-lemp/acme"):
 			v.DocRoot = f[1]
 		}
 	}
-	v.SSL = listenSSLRe.MatchString(conf)
+	listeners := Listeners(conf)
+	if len(listeners) > 0 {
+		v.HTTPPort, v.HTTPSPort, v.AmbiguousPorts = VhostPorts(listeners)
+	}
+	for _, l := range listeners {
+		v.SSL = v.SSL || l.TLS
+		if !v.Managed && v.HTTPPort != DefaultHTTPPort && l.Port == DefaultHTTPPort && !l.TLS {
+			v.AmbiguousPorts = true
+		}
+	}
 	return v
 }
 
@@ -373,6 +384,8 @@ func ScanImportableAt(domain string, v Vhost, siteBase string, hasPHP func(strin
 	inside = inside && (rel == "" || rel[0] == '/')
 	rel = strings.TrimPrefix(rel, "/")
 	switch {
+	case v.AmbiguousPorts:
+		sc.Reason = "HTTP and HTTPS listener ports need manual review"
 	case base != siteBase:
 		sc.Reason = "site directory is outside the site folder"
 	case !inside || !ValidDocRoot(doc):

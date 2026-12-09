@@ -10,7 +10,9 @@ package helper
 import (
 	"context"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -23,6 +25,7 @@ import (
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
+	"meow/internal/core/txn"
 	"meow/internal/panel/certtest"
 	"meow/internal/panel/helper/rpc"
 )
@@ -282,4 +285,100 @@ func TestRealNginxFileEditor(t *testing.T) {
 	wantCode(t, do(s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: d}), "")
 	wantCode(t, do(s, rpc.ActionNginxSnippetRemove, rpc.NginxSnippetArgs{Domain: d, Name: "gzip"}), "")
 	liveNginxOK(t)
+}
+
+func TestRealNginxCustomSitePorts(t *testing.T) {
+	s := realNginxServer(t)
+	const host = "ports.example.com"
+	const challenge = "/.well-known/acme-challenge/meow-test"
+	certDir := filepath.Join(s.cfg.CertDir, host)
+	docRoot := "/var/www/" + host
+	challengePath := filepath.Join("/var/lib/meow-lemp/acme", challenge)
+	for _, dir := range []string{certDir, docRoot, filepath.Dir(challengePath)} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chain, key := certtest.Pair(host)
+	for path, content := range map[string]string{
+		filepath.Join(certDir, "fullchain.pem"): chain,
+		filepath.Join(certDir, "privkey.pem"):   key,
+		filepath.Join(docRoot, "index.html"):    "custom TLS listener",
+		challengePath:                           "ACME token",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Remove(path) })
+	}
+
+	args := rpc.VhostArgs{Domain: host, HTTPPort: 18080, HTTPSPort: 18443, SSL: true}
+	if err := s.checkSiteListeners(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	conf, err := site.RenderPanelVhost(site.PanelVhostData{
+		Domain: host, Names: host, HTTPPort: args.HTTPPort, HTTPSPort: args.HTTPSPort,
+		CertDir: certDir, DocRoot: docRoot, AccessLog: "off", ErrorLog: "/var/log/nginx/error.log",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The production log format is defined by the installer, outside this template.
+	conf = strings.ReplaceAll(conf, "access_log off meow_json buffer=32k flush=5s;", "access_log off;")
+	name := host + ".conf"
+	adapter := helperTxn{s: s, afterNginxReload: s.verifySitePorts(args)}
+	if err := adapter.transact(t.Context(), []txn.Step{s.put(s.cfg.NginxDir, name, conf, 0o644, -1)}, "nginx"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Remove(filepath.Join(s.cfg.NginxDir, name)); err != nil {
+			t.Error(err)
+		}
+	})
+	certPool := x509.NewCertPool()
+	certPool.AppendCertsFromPEM([]byte(chain))
+	client := &http.Client{
+		Transport: &http.Transport{ForceAttemptHTTP2: true, DisableKeepAlives: true, TLSClientConfig: &tls.Config{
+			ServerName: host, RootCAs: certPool, MinVersion: tls.VersionTLS12,
+		}},
+		Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	defer client.CloseIdleConnections()
+	check := func(url string, expectedStatus, expectedProtocol int, location, body string) {
+		t.Helper()
+		var last string
+		for i := 0; i < 30; i++ {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Host = host
+			res, err := client.Do(req)
+			if err != nil {
+				last = err.Error()
+			} else {
+				raw, err := io.ReadAll(res.Body)
+				res.Body.Close()
+				if err == nil && res.StatusCode == expectedStatus && res.ProtoMajor == expectedProtocol &&
+					res.Header.Get("Location") == location && strings.Contains(string(raw), body) {
+					return
+				}
+				last = res.Proto + " " + res.Status + " " + res.Header.Get("Location") + " " + string(raw)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Errorf("%s returned %s", url, last)
+	}
+	check("http://127.0.0.1"+challenge, 200, 1, "", "ACME token")
+	check("http://127.0.0.1/", 404, 1, "", "")
+	check("http://127.0.0.1:18080/?q=1", 301, 1, "https://"+host+":18443/?q=1", "")
+	check("https://127.0.0.1:18443/", 200, 2, "", "custom TLS listener")
+
+	// Another site can share the HTTP listener but cannot use it for TLS.
+	if err := s.checkSiteListeners(t.Context(), rpc.VhostArgs{Domain: "other.example.com", HTTPPort: 18080}); err != nil {
+		t.Errorf("same protocol should share the port: %v", err)
+	}
+	if err := s.checkSiteListeners(t.Context(), rpc.VhostArgs{Domain: "other.example.com", HTTPSPort: 18080, SSL: true}); err == nil {
+		t.Error("mixed protocols on the same port were accepted")
+	}
 }

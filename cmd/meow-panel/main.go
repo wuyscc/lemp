@@ -94,7 +94,7 @@ func serve() {
 	mon := monitoring.NewMonitor(db, h, e, ntf, time.Now)
 	go mon.RunScheduler(ctx, 10*time.Second)
 	go server.RunAuditPruner(ctx, db, 24*time.Hour, time.Now)
-	log.Fatal(server.New(a, e, db, h, server.WithSealer(sealer), server.WithBackups(bk), server.WithMonitor(mon), server.WithNotifier(ntf)).Listen(*listen))
+	log.Fatal(server.New(a, e, db, h, server.WithSealer(sealer), server.WithBackups(bk), server.WithMonitor(mon), server.WithNotifier(ntf), server.WithHTTPSWorker(ctx)).Listen(*listen))
 }
 
 // initAdmin creates the initial panel admin user in panel.db when no users

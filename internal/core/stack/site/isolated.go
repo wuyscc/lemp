@@ -101,9 +101,9 @@ func (m *Manager) requireIsolation() error {
 	return nil
 }
 
-func (m *Manager) provisionSite(ctx context.Context, domain, user string) (isolatedCreation, error) {
+func (m *Manager) provisionSite(ctx context.Context, domain, user, key string) (isolatedCreation, error) {
 	accounts := m.accounts()
-	entry, paths, err := accounts.Provision(ctx, domain, user)
+	entry, paths, err := accounts.ProvisionForCreation(ctx, domain, user, key)
 	if err != nil {
 		return isolatedCreation{}, err
 	}
@@ -144,34 +144,43 @@ func (c *isolatedCreation) abort(ctx context.Context, cause error) error {
 // logrotate configuration, then activates the registry entry. It leaves no
 // vhost or PHP pool behind.
 func (m *Manager) Prepare(ctx context.Context, domain, wantUser string) (isolation.Entry, isolation.Paths, error) {
+	entry, paths, _, err := m.PrepareForCreation(ctx, domain, wantUser, "")
+	return entry, paths, err
+}
+
+// PrepareForCreation also reports whether an earlier call prepared this account.
+func (m *Manager) PrepareForCreation(ctx context.Context, domain, wantUser, key string) (isolation.Entry, isolation.Paths, bool, error) {
 	if err := m.requireIsolation(); err != nil {
-		return isolation.Entry{}, isolation.Paths{}, err
+		return isolation.Entry{}, isolation.Paths{}, false, err
 	}
 	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
-		return isolation.Entry{}, isolation.Paths{}, err
+		return isolation.Entry{}, isolation.Paths{}, false, err
 	}
-	creation, err := m.provisionSite(ctx, domain, wantUser)
+	creation, err := m.provisionSite(ctx, domain, wantUser, key)
 	if err != nil {
-		return isolation.Entry{}, isolation.Paths{}, err
+		return isolation.Entry{}, isolation.Paths{}, false, err
+	}
+	if creation.entry.State == isolation.StateActive {
+		return creation.entry, creation.paths, true, nil
 	}
 	if err := creation.repair(ctx); err != nil {
-		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
+		return isolation.Entry{}, isolation.Paths{}, false, creation.abort(ctx, err)
 	}
 	writeLogrotate, err := creation.logrotateStep()
 	if err != nil {
-		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
+		return isolation.Entry{}, isolation.Paths{}, false, creation.abort(ctx, err)
 	}
 	undo, _, err := writeLogrotate()
 	if err != nil {
-		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
+		return isolation.Entry{}, isolation.Paths{}, false, creation.abort(ctx, err)
 	}
 	if err := creation.activate(); err != nil {
 		if undo != nil {
 			err = errors.Join(err, undo())
 		}
-		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
+		return isolation.Entry{}, isolation.Paths{}, false, creation.abort(ctx, err)
 	}
-	return creation.entry, creation.paths, nil
+	return creation.entry, creation.paths, false, nil
 }
 
 // Release removes a site's PHP pools, vhost (if ours), logrotate config, cron
@@ -276,7 +285,7 @@ func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, ph
 			return AddResult{}, err
 		}
 	}
-	creation, err := m.provisionSite(ctx, domain, opts.User)
+	creation, err := m.provisionSite(ctx, domain, opts.User, "")
 	if err != nil {
 		return AddResult{}, err
 	}

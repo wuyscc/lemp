@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"text/template"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -81,8 +82,15 @@ func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string, p
 		redirects[i] = site.PanelVhostRedirect{From: r.From, To: r.To, Code: r.Code}
 	}
 	snippets, httpSnippets := s.snippetIncludes(a.Domain, a.Snippets)
+	typ := site.TypeFor(a.PHP, prev)
+	if a.PHP != "" && (a.AppType == "wordpress" || a.AppType == "laravel") {
+		typ = a.AppType
+	}
 	data := site.PanelVhostData{
-		Header:       site.Header(site.TypeFor(a.PHP, prev), a.PHP, paths.Code),
+		HTTPPort:     a.HTTPPort,
+		HTTPSPort:    a.HTTPSPort,
+		AppType:      typ,
+		Header:       site.Header(typ, a.PHP, paths.Code),
 		Domain:       a.Domain,
 		Names:        names,
 		DocRoot:      docRoot,
@@ -122,14 +130,15 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	change, err := s.writeVhostSteps(a)
+	change, err := s.writeVhostSteps(ctx, a)
 	if err != nil {
 		return nil, err
 	}
-	return struct{}{}, s.transact(ctx, change.steps, "nginx")
+	adapter := helperTxn{s: s, afterNginxReload: s.verifySitePorts(a)}
+	return struct{}{}, adapter.transact(ctx, change.steps, "nginx")
 }
 
-func (s *Server) writeVhostSteps(a rpc.VhostArgs) (vhostChange, error) {
+func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostChange, error) {
 	if err := checkVhost(a); err != nil {
 		return vhostChange{}, err
 	}
@@ -151,17 +160,30 @@ func (s *Server) writeVhostSteps(a rpc.VhostArgs) (vhostChange, error) {
 	if err := mayReplace(prev, exists, a.Adopt, a.ResetEdited); err != nil {
 		return vhostChange{}, err
 	}
+	if err := s.checkSiteListeners(ctx, a); err != nil {
+		return vhostChange{}, err
+	}
 	certDir := ""
 	if a.SSL {
 		if s.cfg.CertDir == "" {
 			return vhostChange{}, errf(rpc.CodeInvalidArgs, "certificates not configured")
 		}
-		_, dir, ok, err := s.lookupCert(a.Domain)
+		info, dir, ok, err := s.lookupCert(a.Domain)
 		if err != nil {
 			return vhostChange{}, err
 		}
 		if !ok {
 			return vhostChange{}, errf(rpc.CodeNoCert, "ssl needs an installed certificate")
+		}
+		if a.CheckCertificate {
+			now := time.Now()
+			if now.Before(info.NotBefore) || !now.Before(info.NotAfter) {
+				return vhostChange{}, errf(rpc.CodeCertUnusable, "The installed certificate is outside its validity period. Renew or replace it before enabling HTTPS.")
+			}
+			alias := "www." + a.Domain
+			if !certificateCovers(info, a.Domain) || prev.HasName(alias) && !certificateCovers(info, alias) {
+				return vhostChange{}, errf(rpc.CodeCertUnusable, "The certificate must cover the site domain and its configured www alias.")
+			}
 		}
 		certDir = dir
 	}
@@ -180,7 +202,11 @@ func (s *Server) writeVhostSteps(a rpc.VhostArgs) (vhostChange, error) {
 		auth = s.put(s.cfg.HtpasswdDir, a.Domain, line, 0o640, s.cfg.WebGID)
 	}
 	vhost := s.put(s.cfg.NginxDir, a.Domain+".conf", conf, 0o644, -1)
-	return vhostChange{steps: []txn.Step{s.prepareDocRoot(paths.Code, a.Root, e.UID), auth, vhost}, previousPHP: prev.PHP}, nil
+	steps := []txn.Step{s.prepareDocRoot(paths.Code, a.Root, e.UID), auth, vhost}
+	if app := s.siteURLStep(ctx, a, prev, e, paths); app != nil {
+		steps = append(steps, app)
+	}
+	return vhostChange{steps: steps, previousPHP: prev.PHP}, nil
 }
 
 func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, error) {

@@ -383,15 +383,20 @@ func TestProvisionUndoesAfterCancel(t *testing.T) {
 func TestProvisionFailingUseraddDeletesNoAccount(t *testing.T) {
 	h := newFakeHost(t)
 	p := h.paths(t)
-	h.On("useradd --system --user-group --home-dir "+p.Base+" --no-create-home --shell /usr/sbin/nologin shop",
-		sys.Result{}, errors.New("boom"))
-	if _, _, err := h.provisioner().Provision(context.Background(), testDomain, "shop"); err == nil {
-		t.Fatal("Provision succeeded")
+	cmd := "useradd --system --user-group --home-dir " + p.Base + " --no-create-home --shell /usr/sbin/nologin shop"
+	const diagnostic = "useradd: cannot lock /etc/passwd; try again later."
+	h.On(cmd, sys.Result{Stderr: []byte(strings.Repeat("x", 5000) + "\n" + diagnostic)}, errors.New("exit status 1"))
+	if _, _, err := h.provisioner().Provision(context.Background(), testDomain, "shop"); err == nil || !strings.Contains(err.Error(), diagnostic) || len(err.Error()) > 4200 {
+		t.Fatalf("expected bounded useradd stderr, got %v", err)
 	}
 	if h.ran("userdel") || h.ran("chown") {
 		t.Errorf("commands: %v", h.Lines())
 	}
 	assertNotRegistered(t, h.root)
+	h.On(cmd, sys.Result{}, nil)
+	if e, _, err := h.provisioner().Provision(context.Background(), testDomain, "shop"); err != nil || e.User != "shop" {
+		t.Fatalf("retry = %+v, %v", e, err)
+	}
 }
 
 // The name can be taken between the check and useradd. That account is not

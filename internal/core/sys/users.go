@@ -3,9 +3,12 @@ package sys
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/user"
 	"strconv"
+	"strings"
 )
 
 // RunnerFunc adapts a function to the Runner interface.
@@ -46,7 +49,14 @@ func CreateSystemUser(ctx context.Context, r Runner, name, home string) error {
 		args = append(args, "--home-dir", home)
 	}
 	args = append(args, "--no-create-home", "--shell", "/usr/sbin/nologin", name)
-	_, err := r.Run(ctx, Cmd{Name: "useradd", Args: args})
+	res, err := r.Run(ctx, Cmd{Name: "useradd", Args: args, Stdout: io.Discard})
+	if err != nil {
+		const limit = 4096
+		stderr := res.Stderr[max(0, len(res.Stderr)-limit):]
+		if msg := strings.TrimSpace(string(stderr)); msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+	}
 	return err
 }
 

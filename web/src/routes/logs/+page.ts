@@ -1,5 +1,9 @@
-import { orHelperError } from '#lib/api/client.js';
-import { listLogs, type LogFile } from '#lib/api/system.js';
+import { pageRequest } from '#lib/page-request.js';
+import type { PageLoadEvent } from './$types';
+import { listLogs } from '#lib/api/system.js';
 
-export const load = ({ fetch }) =>
-	orHelperError(async () => ({ logs: await listLogs(fetch) }), { logs: [] as LogFile[] });
+async function getPage({ fetch }: PageLoadEvent) {
+	return { logs: await listLogs(fetch) };
+}
+
+export const load = (event: PageLoadEvent) => ({ request: pageRequest(getPage(event)) });

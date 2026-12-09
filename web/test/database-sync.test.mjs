@@ -3,14 +3,22 @@ import { after, before, test } from 'node:test';
 import { createServer } from 'vite';
 
 let server;
-let load;
+let loadLayout;
+let loadPage;
+const load = async ({ fetch, url }) => {
+	const layout = loadLayout({ fetch, depends: () => {} });
+	const result = await loadPage({ fetch, url, parent: async () => layout }).request;
+	assert.equal(result.error, null);
+	return result.value;
+};
 
 before(async () => {
 	server = await createServer({
 		server: { middlewareMode: true, ws: false },
 		appType: 'custom'
 	});
-	({ load } = await server.ssrLoadModule('/src/routes/databases/+page.ts'));
+	({ load: loadLayout } = await server.ssrLoadModule('/src/routes/databases/+layout.ts'));
+	({ load: loadPage } = await server.ssrLoadModule('/src/routes/databases/+page.ts'));
 });
 
 after(async () => {
@@ -72,4 +80,22 @@ test('a registry write error still allows read-only discovery', async () => {
 	assert.deepEqual(page.databases, [{ id: 1 }]);
 	assert.deepEqual(page.live, inventory);
 	assert.equal(page.syncError, 'internal error');
+});
+
+test('filters and tabs reuse the entry sync result', async () => {
+	let syncs = 0;
+	const fetch = async (path) => {
+		if (path === '/api/v1/db-server') return Response.json({ data: { engine: 'mariadb' } });
+		if (path === '/api/v1/db-server/sync') {
+			syncs++;
+			return Response.json({ data: { databases: [], users: [], grants: [] } });
+		}
+		return Response.json({ data: [], meta: { total: 0 } });
+	};
+	const layout = loadLayout({ fetch, depends: () => {} });
+	for (const query of ['', '?q=existing', '?tab=users', '?tab=users&sort=-name&page=2']) {
+		const result = await loadPage({ fetch, url: new URL('http://localhost/databases' + query), parent: async () => layout }).request;
+		assert.equal(result.error, null);
+	}
+	assert.equal(syncs, 1);
 });

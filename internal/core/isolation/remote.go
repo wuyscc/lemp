@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -14,7 +15,7 @@ const defaultMeowBin = "/usr/local/bin/meow"
 
 // Accounts creates and removes the system account and folder tree of one site.
 type Accounts interface {
-	Provision(ctx context.Context, domain, wantUser string) (Entry, Paths, error)
+	ProvisionForCreation(ctx context.Context, domain, wantUser, key string) (Entry, Paths, error)
 	Remove(ctx context.Context, domain string) error
 }
 
@@ -41,6 +42,10 @@ func (r Remote) runner() sys.Runner {
 
 // Provision creates the site account and folder tree outside the caller's sandbox.
 func (r Remote) Provision(ctx context.Context, domain, wantUser string) (Entry, Paths, error) {
+	return r.ProvisionForCreation(ctx, domain, wantUser, "")
+}
+
+func (r Remote) ProvisionForCreation(ctx context.Context, domain, wantUser, key string) (Entry, Paths, error) {
 	paths, err := PathsFor(r.Root, domain)
 	if err != nil {
 		return Entry{}, Paths{}, err
@@ -52,6 +57,12 @@ func (r Remote) Provision(ctx context.Context, domain, wantUser string) (Entry, 
 	if wantUser != "" {
 		args = append(args, "--user", wantUser)
 	}
+	if key != "" {
+		if !ValidCreationKey(key) {
+			return Entry{}, Paths{}, errors.New("invalid site creation key")
+		}
+		args = append(args, "--creation-key", key)
+	}
 	res, err := r.runner().Run(ctx, sys.Cmd{Name: "systemd-run", Args: args})
 	if err != nil {
 		return Entry{}, Paths{}, remoteErr(res, err)
@@ -59,6 +70,9 @@ func (r Remote) Provision(ctx context.Context, domain, wantUser string) (Entry, 
 	var e Entry
 	if err := json.Unmarshal(bytes.TrimSpace(res.Stdout), &e); err != nil {
 		return Entry{}, Paths{}, fmt.Errorf("decode account entry: %w", err)
+	}
+	if key != "" && (e.Domain != domain || e.CreationKey != key) {
+		return Entry{}, Paths{}, errors.New("account entry does not match the site creation")
 	}
 	return e, paths, nil
 }

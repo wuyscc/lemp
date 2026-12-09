@@ -9,4 +9,4 @@
 	}: WithElementRef<HTMLAttributes<HTMLDivElement>> = $props();
 </script>
 
-<div bind:this={ref} data-slot="skeleton" class={cn('animate-pulse bg-muted', className)} {...restProps}></div>
+<div bind:this={ref} data-slot="skeleton" aria-hidden="true" class={cn('motion-safe:animate-pulse bg-muted', className)} {...restProps}></div>

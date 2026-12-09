@@ -67,7 +67,7 @@ func (s *Server) phpService(ver string) string {
 
 func (s *Server) txn() *txn.Txn {
 	t := helperTxn{s: s}
-	return txn.New(t, nil, t, t)
+	return txn.New(t, nil, t, &t)
 }
 
 func (s *Server) accounts() isolation.Accounts {
@@ -130,22 +130,25 @@ func (s *Server) siteCreate(ctx context.Context, raw json.RawMessage) (any, erro
 	if a.User != "" && !isolation.ValidUser(a.User) {
 		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "user", Message: "invalid system user name"}
 	}
+	if a.CreationKey != "" && !isolation.ValidCreationKey(a.CreationKey) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid site creation key")
+	}
 	if !s.isolationHost().Enabled() {
 		return nil, errf(rpc.CodeIsolationOff, "run 'sudo meow install' first")
 	}
-	e, paths, err := s.siteManager().Prepare(ctx, a.Domain, a.User)
+	e, paths, reused, err := s.siteManager().PrepareForCreation(ctx, a.Domain, a.User, a.CreationKey)
 	if err != nil {
 		msg := err.Error()
 		switch {
 		case strings.Contains(msg, "is not empty"):
 			return nil, &rpc.Error{Code: rpc.CodeSiteFilesExist, Field: "domain", Message: msg}
-		case strings.Contains(msg, "is already taken"), strings.Contains(msg, "already belongs to"):
+		case strings.Contains(msg, "is already taken"), strings.Contains(msg, "already belongs to"), strings.Contains(msg, "already prepared with user"):
 			return nil, &rpc.Error{Code: rpc.CodeUserTaken, Field: "user", Message: msg}
 		default:
 			return nil, errf(rpc.CodeExecFailed, msg)
 		}
 	}
-	return rpc.SiteInfo{Domain: e.Domain, User: e.User, Dir: paths.Base}, nil
+	return rpc.SiteInfo{Domain: e.Domain, User: e.User, Dir: paths.Base, Reused: reused}, nil
 }
 
 func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -155,6 +158,18 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	}
 	if !rpc.ValidDomain(a.Domain) {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+	}
+	if a.CreationKey != "" {
+		if !isolation.ValidCreationKey(a.CreationKey) {
+			return nil, errf(rpc.CodeInvalidArgs, "invalid site creation key")
+		}
+		entry, ok, err := isolation.RegistryAt(s.cfg.Root).Get(a.Domain)
+		if err != nil {
+			return nil, errf(rpc.CodeIO, err.Error())
+		}
+		if !ok || entry.CreationKey != a.CreationKey {
+			return struct{}{}, nil
+		}
 	}
 	if err := s.siteManager().Release(ctx, a.Domain); err != nil {
 		return nil, errf(rpc.CodeExecFailed, err.Error())

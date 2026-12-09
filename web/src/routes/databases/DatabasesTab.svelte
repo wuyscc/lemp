@@ -5,7 +5,7 @@
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -34,6 +34,7 @@
 	const schema = createDbSchema(boot);
 	const { form, errors, enhance, submitting, reset } = superForm(defaults({ name: '', charset: defaultCharset, collation: boot.charsets[defaultCharset]?.[0] ?? '' }, zod4(schema)), {
 		SPA: true,
+		invalidateAll: false,
 		dataType: 'json',
 		validators: zod4Client(schema),
 		resetForm: false,
@@ -47,7 +48,7 @@
 				return;
 			}
 			createOpen = false;
-			await invalidateAll();
+			await invalidate('app:database-registry');
 		}
 	});
 	$effect(() => {
@@ -80,7 +81,7 @@
 			delBusy = false;
 		}
 		toDelete = null;
-		await invalidateAll();
+		await invalidate('app:database-registry');
 	}
 	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
@@ -91,7 +92,7 @@
 	);
 	async function adopt(name: string) {
 		await adoptDbObject({ type: 'database', name });
-		await invalidateAll();
+		await invalidate('app:database-registry');
 	}
 </script>
 

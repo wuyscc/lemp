@@ -1,10 +1,13 @@
 package helper
 
 import (
+	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 
 	"meow/internal/core/stack/nginx/snippets"
+	"meow/internal/core/stack/site"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -16,6 +19,15 @@ var bcryptRe = regexp.MustCompile(`^\$2[aby]\$(?:0[4-9]|[12][0-9]|3[01])\$[./A-Z
 func validPM(pm string) bool { return slices.Contains(rpc.PMs, pm) }
 
 func checkVhost(a rpc.VhostArgs) error {
+	if field, msg := site.PortError(site.Ports(a.HTTPPort, a.HTTPSPort)); field != "" {
+		return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: field, Message: msg}
+	}
+	if a.PreviousAppOrigin != "" && !validAppOrigin(a.PreviousAppOrigin, a.Domain) {
+		return errf(rpc.CodeInvalidArgs, "invalid previous application origin")
+	}
+	if a.AppType != "" && !site.Types[a.AppType] {
+		return errf(rpc.CodeInvalidArgs, "unknown site type")
+	}
 	switch {
 	case !rpc.ValidDomain(a.Domain):
 		return errf(rpc.CodeInvalidArgs, "invalid domain")
@@ -56,4 +68,16 @@ func checkPool(a rpc.PoolArgs) error {
 		return errf(rpc.CodeInvalidArgs, "ini "+k+" "+m)
 	}
 	return nil
+}
+
+func validAppOrigin(v, domain string) bool {
+	u, err := url.Parse(v)
+	if err != nil || u.Hostname() != domain || u.Scheme != "http" && u.Scheme != "https" {
+		return false
+	}
+	if u.Port() == "" {
+		return v == u.Scheme+"://"+domain
+	}
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port > 0 && port <= 65535 && v == u.Scheme+"://"+domain+":"+strconv.Itoa(port)
 }

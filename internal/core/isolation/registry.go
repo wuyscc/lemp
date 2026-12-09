@@ -16,12 +16,13 @@ import (
 
 // Entry is one isolated site.
 type Entry struct {
-	Domain string `json:"domain"`
-	ID     string `json:"id"`
-	User   string `json:"user"`
-	UID    int    `json:"uid"`
-	GID    int    `json:"gid"`
-	State  string `json:"state"`
+	Domain      string `json:"domain"`
+	ID          string `json:"id"`
+	User        string `json:"user"`
+	UID         int    `json:"uid"`
+	GID         int    `json:"gid"`
+	State       string `json:"state"`
+	CreationKey string `json:"creation_key,omitempty"`
 }
 
 // An entry stays in StateProvisioning until the whole site has been created.
@@ -85,11 +86,22 @@ func (r Registry) List() ([]Entry, error) {
 // Put inserts or replaces the entry of e.Domain. It refuses a user that
 // another domain holds, since sharing one would end the isolation.
 func (r Registry) Put(e Entry) error {
+	return r.save(e, false)
+}
+
+func (r Registry) reserve(e Entry) error {
+	return r.save(e, true)
+}
+
+func (r Registry) save(e Entry, reserve bool) error {
 	if err := e.validate(); err != nil {
 		return err
 	}
 	return r.update(func(sites []Entry) ([]Entry, error) {
 		for _, other := range sites {
+			if reserve && other.Domain == e.Domain {
+				return nil, fmt.Errorf("%s already has an isolated site account", e.Domain)
+			}
 			if other.User == e.User && other.Domain != e.Domain {
 				return nil, fmt.Errorf("user %s already belongs to %s", e.User, other.Domain)
 			}
@@ -107,6 +119,8 @@ func (e Entry) validate() error {
 	switch {
 	case !ValidUser(e.User):
 		return fmt.Errorf("invalid user %q", e.User)
+	case e.CreationKey != "" && !ValidCreationKey(e.CreationKey):
+		return errors.New("invalid site creation key")
 	case e.State != StateProvisioning && e.State != StateActive:
 		return fmt.Errorf("invalid state %q", e.State)
 	case e.State == StateActive && e.UID <= 0:

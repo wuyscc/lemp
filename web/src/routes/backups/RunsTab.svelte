@@ -8,7 +8,7 @@
 	import { untrack } from 'svelte';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { RotateCcw, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -74,7 +74,7 @@
 			busy = false;
 		}
 		runToDelete = null;
-		await invalidateAll();
+		await invalidate('app:backups');
 		toast.success(`Deleted backup run for ${domain}`);
 	}
 
@@ -83,6 +83,7 @@
 	let restoreError = $state('');
 	const rf = superForm(defaults({ files: true, db: false, passphrase: '' }, zod4(restoreSch)), {
 		SPA: true,
+		invalidateAll: false,
 		dataType: 'json',
 		validators: zod4Client(restoreSch),
 		resetForm: false,
@@ -97,7 +98,7 @@
 				return;
 			}
 			restoring = null;
-			await invalidateAll();
+			await invalidate('app:backups');
 			toast.success(`Restore started for ${domain}`);
 		}
 	});

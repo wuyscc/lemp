@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -52,7 +53,7 @@ func TestCanceledPanelAccessDoesNotReportPendingHTTPS(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	result, err := e.mgr.installAccess(ctx, plan, "operator@example.com")
+	result, err := e.mgr.installAccess(ctx, plan, "operator@example.com", false)
 	if !errors.Is(err, context.Canceled) || result.State != AccessUnchanged {
 		t.Fatalf("result = %+v, err = %v", result, err)
 	}
@@ -78,5 +79,32 @@ func TestInstallPreparedRejectsChangedAccessBeforeHostCommands(t *testing.T) {
 	}
 	if len(e.runner.Calls()) != 0 {
 		t.Fatal("stale access plan performed host commands")
+	}
+}
+
+func TestInstallPreparedDefersCertificateAndKeepsHTTPGated(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	writeEnvJSON(t, e.mgr.State)
+	stubSuccessCommands(e.runner)
+	fakeBin := filepath.Join(e.root, "src-meow-panel")
+	if err := os.WriteFile(fakeBin, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.mgr.Certbot.LookupHost = func(context.Context, string) ([]string, error) {
+		t.Fatal("deferred installation entered the certificate workflow")
+		return nil, errors.New("unexpected DNS lookup")
+	}
+	opts := InstallOptions{Domain: "panel.example.com", Binary: fakeBin, DeferHTTPS: true}
+	reviewed, err := e.mgr.PlanAccess(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.mgr.InstallPrepared(context.Background(), opts, reviewed)
+	if err != nil || got.State != AccessHTTPSPending || got.URL() != "" || got.RetryHTTPS() != "sudo meow ssl panel.example.com" {
+		t.Fatalf("installation result = %+v, err = %v", got, err)
+	}
+	vhost, err := e.mgr.Vhosts.Read(opts.Domain)
+	if err != nil || !strings.Contains(vhost, `if ($scheme = http) { return 503; }`) {
+		t.Fatalf("expected a gated vhost, got %s and %v", vhost, err)
 	}
 }

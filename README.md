@@ -22,9 +22,11 @@ curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo 
 On a terminal, use Up or Down and Enter to choose an edition. With plain-text input, the script shows this numbered menu:
 
 ```
-Choose an edition:
-  1) cli   - meow command-line tool only
-  2) full  - meow plus the meow-panel web UI
+Choose what to download
+Server setup comes after this download.
+You can add the panel during server setup.
+  1) Command line only (cli)
+  2) Command line + control panel (full)
 ```
 
 Press Enter or type `1` for the CLI, or type `2` for the full edition. Without a terminal (CI, cloud-init) and without `MEOW_EDITION`, it installs the CLI edition.
@@ -39,52 +41,56 @@ If the checksum does not match, nothing is installed.
 
 ### Set up the server
 
-Run `sudo meow install` to configure a fresh server. Choose recommended
-web stack settings, add the control panel, or pick versions and tuning
-yourself. Every profile lets you pick one or more PHP versions and choose the
-default for new sites. Advanced PHP selection in the installer and panel
-can offer repository-verified older versions, including PHP 5.6 and 7.0–7.3
-where available. End-of-support versions require explicit acknowledgement.
-Unattended PHP presets and `meow php install VERSION` use
-`MEOW_ALLOW_EOL=1` for this opt-in. Use Ctrl+B to revisit a choice and Esc to cancel. The final review
-starts on Cancel. Over SSH, the wizard and review use a centered temporary
-screen and restore terminal scrollback before setup runs. Use the shortcuts shown in the review to edit PHP,
-panel access, or system changes, or press `r` to recheck HTTPS DNS.
-A live progress view shows the current core install phase while keeping
-completed steps in terminal scrollback. Limited terminals use numbered
-and text prompts with plain progress output.
-Use `sudo meow install --dry-run` to preview setup.
+Run `sudo meow install` to configure a fresh server. Choose **Web server**,
+**Web server + control panel**, or **Custom setup**. The guided choices use
+stable nginx, MariaDB, and the recommended supported PHP version for the host.
+Custom setup and **Edit PHP** let you install multiple PHP versions and choose
+the default for new sites. Advanced PHP selection offers repository-verified
+legacy versions where available and requires explicit acknowledgement.
+Unattended PHP presets and `meow php install VERSION` use `MEOW_ALLOW_EOL=1`
+for this opt-in.
 
-The wizard offers to upgrade installed OS packages before adding stack
-packages. It defaults to Skip. To opt in from a script, pass
-`sudo meow install --upgrade-packages` with your usual unattended presets.
-Upgrades may restart services or leave a reboot pending.
+The review starts on Cancel. Open **Change settings** to edit the plan, or use
+the shortcuts shown in the wizard. The review keeps Install and Cancel visible
+as you page through details. Ctrl+B returns to the previous question and Esc
+cancels. Use `sudo meow install --dry-run` to preview changes.
+
+The wizard restores terminal scrollback before setup runs. The live view shows
+the current operation, elapsed time, last completed milestone, and next planned
+step when known. Press Ctrl+C to stop and wait for setup to finish stopping.
+Limited terminals use numbered and text prompts with plain progress output.
+
+Custom setup and **Edit stack settings** offer OS package upgrades before stack
+installation. The default is Skip. Pass `--upgrade-packages` to opt in from a
+script. Upgrades may restart services or leave a reboot pending.
 
 Run `meow tui` over an interactive terminal for a read-only service
 dashboard. Press `r` to refresh or `q` to quit. For scripts, use
 `meow status --json`.
 
-Install optional apps later with `sudo meow install --extras-only`, or opt in
-explicitly during setup with `MEOW_EXTRAS`.
+Choose optional apps in Custom setup, with `MEOW_EXTRAS`, or later with
+`sudo meow install --extras-only`.
 
 Panel setup asks for an admin username and lets you set or generate the
-password. A generated password is shown once on the terminal. Unattended
-setup reports the path to a root-only credential file. To reset a panel
+password. A generated password is shown once on the terminal and must be
+changed at first sign-in. Unattended setup reports the path to a root-only
+credential file. To reset a panel
 account from SSH, run `sudo meow panel reset-password --user admin`, replacing
 `admin` with the account name.
 
-HTTPS setup asks for an ACME contact email, checks DNS before the final
-interactive review, and reports automatic renewal status. If issuance fails, fix DNS, make port 80 reachable, and retry with
-`sudo meow ssl <domain>`. To explicitly allow public HTTP, use the setup choice,
+On an interactive terminal, HTTPS setup checks DNS after you choose a domain
+and HTTPS, before asking for credentials. If DNS needs attention, you can edit
+the domain, recheck DNS, or continue with HTTPS pending. The panel stays
+inaccessible over public HTTP while HTTPS is pending. Fix DNS, make port 80
+reachable, and run `sudo meow ssl <domain>` to finish. To explicitly allow public HTTP, use the setup choice,
 `sudo meow panel install --domain <domain> --http`, or `MEOW_PANEL_HTTP=1`.
 Public HTTP transmits passwords and session cookies unencrypted and disables
 browser passkeys.
 
-If setup stops after the core environment is saved, the installer shows
-`sudo meow install --resume` when it can verify the saved checkpoint. Resume
-continues core setup from that point. If you need to install an extra afterward,
-use `sudo meow install --extras-only` or the targeted retry command shown on
-failure.
+If setup stops, the summary shows completed work, where it stopped, the next
+step, and the install log. A verified checkpoint offers
+`sudo meow install --resume` to finish core setup. If an extra fails after
+core setup, the summary shows a targeted retry command for that extra.
 
 ### Non-interactive
 

@@ -66,6 +66,7 @@ func (m *Manager) showAdminSetup(setup adminSetup) error {
 	if setup.Password == "" {
 		return nil
 	}
+	u.Info("At your first sign-in, the panel will ask you to set a new password.")
 	terminal, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
 	if err != nil {
 		u.Info("Initial panel credentials are stored in %s", setup.credentialFile)

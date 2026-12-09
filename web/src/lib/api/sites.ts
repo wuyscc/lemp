@@ -13,6 +13,8 @@ export type Site = {
 	doc_root: string;
 	redirects: Redirect[];
 	ssl: boolean;
+	http_port: number;
+	https_port: number;
 	/** Installer vhost adopted as is; the first save re-renders it and replaces its custom nginx config. */
 	imported: boolean;
 	basic_auth: { user: string } | null;
@@ -31,6 +33,8 @@ export type ImportableSite = {
 	php: string;
 	root: string;
 	ssl: boolean;
+	http_port: number;
+	https_port: number;
 	importable: boolean;
 	reason?: string;
 };
@@ -43,3 +47,34 @@ export const deleteSite = (id: number, f: typeof fetch = fetch) => api<void>('DE
 export const listImportableSites = (f: typeof fetch = fetch) => api<ImportableSite[]>('GET', 'sites/importable', undefined, f);
 export const importSites = (domains: string[], f: typeof fetch = fetch) =>
 	api<Site[]>('POST', 'sites/import', { domains }, f);
+
+export type HTTPSSetupState = 'idle' | 'waiting_for_app' | 'queued' | 'issuing' | 'activating' | 'ready' | 'failed';
+
+export const pendingHTTPS = (state?: HTTPSSetupState) =>
+	state === 'waiting_for_app' || state === 'queued' || state === 'issuing' || state === 'activating';
+
+export const HTTPS_STEP = {
+	idle: '', waiting_for_app: 'Waiting for the application install…', queued: 'Waiting to set up HTTPS…',
+	issuing: 'Requesting a Let’s Encrypt certificate…', activating: 'Enabling HTTPS and HTTP/2…',
+	ready: 'HTTPS and HTTP/2 enabled', failed: 'HTTPS setup needs attention'
+} satisfies Record<HTTPSSetupState, string>;
+
+export type SiteHTTPS = {
+	state: HTTPSSetupState;
+	error?: string;
+	certificate: import('./certs.js').Cert | null;
+	can_activate: boolean;
+};
+
+export const getSiteHTTPS = (id: number, f: typeof fetch = fetch) =>
+	api<SiteHTTPS>('GET', `sites/${id}/https`, undefined, f);
+export const queueSiteHTTPS = (id: number, email: string, f: typeof fetch = fetch) =>
+	api<SiteHTTPS>('POST', `sites/${id}/https`, { email }, f);
+export const disableSiteHTTPS = (id: number, f: typeof fetch = fetch) =>
+	api<SiteHTTPS>('DELETE', `sites/${id}/https`, undefined, f);
+
+export function siteURL(site: Site): string {
+	const port = site.ssl ? site.https_port : site.http_port;
+	const standard = site.ssl ? 443 : 80;
+	return `${site.ssl ? 'https' : 'http'}://${site.domain}${port === standard ? '' : `:${port}`}`;
+}

@@ -1,4 +1,5 @@
 import { api } from './client.js';
+import type { HTTPSSetupState } from './sites.js';
 
 export type ToolArg = {
 	name: 'domain' | 'php' | 'db' | 'admin' | 'settings';
@@ -65,7 +66,11 @@ export function duration(start: string, end: string | null): string {
 
 export const listTools = (f: typeof fetch = fetch) => api<Tool[]>('GET', 'tools', undefined, f);
 export const runTool = (id: string, body: unknown, f: typeof fetch = fetch) =>
-	api<{ job: string }>('POST', `tools/${id}/run`, body, f);
+	api<{ job: string; https_error?: string }>('POST', `tools/${id}/run`, body, f);
 export const listToolJobs = (f: typeof fetch = fetch) => api<ToolJob[]>('GET', 'tools/jobs', undefined, f);
 export const getToolJob = (id: string, offset: number, f: typeof fetch = fetch) =>
 	api<ToolJobStatus>('GET', `tools/jobs/${id}?offset=${offset}`, undefined, f);
+
+export type ToolHTTPS = { site_id?: number; state: HTTPSSetupState; error?: string };
+export const getToolHTTPS = (id: string, f: typeof fetch = fetch) =>
+	api<ToolHTTPS | null>('GET', `tools/jobs/${id}/https`, undefined, f);

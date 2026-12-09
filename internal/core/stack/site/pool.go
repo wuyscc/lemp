@@ -83,7 +83,7 @@ type PoolIni struct {
 
 // PoolConfig describes a per-site PHP-FPM pool configuration file.
 type PoolConfig struct {
-	Header      string // leading comment line; defaults to "; Managed by meow-lemp"
+	Header      string // leading comments; defaults to "; Managed by meow-lemp"
 	Domain      string
 	Name        string // pool section name; defaults to Domain
 	User        string // pool process user & group

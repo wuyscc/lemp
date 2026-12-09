@@ -101,9 +101,9 @@ func (m *Manager) requireIsolation() error {
 	return nil
 }
 
-func (m *Manager) provisionSite(ctx context.Context, domain, user string) (isolatedCreation, error) {
+func (m *Manager) provisionSite(ctx context.Context, domain, user, key string) (isolatedCreation, error) {
 	accounts := m.accounts()
-	entry, paths, err := accounts.Provision(ctx, domain, user)
+	entry, paths, err := accounts.ProvisionForCreation(ctx, domain, user, key)
 	if err != nil {
 		return isolatedCreation{}, err
 	}
@@ -144,34 +144,43 @@ func (c *isolatedCreation) abort(ctx context.Context, cause error) error {
 // logrotate configuration, then activates the registry entry. It leaves no
 // vhost or PHP pool behind.
 func (m *Manager) Prepare(ctx context.Context, domain, wantUser string) (isolation.Entry, isolation.Paths, error) {
+	entry, paths, _, err := m.PrepareForCreation(ctx, domain, wantUser, "")
+	return entry, paths, err
+}
+
+// PrepareForCreation also reports whether an earlier call prepared this account.
+func (m *Manager) PrepareForCreation(ctx context.Context, domain, wantUser, key string) (isolation.Entry, isolation.Paths, bool, error) {
 	if err := m.requireIsolation(); err != nil {
-		return isolation.Entry{}, isolation.Paths{}, err
+		return isolation.Entry{}, isolation.Paths{}, false, err
 	}
 	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
-		return isolation.Entry{}, isolation.Paths{}, err
+		return isolation.Entry{}, isolation.Paths{}, false, err
 	}
-	creation, err := m.provisionSite(ctx, domain, wantUser)
+	creation, err := m.provisionSite(ctx, domain, wantUser, key)
 	if err != nil {
-		return isolation.Entry{}, isolation.Paths{}, err
+		return isolation.Entry{}, isolation.Paths{}, false, err
+	}
+	if creation.entry.State == isolation.StateActive {
+		return creation.entry, creation.paths, true, nil
 	}
 	if err := creation.repair(ctx); err != nil {
-		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
+		return isolation.Entry{}, isolation.Paths{}, false, creation.abort(ctx, err)
 	}
 	writeLogrotate, err := creation.logrotateStep()
 	if err != nil {
-		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
+		return isolation.Entry{}, isolation.Paths{}, false, creation.abort(ctx, err)
 	}
 	undo, _, err := writeLogrotate()
 	if err != nil {
-		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
+		return isolation.Entry{}, isolation.Paths{}, false, creation.abort(ctx, err)
 	}
 	if err := creation.activate(); err != nil {
 		if undo != nil {
 			err = errors.Join(err, undo())
 		}
-		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
+		return isolation.Entry{}, isolation.Paths{}, false, creation.abort(ctx, err)
 	}
-	return creation.entry, creation.paths, nil
+	return creation.entry, creation.paths, false, nil
 }
 
 // Release removes a site's PHP pools, vhost (if ours), logrotate config, cron
@@ -276,7 +285,7 @@ func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, ph
 			return AddResult{}, err
 		}
 	}
-	creation, err := m.provisionSite(ctx, domain, opts.User)
+	creation, err := m.provisionSite(ctx, domain, opts.User, "")
 	if err != nil {
 		return AddResult{}, err
 	}
@@ -335,16 +344,14 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 	}
 
 	var sock, poolFile, poolBody string
-	targets := []string{"nginx"}
 	if siteType != "static" {
 		sock = m.isolatedSock(s.PHP, e.ID)
 		poolFile = m.isolatedPoolFile(s.PHP, s.Domain)
 		var err error
-		poolBody, err = m.isolatedPool(e, paths, sock)
+		poolBody, err = m.isolatedPool(e, paths, sock, nil)
 		if err != nil {
 			return err
 		}
-		targets = []string{"php-fpm:" + s.PHP, "nginx"}
 	}
 	body, err := m.renderVhost(siteType, s.Domain, s.DocRoot, sock, "",
 		filepath.Join(paths.NginxLogs, "access.log"), filepath.Join(paths.NginxLogs, "error.log"),
@@ -357,36 +364,31 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 	if err != nil {
 		return err
 	}
-	rotate := creation.logrotate
-	files := []string{conf, rotate}
+	var change ServingChange
 	if poolFile != "" {
-		if err := os.MkdirAll(filepath.Dir(poolFile), 0o755); err != nil {
+		dir := filepath.Dir(poolFile)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		files = []string{poolFile, conf, rotate}
+		change.Pool = ServingPoolChange{
+			Version: s.PHP,
+			Edit:    m.reportWrite(poolFile, txn.RootWrite(dir, filepath.Base(poolFile), poolBody, 0o644)),
+		}
 	}
-	if err := m.Txn.Begin(files...); err != nil {
+	vhosts := m.vhosts()
+	if err := os.MkdirAll(vhosts.Dir, 0o755); err != nil {
 		return err
 	}
-	if poolFile != "" {
-		if err := sys.WriteFile(poolFile, []byte(poolBody), 0o644); err != nil {
-			return errors.Join(err, m.Txn.Rollback())
-		}
-		m.ok("Wrote " + poolFile)
+	vhost := txn.RootWrite(vhosts.Dir, filepath.Base(conf), installHeader(siteType, s.PHP, s.Base)+body, 0o644)
+	change.Nginx = []txn.Step{
+		m.reportWrite(conf, vhost),
+		m.reportWrite(creation.logrotate, writeLogrotate),
 	}
-	if err := m.vhosts().Write(s.Domain, siteType, s.PHP, s.Base, body); err != nil {
-		return errors.Join(err, m.Txn.Rollback())
-	}
-	m.ok("Wrote " + conf)
-	if _, _, err := writeLogrotate(); err != nil {
-		return errors.Join(err, m.Txn.Rollback())
-	}
-	m.ok("Wrote " + rotate)
-	// Commit puts the files back by itself when it fails.
-	if err := m.Txn.Commit(ctx, false, targets...); err != nil {
+	if err := change.Apply(ctx, m.Txn); err != nil {
 		return err
 	}
 	if err := creation.activate(); err != nil {
+		_, targets := change.stepsAndTargets()
 		dropErr := m.dropConfigs(context.WithoutCancel(ctx), poolFile, conf, targets)
 		if _, statErr := os.Lstat(poolFile); poolFile != "" && statErr == nil {
 			return &poolKeptError{pool: poolFile, user: e.User, err: errors.Join(err, dropErr)}
@@ -399,6 +401,16 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 		_, _ = m.runner().Run(ctx, sys.Cmd{Name: "fail2ban-client", Args: []string{"reload"}})
 	}
 	return nil
+}
+
+func (m *Manager) reportWrite(path string, edit txn.Step) txn.Step {
+	return func() (func() error, bool, error) {
+		undo, changed, err := edit()
+		if changed && err == nil {
+			m.ok("Wrote " + path)
+		}
+		return undo, changed, err
+	}
 }
 
 // IsolatedPoolFile returns the PHP-FPM pool config path for an isolated site.
@@ -548,18 +560,26 @@ func (m *Manager) fix(ctx context.Context, site Entry) error {
 	if err != nil {
 		return err
 	}
-	body, err := m.isolatedPool(e, paths, m.isolatedSock(site.PHP, e.ID))
+	vhost, err := m.vhosts().Read(e.Domain)
 	if err != nil {
 		return err
 	}
 	pool := m.isolatedPoolFile(site.PHP, e.Domain)
-	if err := m.Txn.Begin(pool); err != nil {
+	tuning, err := readPoolTuning(pool, e.Domain, Parse(vhost).Managed)
+	if err != nil {
 		return err
 	}
-	if err := sys.WriteFile(pool, []byte(body), 0o644); err != nil {
-		return errors.Join(err, m.Txn.Rollback())
+	body, err := m.isolatedPool(e, paths, m.isolatedSock(site.PHP, e.ID), tuning)
+	if err != nil {
+		return err
 	}
-	return m.Txn.Commit(ctx, false, "php-fpm:"+site.PHP)
+	change := ServingChange{
+		Pool: ServingPoolChange{
+			Version: site.PHP,
+			Edit:    txn.RootWrite(filepath.Dir(pool), filepath.Base(pool), body, 0o644),
+		},
+	}
+	return change.Apply(ctx, m.Txn)
 }
 
 // poolKeptError is a failure that left the site's pool behind, so its account
@@ -575,39 +595,15 @@ func (e *poolKeptError) Error() string {
 
 func (e *poolKeptError) Unwrap() error { return e.err }
 
-// IsolatedPoolConfig returns the base PoolConfig for an isolated site.
-func IsolatedPoolConfig(e isolation.Entry, p isolation.Paths, sock string) PoolConfig {
-	return PoolConfig{
-		Domain:      e.Domain,
-		Name:        "meow-" + e.Domain,
-		User:        e.User,
-		ListenGroup: isolation.WebUser,
-		Sock:        sock,
-		PM:          "ondemand",
-		MaxChildren: 5,
-		OpenBasedir: p.Code + "/:" + p.Tmp + "/:" + p.Sessions + "/",
-		SessionDir:  p.Sessions,
-		TmpDir:      p.Tmp,
-		ErrorLog:    filepath.Join(p.PHPLogs, "error.log"),
-		AdminIni:    []PoolIni{{Key: "session.gc_probability", Value: "1"}},
-	}
-}
-
-// isolatedPool renders the pool of e. PHP may only open the site's own tree,
-// and keeps its temp files, sessions and errors there.
-func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock string) (string, error) {
-	b, err := os.ReadFile(paths.PHPIni)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock string, tuning *PoolTuning) (string, error) {
+	body, ignored, err := RenderIsolatedPool(e, paths, sock, tuning)
+	if err != nil {
 		return "", err
 	}
-	pairs, ignored := ParseSiteIni(b)
 	for _, line := range ignored {
 		m.warn("%s: ignored %q", paths.PHPIni, line)
 	}
-	cfg := IsolatedPoolConfig(e, paths, sock)
-	// Debian's cron cleans only its own session directory.
-	cfg.AdminIni = append(cfg.AdminIni, pairs...)
-	return RenderPool(cfg), nil
+	return body, nil
 }
 
 // dropConfigs deletes the committed vhost and pool ("" = none) and reloads

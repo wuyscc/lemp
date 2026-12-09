@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -28,15 +29,13 @@ func (m *installWizard) measureFrame() installWizardFrame {
 	if height <= 0 {
 		height = 24
 	}
-	wrap := func(text string) []string {
-		if text == "" {
-			return nil
-		}
-		return strings.Split(ansi.Hardwrap(ansi.Wrap(ansi.Strip(text), width, ""), width, false), "\n")
+	if m.showingReview() && !m.busy && m.session.page.err == nil {
+		return m.measureReview(width, height)
 	}
+	wrap := func(text string) []string { return wrapInstallText(text, width) }
 
 	page := m.session.page
-	question := page.question
+	question := m.question()
 	title := wrap(m.title)
 	help := wizardHintLines(strings.Split(m.wizardHelp(), "  ·  "), width)
 	if len(help) >= height {
@@ -45,7 +44,7 @@ func (m *installWizard) measureFrame() installWizardFrame {
 	rows := height - len(help)
 	var frame installWizardFrame
 	if m.busy || page.err != nil {
-		message := "Preparing setup…"
+		message := "Checking available choices…"
 		if !m.busy {
 			message = page.err.Error()
 		}
@@ -59,10 +58,7 @@ func (m *installWizard) measureFrame() installWizardFrame {
 	}
 
 	prompt := wrap(question.Text)
-	minimumBody := 1
-	if page.review != "" {
-		minimumBody = 2
-	}
+	const minimumBody = 1
 	if len(prompt)+minimumBody > rows && len(help) > 1 {
 		help = []string{ansi.Truncate("Esc cancel", width, "")}
 		rows = height - len(help)
@@ -78,66 +74,178 @@ func (m *installWizard) measureFrame() installWizardFrame {
 	rows -= len(prompt)
 
 	var controls []string
+	focusStart, focusEnd := 0, 1
 	cursor := m.selection.Cursor()
 	if len(question.Options) == 0 {
 		controls = []string{ansi.Truncate(m.input.View(), width, "")}
 	} else {
 		for i, option := range question.Options {
-			pointer, checked := "  ", ""
+			prefix := "  "
 			if i == cursor {
-				pointer = "> "
+				prefix = "> "
 			}
 			if question.Multiple {
-				checked = "[ ] "
 				if m.selection.Checked(i) {
-					checked = "[x] "
+					prefix += "[x] "
+				} else {
+					prefix += "[ ] "
 				}
 			}
-			controls = append(controls, ansi.Truncate(pointer+checked+ansi.Strip(option.Label), width, ""))
+			indent := strings.Repeat(" ", len(prefix))
+			labelWidth := max(1, width-len(prefix))
+			label := ansi.Hardwrap(ansi.Wrap(ansi.Strip(option.Label), labelWidth, ""), labelWidth, false)
+			start := len(controls)
+			for j, line := range strings.Split(label, "\n") {
+				pad := indent
+				if j == 0 {
+					pad = prefix
+				}
+				line = ansi.Truncate(pad+line, width, "")
+				if i == cursor {
+					line = m.accent + line + m.reset
+				}
+				controls = append(controls, line)
+			}
+			if i == cursor {
+				focusStart, focusEnd = start, len(controls)
+			}
 		}
 	}
-	cursor = min(max(0, cursor), len(controls)-1)
 	var validation []string
 	if m.validation != nil {
 		validation = firstWizardLines(wrap(m.validation.Error()), rows-minimumBody)
 		rows -= len(validation)
 	}
 
-	review := wrap(page.review)
-	var actions []string
-	if len(review) > 0 {
-		var labels []string
-		for _, action := range m.session.reviewActions() {
-			labels = append(labels, action.label)
-		}
-		actions = wizardHintLines(labels, width)
-	}
 	minimum := min(len(controls), 2)
-	if len(review) != 0 {
-		minimum++
-	}
 	if len(title)+1+minimum <= rows {
 		frame.lines = append(title, "")
 		rows -= len(title) + 1
 	}
-	if len(actions)+minimum <= rows {
-		frame.lines = append(frame.lines, actions...)
-		rows -= len(actions)
-	}
-	if len(review) > 0 && rows > 1 {
-		frame.reviewRows = min(len(review), max(1, rows-len(controls)))
-		frame.reviewEnd = len(review) - frame.reviewRows
-		start := min(max(0, m.scroll), frame.reviewEnd)
-		frame.lines = append(frame.lines, review[start:start+frame.reviewRows]...)
-		rows -= frame.reviewRows
-	}
 	visible := min(rows, len(controls))
-	start := max(0, cursor-visible+1)
+	start := max(0, focusEnd-visible)
+	if start > focusStart {
+		start = focusStart
+	}
+	start = min(start, len(controls)-visible)
 	frame.lines = append(frame.lines, prompt...)
 	frame.lines = append(frame.lines, controls[start:start+visible]...)
 	frame.lines = append(frame.lines, validation...)
 	frame.lines = append(frame.lines, help...)
 	return frame
+}
+
+func (m *installWizard) measureReview(width, height int) installWizardFrame {
+	if height < 2 {
+		return installWizardFrame{lines: firstWizardLines(wrapInstallText("Resize to review", width), height)}
+	}
+
+	q := m.question()
+	var controls []string
+	cursor := m.selection.Cursor()
+	for i, option := range q.Options {
+		control := "  " + option.Label
+		if i == cursor {
+			control = m.accent + "> " + option.Label + m.reset
+		}
+		controls = append(controls, ansi.Truncate(control, width, ""))
+	}
+	// Keep the decisions in the same place as the detail pane scrolls.
+	var footer []string
+	if len(controls) >= 2 {
+		pair := strings.Join(controls[:2], "  ")
+		if ansi.StringWidth(pair) <= width {
+			footer = []string{pair}
+		} else {
+			footer = append(footer, controls[:2]...)
+		}
+		footer = append(footer, controls[2:]...)
+	}
+	if len(footer) >= height {
+		footer = []string{controls[cursor]}
+	}
+
+	review := m.session.page.review
+	if width <= 44 || height <= 14 {
+		if overview := compactInstallReview(m.session.page.plan); overview != "" {
+			review = overview + "\n\nDetails\n" + review
+		}
+	}
+	body := wrapInstallText(review, width)
+	room := height - len(footer)
+	var frame installWizardFrame
+	if room >= 4 {
+		frame.lines = append(frame.lines, ansi.Truncate("Review installation", width, ""))
+		room--
+	}
+	var hint string
+	if len(body) > room && room >= 3 {
+		hint = ansi.Truncate("Up/Down  Enter  PgUp/PgDn details", width, "")
+		room--
+	}
+	start := min(max(0, m.scroll), max(0, len(body)-room))
+	frame.reviewRows = min(room, len(body))
+	frame.reviewEnd = max(0, len(body)-frame.reviewRows)
+	frame.lines = append(frame.lines, body[start:start+frame.reviewRows]...)
+	frame.lines = append(frame.lines, footer...)
+	if hint != "" {
+		frame.lines = append(frame.lines, hint)
+	}
+	return frame
+}
+
+func compactInstallReview(plan *preparedInstallPlan) string {
+	if plan == nil || len(plan.core.PHPVersions) == 0 {
+		return ""
+	}
+	stack := "nginx"
+	if db := plan.databaseLabel(); db != "" {
+		stack += " + " + strings.TrimSpace(db)
+	}
+	php := "PHP " + plan.core.PHPVersions[0] + " (default)"
+	if additional := len(plan.core.PHPVersions) - 1; additional > 0 {
+		php += fmt.Sprintf(" + %d more", additional)
+	}
+	lines := []string{stack, php}
+	extras := 0
+	for _, extra := range plan.extras {
+		if extra.panel == nil {
+			extras++
+			continue
+		}
+		panel := extra.panel
+		if !panel.RequestedAccess().UsesHTTPS() {
+			lines = append(lines, "Panel HTTP  "+panel.Domain, "Public HTTP sends passwords unencrypted.")
+			continue
+		}
+		status := "Panel HTTPS"
+		if panel.DeferHTTPS {
+			status = "Panel HTTPS pending"
+		}
+		lines = append(lines, status+"  "+panel.Domain)
+		if panel.dns != nil {
+			switch {
+			case len(panel.dns.Problems) > 0:
+				lines = append(lines, "Panel DNS needs changes.")
+			case len(panel.dns.Unverified) > 0:
+				lines = append(lines, "Panel DNS could not be verified.")
+			}
+		}
+	}
+	if plan.core.UpgradePackages {
+		lines = append(lines, "Upgrade installed OS packages.")
+	}
+	if extras > 0 {
+		lines = append(lines, fmt.Sprintf("Optional apps selected  %d", extras))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func wrapInstallText(text string, width int) []string {
+	if text == "" {
+		return nil
+	}
+	return strings.Split(ansi.Hardwrap(ansi.Wrap(ansi.Strip(text), width, ""), width, false), "\n")
 }
 
 // Keep an action key with its label when wrapping hints.
@@ -164,6 +272,9 @@ func firstWizardLines(lines []string, count int) []string {
 }
 
 func (m *installWizard) wizardHelp() string {
+	if m.changingSettings && !m.busy {
+		return "↑↓ move  ·  Enter select  ·  Esc back"
+	}
 	help := "Esc cancel"
 	if len(m.session.page.path) > 0 && !m.busy {
 		help = "Ctrl+B back  ·  " + help
@@ -178,9 +289,6 @@ func (m *installWizard) wizardHelp() string {
 	}
 	if question.Multiple {
 		help = "Space toggle  ·  " + help
-	}
-	if m.session.page.review != "" {
-		help = "PgUp/PgDn review  ·  " + help
 	}
 	return help
 }

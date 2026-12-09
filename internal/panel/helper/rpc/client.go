@@ -220,6 +220,10 @@ func (c *Client) CertList(ctx context.Context) (CertListResult, error) {
 	return callResult[CertListResult](ctx, c, ActionCertList, struct{}{})
 }
 
+func (c *Client) CertGet(ctx context.Context, domain string) (CertGetResult, error) {
+	return callResult[CertGetResult](ctx, c, ActionCertGet, DomainArgs{Domain: domain})
+}
+
 func (c *Client) CertIssue(ctx context.Context, args CertIssueArgs) (CertInfo, error) {
 	return callResult[CertInfo](ctx, c, ActionCertIssue, args)
 }

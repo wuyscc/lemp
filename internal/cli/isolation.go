@@ -58,13 +58,13 @@ func newIsolationAccountCmd(h Host) *cobra.Command {
 		Short:  "create or remove a site account (used by the panel helper)",
 		Hidden: true,
 	}
-	var wantUser string
+	var wantUser, creationKey string
 	add := &cobra.Command{
 		Use:   "add <domain>",
 		Short: "provision a site account and print its registry entry as JSON",
 		Args:  cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
-			entry, _, err := accountProvisioner(e).Provision(e.ctx, args[0], wantUser)
+			entry, _, err := accountProvisioner(e).ProvisionForCreation(e.ctx, args[0], wantUser, creationKey)
 			if err != nil {
 				return err
 			}
@@ -72,6 +72,7 @@ func newIsolationAccountCmd(h Host) *cobra.Command {
 		}),
 	}
 	add.Flags().StringVar(&wantUser, "user", "", "system user name for the site")
+	add.Flags().StringVar(&creationKey, "creation-key", "", "identifier for a retried panel account creation")
 
 	remove := &cobra.Command{
 		Use:   "remove <domain>",

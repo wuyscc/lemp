@@ -84,9 +84,10 @@ const (
 // InstallResult describes the installed panel's access and renewal state.
 // A dry run leaves State at AccessUnchanged.
 type InstallResult struct {
-	Domain        string
-	State         AccessState
-	RenewalActive bool
+	Domain                   string
+	State                    AccessState
+	RenewalActive            bool
+	BasicAuthCredentialsPath string
 }
 
 func (r InstallResult) URL() string {
@@ -136,7 +137,7 @@ func (r InstallResult) RenewalStatus() string {
 	}
 }
 
-func (m *Manager) installAccess(ctx context.Context, p AccessPlan, email string) (InstallResult, error) {
+func (m *Manager) installAccess(ctx context.Context, p AccessPlan, email string, deferHTTPS bool) (InstallResult, error) {
 	if err := ctx.Err(); err != nil {
 		return InstallResult{}, err
 	}
@@ -148,6 +149,10 @@ func (m *Manager) installAccess(ctx context.Context, p AccessPlan, email string)
 		return result, nil
 	}
 	if p.NeedsCertificate() {
+		if deferHTTPS {
+			result.State = AccessHTTPSPending
+			return result, nil
+		}
 		var err error
 		if m.Certbot == nil {
 			err = errors.New("certificate manager is unavailable")

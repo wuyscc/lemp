@@ -53,9 +53,9 @@ func (p *Prompter) MultiChooseNamed(name, question, recommended string, options 
 	for j, option := range options {
 		fmt.Fprintf(p.UI.Stdout(), "  %d) %s\n", j+1, option.Label)
 	}
-	prompt := "  Select versions (comma-separated): "
+	prompt := "  Select options (comma-separated): "
 	if i >= 0 {
-		prompt = fmt.Sprintf("  Select versions (comma-separated) [%d]: ", i+1)
+		prompt = fmt.Sprintf("  Select options (comma-separated) [%d]: ", i+1)
 	}
 	for {
 		line, err := p.read(prompt)

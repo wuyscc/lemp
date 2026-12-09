@@ -23,9 +23,13 @@ const (
 )
 
 var (
-	nonAlnumRe = regexp.MustCompile(`[^a-z0-9]`)
-	userRe     = regexp.MustCompile(`^[a-z][a-z0-9_-]{2,31}$`)
+	nonAlnumRe    = regexp.MustCompile(`[^a-z0-9]`)
+	userRe        = regexp.MustCompile(`^[a-z][a-z0-9_-]{2,31}$`)
+	creationKeyRe = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 )
+
+// ValidCreationKey reports whether key is a panel account creation identifier.
+func ValidCreationKey(key string) bool { return creationKeyRe.MatchString(key) }
 
 func slug(domain string) string { return nonAlnumRe.ReplaceAllString(domain, "_") }
 

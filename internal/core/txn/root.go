@@ -9,9 +9,8 @@ import (
 	"meow/internal/core/sys"
 )
 
-// ErrNotRegular is returned by RootPut and RootRemove when the target entry
-// exists inside the root directory and is not a regular file (e.g. a symlink
-// or directory).
+// ErrNotRegular is returned by RootPut, RootWrite, and RootRemove when the
+// target entry exists inside the root directory and is not a regular file.
 var ErrNotRegular = errors.New("managed file is not a regular file")
 
 type rootSnapshot struct {
@@ -48,6 +47,16 @@ func takeRoot(d *os.Root, dir, base string) (rootSnapshot, error) {
 // RootPut returns a Step that atomically writes dir/base inside an os.Root
 // jail, owned by dir's owner (and group gid if >= 0, otherwise dir's group).
 func RootPut(dir, base, content string, perm fs.FileMode, gid int) Step {
+	return rootWrite(dir, base, content, perm, gid, true)
+}
+
+// RootWrite returns a Step like RootPut, using the process's normal ownership
+// for newly written files.
+func RootWrite(dir, base, content string, perm fs.FileMode) Step {
+	return rootWrite(dir, base, content, perm, -1, false)
+}
+
+func rootWrite(dir, base, content string, perm fs.FileMode, gid int, useDirOwner bool) Step {
 	return func() (func() error, bool, error) {
 		d, err := os.OpenRoot(dir)
 		if err != nil {
@@ -58,18 +67,22 @@ func RootPut(dir, base, content string, perm fs.FileMode, gid int) Step {
 		if err != nil {
 			return nil, false, err
 		}
-		fi, err := d.Stat(".")
-		if err != nil {
-			return nil, false, err
+		uid, group := -1, gid
+		if useDirOwner {
+			fi, err := d.Stat(".")
+			if err != nil {
+				return nil, false, err
+			}
+			st, ok := fi.Sys().(*syscall.Stat_t)
+			if !ok {
+				return nil, false, errors.New("unexpected stat type")
+			}
+			uid = int(st.Uid)
+			if group < 0 {
+				group = int(st.Gid)
+			}
 		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !ok {
-			return nil, false, errors.New("unexpected stat type")
-		}
-		if gid < 0 {
-			gid = int(st.Gid)
-		}
-		if err := sys.WriteFileRoot(d, base, []byte(content), perm, int(st.Uid), gid); err != nil {
+		if err := sys.WriteFileRoot(d, base, []byte(content), perm, uid, group); err != nil {
 			return nil, false, err
 		}
 		return sn.restore, true, nil

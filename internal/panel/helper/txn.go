@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 
+	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
@@ -14,9 +15,10 @@ import (
 )
 
 type helperTxn struct {
-	s       *Server
-	php     *state.PHP
-	sitePHP map[string]*state.PHP
+	s                *Server
+	php              *state.PHP
+	sitePHP          map[string]*state.PHP
+	afterNginxReload func(context.Context) error
 }
 
 func (h helperTxn) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
@@ -62,8 +64,13 @@ func (h helperTxn) PHPFPMService(ver string) string {
 	return "php" + ver + "-fpm"
 }
 
-func (h helperTxn) Reload(ctx context.Context, svc string) error {
+func (h *helperTxn) Reload(ctx context.Context, svc string) error {
 	_, err := h.s.run(ctx, rpc.CodeExecFailed, "systemctl", "reload", "--", svc)
+	if err == nil && svc == "nginx" && h.afterNginxReload != nil {
+		verify := h.afterNginxReload
+		h.afterNginxReload = nil // A rollback reload restores the previous listeners.
+		return verify(ctx)
+	}
 	return err
 }
 
@@ -79,8 +86,14 @@ func (s *Server) transact(ctx context.Context, steps []txn.Step, targets ...stri
 }
 
 func (a helperTxn) transact(ctx context.Context, steps []txn.Step, targets ...string) error {
-	tx := txn.New(a, nil, a, a)
-	err := tx.Transact(ctx, false, steps, targets...)
+	return transactionError(ctx, txn.New(a, nil, a, &a).Transact(ctx, false, steps, targets...))
+}
+
+func (a helperTxn) transactServing(ctx context.Context, change site.ServingChange) error {
+	return transactionError(ctx, change.Apply(ctx, txn.New(a, nil, a, &a)))
+}
+
+func transactionError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}

@@ -204,22 +204,49 @@ func TestCertListQuery(t *testing.T) {
 		return ds
 	}
 	for q, want := range map[string][]string{
-		"":                               {"a.com", "b.com", "c.com"}, // soonest expiry first
-		"?sort=-domain":                  {"c.com", "b.com", "a.com"},
-		"?filter[source]=custom":         {"c.com"},
-		"?filter[status]=expiring":       {"a.com"},
-		"?q=B.CO":                        {"b.com"},
-		"?per_page=1&page=2&sort=domain": {"b.com"},
-		"?page=9":                        nil,
+		"":                         {"a.com", "b.com", "c.com"}, // soonest expiry first
+		"?sort=-domain":            {"c.com", "b.com", "a.com"},
+		"?filter[source]=custom":   {"c.com"},
+		"?filter[status]=expiring": {"a.com"},
+		"?filter[domain]=C.COM,a.com&sort=domain":           {"a.com", "c.com"},
+		"?filter[domain]=b.com,c.com&filter[source]=custom": {"c.com"},
+		"?filter[domain]=x-a.com":                           nil,
+		"?q=B.CO":                                           {"b.com"},
+		"?per_page=1&page=2&sort=domain":                    {"b.com"},
+		"?page=9":                                           nil,
 	} {
 		if got := list(q); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: got %v want %v", q, got, want)
 		}
 	}
-	for _, q := range []string{"?sort=serial", "?per_page=0"} {
+	for _, q := range []string{"?sort=serial", "?per_page=0", "?filter[domain]=a.com,!"} {
 		if code, _ := se.req(t, "GET", "/api/v1/certificates"+q, nil); code != 422 {
 			t.Errorf("%s: %d", q, code)
 		}
+	}
+}
+
+func TestCertListExactDomainsBeforePagination(t *testing.T) {
+	se := newSiteEnv(t)
+	var inventory []rpc.CertInfo
+	for i := range 125 {
+		inventory = append(inventory, rpc.CertInfo{Domain: fmt.Sprintf("a%03d.example.com", i)})
+	}
+	inventory = append(inventory, rpc.CertInfo{Domain: "z.example.com"})
+	se.h.on = func(action string, _ any) (any, bool) {
+		return rpc.CertListResult{Certs: inventory}, action == rpc.ActionCertList
+	}
+
+	code, out := se.req(t, "GET", "/api/v1/certificates?sort=domain&per_page=1&filter[domain]=z.example.com", nil)
+	if code != 200 {
+		t.Fatalf("list: %d %v", code, out)
+	}
+	rows := rowsOf(out)
+	if len(rows) != 1 || rows[0]["domain"] != "z.example.com" {
+		t.Fatalf("filtered results: %v", rows)
+	}
+	if total := out["meta"].(map[string]any)["total"]; total != float64(1) {
+		t.Fatalf("filtered total: %v", total)
 	}
 }
 

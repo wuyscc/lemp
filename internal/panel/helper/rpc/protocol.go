@@ -63,6 +63,7 @@ const (
 	ActionCertUpload = "cert.upload"
 	ActionCertRemove = "cert.remove"
 	ActionCertList   = "cert.list"
+	ActionCertGet    = "cert.get"
 
 	ActionLogList = "log.list"
 	ActionLogTail = "log.tail"
@@ -110,6 +111,8 @@ const (
 	CodeConflict        = "conflict"        // nginx.*_vhost: conf.d/<domain>.conf exists and is not the panel's to change
 	CodeVhostUserEdited = "vhost_user_edited"
 	CodeNoCert          = "no_certificate"
+	CodeCertUnusable    = "cert_unusable"
+	CodeAppURL          = "app_url_failed"
 	CodeNoSite          = "no_site"
 	CodeCertInUse       = "in_use"
 	CodeACMEExists      = "acme_exists"
@@ -201,8 +204,9 @@ type WriteAtomicArgs struct {
 
 // SiteCreateArgs provisions a new isolated site account and folder tree.
 type SiteCreateArgs struct {
-	Domain string `json:"domain"`
-	User   string `json:"user,omitempty"`
+	Domain      string `json:"domain"`
+	User        string `json:"user,omitempty"`
+	CreationKey string `json:"creation_key,omitempty"`
 }
 
 // SiteInfo describes the account and base directory of a site.
@@ -210,11 +214,13 @@ type SiteInfo struct {
 	Domain string `json:"domain"`
 	User   string `json:"user"`
 	Dir    string `json:"dir"`
+	Reused bool   `json:"reused,omitempty"`
 }
 
 // SiteRemoveArgs deletes an isolated site's account and managed files.
 type SiteRemoveArgs struct {
-	Domain string `json:"domain"`
+	Domain      string `json:"domain"`
+	CreationKey string `json:"creation_key,omitempty"` // conditional cleanup when creation fails
 }
 
 // VhostArgs: the helper renders <nginx>/conf.d/<domain>.conf (the installer's
@@ -226,13 +232,18 @@ type SiteRemoveArgs struct {
 // is an installer vhost (meow-lemp header): the caller has imported the site
 // and accepted that the file is re-rendered.
 type VhostArgs struct {
-	Domain    string     `json:"domain"`
-	PHP       string     `json:"php,omitempty"`
-	Root      string     `json:"root,omitempty"`
-	Redirects []Redirect `json:"redirects,omitempty"`
-	BasicAuth *BasicAuth `json:"basic_auth,omitempty"`
-	SSL       bool       `json:"ssl,omitempty"`
-	Adopt     bool       `json:"adopt,omitempty"`
+	Domain            string     `json:"domain"`
+	PHP               string     `json:"php,omitempty"`
+	Root              string     `json:"root,omitempty"`
+	Redirects         []Redirect `json:"redirects,omitempty"`
+	BasicAuth         *BasicAuth `json:"basic_auth,omitempty"`
+	SSL               bool       `json:"ssl,omitempty"`
+	HTTPPort          int        `json:"http_port,omitempty"`
+	HTTPSPort         int        `json:"https_port,omitempty"`
+	AppType           string     `json:"app_type,omitempty"`
+	PreviousAppOrigin string     `json:"previous_app_origin,omitempty"`
+	CheckCertificate  bool       `json:"check_certificate,omitempty"`
+	Adopt             bool       `json:"adopt,omitempty"`
 	// ResetEdited re-renders a vhost whose file carries the user-edited mark,
 	// discarding the hand edits (the user chose "reset to template").
 	ResetEdited bool `json:"reset_edited,omitempty"`
@@ -355,6 +366,8 @@ type ScannedSite struct {
 	PHP        string `json:"php"`  // "" = none
 	Root       string `json:"root"`
 	SSL        bool   `json:"ssl"`
+	HTTPPort   int    `json:"http_port"`
+	HTTPSPort  int    `json:"https_port"`
 	Importable bool   `json:"importable"`
 	Reason     string `json:"reason,omitempty"`
 }
@@ -544,6 +557,11 @@ type CertInfo struct {
 	Fingerprint string    `json:"fingerprint"` // hex SHA-256 of the leaf DER
 	NotBefore   time.Time `json:"not_before"`
 	NotAfter    time.Time `json:"not_after"`
+}
+
+type CertGetResult struct {
+	Certificate *CertInfo `json:"certificate"`
+	CoversSite  bool      `json:"covers_site"`
 }
 
 type CertListResult struct {

@@ -20,26 +20,32 @@ type PanelVhostRedirect struct {
 
 // PanelVhostData holds the template inputs for rendering a meow-panel nginx vhost.
 type PanelVhostData struct {
-	Header       string
-	Domain       string
-	Names        string
-	DocRoot      string
-	Sock         string
-	AccessLog    string
-	ErrorLog     string
-	Include      string
-	CertDir      string
-	BasicAuth    bool
-	Htpasswd     string
-	Redirects    []PanelVhostRedirect
-	Snippet      string
-	Snippets     []string
-	HTTPSnippets []string
-	DisableIPv6  bool
+	Header         string
+	Domain         string
+	HTTPPort       int
+	HTTPSPort      int
+	HTTPSAuthority string
+	AppType        string
+	Names          string
+	DocRoot        string
+	Sock           string
+	AccessLog      string
+	ErrorLog       string
+	Include        string
+	CertDir        string
+	BasicAuth      bool
+	Htpasswd       string
+	Redirects      []PanelVhostRedirect
+	Snippet        string
+	Snippets       []string
+	HTTPSnippets   []string
+	DisableIPv6    bool
 }
 
 // RenderPanelVhost renders a meow-panel nginx vhost configuration.
 func RenderPanelVhost(data PanelVhostData) (string, error) {
+	data.HTTPPort, data.HTTPSPort = Ports(data.HTTPPort, data.HTTPSPort)
+	data.HTTPSAuthority = Authority("$host", data.HTTPSPort, DefaultHTTPSPort)
 	var b bytes.Buffer
 	if err := panelVhostTmpl.Execute(&b, data); err != nil {
 		return "", err

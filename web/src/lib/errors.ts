@@ -14,8 +14,9 @@ export const NETWORK_ERROR = 'Request failed. Check your connection and try agai
 /** Message for a failed request; non-API failures (network) get a generic text. */
 export function requestError(e: unknown, includeFields = false): string {
 	if (!(e instanceof ApiError)) return NETWORK_ERROR;
-	if (!includeFields || e.fields.length === 0) return e.message;
-	return `${e.message}: ${e.fields.map((f) => `${f.field} ${f.message}`).join('; ')}`;
+	const message = e.message || NETWORK_ERROR;
+	if (!includeFields || e.fields.length === 0) return message;
+	return `${message}: ${e.fields.map((f) => `${f.field} ${f.message}`).join('; ')}`;
 }
 
 function resolveField(field: string, rename?: FieldRename): string {

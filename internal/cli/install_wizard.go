@@ -25,16 +25,19 @@ type installWizard struct {
 	session               *installSession
 	validation            error
 	title                 string
+	accent, reset         string
 	width, height, scroll int
 	selection             ui.Selection
 	input                 textinput.Model
 	busy                  bool
+	changingSettings      bool
 }
 
 func (e *cliEnv) installWizard(title string, upgrade bool) (preparedInstallPlan, error) {
 	session := e.newInstallSession(upgrade)
 	defer session.stop()
-	model := &installWizard{session: session, title: title}
+	_, _, accent, reset := e.ui.Styles()
+	model := &installWizard{session: session, title: title, accent: accent, reset: reset}
 	_, err := tea.NewProgram(model, tea.WithInput(e.in), tea.WithOutput(e.out), tea.WithContext(e.ctx)).Run()
 	if err != nil {
 		return preparedInstallPlan{}, err
@@ -53,7 +56,7 @@ func (m *installWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		stickToReviewEnd := false
-		if m.session.page.review != "" {
+		if m.showingReview() {
 			end := m.measureFrame().reviewEnd
 			stickToReviewEnd = end > 0 && m.scroll >= end
 		}
@@ -64,9 +67,9 @@ func (m *installWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case installPage:
 		m.validation = nil
-		m.session.page = msg
-		m.busy, m.scroll = false, 0
-		q := msg.question
+		m.session.showPage(msg)
+		m.busy, m.scroll, m.changingSettings = false, 0, false
+		q := m.question()
 		defaults := m.session.defaults()
 		m.selection = ui.NewSelection(q.Options, defaults, q.Multiple)
 		if len(q.Options) == 0 && msg.err == nil {
@@ -81,6 +84,10 @@ func (m *installWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyPressMsg:
 		key := msg.Keystroke()
+		if key == "esc" && m.changingSettings && !m.busy {
+			m.returnToReview()
+			return m, nil
+		}
 		if key == "esc" || key == "ctrl+c" {
 			return m, tea.Quit
 		}
@@ -93,16 +100,16 @@ func (m *installWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.session.page.err != nil {
 			return m, nil
 		}
-		q := m.session.page.question
+		q := m.question()
 		if next := m.session.runReviewAction(key); next != nil {
 			return m, m.load(next)
 		}
 		switch {
 		case key == "enter":
 			return m, m.accept()
-		case m.session.page.review != "" && key == "pgup":
+		case m.showingReview() && key == "pgup":
 			m.pageReview(-1)
-		case m.session.page.review != "" && key == "pgdown":
+		case m.showingReview() && key == "pgdown":
 			m.pageReview(1)
 		case len(q.Options) == 0:
 			var cmd tea.Cmd
@@ -126,11 +133,22 @@ func (m *installWizard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *installWizard) accept() tea.Cmd {
-	if m.session.page.review != "" && m.measureFrame().reviewRows == 0 {
+	if m.showingReview() && m.measureFrame().reviewRows == 0 {
 		return nil
 	}
-	q := m.session.page.question
+	q := m.question()
 	answer := m.selection.Values()
+	if len(answer) == 1 {
+		switch answer[0] {
+		case "settings":
+			m.changingSettings = true
+			m.selection = ui.NewSelection(m.question().Options, []string{"back-review"}, false)
+			return nil
+		case "back-review":
+			m.returnToReview()
+			return nil
+		}
+	}
 	if len(q.Options) == 0 {
 		answer = []string{strings.TrimSpace(m.input.Value())}
 	}
@@ -143,6 +161,44 @@ func (m *installWizard) accept() tea.Cmd {
 		return tea.Quit
 	}
 	return m.load(next)
+}
+
+func (m *installWizard) showingReview() bool {
+	return m.session.page.review != "" && !m.changingSettings
+}
+
+func (m *installWizard) question() ui.Question {
+	q := m.session.page.question
+	if m.session.page.plan == nil {
+		return q
+	}
+	actions := m.session.reviewActions()
+	if m.changingSettings {
+		options := []ui.Option{{Value: "back-review", Label: "Back to review"}}
+		for _, action := range actions {
+			options = append(options, ui.Option{
+				Value: "edit:" + action.key,
+				Label: strings.ToUpper(action.key) + "  " + action.label,
+			})
+		}
+		return ui.Question{Text: "Change settings", Options: options, Default: "back-review"}
+	}
+	var options []ui.Option
+	for _, option := range q.Options {
+		if option.Value == "apply" || option.Value == "cancel" {
+			options = append(options, option)
+		}
+	}
+	if len(actions) != 0 {
+		options = append(options, ui.Option{Value: "settings", Label: "Change settings"})
+	}
+	q.Options = options
+	return q
+}
+
+func (m *installWizard) returnToReview() {
+	m.changingSettings = false
+	m.selection = ui.NewSelection(m.question().Options, []string{"cancel"}, false)
 }
 
 func (m *installWizard) View() tea.View {

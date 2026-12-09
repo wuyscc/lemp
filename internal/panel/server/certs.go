@@ -55,7 +55,7 @@ type certs struct {
 
 var (
 	certSort   = []string{"domain", "not_after", "source", "status"}
-	certFilter = []string{"source", "status"}
+	certFilter = []string{"source", "status", "domain"}
 )
 
 func (s *certs) decorate(i rpc.CertInfo) Cert {
@@ -79,6 +79,16 @@ func (s *certs) list(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	domains := map[string]struct{}{}
+	if filter, ok := q.Filter["domain"]; ok {
+		for _, value := range strings.Split(filter, ",") {
+			domain := strings.ToLower(strings.TrimSpace(value))
+			if !rpc.ValidDomain(domain) {
+				return api.Err(fiber.StatusUnprocessableEntity, "invalid_query", "filter[domain] must be a comma-separated list of domains")
+			}
+			domains[domain] = struct{}{}
+		}
+	}
 	res, err := callHelper(helperTimeout, certErr, s.h.CertList)
 	if err != nil {
 		return err
@@ -87,6 +97,9 @@ func (s *certs) list(c fiber.Ctx) error {
 	rows := []Cert{}
 	needle := strings.ToLower(q.Q)
 	for _, i := range infos {
+		if _, match := domains[strings.ToLower(i.Domain)]; len(domains) > 0 && !match {
+			continue
+		}
 		cert := s.decorate(i)
 		if needle != "" && !strings.Contains(i.Domain, needle) {
 			continue
@@ -215,9 +228,9 @@ func certErr(err error) error {
 		case rpc.ACMEReasonRateLimited:
 			return api.Err(fiber.StatusTooManyRequests, "acme_failed", "the certificate authority rate limit was hit; try again later")
 		case rpc.ACMEReasonChallenge:
-			return api.Err(fiber.StatusUnprocessableEntity, "acme_failed", "domain validation failed; check that DNS points here and port 80 is reachable")
+			return api.Err(fiber.StatusUnprocessableEntity, "acme_failed", "domain validation failed; check DNS for the domain and any www alias, and make sure port 80 is reachable")
 		case rpc.ACMEReasonMissing:
-			return api.Err(fiber.StatusUnprocessableEntity, "certbot_missing", "certbot is not installed on this server; run 'meow ssl DOMAIN' once to install it")
+			return api.Err(fiber.StatusUnprocessableEntity, "certbot_missing", "Certbot is missing. Install the certbot package on the server, then retry.")
 		case rpc.ACMEReasonDNS:
 			return api.Err(fiber.StatusUnprocessableEntity, "acme_failed", "the certificate authority could not resolve the domain or a CAA record forbids issuance")
 		}

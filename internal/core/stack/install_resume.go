@@ -60,6 +60,15 @@ func (s *Stack) publishInstallEnv(in state.EnvInput, plan InstallPlan, dry bool)
 // persisted a matching environment. It skips web stack provisioning and may
 // install dependencies needed for final Fail2Ban configuration.
 func (s *Stack) ResumeInstall(ctx context.Context) (InstallResult, error) {
+	return s.ResumeInstallWithProgress(ctx, nil)
+}
+
+// ResumeInstallWithProgress reports the remaining milestones after checkpoint verification.
+func (s *Stack) ResumeInstallWithProgress(ctx context.Context, report func(InstallProgress)) (_ InstallResult, err error) {
+	progress := &installProgress{ui: s.opts.UI, report: report}
+	progress.enterPhase(InstallProgress{ID: "resume", Name: "Verifying the recovery checkpoint", Next: "Tune for this server", ReadOnly: true})
+	defer func() { progress.finish(err) }()
+
 	dry, err := s.installDryRun()
 	if err != nil {
 		return InstallResult{}, err
@@ -87,7 +96,11 @@ func (s *Stack) ResumeInstall(ctx context.Context) (InstallResult, error) {
 		return InstallResult{}, fmt.Errorf("loading the installed database settings: %w", err)
 	}
 	s.Env = env
-	return s.finishInstall(ctx, plan, dry, installProgress{ui: s.opts.UI})
+	result, err := s.finishInstall(ctx, plan, dry, progress)
+	if !dry {
+		err = s.withInstallRecovery(err)
+	}
+	return result, err
 }
 
 func (s *Stack) loadInstallResume() (InstallPlan, *state.Env, error) {

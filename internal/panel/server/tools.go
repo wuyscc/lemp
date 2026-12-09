@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log"
 	"strconv"
 
 	"github.com/gofiber/fiber/v3"
@@ -156,19 +157,23 @@ type toolAdminReq struct {
 // only bounds sizes. Passwords are never logged or audited (the audit log
 // stores no bodies).
 type toolRunReq struct {
-	Domain   string            `json:"domain" validate:"omitempty,domain"`
-	PHP      string            `json:"php" validate:"max=8"`
-	DB       bool              `json:"db"`
-	Admin    *toolAdminReq     `json:"admin" validate:"omitempty"`
-	Settings map[string]string `json:"settings" validate:"max=32,dive,keys,max=64,endkeys,max=256"`
+	Domain      string            `json:"domain" validate:"omitempty,domain"`
+	PHP         string            `json:"php" validate:"max=8"`
+	DB          bool              `json:"db"`
+	LetsEncrypt *httpsRequest     `json:"lets_encrypt" validate:"omitempty"`
+	Admin       *toolAdminReq     `json:"admin" validate:"omitempty"`
+	Settings    map[string]string `json:"settings" validate:"max=32,dive,keys,max=64,endkeys,max=256"`
 }
 
 type tools struct {
-	env *state.Env
-	h   *rpc.Client
+	https httpsRequests
+	env   *state.Env
+	h     *rpc.Client
 }
 
-func newTools(e *state.Env, h *rpc.Client) *tools { return &tools{env: e, h: h} }
+func newTools(e *state.Env, h *rpc.Client, https httpsRequests) *tools {
+	return &tools{env: e, h: h, https: https}
+}
 
 func (t *tools) list(c fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
@@ -185,6 +190,14 @@ func (t *tools) run(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if in.LetsEncrypt != nil {
+		switch {
+		case id != rpc.ToolWPInstall && id != rpc.ToolLaravelNew:
+			return api.FieldErr("lets_encrypt", "is supported for WordPress and Laravel")
+		case !rpc.ValidEmail(in.LetsEncrypt.Email):
+			return api.FieldErr("lets_encrypt.email", "must be a valid email address")
+		}
+	}
 	a := rpc.ToolRunArgs{Tool: id, Domain: in.Domain, PHP: in.PHP, DB: in.DB, Settings: in.Settings}
 	if in.Admin != nil {
 		a.Admin = &rpc.WPAdmin{User: in.Admin.User, Email: in.Admin.Email, Password: in.Admin.Password, Title: in.Admin.Title}
@@ -195,8 +208,15 @@ func (t *tools) run(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	status := fiber.Map{"job": res.Job, "tool": id}
+	if in.LetsEncrypt != nil {
+		if err := t.https.queueForTool(context.Background(), res.Job, in.Domain, in.LetsEncrypt.Email); err != nil {
+			log.Printf("queue HTTPS for app job %s: %v", res.Job, err)
+			status["https_error"] = "The install started, but HTTPS setup could not be saved. Enable HTTPS from the site page once installation finishes."
+		}
+	}
 	auditActor(c, nil, "tool "+id) // a catalog id, never user input
-	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job, "tool": id}})
+	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: status})
 }
 
 func (t *tools) jobs(c fiber.Ctx) error {
@@ -229,4 +249,16 @@ func (t *tools) job(c fiber.Ctx) error {
 		return err
 	}
 	return api.OK(c, res)
+}
+
+func (t *tools) jobHTTPS(c fiber.Ctx) error {
+	id := c.Params("id")
+	if !rpc.ValidJobID(id) {
+		return api.Err(fiber.StatusNotFound, "not_found", "no such job")
+	}
+	data, err := t.https.toolStatus(c.Context(), id)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, data)
 }

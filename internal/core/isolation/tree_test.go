@@ -34,6 +34,17 @@ func mustWrite(t *testing.T, path string, mode fs.FileMode) {
 
 func TestChmodTree(t *testing.T) {
 	code, outside := t.TempDir(), t.TempDir()
+	probe := filepath.Join(outside, "setgid")
+	if err := os.Mkdir(probe, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Some temporary directories silently clear setgid. Probe the filesystem
+	// independently so supported filesystems still require the bit.
+	if err := os.Chmod(probe, 0o750|fs.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	dirMode := 0o750 | (modeOf(t, probe) & fs.ModeSetgid)
+
 	secret := filepath.Join(outside, "secret")
 	mustWrite(t, secret, 0o600)
 	if err := os.Chmod(outside, 0o700); err != nil {
@@ -65,7 +76,6 @@ func TestChmodTree(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("chmodTree blocked")
 	}
-	dirMode := 0o750 | fs.ModeSetgid
 	for path, want := range map[string]fs.FileMode{
 		code: dirMode, filepath.Join(code, "a"): dirMode, sub: dirMode,
 		deep: 0o640, fifo: 0o600, secret: 0o600, outside: 0o700,

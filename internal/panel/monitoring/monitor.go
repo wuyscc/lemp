@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"meow/internal/core/isolation"
+	coresite "meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/sysinfo"
@@ -340,12 +341,13 @@ func (m *Monitor) diskResult(s Settings) result {
 }
 
 type probeSite struct {
-	domain, path string
-	ssl          bool
+	domain, path        string
+	ssl                 bool
+	httpPort, httpsPort int
 }
 
 func (m *Monitor) siteResults(ctx context.Context) []result {
-	rows, err := m.db.Query(`SELECT domain, ssl, monitor_path FROM sites WHERE monitor = 1 AND status = 'active' ORDER BY domain`)
+	rows, err := m.db.Query(`SELECT domain, ssl, monitor_path, http_port, https_port FROM sites WHERE monitor = 1 AND status = 'active' ORDER BY domain`)
 	if err != nil {
 		log.Printf("monitor: sites: %v", err)
 		return nil
@@ -353,7 +355,7 @@ func (m *Monitor) siteResults(ctx context.Context) []result {
 	var sites []probeSite
 	for rows.Next() {
 		var p probeSite
-		if err := rows.Scan(&p.domain, &p.ssl, &p.path); err == nil {
+		if err := rows.Scan(&p.domain, &p.ssl, &p.path, &p.httpPort, &p.httpsPort); err == nil {
 			sites = append(sites, p)
 		}
 	}
@@ -378,9 +380,11 @@ func (m *Monitor) siteResults(ctx context.Context) []result {
 // probeSite requests the site's own registered domain (never a user-supplied
 // URL) and returns "" when it answers below 500, else a fixed error token.
 func (m *Monitor) probeSite(ctx context.Context, p probeSite) string {
-	u := url.URL{Scheme: "http", Host: p.domain}
+	httpPort, httpsPort := coresite.Ports(p.httpPort, p.httpsPort)
+	u := url.URL{Scheme: "http", Host: coresite.Authority(p.domain, httpPort, coresite.DefaultHTTPPort)}
 	if p.ssl {
 		u.Scheme = "https"
+		u.Host = coresite.Authority(p.domain, httpsPort, coresite.DefaultHTTPSPort)
 	}
 	path, query, _ := strings.Cut(p.path, "?")
 	u.Path, u.RawQuery = path, query

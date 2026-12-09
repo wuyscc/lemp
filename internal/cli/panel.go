@@ -37,7 +37,7 @@ func newPanelCmd(h Host) *cobra.Command {
 				return fmt.Errorf("--domain is required (or set MEOW_PANEL_DOMAIN)")
 			}
 		}
-		opts, err := e.preparePanel(e.prompter, panel.InstallOptions{Domain: dom, Binary: *binary, HTTP: *publicHTTP})
+		opts, err := e.preparePanel(e.prompter, panel.InstallOptions{Domain: dom, Binary: *binary, HTTP: *publicHTTP}, true)
 		if err != nil {
 			return err
 		}

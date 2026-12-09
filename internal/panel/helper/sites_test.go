@@ -247,6 +247,68 @@ func TestWriteVhostRollsBackOnReloadFailure(t *testing.T) {
 	}
 }
 
+func TestSiteServingSwitchRestoresPoolAndVhostOnLateReloadFailure(t *testing.T) {
+	f := newSiteFix(t)
+	const domain = "example.com"
+	oldPHP := f.s.cfg.PHP[0]
+	oldPHP.Ver, oldPHP.FPMBin, oldPHP.FPMService = "8.2", "/usr/sbin/php-fpm8.2", "php8.2-fpm"
+	oldPHP.PoolDir = t.TempDir()
+	f.s.cfg.PHP = append(f.s.cfg.PHP, oldPHP)
+	oldPool := filepath.Join(oldPHP.PoolDir, poolFile(domain))
+	newPool := filepath.Join(f.pool, poolFile(domain))
+	vhost := filepath.Join(f.nginx, domain+".conf")
+	oldConf := strings.Replace(managedConf, "php=8.3", "php=8.2", 1)
+	if err := os.WriteFile(vhost, []byte(oldConf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const oldBody = "[meow-example.com]\n"
+	if err := os.WriteFile(oldPool, []byte(oldBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var reloads []string
+	failOnce := true
+	f.fx.on = func(c call) ([]byte, error, bool) {
+		if len(c) != 4 || c[0] != "systemctl" || c[1] != "reload" {
+			return nil, nil, false
+		}
+		reloads = append(reloads, c[3])
+		if c[3] == oldPHP.FPMService && failOnce {
+			failOnce = false
+			return nil, errors.New("old pool reload failed"), true
+		}
+		return nil, nil, false
+	}
+	args := rpc.SiteServingArgs{
+		Domain: domain,
+		Vhost:  &rpc.VhostArgs{Domain: domain, PHP: "8.3"},
+		Pool:   &rpc.PoolArgs{Domain: domain, PHP: "8.3", PM: "ondemand", MaxChildren: 5},
+	}
+	wantCode(t, do(f.s, rpc.ActionSiteServing, args), rpc.CodeExecFailed)
+	if want := []string{"php8.3-fpm", "nginx", "php8.2-fpm", "php8.2-fpm", "nginx", "php8.3-fpm"}; !reflect.DeepEqual(reloads, want) {
+		t.Fatalf("reloads = %v, want %v", reloads, want)
+	}
+	assertFile(t, oldPool, oldBody, 0o644)
+	assertFile(t, vhost, oldConf, 0o644)
+	if _, err := os.Stat(newPool); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("new pool after rollback: %v", err)
+	}
+
+	reloads = nil
+	wantCode(t, do(f.s, rpc.ActionSiteServing, args), "")
+	if want := []string{"php8.3-fpm", "nginx", "php8.2-fpm"}; !reflect.DeepEqual(reloads, want) {
+		t.Fatalf("reloads after retry = %v, want %v", reloads, want)
+	}
+	if _, err := os.Stat(oldPool); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old pool after retry: %v", err)
+	}
+	for _, file := range []string{newPool, vhost} {
+		if !strings.Contains(readOr(file, ""), "/run/php/meow-00112233-83.sock") {
+			t.Errorf("%s does not reference the new socket", file)
+		}
+	}
+}
+
 func TestDeleteVhost(t *testing.T) {
 	f := newSiteFix(t)
 	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), "")
@@ -369,7 +431,8 @@ func TestSiteScan(t *testing.T) {
 	w("odd.example.com.conf", php("php", "8.3", "", "    root /var/elsewhere;\n"))
 	w("lar.example.com.conf", php("laravel", "8.3", "# root: "+larP.Code+"\n", "    root "+larP.Code+"/public;\n"))
 	w("php.example.com.conf", php("php", "8.3", "# root: "+phpP.Code+"\n", "    root "+phpP.Code+";\n"))
-	w("unreg.example.com.conf", php("php", "8.3", "# root: /var/www/unreg.example.com\n", "    root /var/www/unreg.example.com;\n")) // unregistered: skipped
+	// The unregistered site is skipped.
+	w("unreg.example.com.conf", php("php", "8.3", "# root: /var/www/unreg.example.com\n", "    root /var/www/unreg.example.com;\n"))
 	w("mine.example.com.conf", managedConf)                  // the panel's own
 	w("panel.example.com.conf", php("panel", "-", "", ""))   // not a site type
 	w("foreign.example.com.conf", "server { listen 80; }\n") // not the installer's
@@ -380,13 +443,13 @@ func TestSiteScan(t *testing.T) {
 	wantCode(t, r, "")
 	json.Unmarshal(r.Data, &res)
 	want := []rpc.ScannedSite{
-		{Domain: "custom.example.com", User: "s_custom_example_com", Dir: filepath.Join(f.base, "meow/custom.example.com"), Type: "php", PHP: "8.3", Reason: "site directory is outside the site folder"},
-		{Domain: "lar.example.com", User: "s_lar_example_com", Dir: larP.Base, Type: "laravel", PHP: "8.3", Root: "public", Importable: true},
-		{Domain: "odd.example.com", User: "s_odd_example_com", Dir: filepath.Join(f.base, "meow/odd.example.com"), Type: "php", PHP: "8.3", Reason: "document root is outside the site directory"},
-		{Domain: "old.example.com", User: "s_old_example_com", Dir: oldP.Base, Type: "static", Root: "public", Importable: true},
-		{Domain: "oldphp.example.com", User: "s_oldphp_example_com", Dir: oldphpP.Base, Type: "php", PHP: "7.4", Reason: "PHP 7.4 is not installed"},
-		{Domain: "php.example.com", User: "s_php_example_com", Dir: phpP.Base, Type: "php", PHP: "8.3", Root: "", Importable: true},
-		{Domain: "wp.example.com", User: "s_wp_example_com", Dir: wpP.Base, Type: "wordpress", PHP: "8.3", Root: "public", SSL: true, Importable: true},
+		{Domain: "custom.example.com", User: "s_custom_example_com", Dir: filepath.Join(f.base, "meow/custom.example.com"), Type: "php", PHP: "8.3", Reason: "site directory is outside the site folder", HTTPPort: 80, HTTPSPort: 443},
+		{Domain: "lar.example.com", User: "s_lar_example_com", Dir: larP.Base, Type: "laravel", PHP: "8.3", Root: "public", Importable: true, HTTPPort: 80, HTTPSPort: 443},
+		{Domain: "odd.example.com", User: "s_odd_example_com", Dir: filepath.Join(f.base, "meow/odd.example.com"), Type: "php", PHP: "8.3", Reason: "document root is outside the site directory", HTTPPort: 80, HTTPSPort: 443},
+		{Domain: "old.example.com", User: "s_old_example_com", Dir: oldP.Base, Type: "static", Root: "public", Importable: true, HTTPPort: 80, HTTPSPort: 443},
+		{Domain: "oldphp.example.com", User: "s_oldphp_example_com", Dir: oldphpP.Base, Type: "php", PHP: "7.4", Reason: "PHP 7.4 is not installed", HTTPPort: 80, HTTPSPort: 443},
+		{Domain: "php.example.com", User: "s_php_example_com", Dir: phpP.Base, Type: "php", PHP: "8.3", Root: "", Importable: true, HTTPPort: 80, HTTPSPort: 443},
+		{Domain: "wp.example.com", User: "s_wp_example_com", Dir: wpP.Base, Type: "wordpress", PHP: "8.3", Root: "public", SSL: true, HTTPPort: 80, HTTPSPort: 443, Importable: true},
 	}
 	if !reflect.DeepEqual(res.Sites, want) {
 		t.Fatalf("got  %+v\nwant %+v", res.Sites, want)

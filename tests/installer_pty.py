@@ -5,6 +5,7 @@ Uses a real PTY, the shell bootstrap, and a Go prompt driver. Requires Python 3,
 Go, and the installer tools already used by tests/install_test.sh.
 """
 
+import fcntl
 import hashlib
 import io
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 import pty
 import select
 import signal
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -37,6 +39,9 @@ class Terminal:
         # Darwin may set PENDIN while recanonicalizing pending input.
         settings[3] &= ~getattr(termios, "PENDIN", 0)
         return settings
+
+    def resize(self, columns, rows):
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
 
     def start(self, command, env=None, stdin=None):
         clean_env = {key: value for key, value in os.environ.items() if not key.startswith("MEOW_")}
@@ -127,11 +132,79 @@ class GoPrompts(unittest.TestCase):
 
     def test_dumb_terminal_uses_line_prompts(self):
         tty = self.start("dumb")
-        tty.wait_for(b"Select versions (comma-separated)")
+        tty.wait_for(b"Select options (comma-separated)")
         tty.send(b"2,1\n2\ny\n")
         tty.wait_for(b"install=true")
         self.assertIn(b"versions=[8.3 8.2]", tty.output)
         self.assertIn(b"default=8.3", tty.output)
+        tty.wait()
+
+
+class SetupScreens(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        cls.driver = Path(work.name) / "installer-driver"
+        subprocess.run(
+            ["go", "test", "-c", "-o", cls.driver, "./internal/cli"],
+            cwd=ROOT,
+            check=True,
+        )
+
+    def start(self, mode, columns=80, rows=24):
+        tty = Terminal(self)
+        tty.resize(columns, rows)
+        tty.start(
+            [self.driver, "-test.run", "^TestInstallTerminalDriver$"],
+            {"MEOW_TEST_INSTALL_SCREEN": mode, "NO_COLOR": "1"},
+        )
+        return tty
+
+    def test_guided_review_opens_php_editor_and_cancels_after_resize(self):
+        tty = self.start("wizard")
+        tty.wait_for(b"What would you like to set up?")
+        tty.send(b"\r")
+        tty.wait_for(b"Default PHP for new sites: 8.4")
+        tty.send(b"p")
+        tty.wait_for(b"Which PHP versions should be shown?")
+        tty.send(b"\r")
+        tty.wait_for(b"PHP versions")
+        tty.send(b"\r")
+        tty.resize(40, 10)
+        tty.process.send_signal(signal.SIGWINCH)
+        tty.send(b"\x1b")
+        tty.wait_for(b"Installation cancelled")
+        self.assertNotIn(b"Nginx release track", tty.output)
+        self.assertNotIn(b"\x1b[36m", tty.output)
+        tty.wait()
+
+    def test_compact_review_groups_settings_and_returns_to_cancel(self):
+        tty = self.start("wizard", columns=40, rows=10)
+        tty.wait_for(b"What would you like to set up?")
+        tty.send(b"\r")
+        tty.wait_for(b"Change settings")
+        self.assertIn(b"PHP 8.4 (default)", tty.output)
+        self.assertIn(b"Install  > Cancel", tty.output)
+        self.assertNotIn(b"Edit PHP", tty.output)
+        tty.send(b"\x1b[B\r")
+        tty.wait_for(b"Back to review")
+        tty.wait_for(b"P  Edit PHP")
+        tty.send(b"\r\r")
+        tty.wait_for(b"Installation cancelled")
+        tty.wait()
+
+    def test_inline_progress_reaches_optional_work_and_waits_for_cancel(self):
+        tty = self.start("progress")
+        tty.wait_for(b"Waiting for the certificate")
+        tty.wait_for(b"Completed  Finalizing the core stack")
+        tty.wait_for(b"Up next  Install Certbot")
+        tty.wait_for(b"Ctrl+C to stop")
+        tty.send(b"\x03")
+        tty.wait_for(b"Worker stopped")
+        self.assertIn(b"Finalizing the core stack", tty.output)
+        self.assertIn(b"Starting panel services", tty.output)
+        self.assertNotIn(b"\x1b[?1049h", tty.output)
         tty.wait()
 
 

@@ -20,7 +20,7 @@
 	// svelte-ignore state_referenced_locally
 	const schema = generalSchema(rules);
 	// svelte-ignore state_referenced_locally
-	const { form, errors, enhance, submitting } = superForm(defaults({ status: site.status, root: site.root, ssl: site.ssl, monitor: site.monitor, monitor_path: site.monitor_path }, zod4(schema)), {
+	const { form, errors, enhance, submitting } = superForm(defaults({ status: site.status, root: site.root, monitor: site.monitor, monitor_path: site.monitor_path }, zod4(schema)), {
 		SPA: true,
 		validators: zod4Client(schema),
 		resetForm: false,
@@ -28,7 +28,7 @@
 			formError = '';
 			if (!form.valid) return;
 			try {
-				await updateSite(site.id, siteBody(site, { status: form.data.status, root: form.data.root, ssl: form.data.ssl, monitor: form.data.monitor, monitor_path: form.data.monitor_path || '/' }));
+				await updateSite(site.id, siteBody(site, { status: form.data.status, root: form.data.root, monitor: form.data.monitor, monitor_path: form.data.monitor_path || '/' }));
 			} catch (e) {
 				formError = siteFormError(form, e);
 				return;
@@ -59,13 +59,6 @@
 	<Field id="g-root" label="Document root folder" error={$errors.root} hint="Currently serving {site.doc_root}. Relative to the site folder; blank serves the site folder itself.">
 		<Input id="g-root" bind:value={$form.root} autocomplete="off" spellcheck="false" aria-invalid={$errors.root ? 'true' : undefined} aria-describedby="g-root-hint{$errors.root ? ' g-root-err' : ''}" />
 	</Field>
-	<UIField orientation="horizontal" class="gap-2">
-		<Checkbox id="g-ssl" bind:checked={$form.ssl} aria-describedby="g-ssl-hint" />
-		<FieldContent class="gap-1">
-			<FieldLabel for="g-ssl" class="font-normal">Serve over HTTPS (redirect HTTP to HTTPS)</FieldLabel>
-			<FieldDescription id="g-ssl-hint" class="text-xs">Needs a certificate for this domain under Certificates (Let's Encrypt or uploaded).</FieldDescription>
-		</FieldContent>
-	</UIField>
 	<UIField orientation="horizontal" class="gap-2">
 		<Checkbox id="g-monitor" bind:checked={$form.monitor} aria-describedby="g-monitor-hint" />
 		<FieldContent class="gap-1">

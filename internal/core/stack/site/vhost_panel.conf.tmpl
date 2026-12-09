@@ -1,26 +1,39 @@
 {{.Header}}{{if .HTTPSnippets}}{{range .HTTPSnippets}}include {{.}};
 {{end}}
-{{end}}server {
+{{end}}{{if ne .HTTPPort 80 -}}
+server {
     listen 80;
 {{- if not .DisableIPv6}}
     listen [::]:80;
 {{- end}}
     server_name {{.Names}};
+    location ^~ /.well-known/acme-challenge/ { auth_basic off; root /var/lib/meow-lemp/acme; }
+    location / { return 404; }
+}
+
+{{end}}server {
+    listen {{.HTTPPort}};
+{{- if not .DisableIPv6}}
+    listen [::]:{{.HTTPPort}};
+{{- end}}
+    server_name {{.Names}};
+{{- if eq .HTTPPort 80}}
 
     # HTTP-01 challenges (certbot --webroot uses /var/lib/meow-lemp/acme):
     # served on port 80 before any redirect or basic auth.
     location ^~ /.well-known/acme-challenge/ { auth_basic off; root /var/lib/meow-lemp/acme; }
+{{- end}}
 {{- if .CertDir}}
 
     location / {
-        return 301 https://$host$request_uri;
+        return 301 https://{{.HTTPSAuthority}}$request_uri;
     }
 }
 
 server {
-    listen 443 ssl;
+    listen {{.HTTPSPort}} ssl;
 {{- if not .DisableIPv6}}
-    listen [::]:443 ssl;
+    listen [::]:{{.HTTPSPort}} ssl;
 {{- end}}
     http2 on;
     server_name {{.Names}};
@@ -53,15 +66,31 @@ server {
         try_files $uri $uri/ {{if .Sock}}/index.php?$query_string{{else}}=404{{end}};
     }
 {{- if .Sock}}
+{{- if eq .AppType "wordpress"}}
+    location ~* ^/wp-content/uploads/.*\.php$ { deny all; }
+    location ~* ^/(wp-config(-sample)?\.php|readme\.html|license\.txt)$ { deny all; }
+{{- end}}
+{{- if or (eq .AppType "wordpress") (eq .AppType "laravel")}}
+    location ~* \.(?:css|js|mjs|map|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot)$ {
+        try_files $uri {{if eq .AppType "laravel"}}/index.php?$query_string{{else}}=404{{end}};
+        expires 30d;
+        access_log off;
+    }
+{{- end}}
 
-    location ~ \.php$ {
+    location {{if eq .AppType "laravel"}}~ ^/index\.php(/|$){{else}}~ \.php${{end}} {
+{{- if ne .AppType "laravel"}}
         try_files $uri =404;
+{{- end}}
         fastcgi_split_path_info ^(.+\.php)(/.+)$;
         fastcgi_pass unix:{{.Sock}};
         fastcgi_index index.php;
         include fastcgi_params;
-        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_param SCRIPT_FILENAME {{if eq .AppType "laravel"}}$realpath_root{{else}}$document_root{{end}}$fastcgi_script_name;
     }
+{{- if or (eq .AppType "wordpress") (eq .AppType "laravel")}}
+    location ~* \.(php|phtml|phar)(/|$) { deny all; }
+{{- end}}
 {{- end}}
 
     location ~ /\.(?!well-known) {

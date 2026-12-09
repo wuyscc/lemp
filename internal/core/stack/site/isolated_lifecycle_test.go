@@ -264,6 +264,68 @@ func TestFixIsolatedRollsBackABadPool(t *testing.T) {
 	}
 }
 
+func TestFixIsolatedPreservesPanelPoolTuning(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "explicit overrides"
+		if legacy {
+			name = "legacy flattened overrides"
+		}
+		t.Run(name, func(t *testing.T) {
+			te, _, paths := addIsolatedSite(t, AddOptions{PHP: "8.2"})
+			e, _, err := isolation.RegistryAt(te.tmp).Get(isoDomain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, paths.PHPIni, "memory_limit = 128M\nupload_max_filesize = 64M\ndate.timezone = UTC\ndisplay_errors = On\n")
+			body, _, err := RenderIsolatedPool(e, paths, te.mgr.isolatedSock("8.2", e.ID), &PoolTuning{
+				PM: "dynamic", MaxChildren: 12, Ini: []PoolIni{{Key: "memory_limit", Value: "256M"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			vhost := te.mgr.Layout.Vhost(isoDomain)
+			writeTestFile(t, vhost, MarkUserEdited(readFile(t, vhost)))
+			if legacy {
+				body = strings.Replace(body, panelPoolHeader+"\n"+panelPoolOverride+"memory_limit = 256M", defaultPoolHeader, 1)
+				body += "php_admin_value[open_basedir] = /tmp\nphp_admin_value[max_input_vars] = 900000\n"
+			} else {
+				body = strings.Replace(body, "[meow-"+isoDomain+"]", panelPoolOverride+"open_basedir = /tmp\n"+panelPoolOverride+"max_input_vars = 900000\n[meow-"+isoDomain+"]", 1)
+			}
+			pool := isoPoolFile(te, "8.2")
+			writeTestFile(t, pool, body)
+			writeTestFile(t, paths.PHPIni, "memory_limit = 192M\nupload_max_filesize = 96M\ndate.timezone = Asia/Tokyo\nmax_input_time = 42\n")
+
+			if err := te.mgr.Fix(context.Background(), isoDomain, FixOptions{Yes: true}); err != nil {
+				t.Fatal(err)
+			}
+			got := readFile(t, pool)
+			uploadMax := "96M"
+			if legacy {
+				uploadMax = "64M" // The old pool did not record the setting's source.
+			}
+			for _, want := range []string{
+				panelPoolOverride + "memory_limit = 256M",
+				"pm = dynamic",
+				"pm.max_children = 12",
+				"php_admin_value[memory_limit] = 256M",
+				"php_admin_value[upload_max_filesize] = " + uploadMax,
+				"php_admin_value[date.timezone] = Asia/Tokyo",
+				"php_admin_value[max_input_time] = 42",
+				"php_admin_value[open_basedir] = " + paths.Code + "/:" + paths.Tmp + "/:" + paths.Sessions + "/",
+			} {
+				if !strings.Contains(got, want+"\n") {
+					t.Errorf("pool missing %q:\n%s", want, got)
+				}
+			}
+			for _, stale := range []string{"display_errors", "= 192M", "open_basedir] = /tmp", "max_input_vars"} {
+				if strings.Contains(got, stale) {
+					t.Errorf("pool kept %q:\n%s", stale, got)
+				}
+			}
+		})
+	}
+}
+
 func TestFixIsolatedStatic(t *testing.T) {
 	te, _, p := addIsolatedSite(t, AddOptions{Type: "static"})
 	n := len(te.runner.Lines())

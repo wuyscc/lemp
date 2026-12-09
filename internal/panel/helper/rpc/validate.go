@@ -65,26 +65,15 @@ const MaxRedirects = 50
 var PMs = []string{"static", "dynamic", "ondemand"}
 
 const (
-	MinChildren = 1
-	MaxChildren = 200
+	MinChildren = site.PoolMinChildren
+	MaxChildren = site.PoolMaxChildren
 )
 
-// IniLimit bounds one php.ini key; Unit is appended when rendering ("M" = MB).
-type IniLimit struct {
-	Min  int    `json:"min"`
-	Max  int    `json:"max"`
-	Unit string `json:"unit,omitempty"`
-}
+type IniLimit = site.PoolIniLimit
 
 // IniLimits is the allowlist of php.ini keys the panel may set, per version
 // (php.write_ini) or per site pool (php.write_pool).
-var IniLimits = map[string]IniLimit{
-	"memory_limit":        {32, 4096, "M"},
-	"upload_max_filesize": {1, 2048, "M"},
-	"post_max_size":       {1, 2048, "M"},
-	"max_execution_time":  {1, 3600, ""},
-	"max_input_vars":      {100, 100000, ""},
-}
+var IniLimits = site.PoolIniLimits
 
 // CheckIni returns the first offending key and a message, or "" if ok.
 func CheckIni(m map[string]int) (key, msg string) {

@@ -340,7 +340,7 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 		sock = m.isolatedSock(s.PHP, e.ID)
 		poolFile = m.isolatedPoolFile(s.PHP, s.Domain)
 		var err error
-		poolBody, err = m.isolatedPool(e, paths, sock)
+		poolBody, err = m.isolatedPool(e, paths, sock, nil)
 		if err != nil {
 			return err
 		}
@@ -548,11 +548,19 @@ func (m *Manager) fix(ctx context.Context, site Entry) error {
 	if err != nil {
 		return err
 	}
-	body, err := m.isolatedPool(e, paths, m.isolatedSock(site.PHP, e.ID))
+	vhost, err := m.vhosts().Read(e.Domain)
 	if err != nil {
 		return err
 	}
 	pool := m.isolatedPoolFile(site.PHP, e.Domain)
+	tuning, err := readPoolTuning(pool, e.Domain, Parse(vhost).Managed)
+	if err != nil {
+		return err
+	}
+	body, err := m.isolatedPool(e, paths, m.isolatedSock(site.PHP, e.ID), tuning)
+	if err != nil {
+		return err
+	}
 	if err := m.Txn.Begin(pool); err != nil {
 		return err
 	}
@@ -575,39 +583,15 @@ func (e *poolKeptError) Error() string {
 
 func (e *poolKeptError) Unwrap() error { return e.err }
 
-// IsolatedPoolConfig returns the base PoolConfig for an isolated site.
-func IsolatedPoolConfig(e isolation.Entry, p isolation.Paths, sock string) PoolConfig {
-	return PoolConfig{
-		Domain:      e.Domain,
-		Name:        "meow-" + e.Domain,
-		User:        e.User,
-		ListenGroup: isolation.WebUser,
-		Sock:        sock,
-		PM:          "ondemand",
-		MaxChildren: 5,
-		OpenBasedir: p.Code + "/:" + p.Tmp + "/:" + p.Sessions + "/",
-		SessionDir:  p.Sessions,
-		TmpDir:      p.Tmp,
-		ErrorLog:    filepath.Join(p.PHPLogs, "error.log"),
-		AdminIni:    []PoolIni{{Key: "session.gc_probability", Value: "1"}},
-	}
-}
-
-// isolatedPool renders the pool of e. PHP may only open the site's own tree,
-// and keeps its temp files, sessions and errors there.
-func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock string) (string, error) {
-	b, err := os.ReadFile(paths.PHPIni)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock string, tuning *PoolTuning) (string, error) {
+	body, ignored, err := RenderIsolatedPool(e, paths, sock, tuning)
+	if err != nil {
 		return "", err
 	}
-	pairs, ignored := ParseSiteIni(b)
 	for _, line := range ignored {
 		m.warn("%s: ignored %q", paths.PHPIni, line)
 	}
-	cfg := IsolatedPoolConfig(e, paths, sock)
-	// Debian's cron cleans only its own session directory.
-	cfg.AdminIni = append(cfg.AdminIni, pairs...)
-	return RenderPool(cfg), nil
+	return body, nil
 }
 
 // dropConfigs deletes the committed vhost and pool ("" = none) and reloads

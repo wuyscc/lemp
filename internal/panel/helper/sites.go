@@ -109,32 +109,12 @@ func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string, p
 }
 
 func (s *Server) renderPool(a rpc.PoolArgs, p *state.PHP, e isolation.Entry, paths isolation.Paths) (string, error) {
-	cfg := site.IsolatedPoolConfig(e, paths, sockPath(p, e.ID))
-	cfg.PM = a.PM
-	cfg.MaxChildren = a.MaxChildren
-
-	b, err := os.ReadFile(paths.PHPIni)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	tuning := site.PoolTuning{PM: a.PM, MaxChildren: a.MaxChildren, Ini: iniPairs(a.Ini)}
+	body, _, err := site.RenderIsolatedPool(e, paths, sockPath(p, e.ID), &tuning)
+	if err != nil {
 		return "", errf(rpc.CodeIO, err.Error())
 	}
-	sitePairs, _ := site.ParseSiteIni(b)
-	for _, pair := range sitePairs {
-		cfg.AdminIni = setPoolIni(cfg.AdminIni, pair)
-	}
-	for _, pair := range iniPairs(a.Ini) {
-		cfg.AdminIni = setPoolIni(cfg.AdminIni, pair)
-	}
-	return site.RenderPool(cfg), nil
-}
-
-func setPoolIni(list []site.PoolIni, item site.PoolIni) []site.PoolIni {
-	for i := range list {
-		if list[i].Key == item.Key {
-			list[i].Value = item.Value
-			return list
-		}
-	}
-	return append(list, item)
+	return body, nil
 }
 
 func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, error) {

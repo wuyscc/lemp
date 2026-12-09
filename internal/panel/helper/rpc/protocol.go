@@ -34,6 +34,7 @@ const (
 
 	ActionSiteCreate    = "site.create"
 	ActionSiteRemove    = "site.remove"
+	ActionSiteServing   = "site.serving"
 	ActionSiteScan      = "site.scan"
 	ActionPHPWritePool  = "php.write_pool"
 	ActionPHPDeletePool = "php.delete_pool"
@@ -393,6 +394,16 @@ type PoolArgs struct {
 type DeletePoolArgs struct {
 	Domain string `json:"domain"`
 	PHP    string `json:"php"`
+}
+
+// SiteServingArgs describes a site’s desired serving configuration. A nil
+// Vhost removes it. PreviousPHP identifies a pool to retire if it is replaced.
+type SiteServingArgs struct {
+	Domain      string     `json:"domain"`
+	PreviousPHP string     `json:"previous_php,omitempty"`
+	Adopt       bool       `json:"adopt,omitempty"`
+	Vhost       *VhostArgs `json:"vhost,omitempty"`
+	Pool        *PoolArgs  `json:"pool,omitempty"`
 }
 
 // IniArgs: per-version php.ini overrides (keys: see IniLimits); empty removes

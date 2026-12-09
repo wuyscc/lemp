@@ -8,3 +8,7 @@
 - **Panel access** — the requested HTTP or HTTPS mode together with the resulting configured URL or pending HTTPS state. A DNS check is an observation used during setup.
 - **PHP catalog** — the versions known for a host, with upstream lifecycle and the repository evidence available for each version.
 - **Legacy PHP** — a PHP version past upstream support. Installation requires a verified package recipe and explicit operator acknowledgement.
+- **Isolated site** — a site with its own system account and directory tree. An isolated PHP site also has its own PHP-FPM pool.
+- **Serving configuration** — the nginx vhost, optional HTTP authentication, and optional PHP-FPM pool that make an **isolated site** available over HTTP or HTTPS.
+- **Managed site schedule** — a recurring task configured by meow for an **isolated site**, such as the Laravel scheduler or a script scheduled in the panel.
+- **Database registry** — the databases, accounts identified by username and host, and grants that the panel can manage. The ownership ledger records which live objects meow owns.

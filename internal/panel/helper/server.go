@@ -223,6 +223,7 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionNginxSnippetRemove:  s.nginxSnippetRemove,
 		rpc.ActionSiteCreate:          s.siteCreate,
 		rpc.ActionSiteRemove:          s.siteRemove,
+		rpc.ActionSiteServing:         s.applySiteServing,
 		rpc.ActionSiteScan:            s.siteScan,
 		rpc.ActionPHPWritePool:        s.writePool,
 		rpc.ActionPHPDeletePool:       s.deletePool,

@@ -14,8 +14,9 @@ import (
 )
 
 type helperTxn struct {
-	s   *Server
-	php *state.PHP
+	s       *Server
+	php     *state.PHP
+	sitePHP map[string]*state.PHP
 }
 
 func (h helperTxn) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
@@ -32,6 +33,9 @@ func (h helperTxn) NginxFixLabels(ctx context.Context) error {
 }
 
 func (h helperTxn) PHPFPMBin(ver string) string {
+	if p := h.sitePHP[ver]; p != nil {
+		return p.FPMBin
+	}
 	if h.php != nil && h.php.Ver == ver {
 		return h.php.FPMBin
 	}
@@ -44,6 +48,9 @@ func (h helperTxn) PHPFPMBin(ver string) string {
 }
 
 func (h helperTxn) PHPFPMService(ver string) string {
+	if p := h.sitePHP[ver]; p != nil {
+		return p.FPMService
+	}
 	if h.php != nil && h.php.Ver == ver {
 		return h.php.FPMService
 	}

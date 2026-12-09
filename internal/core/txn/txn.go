@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"meow/internal/core/sys"
 )
@@ -259,6 +261,7 @@ func (t *Txn) Commit(ctx context.Context, restart bool, targets ...string) error
 	if err := t.Check(ctx, targets...); err != nil {
 		return err
 	}
+	var attempted []string
 	for _, tg := range targets {
 		var svc string
 		switch {
@@ -276,19 +279,20 @@ func (t *Txn) Commit(ctx context.Context, restart bool, targets ...string) error
 		if t.ui != nil && t.ui.DrySkip(verb+" "+svc) {
 			continue
 		}
-		var err error
+		apply := t.svcs.Reload
 		if restart {
-			err = t.svcs.Restart(ctx, svc)
-		} else {
-			err = t.svcs.Reload(ctx, svc)
+			apply = t.svcs.Restart
 		}
-		if err != nil {
+		attempted = append(attempted, svc)
+		if err := apply(ctx, svc); err != nil {
 			rerr := t.Rollback()
+			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
 			var reapplyErr error
-			if restart {
-				reapplyErr = t.svcs.Restart(ctx, svc)
-			} else {
-				reapplyErr = t.svcs.Reload(ctx, svc)
+			for _, service := range slices.Backward(attempted) {
+				if err := apply(recovery, service); err != nil {
+					reapplyErr = errors.Join(reapplyErr, fmt.Errorf("%s: %w", service, err))
+				}
 			}
 			return &ReloadError{
 				Service:     svc,

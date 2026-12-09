@@ -16,6 +16,7 @@ import (
 	"meow/internal/core/isolation"
 	"meow/internal/core/stack/siteschedule"
 	"meow/internal/core/sys"
+	"meow/internal/core/txn"
 )
 
 // siteIniKeys are the settings a site's conf.d/php.ini may change. Anything
@@ -77,10 +78,6 @@ func (m *Manager) Provisioner() isolation.Provisioner {
 	return isolation.Provisioner{Runner: m.runner(), Root: m.State.Root, Labels: labels, Lookup: m.Lookup, Pools: m.isolatedPools}
 }
 
-func (m *Manager) provisioner() isolation.Provisioner {
-	return m.Provisioner()
-}
-
 func (m *Manager) accounts() isolation.Accounts {
 	if m.Accounts != nil {
 		return m.Accounts
@@ -88,49 +85,93 @@ func (m *Manager) accounts() isolation.Accounts {
 	return m.Provisioner()
 }
 
+// isolatedCreation owns the provisioned account until the site becomes active.
+type isolatedCreation struct {
+	entry     isolation.Entry
+	paths     isolation.Paths
+	accounts  isolation.Accounts
+	local     isolation.Provisioner
+	logrotate string
+}
+
+func (m *Manager) requireIsolation() error {
+	if m.Isolation == nil || !m.Isolation.Enabled() {
+		return errors.New("Run 'sudo meow install' first.")
+	}
+	return nil
+}
+
+func (m *Manager) provisionSite(ctx context.Context, domain, user string) (isolatedCreation, error) {
+	accounts := m.accounts()
+	entry, paths, err := accounts.Provision(ctx, domain, user)
+	if err != nil {
+		return isolatedCreation{}, err
+	}
+	return isolatedCreation{
+		entry: entry, paths: paths, accounts: accounts, local: m.Provisioner(),
+		logrotate: m.rotateFile(domain),
+	}, nil
+}
+
+func (c *isolatedCreation) repair(ctx context.Context) error {
+	if err := ensureSiteIni(c.paths.PHPIni); err != nil {
+		return err
+	}
+	return c.local.Repair(ctx, c.entry.Domain)
+}
+
+func (c *isolatedCreation) logrotateStep() (txn.Step, error) {
+	dir := filepath.Dir(c.logrotate)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return txn.RootPut(dir, filepath.Base(c.logrotate), LogrotateConf(c.paths, c.entry.User), 0o644, -1), nil
+}
+
+func (c *isolatedCreation) activate() error {
+	if err := c.local.Activate(c.entry.Domain); err != nil {
+		return err
+	}
+	c.entry.State = isolation.StateActive
+	return nil
+}
+
+func (c *isolatedCreation) abort(ctx context.Context, cause error) error {
+	return errors.Join(cause, c.accounts.Remove(context.WithoutCancel(ctx), c.entry.Domain))
+}
+
 // Prepare creates a site's account, folder tree, starter conf.d/php.ini, and
 // logrotate configuration, then activates the registry entry. It leaves no
 // vhost or PHP pool behind.
 func (m *Manager) Prepare(ctx context.Context, domain, wantUser string) (isolation.Entry, isolation.Paths, error) {
-	if m.Isolation == nil || !m.Isolation.Enabled() {
-		return isolation.Entry{}, isolation.Paths{}, errors.New("Run 'sudo meow install' first.")
+	if err := m.requireIsolation(); err != nil {
+		return isolation.Entry{}, isolation.Paths{}, err
 	}
 	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
 		return isolation.Entry{}, isolation.Paths{}, err
 	}
-	prov := m.Provisioner()
-	acc := m.accounts()
-	e, paths, err := acc.Provision(ctx, domain, wantUser)
+	creation, err := m.provisionSite(ctx, domain, wantUser)
 	if err != nil {
 		return isolation.Entry{}, isolation.Paths{}, err
 	}
-	undo := func(cause error) (isolation.Entry, isolation.Paths, error) {
-		uCtx := context.WithoutCancel(ctx)
-		return isolation.Entry{}, isolation.Paths{}, errors.Join(
-			cause,
-			removeIfExists(m.rotateFile(domain)),
-			isolation.EmptyDir(paths.Code),
-			acc.Remove(uCtx, domain),
-		)
+	if err := creation.repair(ctx); err != nil {
+		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
 	}
-	if err := ensureSiteIni(paths.PHPIni); err != nil {
-		return undo(err)
+	writeLogrotate, err := creation.logrotateStep()
+	if err != nil {
+		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
 	}
-	if err := prov.Repair(ctx, domain); err != nil {
-		return undo(err)
+	undo, _, err := writeLogrotate()
+	if err != nil {
+		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
 	}
-	rotate := m.rotateFile(domain)
-	if err := os.MkdirAll(filepath.Dir(rotate), 0o755); err != nil {
-		return undo(err)
+	if err := creation.activate(); err != nil {
+		if undo != nil {
+			err = errors.Join(err, undo())
+		}
+		return isolation.Entry{}, isolation.Paths{}, creation.abort(ctx, err)
 	}
-	if err := sys.WriteFile(rotate, []byte(LogrotateConf(paths, e.User)), 0o644); err != nil {
-		return undo(err)
-	}
-	if err := prov.Activate(domain); err != nil {
-		return undo(err)
-	}
-	e.State = isolation.StateActive
-	return e, paths, nil
+	return creation.entry, creation.paths, nil
 }
 
 // Release removes a site's PHP pools, vhost (if ours), logrotate config, cron
@@ -184,8 +225,8 @@ func (m *Manager) isolatedPools(domain string) ([]string, error) {
 // after the account exists removes it again, with the files this run put in
 // public_html, so the same command can be run again.
 func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, phpv, conf string) (AddResult, error) {
-	if m.Isolation == nil || !m.Isolation.Enabled() {
-		return AddResult{}, errors.New("Run 'sudo meow install' first.")
+	if err := m.requireIsolation(); err != nil {
+		return AddResult{}, err
 	}
 	if m.Txn == nil {
 		return AddResult{}, errors.New("transaction manager is required")
@@ -235,19 +276,17 @@ func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, ph
 			return AddResult{}, err
 		}
 	}
-	prov := m.provisioner()
-	acc := m.accounts()
-	e, _, err := acc.Provision(ctx, domain, opts.User)
+	creation, err := m.provisionSite(ctx, domain, opts.User)
 	if err != nil {
 		return AddResult{}, err
 	}
-	s.User = e.User
-	if err := m.fill(ctx, opts, prov, e, paths, &s, siteType, conf); err != nil {
+	s.User = creation.entry.User
+	if err := m.fill(ctx, opts, &creation, &s, siteType, conf); err != nil {
 		// Provision left public_html empty, so all that is in it now is ours.
 		// Still undo when the failure is the user pressing Ctrl-C.
 		undo := context.WithoutCancel(ctx)
 		// Code the AppHook ran may still be running, which userdel refuses.
-		err = errors.Join(err, prov.KillProcesses(undo, domain))
+		err = errors.Join(err, creation.local.KillProcesses(undo, domain))
 		// A scheduler cron the AppHook wrote names the user and the files
 		// that go now.
 		err = errors.Join(err, siteschedule.At(m.State.Root).RemoveLaravel(domain, paths.Code))
@@ -258,7 +297,8 @@ func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, ph
 		}
 		// A killed run may have left a logrotate file, which the rollback put
 		// back and which must not outlive the user it names.
-		return AddResult{}, errors.Join(err, removeIfExists(m.rotateFile(domain)), isolation.EmptyDir(paths.Code), acc.Remove(undo, domain))
+		err = errors.Join(err, removeIfExists(creation.logrotate), isolation.EmptyDir(paths.Code))
+		return AddResult{}, creation.abort(undo, err)
 	}
 	m.summary(s, siteType, false)
 	return AddResult{Site: s, Vhost: conf}, nil
@@ -266,7 +306,8 @@ func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, ph
 
 // fill is everything after Provision. It leaves no vhost or pool
 // behind when it fails.
-func (m *Manager) fill(ctx context.Context, opts AddOptions, prov isolation.Provisioner, e isolation.Entry, paths isolation.Paths, s *Site, siteType, conf string) error {
+func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedCreation, s *Site, siteType, conf string) error {
+	e, paths := creation.entry, creation.paths
 	if opts.DB {
 		if err := m.provisionDB(ctx, s); err != nil {
 			return err
@@ -281,16 +322,12 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, prov isolation.Prov
 	// The AppHook may have run packages' code as the user. None of it may stay
 	// to change the files root works on next.
 	if opts.AppHook != nil {
-		if err := prov.KillProcesses(ctx, s.Domain); err != nil {
+		if err := creation.local.KillProcesses(ctx, s.Domain); err != nil {
 			return err
 		}
 	}
-	// Settings an earlier site of this domain left are kept.
-	if err := ensureSiteIni(paths.PHPIni); err != nil {
-		return err
-	}
 	// The files written above are root's until now.
-	if err := prov.Repair(ctx, s.Domain); err != nil {
+	if err := creation.repair(ctx); err != nil {
 		return err
 	}
 	if err := m.PHPCfg.EnsureSnippet(m.defaultPHP()); err != nil {
@@ -316,10 +353,11 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, prov isolation.Prov
 		return err
 	}
 
-	rotate := m.rotateFile(s.Domain)
-	if err := os.MkdirAll(filepath.Dir(rotate), 0o755); err != nil {
+	writeLogrotate, err := creation.logrotateStep()
+	if err != nil {
 		return err
 	}
+	rotate := creation.logrotate
 	files := []string{conf, rotate}
 	if poolFile != "" {
 		if err := os.MkdirAll(filepath.Dir(poolFile), 0o755); err != nil {
@@ -340,7 +378,7 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, prov isolation.Prov
 		return errors.Join(err, m.Txn.Rollback())
 	}
 	m.ok("Wrote " + conf)
-	if err := sys.WriteFile(rotate, []byte(LogrotateConf(paths, e.User)), 0o644); err != nil {
+	if _, _, err := writeLogrotate(); err != nil {
 		return errors.Join(err, m.Txn.Rollback())
 	}
 	m.ok("Wrote " + rotate)
@@ -348,7 +386,7 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, prov isolation.Prov
 	if err := m.Txn.Commit(ctx, false, targets...); err != nil {
 		return err
 	}
-	if err := prov.Activate(s.Domain); err != nil {
+	if err := creation.activate(); err != nil {
 		dropErr := m.dropConfigs(context.WithoutCancel(ctx), poolFile, conf, targets)
 		if _, statErr := os.Lstat(poolFile); poolFile != "" && statErr == nil {
 			return &poolKeptError{pool: poolFile, user: e.User, err: errors.Join(err, dropErr)}
@@ -451,10 +489,10 @@ func (m *Manager) remove(ctx context.Context, e isolation.Entry) error {
 			targets = append(targets, "php-fpm:"+p.Ver)
 		}
 	}
-	targets = append(targets, "nginx")
 	conf := m.Layout.Vhost(e.Domain)
 	if m.vhosts().IsOurs(e.Domain) {
 		files = append(files, conf)
+		targets = append(targets, "nginx")
 	} else if _, err := os.Lstat(conf); err == nil {
 		m.warn("%s is not a meow-lemp vhost; it is kept", conf)
 	}
@@ -494,7 +532,7 @@ func (m *Manager) fix(ctx context.Context, site Entry) error {
 	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
 		return err
 	}
-	if err := m.provisioner().Repair(ctx, e.Domain); err != nil {
+	if err := m.Provisioner().Repair(ctx, e.Domain); err != nil {
 		return err
 	}
 	if site.Type == "static" {

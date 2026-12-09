@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path"
 	"regexp"
 	"strconv"
@@ -322,16 +323,19 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 			func(ctx context.Context) error {
 				return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain})
 			})
-		s.planTransition(plan, nil, st)
 		plan.do("insert site row", func() error {
 			now := time.Now().Unix()
-			res, err := s.db.Exec(`INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
+			res, err := s.db.ExecContext(ctx, `INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
 			if err == nil {
-				id, _ = res.LastInsertId()
+				id, err = res.LastInsertId()
 			}
 			return err
-		}, nil)
+		}, func(ctx context.Context) error {
+			_, err := s.db.ExecContext(ctx, `DELETE FROM sites WHERE id = ?`, id)
+			return err
+		})
+		s.planTransition(plan, nil, st)
 		if err := plan.run(); err != nil {
 			return nil, err
 		}
@@ -362,7 +366,6 @@ func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
 			return nil, err
 		}
 		plan := newStepPlan(ctx, helperErr)
-		s.planTransition(plan, prev, st)
 		if prev.PHPVersion != st.PHPVersion && cronCount(s.db, prev.ID) > 0 {
 			cj := &cronJobs{sites: s, h: s.h}
 			if entries, err := cj.load(prev); err == nil && len(entries) > 0 {
@@ -379,10 +382,11 @@ func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
 					})
 			}
 		}
+		servingChanged := s.planTransition(plan, prev, st)
 		plan.do("update site row", func() error {
 			_, err := s.db.Exec(`UPDATE sites SET domain = ?, user = ?, dir = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
 		pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, updated_at = ? WHERE id = ?`, append(s.values(st), time.Now().Unix(), prev.ID)...)
-			return err
+			return siteRecordError(st.Domain, "update", servingChanged, err)
 		}, nil)
 		if err := plan.run(); err != nil {
 			return nil, err
@@ -525,7 +529,7 @@ func (s *sites) deleteSite(id string) error {
 			}, nil)
 		plan.do("delete site row", func() error {
 			_, err := s.db.Exec(`DELETE FROM sites WHERE id = ?`, prev.ID)
-			return err
+			return siteRecordError(prev.Domain, "delete", true, err)
 		}, nil)
 		if err := plan.run(); err != nil {
 			return err
@@ -558,64 +562,39 @@ func files(st *Site) (vhost bool, php string) {
 	return true, st.PHPVersion
 }
 
-// planTransition appends the helper steps (and their inverses) needed to move
-// the host config from old to new (either may be nil). An imported site's
-// vhost is left without an inverse: the panel cannot recreate the installer's
-// unmanaged file once overwritten or removed.
-func (s *sites) planTransition(plan *stepPlan, old, new *Site) {
-	ov, op := files(old)
-	nv, np := files(new)
-	adopt := old != nil && old.Imported
-	if adopt {
-		op = "" // no panel pool exists for it
+// planTransition hands the desired configuration to the helper, which owns
+// validation, reload ordering and rollback of the host artifacts.
+func (s *sites) planTransition(plan *stepPlan, old, next *Site) bool {
+	wasServing, previousPHP := files(old)
+	serving, php := files(next)
+	if !wasServing && !serving {
+		return false
 	}
-	if np != "" {
-		undo := func(ctx context.Context) error {
-			return s.h.DeletePool(ctx, rpc.DeletePoolArgs{Domain: new.Domain, PHP: np})
+	a := rpc.SiteServingArgs{PreviousPHP: previousPHP, Adopt: old != nil && old.Imported}
+	if serving {
+		a.Domain = next.Domain
+		vhost := vhostArgs(next, php, false)
+		a.Vhost = &vhost
+		if php != "" {
+			pool := poolArgs(next, php)
+			a.Pool = &pool
 		}
-		if op == np {
-			prevPool := poolArgs(old, op)
-			undo = func(ctx context.Context) error { return s.h.WritePool(ctx, prevPool) }
-		}
-		nextPool := poolArgs(new, np)
-		plan.call("write php pool "+new.Domain,
-			func(ctx context.Context) error { return s.h.WritePool(ctx, nextPool) },
-			undo)
+	} else {
+		a.Domain = old.Domain
 	}
-	if nv {
-		var undo func(context.Context) error
-		switch {
-		case adopt:
-			// installer's vhost cannot be restored once replaced
-		case ov:
-			prevVhost := vhostArgs(old, op, false)
-			undo = func(ctx context.Context) error { return s.h.WriteVhost(ctx, prevVhost) }
-		default:
-			delArgs := rpc.DeleteVhostArgs{Domain: new.Domain}
-			undo = func(ctx context.Context) error { return s.h.DeleteVhost(ctx, delArgs) }
-		}
-		nextVhost := vhostArgs(new, np, adopt)
-		plan.call("write nginx vhost "+new.Domain,
-			func(ctx context.Context) error { return s.h.WriteVhost(ctx, nextVhost) },
-			undo)
-	} else if ov {
-		var undo func(context.Context) error
-		if !adopt {
-			prevVhost := vhostArgs(old, op, false)
-			undo = func(ctx context.Context) error { return s.h.WriteVhost(ctx, prevVhost) }
-		}
-		delArgs := rpc.DeleteVhostArgs{Domain: old.Domain, Adopt: adopt}
-		plan.call("delete nginx vhost "+old.Domain,
-			func(ctx context.Context) error { return s.h.DeleteVhost(ctx, delArgs) },
-			undo)
+	plan.call("apply serving configuration for "+a.Domain, func(ctx context.Context) error {
+		return s.h.ApplySiteServing(ctx, a)
+	}, nil)
+	return true
+}
+
+func siteRecordError(domain, operation string, changed bool, err error) error {
+	if err == nil || !changed {
+		return err
 	}
-	if op != "" && op != np {
-		delArgs := rpc.DeletePoolArgs{Domain: old.Domain, PHP: op}
-		prevPool := poolArgs(old, op)
-		plan.call("delete php pool "+old.Domain,
-			func(ctx context.Context) error { return s.h.DeletePool(ctx, delArgs) },
-			func(ctx context.Context) error { return s.h.WritePool(ctx, prevPool) })
-	}
+	log.Printf("save panel record after site %s %s: %v", operation, domain, err)
+	return api.Err(fiber.StatusInternalServerError, "site_record_pending",
+		"The host change succeeded, but the panel could not save the site record. Retry the "+operation+".")
 }
 
 func poolArgs(st *Site, php string) rpc.PoolArgs {

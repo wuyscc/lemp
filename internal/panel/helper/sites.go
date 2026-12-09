@@ -16,6 +16,8 @@ import (
 	"strings"
 	"text/template"
 
+	"golang.org/x/sys/unix"
+
 	"meow/internal/core/isolation"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
@@ -140,50 +142,56 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := checkVhost(a); err != nil {
+	change, err := s.writeVhostSteps(a)
+	if err != nil {
 		return nil, err
 	}
+	return struct{}{}, s.transact(ctx, change.steps, "nginx")
+}
+
+func (s *Server) writeVhostSteps(a rpc.VhostArgs) (vhostChange, error) {
+	if err := checkVhost(a); err != nil {
+		return vhostChange{}, err
+	}
 	var php *state.PHP
+	var err error
 	if a.PHP != "" {
 		php, err = s.phpInfo(a.PHP)
 		if err != nil {
-			return nil, err
+			return vhostChange{}, err
 		}
 		if php == nil {
-			return nil, errf(rpc.CodeInvalidArgs, "php version not installed")
+			return vhostChange{}, errf(rpc.CodeInvalidArgs, "php version not installed")
 		}
 	}
 	prev, exists, err := s.existing(a.Domain)
 	if err != nil {
-		return nil, err
+		return vhostChange{}, err
 	}
 	if err := mayReplace(prev, exists, a.Adopt, a.ResetEdited); err != nil {
-		return nil, err
+		return vhostChange{}, err
 	}
 	certDir := ""
 	if a.SSL {
 		if s.cfg.CertDir == "" {
-			return nil, errf(rpc.CodeInvalidArgs, "certificates not configured")
+			return vhostChange{}, errf(rpc.CodeInvalidArgs, "certificates not configured")
 		}
 		_, dir, ok, err := s.lookupCert(a.Domain)
 		if err != nil {
-			return nil, err
+			return vhostChange{}, err
 		}
 		if !ok {
-			return nil, errf(rpc.CodeNoCert, "ssl needs an installed certificate")
+			return vhostChange{}, errf(rpc.CodeNoCert, "ssl needs an installed certificate")
 		}
 		certDir = dir
 	}
 	e, paths, err := s.registeredSite(a.Domain)
 	if err != nil {
-		return nil, err
+		return vhostChange{}, err
 	}
 	conf, err := s.renderVhost(a, prev, certDir, php, e, paths)
 	if err != nil {
-		return nil, err
-	}
-	if err := s.ensureDocRoot(paths.Code, a.Root, e.UID); err != nil {
-		return nil, err
+		return vhostChange{}, err
 	}
 	auth := s.remove(s.cfg.HtpasswdDir, a.Domain)
 	if a.BasicAuth != nil {
@@ -192,10 +200,7 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 		auth = s.put(s.cfg.HtpasswdDir, a.Domain, line, 0o640, s.cfg.WebGID)
 	}
 	vhost := s.put(s.cfg.NginxDir, a.Domain+".conf", conf, 0o644, -1)
-	if err := s.transact(ctx, []txn.Step{auth, vhost}, "nginx"); err != nil {
-		return nil, err
-	}
-	return struct{}{}, nil
+	return vhostChange{steps: []txn.Step{s.prepareDocRoot(paths.Code, a.Root, e.UID), auth, vhost}, previousPHP: prev.PHP}, nil
 }
 
 func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -203,24 +208,28 @@ func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	if !rpc.ValidDomain(a.Domain) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
-	}
-	prev, exists, err := s.existing(a.Domain)
+	change, err := s.deleteVhostSteps(a)
 	if err != nil {
 		return nil, err
 	}
-	if err := mayDelete(prev, exists, a.Adopt); err != nil {
-		return nil, err
+	return struct{}{}, s.transact(ctx, change.steps, "nginx")
+}
+
+func (s *Server) deleteVhostSteps(a rpc.DeleteVhostArgs) (vhostChange, error) {
+	if !rpc.ValidDomain(a.Domain) {
+		return vhostChange{}, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
-	steps := []txn.Step{
+	prev, exists, err := s.existing(a.Domain)
+	if err != nil {
+		return vhostChange{}, err
+	}
+	if err := mayDelete(prev, exists, a.Adopt); err != nil {
+		return vhostChange{}, err
+	}
+	return vhostChange{steps: []txn.Step{
 		s.remove(s.cfg.NginxDir, a.Domain+".conf"),
 		s.remove(s.cfg.HtpasswdDir, a.Domain),
-	}
-	if err := s.transact(ctx, steps, "nginx"); err != nil {
-		return nil, err
-	}
-	return struct{}{}, nil
+	}, previousPHP: prev.PHP}, nil
 }
 
 func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -228,28 +237,36 @@ func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error
 	if err != nil {
 		return nil, err
 	}
-	if err := checkPool(a); err != nil {
+	p, step, err := s.writePoolStep(ctx, a)
+	if err != nil {
 		return nil, err
+	}
+	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{step}, "php-fpm:"+p.Ver)
+}
+
+func (s *Server) writePoolStep(ctx context.Context, a rpc.PoolArgs) (*state.PHP, txn.Step, error) {
+	if err := checkPool(a); err != nil {
+		return nil, nil, err
 	}
 	p, err := s.phpInfo(a.PHP)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if p == nil {
-		return nil, errf(rpc.CodeInvalidArgs, "php version not installed")
+		return nil, nil, errf(rpc.CodeInvalidArgs, "php version not installed")
 	}
 	e, paths, err := s.registeredSite(a.Domain)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.isolationHost().EnsureOPcache(ctx, p.Ver); err != nil {
-		return nil, errf(rpc.CodeExecFailed, err.Error())
+		return nil, nil, errf(rpc.CodeExecFailed, err.Error())
 	}
 	conf, err := s.renderPool(a, p, e, paths)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1)}, "php-fpm:"+p.Ver)
+	return p, s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1), nil
 }
 
 func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -293,42 +310,132 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{st}, "php-fpm:"+p.Ver)
 }
 
-// ensureDocRoot creates <public_html>[/<root>] (2750, site user : meow-web)
-// via os.Root, so symlinks cannot lead outside public_html.
-func (s *Server) ensureDocRoot(codeDir, root string, uid int) error {
-	if root == "" {
-		return nil
+// prepareDocRoot creates the requested directories within public_html. On
+// rollback it removes only the directories from this step that are still empty.
+func (s *Server) prepareDocRoot(codeDir, root string, uid int) txn.Step {
+	return func() (func() error, bool, error) {
+		if root == "" {
+			return nil, false, nil
+		}
+		r, err := os.OpenRoot(codeDir)
+		if err != nil {
+			return nil, false, errf(rpc.CodeIO, err.Error())
+		}
+		defer r.Close()
+		code, err := r.Stat(".")
+		if err != nil {
+			return nil, false, errf(rpc.CodeIO, err.Error())
+		}
+		var created []docRootDir
+		undo := func() error { return undoDocRoot(codeDir, code, created) }
+		p := ""
+		for _, seg := range strings.Split(root, "/") {
+			p = path.Join(p, seg)
+			err := r.Mkdir(p, 0o750)
+			if err == nil {
+				info, err := r.Lstat(p)
+				if err != nil {
+					return undo, false, errf(rpc.CodeIO, err.Error())
+				}
+				if !info.IsDir() {
+					return undo, false, errf(rpc.CodePathEscape, "doc root directory changed during creation")
+				}
+				created = append(created, docRootDir{path: p, info: info})
+				if err := setupDocRootDir(r, p, info, uid, s.cfg.WebGID); err != nil {
+					return undo, false, err
+				}
+				continue
+			}
+			if !errors.Is(err, fs.ErrExist) {
+				return undo, false, errf(rpc.CodePathEscape, err.Error())
+			}
+			fi, err := r.Stat(p)
+			if err != nil {
+				return undo, false, errf(rpc.CodePathEscape, err.Error())
+			}
+			if !fi.IsDir() {
+				return undo, false, errf(rpc.CodeInvalidArgs, "doc root path exists and is not a directory")
+			}
+		}
+		if len(created) == 0 {
+			return nil, false, nil
+		}
+		return undo, true, nil
 	}
-	r, err := os.OpenRoot(codeDir)
+}
+
+type docRootDir struct {
+	path string
+	info fs.FileInfo
+}
+
+func setupDocRootDir(root *os.Root, name string, created fs.FileInfo, uid, gid int) error {
+	dir, err := root.OpenFile(name, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return errf(rpc.CodeIO, err.Error())
 	}
-	defer r.Close()
-	p := ""
-	for _, seg := range strings.Split(root, "/") {
-		p = path.Join(p, seg)
-		err := r.Mkdir(p, 0o750)
-		if err == nil {
-			if err := r.Chmod(p, 0o2750); err != nil {
-				return errf(rpc.CodeIO, err.Error())
-			}
-			if err := r.Chown(p, uid, s.cfg.WebGID); err != nil {
-				return errf(rpc.CodeIO, err.Error())
-			}
-			continue
-		}
-		if !errors.Is(err, fs.ErrExist) {
-			return errf(rpc.CodePathEscape, err.Error())
-		}
-		fi, err := r.Stat(p)
-		if err != nil {
-			return errf(rpc.CodePathEscape, err.Error())
-		}
-		if !fi.IsDir() {
-			return errf(rpc.CodeInvalidArgs, "doc root path exists and is not a directory")
-		}
+	defer dir.Close()
+	info, err := dir.Stat()
+	if err != nil {
+		return errf(rpc.CodeIO, err.Error())
+	}
+	if !os.SameFile(info, created) {
+		return errf(rpc.CodePathEscape, "doc root directory changed during creation")
+	}
+	if err := dir.Chown(uid, gid); err != nil {
+		return errf(rpc.CodeIO, err.Error())
+	}
+	if err := dir.Chmod(os.ModeSetgid | 0o750); err != nil {
+		return errf(rpc.CodeIO, err.Error())
 	}
 	return nil
+}
+
+func undoDocRoot(codeDir string, code fs.FileInfo, created []docRootDir) error {
+	if len(created) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(codeDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, code) {
+		return err
+	}
+	var errs []error
+	for i := len(created) - 1; i >= 0; i-- {
+		dir := created[i]
+		info, err := root.Lstat(dir.path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !os.SameFile(info, dir.info) {
+			continue
+		}
+		parent, err := root.OpenFile(path.Dir(dir.path), os.O_RDONLY|unix.O_DIRECTORY, 0)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		// Directory-only removal preserves even entries inserted after the
+		// identity check, including files and populated directories.
+		err = unix.Unlinkat(int(parent.Fd()), path.Base(dir.path), unix.AT_REMOVEDIR)
+		parent.Close()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, unix.ENOTEMPTY) &&
+			!errors.Is(err, unix.EEXIST) && !errors.Is(err, unix.ENOTDIR) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // fixNginxLabels repairs the SELinux label of /run/nginx.pid, which `nginx -t`

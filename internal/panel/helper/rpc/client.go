@@ -108,6 +108,10 @@ func (c *Client) DeletePool(ctx context.Context, args DeletePoolArgs) error {
 	return c.Call(ctx, ActionPHPDeletePool, args, nil)
 }
 
+func (c *Client) ApplySiteServing(ctx context.Context, args SiteServingArgs) error {
+	return c.Call(ctx, ActionSiteServing, args, nil)
+}
+
 func (c *Client) WriteIni(ctx context.Context, args IniArgs) error {
 	return c.Call(ctx, ActionPHPWriteIni, args, nil)
 }

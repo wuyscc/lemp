@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -210,7 +211,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("create %d %v", code, out)
 	}
-	if want := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionSiteServing}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	d := out["data"].(map[string]any)
@@ -247,7 +248,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("update %d %v", code, out)
 	}
-	if want := []string{rpc.ActionPHPList, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionSiteServing}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.pool83, "meow-example.com.conf")); err == nil {
@@ -270,7 +271,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code, _ = se.req(t, "PUT", "/api/v1/sites/"+id, upd); code != 200 {
 		t.Fatalf("disable %d", code)
 	}
-	if want := []string{rpc.ActionPHPList, rpc.ActionNginxDeleteVhost, rpc.ActionPHPDeletePool}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionSiteServing}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.nginx, "example.com.conf")); err == nil {
@@ -282,7 +283,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code, _ = se.req(t, "DELETE", "/api/v1/sites/"+id, nil); code != 200 {
 		t.Fatalf("delete %d", code)
 	}
-	if want := []string{rpc.ActionNginxDeleteVhost, rpc.ActionPHPDeletePool, rpc.ActionSiteRemove}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionSiteServing, rpc.ActionSiteRemove}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if code, _ = se.req(t, "GET", "/api/v1/sites/"+id, nil); code != 404 {
@@ -359,14 +360,14 @@ func TestSiteValidation(t *testing.T) {
 
 func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 	se := newSiteEnv(t)
-	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "nginx: [emerg] secret /etc/path detail"}
+	se.h.fail[rpc.ActionSiteServing] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "nginx: [emerg] secret /etc/path detail"}
 	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
 	c, msg, _ := errOf(out)
 	if code != 422 || c != "nginx_test_failed" || strings.Contains(msg, "emerg") || strings.Contains(msg, "/etc") {
 		t.Fatalf("%d %v", code, out)
 	}
-	// stepPlan removed the pool and site account that had already been written
-	if want := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost, rpc.ActionPHPDeletePool, rpc.ActionSiteRemove}; !reflect.DeepEqual(se.h.calls, want) {
+	// The failed serving change is followed by account cleanup.
+	if want := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionSiteServing, rpc.ActionSiteRemove}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if _, err := os.Stat(filepath.Join(se.pool83, "meow-example.com.conf")); err == nil {
@@ -382,7 +383,7 @@ func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 		&rpc.Error{Code: rpc.CodeIO, Message: "/etc/x: denied"}:  {502, "helper_failed"},
 		errors.New("dial unix /run/lemp/rpc.sock: no such file"): {502, "helper_unavailable"},
 	} {
-		se.h.fail = map[string]error{rpc.ActionPHPWritePool: err}
+		se.h.fail = map[string]error{rpc.ActionSiteServing: err}
 		code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
 		c, msg, _ := errOf(out)
 		if code != want[0] || c != want[1] || strings.Contains(msg, "/") {
@@ -391,22 +392,36 @@ func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 	}
 }
 
-func TestSiteRollbackFailureSurfacesUnfinishedNote(t *testing.T) {
+func TestSiteUpdateRecordFailureCanRetry(t *testing.T) {
 	se := newSiteEnv(t)
-	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "nginx: [emerg] bad"}
-	se.h.fail[rpc.ActionPHPDeletePool] = &rpc.Error{Code: rpc.CodeIO, Message: "disk error"}
-
 	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
-	c, msg, _ := errOf(out)
-	if code != 422 || c != "nginx_test_failed" {
-		t.Fatalf("want 422 nginx_test_failed, got %d %v", code, out)
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
 	}
-	if !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "write php pool example.com") {
-		t.Fatalf("expected unfinished rollback note, got %q", msg)
+	id := fmt.Sprint(out["data"].(map[string]any)["id"])
+	if _, err := se.db.Exec(`CREATE TRIGGER reject_site_change BEFORE UPDATE ON sites
+		BEGIN SELECT RAISE(ABORT, 'test row failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	upd := site("example.com")
+	upd["php_version"] = "8.2"
+	code, out = se.req(t, "PUT", "/api/v1/sites/"+id, upd)
+	if c, _, _ := errOf(out); code != 500 || c != "site_record_pending" {
+		t.Fatalf("%d %v", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(se.pool82, "meow-example.com.conf")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := se.db.Exec(`DROP TRIGGER reject_site_change`); err != nil {
+		t.Fatal(err)
+	}
+	code, out = se.req(t, "PUT", "/api/v1/sites/"+id, upd)
+	if code != 200 || out["data"].(map[string]any)["php_version"] != "8.2" {
+		t.Fatalf("retry: %d %v", code, out)
 	}
 }
 
-func TestSiteUpdateFailureRestoresPreviousConfig(t *testing.T) {
+func TestSiteLateServingFailureRestoresImportedConfig(t *testing.T) {
 	se := newSiteEnv(t)
 	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
 	if code != 201 {
@@ -414,31 +429,48 @@ func TestSiteUpdateFailureRestoresPreviousConfig(t *testing.T) {
 	}
 	id := fmt.Sprint(out["data"].(map[string]any)["id"])
 
-	// Fail deleting the old 8.3 pool during a 8.3 -> 8.2 update.
-	se.h.fail[rpc.ActionPHPDeletePool] = &rpc.Error{Code: rpc.CodePHPTestFailed, Message: "fpm failed"}
+	vhost := filepath.Join(se.nginx, "example.com.conf")
+	pool := filepath.Join(se.pool83, "meow-example.com.conf")
+	oldVhost := []byte("# meow-lemp: type=php php=8.3\n# Custom installer config\nserver { server_name example.com; }\n")
+	if err := os.WriteFile(vhost, oldVhost, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := se.db.Exec(`UPDATE sites SET imported = 1 WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	oldPool, err := os.ReadFile(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fail the last reload after the new pool and nginx already reloaded.
+	var reloads []string
+	se.acme.Inner = func(name string, args []string) ([]byte, error) {
+		if name == "systemctl" && len(args) == 3 && args[0] == "reload" {
+			reloads = append(reloads, args[2])
+			if len(reloads) == 3 && args[2] == "php8.3-fpm" {
+				return nil, errors.New("reload failed")
+			}
+		}
+		return nil, nil
+	}
 	upd := site("example.com")
 	upd["php_version"] = "8.2"
 	upd["basic_auth"] = map[string]any{"user": "admin"}
 	code, out = se.req(t, "PUT", "/api/v1/sites/"+id, upd)
-	c, msg, _ := errOf(out)
-	if code != 422 || c != "php_test_failed" {
-		t.Fatalf("want 422 php_test_failed, got %d %v", code, out)
+	if code != 502 {
+		t.Fatalf("expected reload failure, got %d %v", code, out)
 	}
-	// Delete of 8.2 pool was also blocked by se.h.fail[ActionPHPDeletePool], so rollback note must appear,
-	// while nginx vhost for 8.3 was still restored.
-	if !strings.Contains(msg, "rollback did not finish") || !strings.Contains(msg, "write php pool example.com") {
-		t.Fatalf("expected unfinished rollback note, got %q", msg)
+	if want := []string{"php8.2-fpm", "nginx", "php8.3-fpm", "php8.3-fpm", "nginx", "php8.2-fpm"}; !slices.Equal(reloads, want) {
+		t.Fatalf("reload sequence = %v, want %v", reloads, want)
 	}
-	want := []string{
-		rpc.ActionPHPList,
-		rpc.ActionPHPWritePool,
-		rpc.ActionNginxWriteVhost,
-		rpc.ActionPHPDeletePool,
-		rpc.ActionNginxWriteVhost,
-		rpc.ActionPHPDeletePool,
+	if got, err := os.ReadFile(vhost); err != nil || !bytes.Equal(got, oldVhost) {
+		t.Fatalf("vhost did not roll back: %v", err)
 	}
-	if !reflect.DeepEqual(se.h.calls, want) {
-		t.Fatalf("calls = %v, want %v", se.h.calls, want)
+	if got, err := os.ReadFile(pool); err != nil || !bytes.Equal(got, oldPool) {
+		t.Fatalf("pool did not roll back: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(se.pool82, "meow-example.com.conf")); !os.IsNotExist(err) {
+		t.Fatalf("new pool was not removed: %v", err)
 	}
 	// DB row still has php_version 8.3
 	_, out = se.req(t, "GET", "/api/v1/sites/"+id, nil)
@@ -587,7 +619,10 @@ func TestPHPExtEndpoints(t *testing.T) {
 	}
 
 	// Uninstalled PHP version -> 404.
-	for _, tc := range []struct{ method, path string; body any }{
+	for _, tc := range []struct {
+		method, path string
+		body         any
+	}{
 		{"GET", "/api/v1/php/7.4/extensions", nil},
 		{"POST", "/api/v1/php/7.4/extensions", map[string]any{"extensions": []string{"redis"}}},
 		{"DELETE", "/api/v1/php/7.4/extensions/redis", nil},
@@ -683,7 +718,7 @@ func TestSiteCreateOrderAndRollbackCallsSiteRemove(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("create %d %v", code, body)
 	}
-	wantPrefix := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionPHPWritePool, rpc.ActionNginxWriteVhost}
+	wantPrefix := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionSiteServing}
 	if len(se.h.calls) < len(wantPrefix) || !reflect.DeepEqual(se.h.calls[:len(wantPrefix)], wantPrefix) {
 		t.Fatalf("calls = %v, want prefix %v", se.h.calls, wantPrefix)
 	}
@@ -694,7 +729,7 @@ func TestSiteCreateOrderAndRollbackCallsSiteRemove(t *testing.T) {
 
 	// A failing vhost write calls site.remove.
 	se.h.calls = nil
-	se.h.fail[rpc.ActionNginxWriteVhost] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "bad"}
+	se.h.fail[rpc.ActionSiteServing] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "bad"}
 	code, _ = se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "fail.test", "php_version": "8.3"})
 	if code != 422 {
 		t.Fatalf("expected 422, got %d", code)

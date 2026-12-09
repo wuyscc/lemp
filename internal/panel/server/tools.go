@@ -166,12 +166,12 @@ type toolRunReq struct {
 }
 
 type tools struct {
-	https *httpsSetup
+	https httpsRequests
 	env   *state.Env
 	h     *rpc.Client
 }
 
-func newTools(e *state.Env, h *rpc.Client, https *httpsSetup) *tools {
+func newTools(e *state.Env, h *rpc.Client, https httpsRequests) *tools {
 	return &tools{env: e, h: h, https: https}
 }
 
@@ -210,7 +210,7 @@ func (t *tools) run(c fiber.Ctx) error {
 	}
 	status := fiber.Map{"job": res.Job, "tool": id}
 	if in.LetsEncrypt != nil {
-		if err := t.https.queueForTool(res.Job, in.Domain, in.LetsEncrypt.Email); err != nil {
+		if err := t.https.queueForTool(context.Background(), res.Job, in.Domain, in.LetsEncrypt.Email); err != nil {
 			log.Printf("queue HTTPS for app job %s: %v", res.Job, err)
 			status["https_error"] = "The install started, but HTTPS setup could not be saved. Enable HTTPS from the site page once installation finishes."
 		}
@@ -256,7 +256,7 @@ func (t *tools) jobHTTPS(c fiber.Ctx) error {
 	if !rpc.ValidJobID(id) {
 		return api.Err(fiber.StatusNotFound, "not_found", "no such job")
 	}
-	data, err := t.https.statusForTool(c.Context(), id)
+	data, err := t.https.toolStatus(c.Context(), id)
 	if err != nil {
 		return err
 	}

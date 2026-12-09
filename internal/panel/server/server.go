@@ -221,7 +221,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Get("/logs", lg.list)
 	v1.Get("/logs/:id", lg.tail)
 	v1.Get("/logs/:id/stream", lg.stream)
-	tl := newTools(e, h, https)
+	tl := newTools(e, h, https.requests())
 	v1.Get("/tools", sessionOnly, tl.list)
 	v1.Post("/tools/:tool/run", sessionOnly, tl.run)
 	v1.Get("/tools/jobs", sessionOnly, tl.jobs)

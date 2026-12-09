@@ -91,6 +91,40 @@ func TestSiteHTTPSSetupAndRetry(t *testing.T) {
 	}
 }
 
+func TestSiteHTTPSKeepsPendingRequestUntilCompletion(t *testing.T) {
+	se := newSiteEnv(t)
+	const domain = "pending.example.com"
+	const email = "original@example.com"
+	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{
+		"domain": domain, "lets_encrypt": map[string]string{"email": email},
+	})
+	if code != 201 {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	id := fmt.Sprint(out["data"].(map[string]any)["id"])
+	path := "/api/v1/sites/" + id + "/https"
+	code, out = se.req(t, "POST", path, map[string]string{"email": "another@example.com"})
+	if code != 202 {
+		t.Fatalf("requeue: %d %v", code, out)
+	}
+	code, out = se.req(t, "DELETE", path, nil)
+	if code != 409 {
+		t.Fatalf("disable while pending: %d %v", code, out)
+	}
+
+	worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+	if err := worker.processJobs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(se.acme.Calls) != 1 || se.acme.Calls[0] != domain+" "+email {
+		t.Fatalf("pending request changed: %v", se.acme.Calls)
+	}
+	code, out = se.req(t, "DELETE", path, nil)
+	if code != 200 || out["data"].(map[string]any)["state"] != "idle" {
+		t.Fatalf("disable after completion: %d %v", code, out)
+	}
+}
+
 func TestSiteHTTPSResumesAfterCompletionWriteFails(t *testing.T) {
 	se := newSiteEnv(t)
 	in := map[string]any{"domain": "resume.example.com", "lets_encrypt": map[string]string{"email": "admin@example.com"}}

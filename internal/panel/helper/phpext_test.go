@@ -1,16 +1,20 @@
 package helper
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"meow/internal/core/isolation"
 	"meow/internal/core/state"
+	"meow/internal/core/sys"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -63,68 +67,34 @@ func TestPHPExtList(t *testing.T) {
 
 func TestPHPExtAddAndRemove(t *testing.T) {
 	s, fx := newPHPExtServer(t)
-	fx.on = func(c call) ([]byte, error, bool) {
-		// apt-cache policy checks package availability
-		if len(c) >= 3 && c[0] == "apt-cache" && c[1] == "policy" {
-			if strings.HasSuffix(c[2], "-missing") {
-				return []byte("Candidate: (none)\n"), nil, true
-			}
-			return []byte(c[2] + ":\n  Installed: (none)\n  Candidate: 1.0\n"), nil, true
+	for _, tc := range []struct {
+		action, command string
+		extensions      []string
+	}{
+		{rpc.ActionPHPExtAdd, "add --php 8.3 -- redis imagick", []string{"redis", "imagick"}},
+		{rpc.ActionPHPExtRemove, "remove --php 8.3 -- redis", []string{"redis"}},
+	} {
+		fx.calls = nil
+		r := do(s, tc.action, rpc.PHPExtArgs{PHP: "8.3", Extensions: tc.extensions})
+		wantCode(t, r, "")
+		var job rpc.ToolRunResult
+		if err := json.Unmarshal(r.Data, &job); err != nil || job.Job == "" {
+			t.Fatalf("expected job id, got %s (%v)", r.Data, err)
 		}
-		return nil, nil, false
-	}
-
-	// Add valid extensions (async job).
-	r := do(s, rpc.ActionPHPExtAdd, rpc.PHPExtArgs{PHP: "8.3", Extensions: []string{"redis", "imagick"}})
-	wantCode(t, r, "")
-	var jobRes rpc.ToolRunResult
-	if err := json.Unmarshal(r.Data, &jobRes); err != nil || jobRes.Job == "" {
-		t.Fatalf("expected job id, got %s (%v)", string(r.Data), err)
-	}
-	s.tools.Wait()
-	st, err := s.tools.Status(jobRes.Job, 0)
-	if err != nil || st.State != "ok" {
-		t.Fatalf("add job state=%q, err=%v, out=%q", st.State, err, st.Output)
-	}
-	var sawInstall, sawRestart bool
-	for _, c := range fx.calls {
-		line := strings.Join(c, " ")
-		if strings.Contains(line, "apt-get install") && strings.Contains(line, "php8.3-redis") && strings.Contains(line, "php8.3-imagick") {
-			sawInstall = true
+		s.tools.Wait()
+		st, err := s.tools.Status(job.Job, 0)
+		if err != nil || st.State != rpc.ToolOK {
+			t.Fatalf("job state=%q, err=%v, out=%q", st.State, err, st.Output)
 		}
-		if line == "systemctl restart php8.3-fpm" {
-			sawRestart = true
+		if len(fx.calls) != 1 {
+			t.Fatalf("expected one host command, got %v", fx.calls)
 		}
-	}
-	if !sawInstall || !sawRestart {
-		t.Fatalf("expected apt-get install and systemctl restart, got calls: %v", fx.calls)
-	}
-
-	// Remove valid extension (async job).
-	fx.calls = nil
-	r = do(s, rpc.ActionPHPExtRemove, rpc.PHPExtArgs{PHP: "8.3", Extensions: []string{"redis"}})
-	wantCode(t, r, "")
-	if err := json.Unmarshal(r.Data, &jobRes); err != nil || jobRes.Job == "" {
-		t.Fatalf("expected job id, got %s (%v)", string(r.Data), err)
-	}
-	s.tools.Wait()
-	st, err = s.tools.Status(jobRes.Job, 0)
-	if err != nil || st.State != "ok" {
-		t.Fatalf("remove job state=%q, err=%v, out=%q", st.State, err, st.Output)
-	}
-	var sawRemove bool
-	sawRestart = false
-	for _, c := range fx.calls {
-		line := strings.Join(c, " ")
-		if strings.Contains(line, "apt-get remove") && strings.Contains(line, "php8.3-redis") {
-			sawRemove = true
+		line := strings.Join(fx.calls[0], " ")
+		if !strings.HasPrefix(line, "systemd-run --wait --pipe --collect ") ||
+			!strings.Contains(line, "--property=RuntimeMaxSec=1800000000us") ||
+			!strings.HasSuffix(line, "/usr/local/bin/meow php ext "+tc.command) {
+			t.Fatalf("unexpected host command: %s", line)
 		}
-		if line == "systemctl restart php8.3-fpm" {
-			sawRestart = true
-		}
-	}
-	if !sawRemove || !sawRestart {
-		t.Fatalf("expected apt-get remove and systemctl restart, got calls: %v", fx.calls)
 	}
 
 	// Validation errors.
@@ -140,6 +110,49 @@ func TestPHPExtAddAndRemove(t *testing.T) {
 	} {
 		r := do(s, tc.action, tc.args)
 		wantCode(t, r, rpc.CodeInvalidArgs)
+	}
+}
+
+func TestPHPExtHostJobCancellationAndDiagnostics(t *testing.T) {
+	s, _ := newPHPExtServer(t)
+	var unit string
+	var stopped bool
+	started := make(chan struct{})
+	s.cfg.Runner = sys.RunnerFunc(func(ctx context.Context, cmd sys.Cmd) (sys.Result, error) {
+		switch cmd.Name {
+		case "systemd-run":
+			for _, a := range cmd.Args {
+				if name, ok := strings.CutPrefix(a, "--unit="); ok {
+					unit = name
+				}
+			}
+			_, _ = io.WriteString(cmd.Stdout, "Installing PHP extensions\n")
+			close(started)
+			<-ctx.Done()
+			_, _ = io.WriteString(cmd.Stderr, "E: Repository https://user:secret@example.com/php is unavailable\n")
+			return sys.Result{}, ctx.Err()
+		case "systemctl":
+			stopped = ctx.Err() == nil && unit != "" && reflect.DeepEqual(cmd.Args, []string{"stop", unit})
+		}
+		return sys.Result{}, nil
+	})
+	r := do(s, rpc.ActionPHPExtAdd, rpc.PHPExtArgs{PHP: "8.3", Extensions: []string{"redis"}})
+	wantCode(t, r, "")
+	var job rpc.ToolRunResult
+	if err := json.Unmarshal(r.Data, &job); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("host command did not start")
+	}
+	s.tools.Close()
+	st, err := s.tools.Status(job.Job, 0)
+	if err != nil || st.State != rpc.ToolFailed || !stopped ||
+		!strings.Contains(st.Output, "E: Repository https://***@example.com/php is unavailable") ||
+		strings.Contains(st.Output, "secret") {
+		t.Fatalf("status = %+v, stopped = %v, error = %v", st, stopped, err)
 	}
 }
 

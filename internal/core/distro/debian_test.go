@@ -63,7 +63,7 @@ func eqLines(t *testing.T, got, want []string) {
 	}
 }
 
-const install = "env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "
+const install = "apt-get install -y -qq "
 
 func TestPkgInstall(t *testing.T) {
 	e := newEnv(t, "debian", "bookworm")
@@ -625,7 +625,7 @@ func TestPkgRemove(t *testing.T) {
 	if err := e.d.PkgRemove(context.Background(), "Removing x", "a", "b"); err != nil {
 		t.Fatal(err)
 	}
-	eqLines(t, e.f.Lines(), []string{"env DEBIAN_FRONTEND=noninteractive apt-get remove -y -qq a b"})
+	eqLines(t, e.f.Lines(), []string{"apt-get remove -y -qq a b"})
 	if !strings.Contains(e.out.String(), "Removing x") {
 		t.Fatal(e.out.String())
 	}

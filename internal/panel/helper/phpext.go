@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -80,6 +81,14 @@ func (s *Server) phpExtList(ctx context.Context, raw json.RawMessage) (any, erro
 }
 
 func (s *Server) phpExtAdd(_ context.Context, raw json.RawMessage) (any, error) {
+	return s.startPHPExt(raw, rpc.ActionPHPExtAdd, "add")
+}
+
+func (s *Server) phpExtRemove(_ context.Context, raw json.RawMessage) (any, error) {
+	return s.startPHPExt(raw, rpc.ActionPHPExtRemove, "remove")
+}
+
+func (s *Server) startPHPExt(raw json.RawMessage, action, operation string) (any, error) {
 	a, err := decodeArgs[rpc.PHPExtArgs](raw)
 	if err != nil {
 		return nil, err
@@ -88,13 +97,9 @@ func (s *Server) phpExtAdd(_ context.Context, raw json.RawMessage) (any, error) 
 		return nil, err
 	}
 	id, err := s.tools.Start(
-		rpc.ActionPHPExtAdd, a.PHP+":"+strings.Join(a.Extensions, ","), s.cfg.ToolTimeout, nil,
+		action, a.PHP+":"+strings.Join(a.Extensions, ","), s.cfg.ToolTimeout, nil,
 		func(ctx context.Context, out io.Writer) error {
-			stk := s.newStack(out)
-			if _, err := stk.EnsureDistro(); err != nil {
-				return err
-			}
-			return stk.PHPInstaller().AddExt(ctx, a.PHP, a.Extensions)
+			return s.runPHPExt(ctx, out, operation, a)
 		},
 		nil,
 	)
@@ -104,29 +109,37 @@ func (s *Server) phpExtAdd(_ context.Context, raw json.RawMessage) (any, error) 
 	return rpc.ToolRunResult{Job: id}, nil
 }
 
-func (s *Server) phpExtRemove(_ context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[rpc.PHPExtArgs](raw)
+// APT errors may include an authenticated repository or proxy URL.
+var packageURLAuth = regexp.MustCompile(`://[^/\s]+@`)
+
+func (s *Server) runPHPExt(ctx context.Context, out io.Writer, operation string, a rpc.PHPExtArgs) error {
+	id, err := newJobID()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := s.validatePHPExtArgs(a); err != nil {
-		return nil, err
+	unit := "meow-php-ext-" + id + ".service"
+	args := []string{
+		"--wait", "--pipe", "--collect", "--quiet", "--service-type=exec", "--unit=" + unit,
+		fmt.Sprintf("--property=RuntimeMaxSec=%dus", max(1, s.cfg.ToolTimeout.Microseconds())),
+		"--property=TimeoutStopSec=10s",
+		"/usr/local/bin/meow", "php", "ext", operation, "--php", a.PHP, "--",
 	}
-	id, err := s.tools.Start(
-		rpc.ActionPHPExtRemove, a.PHP+":"+strings.Join(a.Extensions, ","), s.cfg.ToolTimeout, nil,
-		func(ctx context.Context, out io.Writer) error {
-			stk := s.newStack(out)
-			if _, err := stk.EnsureDistro(); err != nil {
-				return err
-			}
-			return stk.PHPInstaller().RemoveExt(ctx, a.PHP, a.Extensions)
-		},
-		nil,
-	)
-	if err != nil {
-		return nil, err
+	args = append(args, a.Extensions...)
+	w := &lineWriter{on: func(line string) {
+		fmt.Fprintln(out, packageURLAuth.ReplaceAllString(line, "://***@"))
+	}}
+	_, err = s.cfg.Runner.Run(ctx, sys.Cmd{Name: "systemd-run", Args: args, Stdout: w, Stderr: w})
+	w.Flush()
+	if ctx.Err() == nil {
+		return err
 	}
-	return rpc.ToolRunResult{Job: id}, nil
+	// Killing the waiting systemd-run process does not stop its service.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if _, stopErr := s.cfg.Runner.Run(cleanup, sys.Cmd{Name: "systemctl", Args: []string{"stop", unit}}); stopErr != nil {
+		return errors.Join(ctx.Err(), fmt.Errorf("stop PHP extension unit: %w", stopErr))
+	}
+	return ctx.Err()
 }
 
 func (s *Server) phpList(ctx context.Context, raw json.RawMessage) (any, error) {

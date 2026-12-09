@@ -19,6 +19,7 @@ type Cmd struct {
 	Args   []string
 	Stdin  io.Reader
 	Stdout io.Writer // if non-nil, stdout streams here instead of Result.Stdout
+	Stderr io.Writer // if non-nil, stderr streams here instead of Result.Stderr
 	Env    []string
 	Dir    string
 	// User runs the command as this account instead of the caller. A Runner
@@ -78,13 +79,16 @@ func (Exec) Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	var out, errb bytes.Buffer
 	var errTail *tailBuf
-	if c.Stdout != nil {
-		cmd.Stdout = c.Stdout
+	cmd.Stdout = c.Stdout
+	if cmd.Stdout == nil {
+		cmd.Stdout = &out
+	}
+	cmd.Stderr = &errb
+	if c.Stderr != nil {
+		cmd.Stderr = c.Stderr
+	} else if c.Stdout != nil {
 		errTail = &tailBuf{max: 4096}
 		cmd.Stderr = errTail
-	} else {
-		cmd.Stdout = &out
-		cmd.Stderr = &errb
 	}
 	err := run()
 	stderr := errb.Bytes()

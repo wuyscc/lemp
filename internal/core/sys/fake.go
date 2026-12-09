@@ -60,6 +60,9 @@ func (f *Fake) Run(ctx context.Context, c Cmd) (Result, error) {
 		if c.Stdout != nil && len(matched.res.Stdout) > 0 {
 			_, _ = c.Stdout.Write(matched.res.Stdout)
 		}
+		if c.Stderr != nil && len(matched.res.Stderr) > 0 {
+			_, _ = c.Stderr.Write(matched.res.Stderr)
+		}
 		return matched.res, matched.err
 	}
 	return Result{}, nil

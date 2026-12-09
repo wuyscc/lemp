@@ -28,13 +28,19 @@ func (d *debian) arch() string {
 // --- packages ---
 
 func (d *debian) PkgInstall(ctx context.Context, desc string, pkgs ...string) error {
-	args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-qq"}, pkgs...)
-	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "env", Args: args})
+	return d.aptPackages(ctx, desc, "install", pkgs)
 }
 
 func (d *debian) PkgRemove(ctx context.Context, desc string, pkgs ...string) error {
-	args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "remove", "-y", "-qq"}, pkgs...)
-	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "env", Args: args})
+	return d.aptPackages(ctx, desc, "remove", pkgs)
+}
+
+func (d *debian) aptPackages(ctx context.Context, desc, operation string, pkgs []string) error {
+	return d.o.UI.RunWithDiagnostics(ctx, desc, sys.Cmd{
+		Name: "apt-get",
+		Args: append([]string{operation, "-y", "-qq"}, pkgs...),
+		Env:  append(os.Environ(), "DEBIAN_FRONTEND=noninteractive"),
+	})
 }
 
 func (d *debian) PkgUpgrade(ctx context.Context) error {

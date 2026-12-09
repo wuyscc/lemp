@@ -207,6 +207,7 @@ func TestPHPRemove(t *testing.T) {
 func TestPHPExt(t *testing.T) {
 	root := t.TempDir()
 	setupInstalledRoot(t, root)
+	var failAPT bool
 	fr := &fakeRunner{
 		fn: func(c sys.Cmd) (sys.Result, error) {
 			line := cmdLine(c)
@@ -215,6 +216,8 @@ func TestPHPExt(t *testing.T) {
 				return sys.Result{Stdout: []byte("[PHP Modules]\nredis\nCore\n\n[Zend Modules]\nZend OPcache\n")}, nil
 			case strings.HasPrefix(line, "apt-cache policy php8.3-"):
 				return sys.Result{Stdout: []byte("pkg:\n  Candidate: 1.0\n")}, nil
+			case c.Name == "apt-get" && failAPT:
+				return sys.Result{Stderr: []byte("E: Could not get lock /var/lib/dpkg/lock-frontend\n")}, &sys.ExitError{Cmd: c, Code: 100}
 			}
 			return sys.Result{}, nil
 		},
@@ -237,6 +240,12 @@ func TestPHPExt(t *testing.T) {
 	code, _, errs = runWith(h, "php", "ext", "remove", "imagick")
 	if code != 0 {
 		t.Fatalf("ext remove failed: code=%d err=%q", code, errs)
+	}
+
+	failAPT = true
+	code, _, errs = runWith(h, "php", "ext", "add", "--php", "8.3", "--", "redis")
+	if code == 0 || !strings.Contains(errs, "E: Could not get lock /var/lib/dpkg/lock-frontend") {
+		t.Fatalf("expected APT stderr, got code=%d err=%q", code, errs)
 	}
 
 	// Non-installed PHP version fails

@@ -88,12 +88,12 @@ Last run (arm64): nginx 1.30.8, PHP 8.4 on Debian 13: all 105 pass. The symlink 
 
 ## 4. Certificates (certbot)
 
-- [ ] Issue a certificate for the second domain from the panel (DNS pointed). **expect** `/etc/letsencrypt/live/<domain>/` created, vhost gets SSL, HTTPS works, the list shows expiry.
-- [ ] Issue with a domain that does NOT resolve here: error is a fixed message (challenge/DNS), no CA text leaked, no half-written vhost.
-- [ ] `meow ssl other.example.com` certificate shows up in the panel list.
-- [ ] Upload a custom cert/key pair: accepted when valid, rejected on mismatch/expired.
-- [ ] Renewal: `certbot renew --dry-run`; the deploy hook reloads nginx. Panel manual "renew" says nothing-to-do until 30 days.
-- [ ] Rate-limit behaviour: use `--staging`-style testing if possible; otherwise do not hammer production.
+- [ ] On a throwaway VM, configure Certbot to use the Let’s Encrypt staging directory. Point the test domain’s DNS and any configured www alias to the VM and allow public TCP port 80.
+- [ ] Create each site preset with **Enable Let’s Encrypt**. **Expect** the panel to continue setup after navigation, display the certificate and expiry under **Network & HTTPS**, and negotiate HTTP/2 over TLS. Check WordPress and Laravel’s application URLs.
+- [ ] Set custom HTTP and HTTPS ports and allow them in the firewall. On an enforcing SELinux host, label the ports `http_port_t`. **Expect** a redirect from the configured HTTP port to the configured HTTPS port, a successful ACME challenge on port 80, and a 404 for an ordinary request on port 80.
+- [ ] Create a site with DNS missing or pointed away from the VM. **Expect** an actionable setup error and a working HTTP vhost. Correct DNS, retry from **Network & HTTPS**, and check that HTTPS is enabled.
+- [ ] Run `certbot renew --cert-name DOMAIN --dry-run --run-deploy-hooks` for the test site. **Expect** the public port-80 challenge to pass and the deploy hook to reload Nginx.
+- [ ] Verify that a certificate from `meow ssl other.example.com` appears in Certificates. Upload a custom certificate and key and check that a valid pair is accepted and a mismatched or expired pair is rejected.
 
 ## 5. Databases
 

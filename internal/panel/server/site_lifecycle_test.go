@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"meow/internal/core/isolation"
@@ -45,27 +46,40 @@ func TestAddSiteWithCustomRootCanRetryAfterFailedNginxCheck(t *testing.T) {
 func TestSiteCreationRecoversAccountBeforeRecordOrServing(t *testing.T) {
 	se := newSiteEnv(t)
 	const domain = "recover.example.com"
-	ctx := context.Background()
-	client := rpc.NewClientWithCaller(se.h)
-	previous := &sites{db: se.db, h: client}
-	key, err := previous.siteCreationKey(ctx, domain)
-	if err != nil {
-		t.Fatal(err)
+	se.h.after = func(action string) error {
+		if action == rpc.ActionSiteCreate {
+			return errors.New("test lost prepare reply")
+		}
+		return nil
 	}
-	if _, err := client.CreateSite(ctx, rpc.SiteCreateArgs{Domain: domain, User: "recover_site", CreationKey: key}); err != nil {
-		t.Fatal(err)
+	first := site(domain)
+	first["user"] = "recover_site"
+	if code, out := se.req(t, "POST", "/api/v1/sites", first); code != 502 {
+		t.Fatalf("create with lost reply: %d %v", code, out)
 	}
+	if slices.Contains(se.h.calls, rpc.ActionSiteRemove) {
+		t.Fatalf("attempted cleanup after losing prepare reply: %v", se.h.calls)
+	}
+	se.h.after = nil
 	registry := isolation.RegistryAt(filepath.Dir(se.dbPath))
 	before, found, err := registry.Get(domain)
-	if err != nil || !found || before.State != isolation.StateActive {
+	if err != nil || !found || before.State != isolation.StateActive || before.User != "recover_site" {
 		t.Fatalf("prepared registry entry: %+v, %t, %v", before, found, err)
 	}
 	if _, err := os.Stat(filepath.Join(se.nginx, domain+".conf")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("vhost before retry: %v", err)
 	}
 
-	// The request is handled by a different sites instance with only the
-	// persisted creation key and the host registry entry.
+	se.h.fail[rpc.ActionSiteServing] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "test rejected serving"}
+	if code, out := se.req(t, "POST", "/api/v1/sites", site(domain)); code != 422 {
+		t.Fatalf("resume with rejected serving: %d %v", code, out)
+	}
+	if slices.Contains(se.h.calls, rpc.ActionSiteRemove) {
+		t.Fatalf("attempted cleanup of recovered account: %v", se.h.calls)
+	}
+	delete(se.h.fail, rpc.ActionSiteServing)
+
+	// Retry with only the persisted creation key and the host registry entry.
 	if code, out := se.req(t, "POST", "/api/v1/sites", site(domain)); code != 201 {
 		t.Fatalf("resume creation: %d %v", code, out)
 	}

@@ -38,6 +38,7 @@ type fakeHelper struct {
 	calls []string
 	fail  map[string]error                          // by action
 	on    func(action string, args any) (any, bool) // if set and ok, its result replaces the call's
+	after func(action string) error                 // after the real helper succeeds
 }
 
 func (f *fakeHelper) Call(ctx context.Context, action string, args, out any) error {
@@ -58,9 +59,16 @@ func (f *fakeHelper) Call(ctx context.Context, action string, args, out any) err
 		return nil
 	}
 	raw, _ := json.Marshal(args)
-	if r := f.srv.Handle(ctx, rpc.Request{Action: action, Args: raw}); r.Error != nil {
+	r := f.srv.Handle(ctx, rpc.Request{Action: action, Args: raw})
+	if r.Error != nil {
 		return r.Error
-	} else if out != nil {
+	}
+	if f.after != nil {
+		if err := f.after(action); err != nil {
+			return err
+		}
+	}
+	if out != nil {
 		return json.Unmarshal(r.Data, out)
 	}
 	return nil

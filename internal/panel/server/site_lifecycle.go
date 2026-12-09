@@ -22,47 +22,15 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 		return nil, err
 	}
 	return mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
-		var exists bool
-		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sites WHERE domain = ?)`, st.Domain).Scan(&exists); err != nil {
-			return nil, err
-		}
-		if exists {
-			return nil, &api.Error{Status: fiber.StatusConflict, Code: "conflict", Message: "a site with this domain already exists",
-				Fields: []api.FieldError{{Field: "domain", Message: "already exists"}}}
-		}
-		key, err := s.siteCreationKey(ctx, st.Domain)
+		key, err := s.beginSiteCreation(ctx, st.Domain)
 		if err != nil {
 			return nil, err
 		}
 
-		plan := newStepPlan(ctx, helperErr)
-		// Prepare immediately so serving can be planned with the recovered
-		// state. A transport failure can be retried using the same key.
-		info, err := s.h.CreateSite(ctx, rpc.SiteCreateArgs{
-			Domain: st.Domain, User: st.User, CreationKey: key,
-		})
-		if err != nil {
-			return nil, helperErr(err)
-		}
-		st.User, st.Dir = info.User, info.Dir
-		var previous *Site
-		if info.Reused && st.Status != "active" {
-			// A previous attempt may have applied serving before it lost the
-			// panel record. The helper discovers the actual previous pool.
-			previous = &Site{Domain: st.Domain, Status: "active"}
-		}
-		s.planTransition(plan, previous, st)
-		if err := plan.run(); err != nil {
-			if !info.Reused {
-				undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
-				defer cancel()
-				if undoErr := s.h.RemoveSite(undo, rpc.SiteRemoveArgs{Domain: st.Domain, CreationKey: key}); undoErr != nil {
-					log.Printf("undoing site account creation for %s: %v", st.Domain, undoErr)
-					return nil, unfinished(err, []string{"create site account " + st.Domain})
-				}
-			}
+		if err := s.prepareSiteCreation(ctx, st, key); err != nil {
 			return nil, err
 		}
+		// A record failure leaves the prepared host and key available for retry.
 		id, err := s.finishSiteCreation(ctx, st, in.LetsEncrypt)
 		if err != nil {
 			return nil, siteRecordError(st.Domain, "creation", true, err)
@@ -71,7 +39,15 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 	})
 }
 
-func (s *sites) siteCreationKey(ctx context.Context, domain string) (string, error) {
+func (s *sites) beginSiteCreation(ctx context.Context, domain string) (string, error) {
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sites WHERE domain = ?)`, domain).Scan(&exists); err != nil {
+		return "", err
+	}
+	if exists {
+		return "", &api.Error{Status: fiber.StatusConflict, Code: "conflict", Message: "a site with this domain already exists",
+			Fields: []api.FieldError{{Field: "domain", Message: "already exists"}}}
+	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO site_creations (domain, creation_key) VALUES (?, ?)
 		ON CONFLICT (domain) DO NOTHING`, domain, rand.Text()); err != nil {
 		return "", err
@@ -79,6 +55,40 @@ func (s *sites) siteCreationKey(ctx context.Context, domain string) (string, err
 	var key string
 	err := s.db.QueryRowContext(ctx, `SELECT creation_key FROM site_creations WHERE domain = ?`, domain).Scan(&key)
 	return key, err
+}
+
+// prepareSiteCreation compensates for a serving failure only when this call
+// successfully prepared a fresh account. A lost prepare reply or a recovered
+// account leaves the keyed attempt available to the next request.
+func (s *sites) prepareSiteCreation(ctx context.Context, st *Site, key string) error {
+	var reused bool
+	plan := newStepPlan(ctx, helperErr)
+	plan.call("create site account "+st.Domain, func(ctx context.Context) error {
+		info, err := s.h.CreateSite(ctx, rpc.SiteCreateArgs{Domain: st.Domain, User: st.User, CreationKey: key})
+		if err != nil {
+			return err
+		}
+		st.User, st.Dir = info.User, info.Dir
+		reused = info.Reused
+		return nil
+	}, func(ctx context.Context) error {
+		if reused {
+			return nil
+		}
+		return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain, CreationKey: key})
+	})
+	plan.call("apply serving configuration for "+st.Domain, func(ctx context.Context) error {
+		if args, ok := servingTransition(nil, st); ok {
+			return s.h.ApplySiteServing(ctx, args)
+		}
+		if reused {
+			// A prior attempt may have applied serving before losing its panel
+			// record. The helper discovers and removes the existing artifacts.
+			return s.h.ApplySiteServing(ctx, rpc.SiteServingArgs{Domain: st.Domain})
+		}
+		return nil
+	}, nil)
+	return plan.run()
 }
 
 func (s *sites) finishSiteCreation(ctx context.Context, st *Site, https *httpsRequest) (int64, error) {
@@ -213,10 +223,20 @@ func files(st *Site) (vhost bool, php string) {
 // planTransition hands the desired configuration to the helper, which owns
 // validation, reload ordering and rollback of the host artifacts.
 func (s *sites) planTransition(plan *stepPlan, old, next *Site) bool {
+	args, ok := servingTransition(old, next)
+	if ok {
+		plan.call("apply serving configuration for "+args.Domain, func(ctx context.Context) error {
+			return s.h.ApplySiteServing(ctx, args)
+		}, nil)
+	}
+	return ok
+}
+
+func servingTransition(old, next *Site) (rpc.SiteServingArgs, bool) {
 	wasServing, previousPHP := files(old)
 	serving, php := files(next)
 	if !wasServing && !serving {
-		return false
+		return rpc.SiteServingArgs{}, false
 	}
 	a := rpc.SiteServingArgs{PreviousPHP: previousPHP, Adopt: old != nil && old.Imported}
 	if serving {
@@ -234,10 +254,7 @@ func (s *sites) planTransition(plan *stepPlan, old, next *Site) bool {
 	} else {
 		a.Domain = old.Domain
 	}
-	plan.call("apply serving configuration for "+a.Domain, func(ctx context.Context) error {
-		return s.h.ApplySiteServing(ctx, a)
-	}, nil)
-	return true
+	return a, true
 }
 
 func siteRecordError(domain, operation string, changed bool, err error) error {

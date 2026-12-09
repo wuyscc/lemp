@@ -311,13 +311,22 @@ func TestFixIsolatedPreservesPanelPoolTuning(t *testing.T) {
 				"php_admin_value[upload_max_filesize] = " + uploadMax,
 				"php_admin_value[date.timezone] = Asia/Tokyo",
 				"php_admin_value[max_input_time] = 42",
-				"php_admin_value[open_basedir] = " + paths.Code + "/:" + paths.Tmp + "/:" + paths.Sessions + "/",
 			} {
 				if !strings.Contains(got, want+"\n") {
 					t.Errorf("pool missing %q:\n%s", want, got)
 				}
 			}
-			for _, stale := range []string{"display_errors", "= 192M", "open_basedir] = /tmp", "max_input_vars"} {
+			var basedirs []string
+			for line := range strings.SplitSeq(got, "\n") {
+				if value, ok := strings.CutPrefix(line, "php_admin_value[open_basedir] = "); ok {
+					basedirs = append(basedirs, value)
+				}
+			}
+			wantBasedir := paths.Code + "/:" + paths.Tmp + "/:" + paths.Sessions + "/"
+			if !slices.Equal(basedirs, []string{wantBasedir}) {
+				t.Errorf("open_basedir values = %q, want exactly %q", basedirs, wantBasedir)
+			}
+			for _, stale := range []string{"display_errors", "= 192M", panelPoolOverride + "open_basedir", "max_input_vars"} {
 				if strings.Contains(got, stale) {
 					t.Errorf("pool kept %q:\n%s", stale, got)
 				}

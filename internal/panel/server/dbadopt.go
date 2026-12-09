@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"log"
 	"slices"
 	"strconv"
 	"time"
@@ -143,49 +145,24 @@ func (d *dbs) reconcileRegistry(ctx context.Context) (liveServer, error) {
 	if err != nil {
 		return liveServer{}, helperErr(err)
 	}
-	tx, err := d.db.BeginTx(ctx, nil)
+	selected := rpc.DBListResult{
+		Databases: slices.DeleteFunc(slices.Clone(inventory.Databases), func(x rpc.DBListDatabase) bool {
+			return !x.Managed || !db.ValidName(x.Name)
+		}),
+		Users: slices.DeleteFunc(slices.Clone(inventory.Users), func(u rpc.DBListUser) bool {
+			return !u.Managed || !validRegistryUser(u.User, u.Host)
+		}),
+		Grants: inventory.Grants,
+	}
+	result, err := d.importRegistry(ctx, selected, nil)
 	if err != nil {
 		return liveServer{}, err
 	}
-	defer tx.Rollback()
-	now := time.Now().Unix()
-	for _, x := range inventory.Databases {
-		if !x.Managed || !db.ValidName(x.Name) {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)
-			ON CONFLICT (name) DO NOTHING`, x.Name, x.Charset, x.Collation, now); err != nil {
-			return liveServer{}, err
-		}
-	}
-	for _, u := range inventory.Users {
-		if !u.Managed || !validRegistryUser(u.User, u.Host) {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)
-			ON CONFLICT (name, host) DO NOTHING`, u.User, u.Host, now, now); err != nil {
-			return liveServer{}, err
-		}
-	}
-	if err := importGrants(ctx, tx, inventory.Grants); err != nil {
-		return liveServer{}, err
-	}
-	registry, err := registered(ctx, tx)
-	if err != nil {
-		return liveServer{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return liveServer{}, err
-	}
-	return registry.project(inventory), nil
+	return result.objects.project(inventory), nil
 }
 
-// adopt registers an object that already exists on the server: it checks the
-// name against the shared validator, writes the registry row, then records
-// the object in the helper's ownership ledger. If the helper refuses, the row
-// is removed again (runSteps: a failed removal is logged and named in the error
-// as an unfinished rollback). Existing grants between registered
-// objects are imported so the registry matches the server.
+// adopt registers an existing server object with the panel and claims it in
+// the ownership ledger.
 func (d *dbs) adopt(c fiber.Ctx) error {
 	in, err := api.Bind[adoptReq](c)
 	if err != nil {
@@ -219,47 +196,33 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 		if (in.Type == "database" && registry.databases[in.Name]) || (in.Type == "user" && registry.hasUser(in.Name, in.Host)) {
 			return nil, conflict("name", "is already managed by the panel")
 		}
-		l, err := d.h.DBList(ctx)
+		inventory, err := d.h.DBList(ctx)
 		if err != nil {
 			return nil, helperErr(err)
 		}
-		now := time.Now().Unix()
-		var insert, remove string
-		var insertArgs []any
+		selected := rpc.DBListResult{Grants: inventory.Grants}
 		var args rpc.DBAdoptArgs
 		switch in.Type {
 		case "database":
-			i := slices.IndexFunc(l.Databases, func(x rpc.DBListDatabase) bool { return x.Name == in.Name })
+			i := slices.IndexFunc(inventory.Databases, func(x rpc.DBListDatabase) bool { return x.Name == in.Name })
 			if i < 0 {
 				return nil, dbNotFound("database on the server")
 			}
-			x := l.Databases[i]
-			insert, remove = `INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`, `DELETE FROM databases WHERE id = ?`
-			insertArgs, args = []any{x.Name, x.Charset, x.Collation, now}, rpc.DBAdoptArgs{DB: in.Name}
+			selected.Databases = inventory.Databases[i : i+1]
+			args = rpc.DBAdoptArgs{DB: in.Name}
 		default:
-			if !slices.ContainsFunc(l.Users, func(x rpc.DBListUser) bool { return x.User == in.Name && x.Host == in.Host }) {
+			i := slices.IndexFunc(inventory.Users, func(x rpc.DBListUser) bool { return x.User == in.Name && x.Host == in.Host })
+			if i < 0 {
 				return nil, dbNotFound("user on the server")
 			}
-			insert, remove = `INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)`, `DELETE FROM db_users WHERE id = ?`
-			insertArgs, args = []any{in.Name, in.Host, now, now}, rpc.DBAdoptArgs{User: in.Name, Host: in.Host}
+			selected.Users = inventory.Users[i : i+1]
+			args = rpc.DBAdoptArgs{User: in.Name, Host: in.Host}
 		}
-		var id int64
-		plan := newStepPlan(ctx, helperErr)
-		plan.do("insert registry row for "+in.Name, func() error {
-			res, err := d.db.Exec(insert, insertArgs...)
-			if err == nil {
-				id = lastID(res)
-			}
-			return err
-		}, func(context.Context) error { _, err := d.db.Exec(remove, id); return err })
-		plan.call("adopt "+in.Name+" on the server", func(ctx context.Context) error { return d.h.DBAdopt(ctx, args) }, nil)
-		if err := plan.run(); err != nil {
+		imported, err := d.importRegistry(ctx, selected, &args)
+		if err != nil {
 			return nil, err
 		}
-		if err := importGrants(ctx, d.db, l.Grants); err != nil {
-			return nil, err
-		}
-		s := strconv.FormatInt(id, 10)
+		s := strconv.FormatInt(imported.adoptedID, 10)
 		if in.Type == "database" {
 			return d.getDB(s)
 		}
@@ -267,13 +230,70 @@ func (d *dbs) adoptObject(in adoptReq) (any, error) {
 	})
 }
 
-func lastID(r sql.Result) int64 { id, _ := r.LastInsertId(); return id }
+type registryImportResult struct {
+	objects   registeredObjects // snapshot for sync
+	adoptedID int64             // new row for explicit adoption
+}
+
+// importRegistry writes selected objects and their grants together. Adoption
+// records ownership first so a helper call never holds the SQLite connection.
+// If the local write fails, adoption can repeat the idempotent claim, or sync
+// can import the object from the ledger.
+func (d *dbs) importRegistry(ctx context.Context, selected rpc.DBListResult, adopt *rpc.DBAdoptArgs) (registryImportResult, error) {
+	if adopt != nil {
+		if err := d.h.DBAdopt(ctx, *adopt); err != nil {
+			return registryImportResult{}, helperErr(err)
+		}
+	}
+	result, err := d.writeRegistryImport(ctx, selected, adopt != nil)
+	if err != nil && adopt != nil {
+		log.Printf("save adopted database registry entry: %v", err)
+		return registryImportResult{}, api.Err(fiber.StatusInternalServerError, "internal",
+			"Ownership was recorded, but the panel could not save the registry entry. Retry adoption or sync the database registry.")
+	}
+	return result, err
+}
+
+func (d *dbs) writeRegistryImport(ctx context.Context, selected rpc.DBListResult, adopting bool) (registryImportResult, error) {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return registryImportResult{}, err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	var result registryImportResult
+	for _, x := range selected.Databases {
+		err := tx.QueryRowContext(ctx, `INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (name) DO NOTHING RETURNING id`, x.Name, x.Charset, x.Collation, now).Scan(&result.adoptedID)
+		if err != nil && (adopting || !errors.Is(err, sql.ErrNoRows)) {
+			return registryImportResult{}, err
+		}
+	}
+	for _, u := range selected.Users {
+		err := tx.QueryRowContext(ctx, `INSERT INTO db_users (name, host, created_at, updated_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT (name, host) DO NOTHING RETURNING id`, u.User, u.Host, now, now).Scan(&result.adoptedID)
+		if err != nil && (adopting || !errors.Is(err, sql.ErrNoRows)) {
+			return registryImportResult{}, err
+		}
+	}
+	if err := importGrants(ctx, tx, selected.Grants); err != nil {
+		return registryImportResult{}, err
+	}
+	if !adopting {
+		result.objects, err = registered(ctx, tx)
+		if err != nil {
+			return registryImportResult{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return registryImportResult{}, err
+	}
+	return result, nil
+}
 
 // importGrants registers live grants whose database and user are both in the
 // registry and not yet recorded there.
-func importGrants(ctx context.Context, registry interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, grants []rpc.DBListGrant) error {
+func importGrants(ctx context.Context, registry *sql.Tx, grants []rpc.DBListGrant) error {
 	for _, g := range grants {
 		privs, ok := db.ClassifyLive(g.Privileges)
 		if !ok {

@@ -3568,7 +3568,7 @@
      "databases"
     ],
     "summary": "Adopt an existing database or user",
-    "description": "Registers an object that already exists on the server so the panel can manage it. Reserved and system names are refused. Existing grants between registered objects are imported. If the helper refuses after the registry row was written, the row is removed again; a failed removal is named in error.message.",
+    "description": "Records ownership of an existing database or user, then saves the registry entry and imports existing grants between registered objects together. Reserved and system names are refused. If saving fails after the ownership claim, retry adoption or sync the database registry.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -3609,6 +3609,9 @@
      },
      "422": {
       "$ref": "#/components/responses/Unprocessable"
+     },
+     "500": {
+      "description": "The panel could not save the registry entry."
      },
      "502": {
       "$ref": "#/components/responses/BadGateway"

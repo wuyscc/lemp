@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -174,6 +175,46 @@ func TestDBAdopt(t *testing.T) {
 	}
 }
 
+func TestDBAdoptRetriesAfterRegistryGrantFailure(t *testing.T) {
+	de := newDBEnv(t)
+	de.x.out = liveSQLOut + "U\t'wp'@'127.0.0.1'\t\t\nG\t'wp'@'127.0.0.1'\twordpress\tINSERT\n"
+	const url = "/api/v1/db-server/adopt"
+	de.mustCreate(t, url, map[string]any{"type": "database", "name": "wordpress"})
+	local := de.mustCreate(t, url, map[string]any{"type": "user", "name": "wp", "host": "localhost"})
+	other := map[string]any{"type": "user", "name": "wp", "host": "127.0.0.1"}
+	if _, err := de.db.Exec(`CREATE TRIGGER reject_adopt_grant BEFORE INSERT ON db_grants
+		WHEN NEW.privileges = 'INSERT' BEGIN SELECT RAISE(ABORT, 'test grant failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := de.req(t, "POST", url, other); code != 500 {
+		t.Fatalf("adoption with failed grant write: %d %v", code, out)
+	} else if _, message, _ := errOf(out); !strings.Contains(message, "Retry adoption or sync") {
+		t.Fatalf("missing recovery guidance: %v", out)
+	}
+	if code, out := de.req(t, "GET", "/api/v1/db-users", nil); code != 200 {
+		t.Fatalf("list accounts after failed adoption: %d %v", code, out)
+	} else if users := out["data"].([]any); len(users) != 1 || idOf(users[0].(map[string]any)) != idOf(local) {
+		t.Fatalf("failed adoption left partial registry data: %v", users)
+	}
+	owned, err := db.LoadOwned(de.ownedFile)
+	if err != nil || !slices.Equal(owned.Users, []string{"wp@localhost", "wp@127.0.0.1"}) {
+		t.Fatalf("expected both ownership claims: %v %v", owned.Users, err)
+	}
+	if _, err := de.db.Exec(`DROP TRIGGER reject_adopt_grant`); err != nil {
+		t.Fatal(err)
+	}
+	adopted := de.mustCreate(t, url, other)
+	grants := adopted["grants"].([]any)
+	if adopted["host"] != "127.0.0.1" || len(grants) != 1 || grants[0].(map[string]any)["privileges"] != "INSERT" {
+		t.Fatalf("retried adoption: %v", adopted)
+	}
+	if code, out := de.req(t, "GET", "/api/v1/db-users/"+idOf(local), nil); code != 200 {
+		t.Fatalf("get localhost account: %d %v", code, out)
+	} else if grants := out["data"].(map[string]any)["grants"].([]any); len(grants) != 1 || grants[0].(map[string]any)["privileges"] != "read_only" {
+		t.Fatalf("localhost grants changed: %v", grants)
+	}
+}
+
 func TestDBAdoptRefusals(t *testing.T) {
 	de := newDBEnv(t)
 	de.x.out = liveSQLOut
@@ -199,7 +240,7 @@ func TestDBAdoptRefusals(t *testing.T) {
 	if _, out := de.req(t, "GET", "/api/v1/databases", nil); len(out["data"].([]any)) != 0 {
 		t.Fatal(out)
 	}
-	// helper failure after the registry insert removes the row again
+	// A refused ownership claim leaves no registry row.
 	de.h.fail[rpc.ActionDBAdopt] = &rpc.Error{Code: rpc.CodeDBFailed, Message: "x"}
 	if code, _ := de.req(t, "POST", "/api/v1/db-server/adopt", map[string]any{"type": "database", "name": "wordpress"}); code != 502 {
 		t.Fatal(code)

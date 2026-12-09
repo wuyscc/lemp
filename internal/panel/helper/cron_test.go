@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/siteschedule"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -44,19 +45,22 @@ func TestValidCronScript(t *testing.T) {
 }
 
 func TestCronGolden(t *testing.T) {
-	s := layoutServer(t, "env.json")
-	e := isolation.Entry{Domain: "example.com", User: "s_example_com"}
-	p, _ := isolation.PathsFor("", "example.com")
-	out, err := s.renderCron(rpc.CronWriteArgs{Domain: "example.com", Entries: []rpc.CronEntry{
+	dir := t.TempDir()
+	schedules := siteschedule.Store{Dir: dir}
+	change := schedules.PanelChange("example.com", "s_example_com", "/meow/example.com/public_html", "/usr/bin/php8.3", []siteschedule.Entry{
 		{Schedule: "*/5 * * * *", Kind: rpc.CronPHP, Script: "scripts/queue.php", Enabled: true},
 		{Schedule: "0 3 * * 1-5", Kind: rpc.CronPHP, Script: "cron.php", Enabled: false},
 		{Schedule: "* * * * *", Kind: rpc.CronArtisan, Enabled: true},
 		{Schedule: "@daily", Kind: rpc.CronPHP, Script: "daily.php", Enabled: true},
-	}}, e, p, "/usr/bin/php8.3")
+	})
+	if _, _, err := change(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.ReadFile(filepath.Join(dir, "lemp-example_com"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden(t, "cron.d/lemp-example_com", out)
+	golden(t, "cron.d/lemp-example_com", string(out))
 }
 
 func TestCronWrite(t *testing.T) {
@@ -108,7 +112,7 @@ func TestCronWriteValidates(t *testing.T) {
 }
 
 func TestCronCommandDomainsDistinct(t *testing.T) {
-	if cronFile("a.b-c.com") == cronFile("a-b.c.com") || strings.Contains(cronFile("a.b.com"), ".") {
+	if siteschedule.PanelFile("a.b-c.com") == siteschedule.PanelFile("a-b.c.com") || strings.Contains(siteschedule.PanelFile("a.b.com"), ".") {
 		t.Fatal("cron file names collide or contain dots")
 	}
 }

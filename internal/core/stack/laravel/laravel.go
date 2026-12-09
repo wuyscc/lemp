@@ -16,6 +16,7 @@ import (
 	"meow/internal/core/stack/composer"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
+	"meow/internal/core/stack/siteschedule"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -187,18 +188,12 @@ func (m *Manager) appHook(ctx context.Context, s site.Site) error {
 			return err
 		}
 		if ok {
-			cronName := "meow-lemp-" + strings.ReplaceAll(s.Domain, ".", "-")
-			cronPath := filepath.Join(m.Root, "etc/cron.d", cronName)
-			if err := os.MkdirAll(filepath.Dir(cronPath), 0o755); err != nil {
-				return err
-			}
 			runAs := s.User
 			if runAs == "" {
 				runAs = m.webUser()
 			}
-			line := fmt.Sprintf("* * * * * %s cd %s && %s artisan schedule:run >> /dev/null 2>&1\n",
-				runAs, s.Base, m.Distro.PHPCLI(s.PHP))
-			if err := sys.WriteFile(cronPath, []byte(line), 0o644); err != nil {
+			cronPath, err := siteschedule.At(m.Root).WriteLaravel(s.Domain, runAs, s.Base, m.Distro.PHPCLI(s.PHP))
+			if err != nil {
 				return err
 			}
 			u.OK("Scheduler cron: %s", cronPath)

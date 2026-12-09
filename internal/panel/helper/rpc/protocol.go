@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"meow/internal/core/stack/nginx/snippets"
+	"meow/internal/core/stack/siteschedule"
 )
 
 const (
@@ -620,8 +621,8 @@ type FSRenameArgs struct {
 // command line.
 
 const (
-	CronPHP     = "php"     // php <site>/<Script>
-	CronArtisan = "artisan" // php <site>/artisan schedule:run
+	CronPHP     = siteschedule.PHP     // php <site>/<Script>
+	CronArtisan = siteschedule.Artisan // php <site>/artisan schedule:run
 )
 
 const MaxCronEntries = 20
@@ -629,12 +630,7 @@ const MaxCronEntries = 20
 // CronEntry: Schedule is five numeric fields or @hourly|@daily|@weekly|
 // @monthly|@yearly. Script is a .php path relative to the site directory
 // (kind php only). Disabled entries are written commented out.
-type CronEntry struct {
-	Schedule string `json:"schedule"`
-	Kind     string `json:"kind"`
-	Script   string `json:"script,omitempty"`
-	Enabled  bool   `json:"enabled"`
-}
+type CronEntry = siteschedule.Entry
 
 // CronWriteArgs replaces the site's cron file; no entries removes it.
 type CronWriteArgs struct {

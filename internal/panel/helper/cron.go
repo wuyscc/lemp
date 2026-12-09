@@ -5,16 +5,14 @@ import (
 	"encoding/json"
 	"strings"
 
-	"meow/internal/core/isolation"
+	"meow/internal/core/stack/siteschedule"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
 )
 
 // CronDir is where per-site cron files go; never taken from input. Its files
 // must be root-owned and not group/world writable, which put guarantees.
-const CronDir = "/etc/cron.d"
-
-func cronFile(domain string) string { return "lemp-" + strings.ReplaceAll(domain, ".", "_") }
+const CronDir = siteschedule.Dir
 
 func (s *Server) checkCron(a rpc.CronWriteArgs) error {
 	if !rpc.ValidDomain(a.Domain) {
@@ -70,21 +68,6 @@ func (s *Server) cronPHPBin(ver string) (string, error) {
 	return rpc.PHPBin(family, p.Ver), nil
 }
 
-func (s *Server) renderCron(a rpc.CronWriteArgs, entry isolation.Entry, paths isolation.Paths, phpBin string) (string, error) {
-	type line struct {
-		Enabled           bool
-		Schedule, Command string
-	}
-	lines := make([]line, 0, len(a.Entries))
-	for _, e := range a.Entries {
-		lines = append(lines, line{e.Enabled, e.Schedule, rpc.CronCommand(phpBin, paths.Code, e)})
-	}
-	return render("cron.tmpl", struct {
-		Domain, User string
-		Entries      []line
-	}{a.Domain, entry.User, lines})
-}
-
 // cronWrite replaces /etc/cron.d/lemp-<domain>, or removes it when there are
 // no entries. cron reads the directory itself; nothing is reloaded.
 func (s *Server) cronWrite(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -95,22 +78,19 @@ func (s *Server) cronWrite(ctx context.Context, raw json.RawMessage) (any, error
 	if err := s.checkCron(a); err != nil {
 		return nil, err
 	}
-	if len(a.Entries) == 0 {
-		_, _, err = s.remove(s.cfg.CronDir, cronFile(a.Domain))()
-		return struct{}{}, err
+	var user, codeDir, phpBin string
+	if len(a.Entries) > 0 {
+		entry, paths, err := s.registeredSite(a.Domain)
+		if err != nil {
+			return nil, err
+		}
+		user, codeDir = entry.User, paths.Code
+		phpBin, err = s.cronPHPBin(a.PHP)
+		if err != nil {
+			return nil, err
+		}
 	}
-	entry, paths, err := s.registeredSite(a.Domain)
-	if err != nil {
-		return nil, err
-	}
-	phpBin, err := s.cronPHPBin(a.PHP)
-	if err != nil {
-		return nil, err
-	}
-	conf, err := s.renderCron(a, entry, paths, phpBin)
-	if err != nil {
-		return nil, err
-	}
-	_, _, err = s.put(s.cfg.CronDir, cronFile(a.Domain), conf, 0o644, -1)()
+	schedules := siteschedule.Store{Dir: s.cfg.CronDir}
+	_, _, err = wrapRootStep(schedules.PanelChange(a.Domain, user, codeDir, phpBin, a.Entries))()
 	return struct{}{}, err
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/stack/siteschedule"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
@@ -74,7 +75,7 @@ func (cj *cronJobs) command(site *Site, e CronEntry) string {
 	if dir == "" {
 		dir = path.Join("/meow", site.Domain)
 	}
-	return rpc.CronCommand(rpc.PHPBin(cj.sites.env.Family, ver), path.Join(dir, "public_html"), rpc.CronEntry{Kind: e.Kind, Script: e.Script})
+	return siteschedule.Command(rpc.PHPBin(cj.sites.env.Family, ver), path.Join(dir, "public_html"), siteschedule.Entry{Kind: e.Kind, Script: e.Script})
 }
 
 // push renders the site's cron file from entries (none removes it).

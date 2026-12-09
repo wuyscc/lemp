@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/siteschedule"
 	"meow/internal/core/sys"
 )
 
@@ -249,8 +250,7 @@ func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, ph
 		err = errors.Join(err, prov.KillProcesses(undo, domain))
 		// A scheduler cron the AppHook wrote names the user and the files
 		// that go now.
-		cron, cronErr := m.siteCron(paths, domain)
-		err = errors.Join(err, cronErr, removeIfExists(cron))
+		err = errors.Join(err, siteschedule.At(m.State.Root).RemoveLaravel(domain, paths.Code))
 		var kept *poolKeptError
 		if errors.As(err, &kept) {
 			// A pool whose user is gone stops every site on its PHP version.
@@ -385,21 +385,6 @@ func (m *Manager) rotateFile(domain string) string {
 	return sys.NewRoot(m.State.Root).Path("etc/logrotate.d/meow-" + domain)
 }
 
-// siteCron is the scheduler cron file of the site, or "" if it has none.
-// Domains that differ only in dots and dashes share the file name, so it is
-// only this site's if it runs in its tree.
-func (m *Manager) siteCron(paths isolation.Paths, domain string) (string, error) {
-	cron := sys.NewRoot(m.State.Root).Path("etc/cron.d/meow-lemp-" + strings.ReplaceAll(domain, ".", "-"))
-	b, err := os.ReadFile(cron)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
-	}
-	if err != nil || !strings.Contains(string(b), paths.Base+"/") {
-		return "", err
-	}
-	return cron, nil
-}
-
 // LogrotateConf rotates the logs of a site. The site can write to its PHP log
 // directory, so logrotate must work there as that user, never as root.
 func LogrotateConf(paths isolation.Paths, user string) string {
@@ -474,25 +459,18 @@ func (m *Manager) remove(ctx context.Context, e isolation.Entry) error {
 		m.warn("%s is not a meow-lemp vhost; it is kept", conf)
 	}
 	files = append(files, m.rotateFile(e.Domain))
-	cron, err := m.siteCron(paths, e.Domain)
-	if err != nil {
-		return err
-	}
-	if cron != "" {
-		files = append(files, cron)
-	}
-	panelCron := sys.NewRoot(m.State.Root).Path("etc/cron.d/lemp-" + strings.ReplaceAll(e.Domain, ".", "_"))
-	files = append(files, panelCron)
-
-	if err := m.Txn.Begin(files...); err != nil {
-		return err
-	}
-	for _, f := range files {
-		if err := removeIfExists(f); err != nil {
-			return errors.Join(err, m.Txn.Rollback())
+	if err := siteschedule.At(m.State.Root).Retire(e.Domain, paths.Code, func(cron []string) error {
+		files = append(files, cron...)
+		if err := m.Txn.Begin(files...); err != nil {
+			return err
 		}
-	}
-	if err := m.Txn.Commit(ctx, false, targets...); err != nil {
+		for _, f := range files {
+			if err := removeIfExists(f); err != nil {
+				return errors.Join(err, m.Txn.Rollback())
+			}
+		}
+		return m.Txn.Commit(ctx, false, targets...)
+	}); err != nil {
 		return err
 	}
 	if err := m.accounts().Remove(ctx, e.Domain); err != nil {

@@ -1,7 +1,6 @@
 package rpc
 
 import (
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -96,16 +95,4 @@ func PHPBin(family, ver string) string {
 		return "/opt/remi/php" + strings.ReplaceAll(ver, ".", "") + "/root/usr/bin/php"
 	}
 	return "/usr/bin/php" + ver
-}
-
-// CronCommand is the command line cron runs for e in codeDir. The only
-// variable parts are the validated codeDir and script.
-func CronCommand(phpBin, codeDir string, e CronEntry) string {
-	if phpBin == "" {
-		phpBin = "php"
-	}
-	if e.Kind == CronArtisan {
-		return phpBin + " " + path.Join(codeDir, "artisan") + " schedule:run"
-	}
-	return phpBin + " " + path.Join(codeDir, e.Script)
 }

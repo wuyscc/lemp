@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/txn"
 	"meow/internal/panel/helper/rpc"
@@ -18,8 +19,8 @@ type vhostChange struct {
 	previousPHP string
 }
 
-// applySiteServing changes the pool and vhost together. The new pool is
-// loaded before nginx switches sockets, and the previous pool is retired last.
+// applySiteServing prepares the pool and vhost edits that the serving change
+// will apply together.
 func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any, error) {
 	a, err := decodeArgs[rpc.SiteServingArgs](raw)
 	if err != nil {
@@ -50,19 +51,15 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 	if a.Vhost != nil {
 		adapter.afterNginxReload = s.verifySitePorts(*a.Vhost)
 	}
-	var steps []txn.Step
-	var targets []string
+	change := site.ServingChange{Nginx: vhost.steps}
 	if a.Pool != nil {
 		p, step, err := s.writePoolStep(ctx, *a.Pool)
 		if err != nil {
 			return nil, err
 		}
 		adapter.sitePHP[p.Ver] = p
-		steps = append(steps, step)
-		targets = append(targets, "php-fpm:"+p.Ver)
+		change.Pool = site.ServingPoolChange{Version: p.Ver, Edit: step}
 	}
-	steps = append(steps, vhost.steps...)
-	targets = append(targets, "nginx")
 	previousPHP := vhost.previousPHP
 	if previousPHP == "" {
 		previousPHP = a.PreviousPHP
@@ -76,12 +73,11 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 			name := poolFile(a.Domain)
 			if _, err := os.Lstat(filepath.Join(p.PoolDir, name)); err == nil {
 				adapter.sitePHP[p.Ver] = p
-				steps = append(steps, s.remove(p.PoolDir, name))
-				targets = append(targets, "php-fpm:"+p.Ver)
+				change.RetiredPool = site.ServingPoolChange{Version: p.Ver, Edit: s.remove(p.PoolDir, name)}
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				return nil, errf(rpc.CodeIO, err.Error())
 			}
 		}
 	}
-	return struct{}{}, adapter.transact(ctx, steps, targets...)
+	return struct{}{}, adapter.transactServing(ctx, change)
 }

@@ -135,7 +135,7 @@ func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, err
 	}
 	adapter := helperTxn{s: s, afterNginxReload: s.verifySitePorts(a)}
-	return struct{}{}, adapter.transact(ctx, change.steps, "nginx")
+	return struct{}{}, adapter.transactServing(ctx, site.ServingChange{Nginx: change.steps})
 }
 
 func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostChange, error) {
@@ -218,7 +218,7 @@ func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, err
 	if err != nil {
 		return nil, err
 	}
-	return struct{}{}, s.transact(ctx, change.steps, "nginx")
+	return struct{}{}, (helperTxn{s: s}).transactServing(ctx, site.ServingChange{Nginx: change.steps})
 }
 
 func (s *Server) deleteVhostSteps(a rpc.DeleteVhostArgs) (vhostChange, error) {
@@ -247,7 +247,8 @@ func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error
 	if err != nil {
 		return nil, err
 	}
-	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{step}, "php-fpm:"+p.Ver)
+	change := site.ServingChange{Pool: site.ServingPoolChange{Version: p.Ver, Edit: step}}
+	return struct{}{}, (helperTxn{s: s, php: p}).transactServing(ctx, change)
 }
 
 func (s *Server) writePoolStep(ctx context.Context, a rpc.PoolArgs) (*state.PHP, txn.Step, error) {
@@ -287,7 +288,8 @@ func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, erro
 	if !rpc.ValidDomain(a.Domain) || p == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid domain or php version")
 	}
-	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{s.remove(p.PoolDir, poolFile(a.Domain))}, "php-fpm:"+p.Ver)
+	change := site.ServingChange{RetiredPool: site.ServingPoolChange{Version: p.Ver, Edit: s.remove(p.PoolDir, poolFile(a.Domain))}}
+	return struct{}{}, (helperTxn{s: s, php: p}).transactServing(ctx, change)
 }
 
 func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error) {

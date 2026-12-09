@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 
+	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
@@ -85,8 +86,14 @@ func (s *Server) transact(ctx context.Context, steps []txn.Step, targets ...stri
 }
 
 func (a helperTxn) transact(ctx context.Context, steps []txn.Step, targets ...string) error {
-	tx := txn.New(a, nil, a, &a)
-	err := tx.Transact(ctx, false, steps, targets...)
+	return transactionError(ctx, txn.New(a, nil, a, &a).Transact(ctx, false, steps, targets...))
+}
+
+func (a helperTxn) transactServing(ctx context.Context, change site.ServingChange) error {
+	return transactionError(ctx, change.Apply(ctx, txn.New(a, nil, a, &a)))
+}
+
+func transactionError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}

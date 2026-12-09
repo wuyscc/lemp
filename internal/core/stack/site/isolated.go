@@ -344,7 +344,6 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 	}
 
 	var sock, poolFile, poolBody string
-	targets := []string{"nginx"}
 	if siteType != "static" {
 		sock = m.isolatedSock(s.PHP, e.ID)
 		poolFile = m.isolatedPoolFile(s.PHP, s.Domain)
@@ -353,7 +352,6 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 		if err != nil {
 			return err
 		}
-		targets = []string{"php-fpm:" + s.PHP, "nginx"}
 	}
 	body, err := m.renderVhost(siteType, s.Domain, s.DocRoot, sock, "",
 		filepath.Join(paths.NginxLogs, "access.log"), filepath.Join(paths.NginxLogs, "error.log"),
@@ -366,36 +364,31 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 	if err != nil {
 		return err
 	}
-	rotate := creation.logrotate
-	files := []string{conf, rotate}
+	var change ServingChange
 	if poolFile != "" {
-		if err := os.MkdirAll(filepath.Dir(poolFile), 0o755); err != nil {
+		dir := filepath.Dir(poolFile)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		files = []string{poolFile, conf, rotate}
+		change.Pool = ServingPoolChange{
+			Version: s.PHP,
+			Edit:    m.reportWrite(poolFile, txn.RootWrite(dir, filepath.Base(poolFile), poolBody, 0o644)),
+		}
 	}
-	if err := m.Txn.Begin(files...); err != nil {
+	vhosts := m.vhosts()
+	if err := os.MkdirAll(vhosts.Dir, 0o755); err != nil {
 		return err
 	}
-	if poolFile != "" {
-		if err := sys.WriteFile(poolFile, []byte(poolBody), 0o644); err != nil {
-			return errors.Join(err, m.Txn.Rollback())
-		}
-		m.ok("Wrote " + poolFile)
+	vhost := txn.RootWrite(vhosts.Dir, filepath.Base(conf), installHeader(siteType, s.PHP, s.Base)+body, 0o644)
+	change.Nginx = []txn.Step{
+		m.reportWrite(conf, vhost),
+		m.reportWrite(creation.logrotate, writeLogrotate),
 	}
-	if err := m.vhosts().Write(s.Domain, siteType, s.PHP, s.Base, body); err != nil {
-		return errors.Join(err, m.Txn.Rollback())
-	}
-	m.ok("Wrote " + conf)
-	if _, _, err := writeLogrotate(); err != nil {
-		return errors.Join(err, m.Txn.Rollback())
-	}
-	m.ok("Wrote " + rotate)
-	// Commit puts the files back by itself when it fails.
-	if err := m.Txn.Commit(ctx, false, targets...); err != nil {
+	if err := change.Apply(ctx, m.Txn); err != nil {
 		return err
 	}
 	if err := creation.activate(); err != nil {
+		_, targets := change.stepsAndTargets()
 		dropErr := m.dropConfigs(context.WithoutCancel(ctx), poolFile, conf, targets)
 		if _, statErr := os.Lstat(poolFile); poolFile != "" && statErr == nil {
 			return &poolKeptError{pool: poolFile, user: e.User, err: errors.Join(err, dropErr)}
@@ -408,6 +401,16 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 		_, _ = m.runner().Run(ctx, sys.Cmd{Name: "fail2ban-client", Args: []string{"reload"}})
 	}
 	return nil
+}
+
+func (m *Manager) reportWrite(path string, edit txn.Step) txn.Step {
+	return func() (func() error, bool, error) {
+		undo, changed, err := edit()
+		if changed && err == nil {
+			m.ok("Wrote " + path)
+		}
+		return undo, changed, err
+	}
 }
 
 // IsolatedPoolFile returns the PHP-FPM pool config path for an isolated site.
@@ -570,13 +573,13 @@ func (m *Manager) fix(ctx context.Context, site Entry) error {
 	if err != nil {
 		return err
 	}
-	if err := m.Txn.Begin(pool); err != nil {
-		return err
+	change := ServingChange{
+		Pool: ServingPoolChange{
+			Version: site.PHP,
+			Edit:    txn.RootWrite(filepath.Dir(pool), filepath.Base(pool), body, 0o644),
+		},
 	}
-	if err := sys.WriteFile(pool, []byte(body), 0o644); err != nil {
-		return errors.Join(err, m.Txn.Rollback())
-	}
-	return m.Txn.Commit(ctx, false, "php-fpm:"+site.PHP)
+	return change.Apply(ctx, m.Txn)
 }
 
 // poolKeptError is a failure that left the site's pool behind, so its account

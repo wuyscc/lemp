@@ -1,0 +1,208 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"meow/internal/panel/api"
+	"meow/internal/panel/helper/rpc"
+)
+
+const (
+	appCreationPending = "pending"
+	appCreationReady   = "ready"
+	appCreationFailed  = "failed"
+)
+
+// siteCreations owns domain reservations and records completed creations.
+// Callers hold sites.mu across reservations, host changes, and completion.
+type siteCreations struct {
+	db *sql.DB
+}
+
+type siteCreation struct {
+	domain, key string
+	httpsEmail  string
+
+	// Application installs retain their job identity after registration.
+	jobID, tool string
+	startedAt   int64
+}
+
+type appSiteStatus struct {
+	SiteID int64  `json:"site_id,omitempty"`
+	State  string `json:"state"`
+	Error  string `json:"error,omitempty"`
+}
+
+func (r siteCreations) reserveDirect(ctx context.Context, domain string, https *httpsRequest) (siteCreation, error) {
+	attempt := siteCreation{domain: domain, key: rand.Text()}
+	if https != nil {
+		attempt.httpsEmail = https.Email
+	}
+	return r.reserve(ctx, attempt)
+}
+
+func (r siteCreations) reserveApp(ctx context.Context, args rpc.ToolRunArgs, https *httpsRequest) (siteCreation, error) {
+	args.CreationKey = rand.Text()
+	if err := rpc.CheckToolRunArgs(args); err != nil {
+		return siteCreation{}, asyncJobErr(err)
+	}
+	attempt := siteCreation{
+		domain: args.Domain, key: args.CreationKey, jobID: rpc.AppJobID(args.CreationKey),
+		tool: args.Tool,
+	}
+	if https != nil {
+		attempt.httpsEmail = https.Email
+	}
+	return r.reserve(ctx, attempt)
+}
+
+func (r siteCreations) reserve(ctx context.Context, attempt siteCreation) (siteCreation, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return siteCreation{}, err
+	}
+	defer tx.Rollback()
+	app := attempt.jobID != ""
+	var blocked bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM sites WHERE domain = ?
+		UNION ALL SELECT 1 FROM app_site_creations WHERE domain = ? AND state = ?
+		UNION ALL SELECT 1 FROM site_creations WHERE domain = ? AND ?
+	)`, attempt.domain, attempt.domain, appCreationPending, attempt.domain, app).Scan(&blocked)
+	if err != nil {
+		return siteCreation{}, err
+	}
+	if blocked {
+		if app {
+			return siteCreation{}, api.Err(fiber.StatusConflict, "site_exists", "A site or a creation attempt for this domain already exists.")
+		}
+		return siteCreation{}, &api.Error{Status: fiber.StatusConflict, Code: "conflict", Message: "a site with this domain already exists",
+			Fields: []api.FieldError{{Field: "domain", Message: "already exists"}}}
+	}
+	if app {
+		attempt.startedAt = time.Now().Unix()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO app_site_creations (job_id, creation_key, tool, domain, https_email, started_at)
+			VALUES (?, ?, ?, ?, ?, ?)`, attempt.jobID, attempt.key, attempt.tool, attempt.domain, attempt.httpsEmail, attempt.startedAt); err != nil {
+			return siteCreation{}, err
+		}
+	} else {
+		// Reuse the key so the helper can recover the same account after a lost
+		// reply or a panel restart, even when there is no vhost yet.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO site_creations (domain, creation_key) VALUES (?, ?)
+			ON CONFLICT (domain) DO NOTHING`, attempt.domain, attempt.key); err != nil {
+			return siteCreation{}, err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT creation_key FROM site_creations WHERE domain = ?`,
+			attempt.domain).Scan(&attempt.key); err != nil {
+			return siteCreation{}, err
+		}
+	}
+	return attempt, tx.Commit()
+}
+
+func (r siteCreations) cancelApp(ctx context.Context, attempt siteCreation) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM app_site_creations WHERE job_id = ? AND state = ?`,
+		attempt.jobID, appCreationPending)
+	return err
+}
+
+func (r siteCreations) failApp(ctx context.Context, attempt siteCreation, message string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE app_site_creations SET state = ?, error = ?, https_email = ''
+		WHERE job_id = ? AND state = ?`, appCreationFailed, message, attempt.jobID, appCreationPending)
+	return err
+}
+
+func (r siteCreations) pendingApps(ctx context.Context) ([]siteCreation, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT job_id, creation_key, tool, domain, https_email, started_at
+		FROM app_site_creations WHERE state = ? ORDER BY started_at, job_id`, appCreationPending)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var pending []siteCreation
+	for rows.Next() {
+		var attempt siteCreation
+		if err := rows.Scan(&attempt.jobID, &attempt.key, &attempt.tool, &attempt.domain, &attempt.httpsEmail, &attempt.startedAt); err != nil {
+			return nil, err
+		}
+		pending = append(pending, attempt)
+	}
+	return pending, rows.Err()
+}
+
+func (r siteCreations) appStatus(ctx context.Context, jobID string) (*appSiteStatus, error) {
+	var status appSiteStatus
+	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(site_id, 0), state, error
+		FROM app_site_creations WHERE job_id = ?`, jobID).Scan(&status.SiteID, &status.State, &status.Error)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &status, nil
+}
+
+// complete makes the panel record and HTTPS request visible together. A
+// rollback leaves the attempt available for retry with the same host identity.
+func (r siteCreations) complete(ctx context.Context, attempt siteCreation, st *Site) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	var toolJob *string
+	if attempt.jobID != "" {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM app_site_creations WHERE job_id = ? AND state = ?)`,
+			attempt.jobID, appCreationPending).Scan(&pending); err != nil || !pending {
+			return 0, err
+		}
+		toolJob = &attempt.jobID
+	}
+	id, err := insertSite(ctx, tx, st)
+	if err != nil {
+		return 0, err
+	}
+	if attempt.httpsEmail != "" {
+		if err := enqueueHTTPS(ctx, tx, &id, toolJob, st.Domain, attempt.httpsEmail, false); err != nil {
+			return 0, err
+		}
+	}
+	if toolJob != nil {
+		_, err = tx.ExecContext(ctx, `UPDATE app_site_creations SET site_id = ?, state = ?, https_email = ''
+			WHERE job_id = ?`, id, appCreationReady, attempt.jobID)
+	} else {
+		_, err = tx.ExecContext(ctx, `DELETE FROM site_creations WHERE domain = ?`, attempt.domain)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+// removeSiteRecord runs after the helper releases the domain's account. An
+// imported site can have a leftover direct reservation from an earlier create.
+func (r siteCreations) removeSiteRecord(ctx context.Context, st *Site) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM site_creations WHERE domain = (SELECT domain FROM sites WHERE id = ? AND domain = ?)`,
+		st.ID, st.Domain); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sites WHERE id = ? AND domain = ?`, st.ID, st.Domain); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

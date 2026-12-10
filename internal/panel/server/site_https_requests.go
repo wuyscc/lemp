@@ -40,15 +40,6 @@ type httpsRequests struct {
 	db *sql.DB
 }
 
-// queueNewSiteHTTPS uses the same transaction as the site insert, so the worker
-// can only see a request whose site has been recorded.
-func queueNewSiteHTTPS(ctx context.Context, tx *sql.Tx, siteID int64, domain string, request *httpsRequest) error {
-	if request == nil {
-		return nil
-	}
-	return enqueueHTTPS(ctx, tx, &siteID, nil, domain, request.Email, false)
-}
-
 func (r httpsRequests) queueForSite(ctx context.Context, siteID int64, domain, email string) error {
 	return enqueueHTTPS(ctx, r.db, &siteID, nil, domain, email, true)
 }

@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
-	"database/sql"
 	"log"
 	"strconv"
 	"time"
@@ -14,49 +12,27 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-// createSite keeps the creation key until the panel record and optional HTTPS
-// request commit. A retry can then recover its own account after a lost helper
-// reply or a panel restart, even when there is no vhost yet.
 func (s *sites) createSite(in siteReq) (*Site, error) {
 	st, err := s.build(in, nil)
 	if err != nil {
 		return nil, err
 	}
 	return mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
-		key, err := s.beginSiteCreation(ctx, st.Domain)
+		creations := siteCreations{db: s.db}
+		attempt, err := creations.reserveDirect(ctx, st.Domain, in.LetsEncrypt)
 		if err != nil {
 			return nil, err
 		}
 
-		if err := s.prepareSiteCreation(ctx, st, key); err != nil {
+		if err := s.prepareSiteCreation(ctx, st, attempt.key); err != nil {
 			return nil, err
 		}
-		// A record failure leaves the prepared host and key available for retry.
-		id, err := s.finishSiteCreation(ctx, st, in.LetsEncrypt)
+		id, err := creations.complete(ctx, attempt, st)
 		if err != nil {
 			return nil, siteRecordError(st.Domain, "creation", true, err)
 		}
 		return s.get(strconv.FormatInt(id, 10))
 	})
-}
-
-func (s *sites) beginSiteCreation(ctx context.Context, domain string) (string, error) {
-	var exists bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sites WHERE domain = ?
-		UNION ALL SELECT 1 FROM app_site_creations WHERE domain = ? AND state = 'pending')`, domain, domain).Scan(&exists); err != nil {
-		return "", err
-	}
-	if exists {
-		return "", &api.Error{Status: fiber.StatusConflict, Code: "conflict", Message: "a site with this domain already exists",
-			Fields: []api.FieldError{{Field: "domain", Message: "already exists"}}}
-	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO site_creations (domain, creation_key) VALUES (?, ?)
-		ON CONFLICT (domain) DO NOTHING`, domain, rand.Text()); err != nil {
-		return "", err
-	}
-	var key string
-	err := s.db.QueryRowContext(ctx, `SELECT creation_key FROM site_creations WHERE domain = ?`, domain).Scan(&key)
-	return key, err
 }
 
 // prepareSiteCreation compensates for a serving failure only when this call
@@ -91,35 +67,6 @@ func (s *sites) prepareSiteCreation(ctx context.Context, st *Site, key string) e
 		return nil
 	}, nil)
 	return plan.run()
-}
-
-func (s *sites) finishSiteCreation(ctx context.Context, st *Site, https *httpsRequest) (int64, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	id, err := s.insertSite(ctx, tx, st)
-	if err != nil {
-		return 0, err
-	}
-	if err := queueNewSiteHTTPS(ctx, tx, id, st.Domain, https); err != nil {
-		return 0, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM site_creations WHERE domain = ?`, st.Domain); err != nil {
-		return 0, err
-	}
-	return id, tx.Commit()
-}
-
-func (s *sites) insertSite(ctx context.Context, tx *sql.Tx, st *Site) (int64, error) {
-	now := time.Now().Unix()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
 }
 
 func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
@@ -163,7 +110,7 @@ func (s *sites) saveSiteChange(ctx context.Context, prev, next *Site) error {
 	servingChanged := s.planTransition(plan, prev, next)
 	plan.do("update site record", func() error {
 		_, err := s.db.ExecContext(ctx, `UPDATE sites SET domain = ?, user = ?, dir = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
-			pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, http_port = ?, https_port = ?, app_type = ?, app_origin = ?, updated_at = ? WHERE id = ?`, append(s.values(next), time.Now().Unix(), prev.ID)...)
+			pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, http_port = ?, https_port = ?, app_type = ?, app_origin = ?, updated_at = ? WHERE id = ?`, append(siteValues(next), time.Now().Unix(), prev.ID)...)
 		return siteRecordError(next.Domain, "update", servingChanged, err)
 	}, nil)
 	return plan.run()
@@ -207,7 +154,7 @@ func (s *sites) deleteSite(id string) error {
 		if err := plan.run(); err != nil {
 			return err
 		}
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM sites WHERE id = ?`, prev.ID); err != nil {
+		if err := (siteCreations{db: s.db}).removeSiteRecord(ctx, prev); err != nil {
 			return siteRecordError(prev.Domain, "delete", true, err)
 		}
 		if hadCron {

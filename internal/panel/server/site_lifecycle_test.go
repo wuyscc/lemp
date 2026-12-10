@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -154,5 +155,38 @@ func TestSiteCreationRecordFailureCanRetryWithServingDisabled(t *testing.T) {
 		if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("serving artifact after disabled retry %s: %v", artifact, err)
 		}
+	}
+}
+
+func TestSiteCreationCanRetryAfterHTTPSQueueWriteFails(t *testing.T) {
+	se := newSiteEnv(t)
+	const domain = "https-retry.example.com"
+	if _, err := se.db.Exec(`CREATE TRIGGER reject_new_site_https BEFORE INSERT ON site_https_setup
+		BEGIN SELECT RAISE(ABORT, 'test HTTPS request failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	in := map[string]any{"domain": domain, "lets_encrypt": map[string]string{"email": "admin@example.com"}}
+	code, out := se.req(t, "POST", "/api/v1/sites", in)
+	if reason, _, _ := errOf(out); code != 500 || reason != "site_record_pending" {
+		t.Fatalf("create with failed HTTPS request: %d %v", code, out)
+	}
+	if code, out := se.req(t, "GET", "/api/v1/sites", nil); code != 200 || len(rowsOf(out)) != 0 {
+		t.Fatalf("site insert survived a failed HTTPS request: %d %v", code, out)
+	}
+	code, out = se.req(t, "POST", "/api/v1/tools/"+rpc.ToolWPInstall+"/run", map[string]string{"domain": domain, "php": "8.3"})
+	if reason, _, _ := errOf(out); code != 409 || reason != "site_exists" {
+		t.Fatalf("application creation bypassed the direct reservation: %d %v", code, out)
+	}
+	if _, err := se.db.Exec(`DROP TRIGGER reject_new_site_https`); err != nil {
+		t.Fatal(err)
+	}
+	code, out = se.req(t, "POST", "/api/v1/sites", in)
+	if code != 201 {
+		t.Fatalf("retry: %d %v", code, out)
+	}
+	id := out["data"].(map[string]any)["id"]
+	code, out = se.req(t, "GET", fmt.Sprintf("/api/v1/sites/%v/https", id), nil)
+	if code != 200 || out["data"].(map[string]any)["state"] != "queued" {
+		t.Fatalf("HTTPS request was not queued after retry: %d %v", code, out)
 	}
 }

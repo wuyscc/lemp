@@ -429,7 +429,7 @@ func (s *sites) importScannedLocked(ctx context.Context, domains []string) ([]*S
 	}
 	defer tx.Rollback()
 	for _, d := range domains {
-		if _, err := s.insertSite(ctx, tx, scannedSite(byDomain[d], true)); err != nil {
+		if _, err := insertSite(ctx, tx, scannedSite(byDomain[d], true)); err != nil {
 			return nil, err
 		}
 	}
@@ -467,7 +467,17 @@ func (s *sites) remove(c fiber.Ctx) error {
 	return api.OK(c, fiber.Map{})
 }
 
-func (s *sites) values(st *Site) []any {
+func insertSite(ctx context.Context, tx *sql.Tx, st *Site) (int64, error) {
+	now := time.Now().Unix()
+	res, err := tx.ExecContext(ctx, `INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(siteValues(st), now, now)...)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func siteValues(st *Site) []any {
 	r, _ := json.Marshal(st.Redirects)
 	i, _ := json.Marshal(st.Ini)
 	sn, _ := json.Marshal(st.Snippets)

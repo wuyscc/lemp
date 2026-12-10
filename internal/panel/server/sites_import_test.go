@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"meow/internal/core/isolation"
+	"meow/internal/panel/helper/rpc"
 )
 
 // installerVhost is what `meow site add` writes (header, then the nginx config).
@@ -161,6 +162,40 @@ func TestImportAdoptsWithoutRewritingThenFirstSaveRerenders(t *testing.T) {
 	}
 	if _, err := os.Stat(conf("static.example.com")); err == nil {
 		t.Fatal("vhost left behind")
+	}
+}
+
+func TestDeletingImportedSiteReleasesSupersededDirectCreation(t *testing.T) {
+	se, _ := importFixture(t)
+	const domain = "static.example.com"
+	code, out := se.req(t, "POST", "/api/v1/sites", site(domain))
+	if reason, _, _ := errOf(out); code != 502 || reason != "helper_failed" {
+		t.Fatalf("helper should reject direct creation of the installer account: %d %v", code, out)
+	}
+	const appPath = "/api/v1/tools/" + rpc.ToolWPInstall + "/run"
+	app := map[string]string{"domain": domain, "php": "8.3"}
+	if code, out := se.req(t, "POST", appPath, app); code != 409 {
+		t.Fatalf("application creation bypassed the direct reservation: %d %v", code, out)
+	}
+
+	code, out = se.req(t, "POST", "/api/v1/sites/import", map[string]any{"domains": []string{domain}})
+	if code != 201 {
+		t.Fatalf("import with a direct reservation: %d %v", code, out)
+	}
+	id := rowsOf(out)[0]["id"]
+	if code, out := se.req(t, "DELETE", fmt.Sprintf("/api/v1/sites/%v", id), nil); code != 200 {
+		t.Fatalf("delete imported site: %d %v", code, out)
+	}
+
+	se.h.on = func(action string, in any) (any, bool) {
+		if action == rpc.ActionToolsRun {
+			args := in.(rpc.ToolRunArgs)
+			return rpc.ToolRunResult{Job: rpc.AppJobID(args.CreationKey)}, true
+		}
+		return nil, false
+	}
+	if code, out := se.req(t, "POST", appPath, app); code != 202 {
+		t.Fatalf("application creation after deletion: %d %v", code, out)
 	}
 }
 

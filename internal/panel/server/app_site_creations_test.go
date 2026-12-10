@@ -84,6 +84,10 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 			if out["data"].(map[string]any)["state"] != "pending" {
 				t.Fatalf("site was registered before the install finished: %v", out)
 			}
+			code, out = se.req(t, "POST", "/api/v1/sites", site(domain))
+			if reason, _, _ := errOf(out); code != 409 || reason != "conflict" {
+				t.Fatalf("direct creation bypassed the application reservation: %d %v", code, out)
+			}
 			httpsPath := "/api/v1/tools/jobs/" + jobID + "/https"
 			if tc.https {
 				_, out = se.req(t, "GET", httpsPath, nil)
@@ -120,7 +124,8 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 			if err := reg.Put(entry); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := se.db.Exec(`CREATE TRIGGER abort_app_create BEFORE INSERT ON sites
+			if _, err := se.db.Exec(`CREATE TRIGGER abort_app_create BEFORE UPDATE ON app_site_creations
+				WHEN NEW.state = 'ready'
 				BEGIN SELECT RAISE(ABORT, 'retry creation'); END`); err != nil {
 				t.Fatal(err)
 			}
@@ -130,6 +135,15 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 			_, out = se.req(t, "GET", statusPath, nil)
 			if out["data"].(map[string]any)["state"] != "pending" {
 				t.Fatalf("registration failed without preserving the request: %v", out)
+			}
+			if code, out := se.req(t, "GET", "/api/v1/sites", nil); code != 200 || len(rowsOf(out)) != 0 {
+				t.Fatalf("site insert survived a failed registration: %d %v", code, out)
+			}
+			if tc.https {
+				code, out := se.req(t, "GET", httpsPath, nil)
+				if code != 200 || out["data"].(map[string]any)["state"] != "waiting_for_app" {
+					t.Fatalf("HTTPS request changed after a failed registration: %d %v", code, out)
+				}
 			}
 			if _, err := se.db.Exec(`DROP TRIGGER abort_app_create`); err != nil {
 				t.Fatal(err)

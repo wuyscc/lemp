@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"log"
@@ -15,27 +14,11 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-const (
-	appCreationPending = "pending"
-	appCreationReady   = "ready"
-	appCreationFailed  = "failed"
-	// Allow time for the helper's 30-minute tool timeout and a final scan.
-	appCreationExpiry = 35 * time.Minute
-)
+// Allow time for the helper's 30-minute tool timeout and a final scan.
+const appCreationExpiry = 35 * time.Minute
 
 type appSiteCreations struct {
 	sites *sites
-}
-
-type appSiteCreation struct {
-	jobID, key, tool, domain, email string
-	startedAt                       int64
-}
-
-type appSiteStatus struct {
-	SiteID int64  `json:"site_id,omitempty"`
-	State  string `json:"state"`
-	Error  string `json:"error,omitempty"`
 }
 
 func isAppInstall(tool string) bool {
@@ -51,31 +34,13 @@ func (a *appSiteCreations) start(args rpc.ToolRunArgs, https *httpsRequest) (rpc
 
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
 	defer cancel()
-	args.CreationKey = rand.Text()
-	if err := rpc.CheckToolRunArgs(args); err != nil {
-		return rpc.ToolRunResult{}, asyncJobErr(err)
-	}
-	jobID := rpc.AppJobID(args.CreationKey)
-	var exists bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sites WHERE domain = ?
-		UNION ALL SELECT 1 FROM site_creations WHERE domain = ?
-		UNION ALL SELECT 1 FROM app_site_creations WHERE domain = ? AND state = ?)`,
-		args.Domain, args.Domain, args.Domain, appCreationPending).Scan(&exists)
+	creations := siteCreations{db: s.db}
+	attempt, err := creations.reserveApp(ctx, args, https)
 	if err != nil {
 		return rpc.ToolRunResult{}, err
 	}
-	if exists {
-		return rpc.ToolRunResult{}, api.Err(fiber.StatusConflict, "site_exists", "A site or a creation attempt for this domain already exists.")
-	}
-
-	email := ""
-	if https != nil {
-		email = https.Email
-	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO app_site_creations (job_id, creation_key, tool, domain, https_email, started_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, jobID, args.CreationKey, args.Tool, args.Domain, email, time.Now().Unix()); err != nil {
-		return rpc.ToolRunResult{}, err
-	}
+	args.CreationKey = attempt.key
+	jobID := attempt.jobID
 	result, err := s.h.ToolsRun(ctx, args)
 	if err == nil && result.Job == jobID {
 		return result, nil
@@ -90,7 +55,7 @@ func (a *appSiteCreations) start(args rpc.ToolRunArgs, https *httpsRequest) (rpc
 		// The helper rejected the request or no request reached it.
 		cleanup, stop := context.WithTimeout(context.Background(), toolHelperTimeout)
 		defer stop()
-		if _, removeErr := s.db.ExecContext(cleanup, `DELETE FROM app_site_creations WHERE job_id = ?`, jobID); removeErr != nil {
+		if removeErr := creations.cancelApp(cleanup, attempt); removeErr != nil {
 			log.Printf("remove rejected application creation %s: %v", jobID, removeErr)
 		}
 		return rpc.ToolRunResult{}, asyncJobErr(err)
@@ -102,16 +67,7 @@ func (a *appSiteCreations) start(args rpc.ToolRunArgs, https *httpsRequest) (rpc
 }
 
 func (a *appSiteCreations) status(ctx context.Context, jobID string) (*appSiteStatus, error) {
-	var status appSiteStatus
-	err := a.sites.db.QueryRowContext(ctx, `SELECT COALESCE(site_id, 0), state, error
-		FROM app_site_creations WHERE job_id = ?`, jobID).Scan(&status.SiteID, &status.State, &status.Error)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &status, nil
+	return (siteCreations{db: a.sites.db}).appStatus(ctx, jobID)
 }
 
 func (a *appSiteCreations) run(ctx context.Context) {
@@ -129,26 +85,8 @@ func (a *appSiteCreations) run(ctx context.Context) {
 	}
 }
 
-func (a *appSiteCreations) pending(ctx context.Context) ([]appSiteCreation, error) {
-	rows, err := a.sites.db.QueryContext(ctx, `SELECT job_id, creation_key, tool, domain, https_email, started_at
-		FROM app_site_creations WHERE state = ? ORDER BY started_at, job_id`, appCreationPending)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var pending []appSiteCreation
-	for rows.Next() {
-		var job appSiteCreation
-		if err := rows.Scan(&job.jobID, &job.key, &job.tool, &job.domain, &job.email, &job.startedAt); err != nil {
-			return nil, err
-		}
-		pending = append(pending, job)
-	}
-	return pending, rows.Err()
-}
-
 func (a *appSiteCreations) processJobs(ctx context.Context) error {
-	pending, err := a.pending(ctx)
+	pending, err := (siteCreations{db: a.sites.db}).pendingApps(ctx)
 	if err != nil {
 		return err
 	}
@@ -176,17 +114,18 @@ func (a *appSiteCreations) processJobs(ctx context.Context) error {
 	return a.processLegacyJobs(ctx)
 }
 
-func (a *appSiteCreations) processJob(ctx context.Context, job appSiteCreation, summary rpc.ToolJob) error {
+func (a *appSiteCreations) processJob(ctx context.Context, job siteCreation, summary rpc.ToolJob) error {
 	s := a.sites
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	creations := siteCreations{db: s.db}
 	if summary.ID != "" && summary.Domain == job.domain && summary.Tool == job.tool {
 		switch summary.State {
 		case rpc.ToolRunning:
 			return nil
 		case rpc.ToolOK:
 		default:
-			return a.fail(ctx, job, "The application install failed. Check the job output.")
+			return creations.failApp(ctx, job, "The application install failed. Check the job output.")
 		}
 	}
 	call, cancel := context.WithTimeout(ctx, helperTimeout)
@@ -199,7 +138,7 @@ func (a *appSiteCreations) processJob(ctx context.Context, job appSiteCreation, 
 	}
 	if len(result.Sites) == 0 {
 		if time.Since(time.Unix(job.startedAt, 0)) >= appCreationExpiry {
-			return a.fail(ctx, job, "The application install did not leave a completed site.")
+			return creations.failApp(ctx, job, "The application install did not leave a completed site.")
 		}
 		return nil
 	}
@@ -215,42 +154,8 @@ func (a *appSiteCreations) processJob(ctx context.Context, job appSiteCreation, 
 		// Host prerequisites may become valid again, for example after restoring PHP.
 		return errors.New(c.Reason)
 	}
-	return a.register(ctx, job, c)
-}
-
-func (a *appSiteCreations) fail(ctx context.Context, job appSiteCreation, message string) error {
-	_, err := a.sites.db.ExecContext(ctx, `UPDATE app_site_creations SET state = ?, error = ?, https_email = ''
-		WHERE job_id = ? AND state = ?`, appCreationFailed, message, job.jobID, appCreationPending)
+	_, err = creations.complete(ctx, job, scannedSite(c, false))
 	return err
-}
-
-func (a *appSiteCreations) register(ctx context.Context, job appSiteCreation, discovered rpc.ScannedSite) error {
-	s := a.sites
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var pending bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM app_site_creations WHERE job_id = ? AND state = ?)`,
-		job.jobID, appCreationPending).Scan(&pending); err != nil || !pending {
-		return err
-	}
-	st := scannedSite(discovered, false)
-	id, err := s.insertSite(ctx, tx, st)
-	if err != nil {
-		return err
-	}
-	if job.email != "" {
-		if err := enqueueHTTPS(ctx, tx, &id, &job.jobID, st.Domain, job.email, false); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE app_site_creations SET site_id = ?, state = ?, https_email = ''
-		WHERE job_id = ?`, id, appCreationReady, job.jobID); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 // Requests created by earlier versions did not record an application identity.

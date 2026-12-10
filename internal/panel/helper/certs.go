@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/site"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/panel/helper/rpc"
@@ -516,9 +517,15 @@ func (s *Server) certGet(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	alias := "www." + a.Domain
-	coversSite := certificateCovers(info, a.Domain) && (!vhost.HasName(alias) || certificateCovers(info, alias))
-	return rpc.CertGetResult{Certificate: &info, CoversSite: coversSite}, nil
+	return siteCertificate(a.Domain, vhost, info), nil
+}
+
+func siteCertificate(domain string, vhost site.Vhost, info rpc.CertInfo) rpc.CertGetResult {
+	alias := "www." + domain
+	return rpc.CertGetResult{
+		Certificate: &info,
+		CoversSite:  certificateCovers(info, domain) && (!vhost.HasName(alias) || certificateCovers(info, alias)),
+	}
 }
 
 func (s *Server) certList(ctx context.Context, raw json.RawMessage) (any, error) {

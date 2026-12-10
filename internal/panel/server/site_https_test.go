@@ -2,16 +2,110 @@ package server
 
 import (
 	"context"
+	"crypto/elliptic"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"meow/internal/panel/certtest"
 	"meow/internal/panel/helper/rpc"
 )
+
+func TestSiteHTTPSChecksCustomCertificateBeforeAndDuringActivation(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		www, change  bool
+	}{
+		{name: "expired", reason: "outside its validity period"},
+		{name: "missing www alias", reason: "configured www alias", www: true},
+		{name: "replaced before activation", reason: "outside its validity period", change: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			se := newSiteEnv(t)
+			const domain = "custom.example.com"
+			code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain})
+			if code != 201 {
+				t.Fatalf("create: %d %v", code, out)
+			}
+			id := fmt.Sprint(out["data"].(map[string]any)["id"])
+			vhost := filepath.Join(se.nginx, domain+".conf")
+			original, err := os.ReadFile(vhost)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.www {
+				conf := strings.Replace(string(original), "server_name "+domain+";", "server_name "+domain+" www."+domain+";", 1)
+				if conf == string(original) {
+					t.Fatal("could not configure the www alias")
+				}
+				original = []byte(conf)
+				if err := os.WriteFile(vhost, original, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			certDir := filepath.Join(filepath.Dir(se.nginx), "certs", domain)
+			if err := os.MkdirAll(certDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			_, issuer := certtest.NewCA("Custom")
+			key := certtest.ECKey(elliptic.P256())
+			now := time.Now()
+			install := func(until time.Time) {
+				t.Helper()
+				leaf := issuer.Leaf(key, []string{domain}, now.Add(-2*time.Hour), until)
+				pem := certtest.PEM(leaf, issuer.Cert)
+				if err := os.WriteFile(filepath.Join(certDir, "fullchain.pem"), []byte(pem), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.www || tc.change {
+				install(now.Add(time.Hour))
+			} else {
+				install(now.Add(-time.Hour))
+			}
+			path := "/api/v1/sites/" + id + "/https"
+			code, out = se.req(t, "GET", path, nil)
+			if code != 200 || out["data"].(map[string]any)["can_activate"] != tc.change {
+				t.Fatalf("eligibility: %d %v", code, out)
+			}
+			code, out = se.req(t, "POST", path, map[string]string{"email": "admin@example.com"})
+			if code != 202 {
+				t.Fatalf("queue: %d %v", code, out)
+			}
+			attempted := false
+			se.h.on = func(action string, _ any) (any, bool) {
+				if action == rpc.ActionSiteServing {
+					attempted = true
+					install(now.Add(-time.Hour))
+				}
+				return nil, false
+			}
+			worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+			if err := worker.processJobs(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if attempted != tc.change || len(se.acme.Argv) != 0 {
+				t.Fatalf("unexpected serving or issuance attempt: serving=%t certbot=%v", attempted, se.acme.Argv)
+			}
+			code, out = se.req(t, "GET", path, nil)
+			if code != 200 {
+				t.Fatalf("status: %d %v", code, out)
+			}
+			status := out["data"].(map[string]any)
+			if status["state"] != "failed" || !strings.Contains(fmt.Sprint(status["error"]), tc.reason) {
+				t.Fatalf("unexpected certificate failure: %v", status)
+			}
+			got, err := os.ReadFile(vhost)
+			if err != nil || string(got) != string(original) {
+				t.Fatalf("failed activation changed the vhost: %v", err)
+			}
+		})
+	}
+}
 
 func TestSiteHTTPSSetupAndRetry(t *testing.T) {
 	for _, php := range []string{"", "8.3"} {

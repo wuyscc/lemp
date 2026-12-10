@@ -46,6 +46,22 @@ var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+-]{1,64}@` + site.DomainPattern
 // ValidEmail: ACME contact address (lowercase domain part).
 func ValidEmail(e string) bool { return len(e) <= MaxEmailLen && emailRe.MatchString(e) }
 
+// CheckActivation reports whether the installed certificate can serve the
+// site's configured names at now. Deciding whether to request a new
+// certificate is the caller's responsibility.
+func (r CertGetResult) CheckActivation(now time.Time) *Error {
+	switch {
+	case r.Certificate == nil:
+		return &Error{Code: CodeNoCert, Message: "ssl needs an installed certificate"}
+	case now.Before(r.Certificate.NotBefore) || !now.Before(r.Certificate.NotAfter):
+		return &Error{Code: CodeCertUnusable, Message: "The installed certificate is outside its validity period. Renew or replace it before enabling HTTPS."}
+	case !r.CoversSite:
+		return &Error{Code: CodeCertUnusable, Message: "The certificate must cover the site domain and its configured www alias."}
+	default:
+		return nil
+	}
+}
+
 // UploadError says which field ("cert" or "key") is wrong; Reason is a fixed
 // message that never quotes the input.
 type UploadError struct {

@@ -176,13 +176,8 @@ func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostCha
 			return vhostChange{}, errf(rpc.CodeNoCert, "ssl needs an installed certificate")
 		}
 		if a.CheckCertificate {
-			now := time.Now()
-			if now.Before(info.NotBefore) || !now.Before(info.NotAfter) {
-				return vhostChange{}, errf(rpc.CodeCertUnusable, "The installed certificate is outside its validity period. Renew or replace it before enabling HTTPS.")
-			}
-			alias := "www." + a.Domain
-			if !certificateCovers(info, a.Domain) || prev.HasName(alias) && !certificateCovers(info, alias) {
-				return vhostChange{}, errf(rpc.CodeCertUnusable, "The certificate must cover the site domain and its configured www alias.")
+			if problem := siteCertificate(a.Domain, prev, info).CheckActivation(time.Now()); problem != nil {
+				return vhostChange{}, problem
 			}
 		}
 		certDir = dir

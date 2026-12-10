@@ -62,8 +62,9 @@ func (q *httpsSetup) status(c fiber.Ctx) error {
 			return err
 		}
 		if info.Certificate != nil {
-			decorated := (&certs{now: time.Now}).decorate(*info.Certificate)
-			status.CanActivate = info.CoversSite && isCurrentCert(*info.Certificate)
+			now := time.Now()
+			decorated := (&certs{now: func() time.Time { return now }}).decorate(*info.Certificate)
+			status.CanActivate = info.CheckActivation(now) == nil
 			status.Certificate = &decorated
 		}
 	}
@@ -193,7 +194,10 @@ func (q *httpsSetup) activate(ctx context.Context, j httpsJob) error {
 	if err != nil {
 		return q.finish(ctx, j, certErr(err))
 	}
-	if cert.Certificate == nil || cert.Certificate.Source == rpc.SourceACME && (!cert.CoversSite || !isCurrentCert(*cert.Certificate)) {
+	if problem := cert.CheckActivation(time.Now()); problem != nil {
+		if cert.Certificate != nil && cert.Certificate.Source != rpc.SourceACME {
+			return q.finish(ctx, j, certErr(problem))
+		}
 		if !rpc.ValidEmail(j.email) {
 			return q.finish(ctx, j, api.Err(fiber.StatusUnprocessableEntity, "email_required", "Enter an email address to request a Let’s Encrypt certificate."))
 		}
@@ -220,9 +224,4 @@ func (q *httpsSetup) activate(ctx context.Context, j httpsJob) error {
 		return q.sites.setSiteHTTPS(ctx, current, true)
 	})
 	return q.finish(ctx, j, err)
-}
-
-func isCurrentCert(cert rpc.CertInfo) bool {
-	now := time.Now()
-	return !now.Before(cert.NotBefore) && now.Before(cert.NotAfter)
 }

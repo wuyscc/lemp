@@ -485,7 +485,7 @@
      "auth"
     ],
     "summary": "Change the password",
-    "description": "Session only. Required first when must_change is true; every other route answers 403 password_change_required until then. Invalid `current` is a 422 on field `current`.",
+    "description": "Session only. Required first when must_change is true; restricted routes answer 403 password_change_required until then. Invalid `current` is a 422 on field `current`.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"

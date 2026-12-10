@@ -8,7 +8,6 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import StatCard from '#lib/components/StatCard.svelte';
 	import Panel from '#lib/components/Panel.svelte';
-	import ReleaseStatus from './ReleaseStatus.svelte';
 	import { readPreference, writePreference } from '#lib/preferences.js';
 
 	import Chip from '#lib/components/Chip.svelte';
@@ -131,7 +130,6 @@
 	</span>
 </PageHeader>
 
-<ReleaseStatus />
 
 <section aria-labelledby="attention-heading" class="mb-6 border border-l-2 border-l-primary bg-card">
 	<h2 id="attention-heading">
@@ -328,7 +326,7 @@
 		{/if}
 	</Panel>
 
-	<div class="md:col-span-2">
+	<div class="min-w-0 md:col-span-2 2xl:col-span-3">
 		<Panel title="Recent activity" href="/security?tab=audit" linkLabel="All activity">
 			{#if dashboardData.audit.failed}<RetryMessage message="Could not load activity." retry={requests.audit} />{/if}
 			{#if audit === null}
@@ -349,7 +347,7 @@
 					<Table.Body class="max-md:block">
 						{#each audit as a (a.id)}
 							<Table.Row class="max-md:block max-md:py-2.5">
-								<Table.Cell class="{td} max-w-xs truncate"><span class="text-muted-foreground">{a.method}</span> {a.path}</Table.Cell>
+								<Table.Cell class="{td} wrap-anywhere"><span class="text-muted-foreground">{a.method}</span> {a.path}</Table.Cell>
 								<Table.Cell class="{td} text-xs">{a.username || 'unknown'}</Table.Cell>
 								<Table.Cell class="{td} text-xs text-muted-foreground tabular-nums">{a.ip || '—'}</Table.Cell>
 								<Table.Cell class="{td} text-xs text-muted-foreground whitespace-nowrap">{new Date(a.ts).toLocaleString()}</Table.Cell>

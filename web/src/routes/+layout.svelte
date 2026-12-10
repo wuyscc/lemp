@@ -4,11 +4,12 @@
 	import { ModeWatcher, userPrefersMode, setMode } from 'mode-watcher';
 	import { navigating, page } from '$app/state';
 	import { goto, invalidateAll } from '$app/navigation';
-	import { Menu, Sun, Moon, Monitor, LogOut, Palette, Search, Settings, Plus, PanelLeftClose, PanelLeftOpen } from '@lucide/svelte';
+	import { Menu, Sun, Moon, Monitor, LogOut, Palette, Search, UserRound, Plus, PanelLeftClose, PanelLeftOpen } from '@lucide/svelte';
 	import { Tooltip } from 'bits-ui';
 	import { readPreference, writePreference } from '#lib/preferences.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
+	import ReleaseStatus from './ReleaseStatus.svelte';
 	import MeowLogo from '#lib/components/MeowLogo.svelte';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { logout as apiLogout } from '#lib/api/auth.js';
@@ -22,8 +23,6 @@
 	let searchOpen = $state(false);
 	const sidebarKey = 'meow-sidebar';
 	let collapsed = $state(readPreference(sidebarKey) === 'collapsed');
-	const wideRoutes = new Set(['/nginx', '/logs', '/databases', '/monitoring', '/files', '/services']);
-	const wide = $derived(wideRoutes.has(page.url.pathname));
 
 	function toggleSidebar() {
 		collapsed = !collapsed;
@@ -111,8 +110,8 @@
 {/snippet}
 
 {#if data.user}
-	{@const cell = 'inline-flex min-h-9 items-center gap-2 px-2.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground'}
-	<header class="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-card px-3 sm:px-5">
+	{@const cell = 'inline-flex min-h-9 items-center gap-2 px-1.5 text-sm sm:px-2.5 text-muted-foreground hover:bg-accent hover:text-foreground'}
+	<header class="sticky top-0 z-30 flex h-14 items-center gap-0.5 border-b bg-card px-1 sm:gap-2 sm:px-5">
 		<Dialog.Root bind:open>
 			<Dialog.Trigger class="{cell} lg:hidden" aria-label="Open navigation"><Menu class="size-4" /></Dialog.Trigger>
 			<Dialog.Content class="inset-y-0 left-0 top-0 block h-dvh w-72 max-w-[90vw] translate-x-0 translate-y-0 overflow-y-auto rounded-none border-r bg-card p-0 sm:max-w-[90vw] lg:hidden">
@@ -120,14 +119,10 @@
 				{@render navigation(true)}
 			</Dialog.Content>
 		</Dialog.Root>
-		<button type="button" class="{cell} max-lg:hidden focus-visible:outline-2 focus-visible:outline-ring"
-			aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-			aria-controls="desktop-sidebar" aria-expanded={!collapsed} onclick={toggleSidebar}>
-			{#if collapsed}<PanelLeftOpen class="size-4" />{:else}<PanelLeftClose class="size-4" />{/if}
-		</button>
-		<a href="/" class="flex shrink-0 items-center gap-2 pr-2 text-base font-semibold">
+		<a href="/" class="flex shrink-0 items-center gap-1 pr-1 text-base sm:gap-2 sm:pr-2 font-semibold">
 			<MeowLogo class="size-4 text-primary" />meow
 		</a>
+		<ReleaseStatus />
 		<div class="ml-auto flex items-center gap-1 sm:gap-2">
 			<button class={cell} aria-label="Search" type="button" onclick={() => (searchOpen = true)}>
 				<Search class="size-4" /><span class="hidden sm:inline">Search</span>
@@ -162,8 +157,10 @@
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 				<DropdownMenu.Root>
-					<DropdownMenu.Trigger class={cell} aria-label="Account"><Settings class="size-4" /></DropdownMenu.Trigger>
+					<DropdownMenu.Trigger class={cell} aria-label="Account"><UserRound class="size-4" /></DropdownMenu.Trigger>
 					<DropdownMenu.Content align="end" class="w-44">
+						<DropdownMenu.Label class="truncate" title={data.user.username}>{data.user.username}</DropdownMenu.Label>
+						<DropdownMenu.Separator />
 						<DropdownMenu.Item onSelect={() => goto('/password')}>Account settings</DropdownMenu.Item>
 						<DropdownMenu.Item onSelect={logout}><LogOut class="size-4" />Log out</DropdownMenu.Item>
 					</DropdownMenu.Content>
@@ -176,13 +173,20 @@
 	</header>
 	<CommandPalette bind:open={searchOpen} />
 	<div class="grid {collapsed ? 'lg:grid-cols-[56px_minmax(0,1fr)]' : 'lg:grid-cols-[208px_minmax(0,1fr)]'}">
-		<aside id="desktop-sidebar" class="sticky top-14 hidden h-[calc(100dvh-3.5rem)] overflow-y-auto border-r bg-card lg:block">
-			{@render navigation(false)}
+		<aside class="sticky top-14 hidden h-[calc(100dvh-3.5rem)] flex-col border-r bg-card lg:flex">
+			<div id="desktop-sidebar" class="min-h-0 flex-1 overflow-y-auto">
+				{@render navigation(false)}
+			</div>
+			<div class="border-t p-1.5">
+				<button type="button" class="{cell} w-full {collapsed ? 'justify-center' : ''} focus-visible:outline-2 focus-visible:outline-ring"
+					aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+					aria-controls="desktop-sidebar" aria-expanded={!collapsed} onclick={toggleSidebar}>
+					{#if collapsed}<PanelLeftOpen class="size-4" />{:else}<PanelLeftClose class="size-4" />Collapse sidebar{/if}
+				</button>
+			</div>
 		</aside>
 		<main class="relative min-w-0 px-3 py-5 sm:px-5 lg:px-7 2xl:px-8">
-			<div class={wide ? undefined : 'max-w-[100rem]'}>
-				{@render children()}
-			</div>
+			{@render children()}
 		</main>
 	</div>
 {:else}

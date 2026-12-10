@@ -1,10 +1,14 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { RefreshCw } from '@lucide/svelte';
+	import { navigating } from '$app/state';
+	import { Popover } from 'bits-ui';
+	import { ChevronDown, RefreshCw } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { getReleaseStatus, checkRelease, type ReleaseStatus } from '#lib/api/system.js';
 
 	const interval = 12 * 60 * 60 * 1000;
+	let open = $state(false);
+	$effect(() => { if (navigating.to) open = false; });
 	let release = $state<ReleaseStatus>();
 	let loading = $state(true);
 	let checking = $state(false);
@@ -20,7 +24,10 @@
 	}
 
 	function apply(result: ReleaseStatus) {
-		release = result;
+		const previous = release;
+		release = result.check_failed && !result.checked_at && previous?.checked_at && previous.current === result.current
+			? { ...previous, check_failed: true, next_check_at: result.next_check_at, server_time: result.server_time }
+			: result;
 		failed = result.check_failed;
 		// Use the server timestamps to schedule the interval, keeping the local
 		// clock from repeatedly retrying if it is ahead of the server.
@@ -73,36 +80,46 @@
 	const statusText = $derived(release?.status === 'update_available' ? 'Update available'
 		: release?.status === 'up_to_date' ? 'Up to date'
 		: release?.status === 'ahead' ? 'Running a newer version'
+		: release?.status === 'development' ? 'Development build'
 		: '');
 </script>
 
-<section aria-labelledby="meow-version" class="mb-5 flex flex-wrap items-start justify-between gap-3 border bg-card px-4 py-3">
-	<div class="min-w-0">
-		<h2 id="meow-version" class="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold">
-			Meow version
-			<span class="wrap-anywhere font-mono font-normal text-primary">{release?.current ?? (loading ? 'Loading…' : 'Unavailable')}</span>
-		</h2>
-		<div aria-live="polite" class="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground">
-			{#if release?.latest}
-				<span>Latest release <span class="text-foreground">{release.latest}</span></span>
-				{#if statusText}<span class={release.status === 'update_available' ? 'text-primary' : undefined}>{statusText}</span>{/if}
-				{#if release.checked_at}
-					<span>{failed ? 'Last successful check' : 'Last checked'} <time datetime={release.checked_at}>{new Date(release.checked_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time></span>
-				{/if}
-			{:else if !failed && !checking && !loading}
-				<span>Waiting for the first update check</span>
-			{/if}
-			{#if checking}<span>Checking for updates…</span>{/if}
-			{#if failed}<span class="text-destructive">Could not check for updates.</span>{/if}
-		</div>
-		{#if release?.status === 'update_available' && release.release_url}
-			<p class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-				<a class="text-primary underline underline-offset-4" href={release.release_url} target="_blank" rel="noreferrer">Release notes</a>
-				<span class="text-muted-foreground">Install with <code class="text-foreground">sudo meow update</code></span>
-			</p>
+<Popover.Root bind:open>
+	<Popover.Trigger aria-label={`Meow release status ${release?.current ?? ''}${release?.status === 'update_available' ? ', update available' : ''}`}
+		class="inline-flex min-h-9 min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring sm:gap-1.5 sm:px-2">
+		<span class="truncate font-mono">{release?.current ?? 'Version'}</span>
+		<ChevronDown class="size-3 shrink-0" aria-hidden="true" />
+		{#if release?.status === 'update_available'}
+			<span class="shrink-0 whitespace-nowrap border border-primary/40 bg-primary/10 px-1 py-0.5 text-primary">
+				<span class="sm:hidden">Update</span><span class="hidden sm:inline">Update available</span>
+			</span>
 		{/if}
-	</div>
-	<Button variant="outline" disabled={loading || checking} onclick={() => check('force')}>
-		<RefreshCw class={checking ? 'motion-safe:animate-spin' : undefined} />Check for updates
-	</Button>
-</section>
+	</Popover.Trigger>
+	<Popover.Portal>
+		<Popover.Content align="start" sideOffset={8} aria-label="Meow release status"
+			class="z-50 grid w-80 max-w-[calc(100vw-1rem)] gap-3 border bg-popover p-4 text-sm text-popover-foreground shadow-md">
+			<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5" aria-live="polite">
+				<dt class="text-muted-foreground">Installed version</dt>
+				<dd class="wrap-anywhere font-mono">{release?.current ?? (loading ? 'Loading…' : 'Unavailable')}</dd>
+				<dt class="text-muted-foreground">Release status</dt>
+				<dd class:text-primary={release?.status === 'update_available'}>{statusText || 'Waiting for a check'}</dd>
+				<dt class="text-muted-foreground">Last successful check</dt>
+				<dd>{#if release?.checked_at}<time datetime={release.checked_at}>{new Date(release.checked_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>{:else}—{/if}</dd>
+				{#if release?.status === 'update_available'}
+					<dt class="text-muted-foreground">Latest release</dt>
+					<dd class="font-mono">{release.latest}</dd>
+				{/if}
+			</dl>
+			{#if release?.status === 'update_available'}
+				<div class="grid gap-1 text-xs">
+					{#if release.release_url}<a class="text-primary underline underline-offset-4" href={release.release_url} target="_blank" rel="noreferrer">Release notes</a>{/if}
+					<code>sudo meow update</code>
+				</div>
+			{/if}
+			{#if failed}<p role="status" class="text-xs text-destructive">Could not check for updates. Try again below.</p>{/if}
+			<Button variant="outline" class="justify-self-start" disabled={loading || checking} onclick={() => check('force')}>
+				<RefreshCw class={checking ? 'motion-safe:animate-spin' : undefined} />{checking ? 'Checking…' : 'Check for updates'}
+			</Button>
+		</Popover.Content>
+	</Popover.Portal>
+</Popover.Root>

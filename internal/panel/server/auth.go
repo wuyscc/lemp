@@ -99,10 +99,12 @@ func sessionOnly(c fiber.Ctx) error {
 
 // mustChangeAllowed are the only routes a user with must_change may call.
 var mustChangeAllowed = map[string]bool{
-	"GET /api/v1/auth/me":        true,
-	"POST /api/v1/auth/password": true,
-	"POST /api/v1/auth/logout":   true,
-	"GET /api/v1/system/rules":   true,
+	"GET /api/v1/auth/me":               true,
+	"POST /api/v1/auth/password":        true,
+	"POST /api/v1/auth/logout":          true,
+	"GET /api/v1/system/rules":          true,
+	"GET /api/v1/system/version":        true,
+	"POST /api/v1/system/version/check": true,
 }
 
 func isHTTPSRequest(c fiber.Ctx) bool {

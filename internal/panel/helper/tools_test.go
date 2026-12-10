@@ -254,6 +254,21 @@ func TestToolsVhostRules(t *testing.T) {
 	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolPMAInstall, Domain: "have.example.com"}, rpc.CodeConflict)
 }
 
+func TestPanelApplicationJobUsesCreationIdentity(t *testing.T) {
+	f := newToolFix(t, nil)
+	const key = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	args := rpc.ToolRunArgs{Tool: rpc.ToolWPInstall, Domain: "wp.example.com", CreationKey: key}
+	id := f.run(t, args, "")
+	if id != rpc.AppJobID(key) {
+		t.Fatalf("job ID %q does not match the panel creation", id)
+	}
+	if st := f.wait(t, id); st.State != rpc.ToolOK || st.Domain != args.Domain {
+		t.Fatalf("unexpected application job: %+v", st)
+	}
+	f.run(t, args, rpc.CodeConflict)
+	f.run(t, rpc.ToolRunArgs{Tool: rpc.ToolStatus, CreationKey: key}, rpc.CodeInvalidArgs)
+}
+
 func TestToolsOutputOffsetAndStates(t *testing.T) {
 	f := newToolFix(t, nil)
 	f.x.lines = []string{"one", "\x1b[32mtwo\x1b[0m", "  ", "three\t"}

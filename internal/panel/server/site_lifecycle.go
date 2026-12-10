@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"log"
 	"strconv"
 	"time"
@@ -41,7 +42,8 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 
 func (s *sites) beginSiteCreation(ctx context.Context, domain string) (string, error) {
 	var exists bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sites WHERE domain = ?)`, domain).Scan(&exists); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sites WHERE domain = ?
+		UNION ALL SELECT 1 FROM app_site_creations WHERE domain = ? AND state = 'pending')`, domain, domain).Scan(&exists); err != nil {
 		return "", err
 	}
 	if exists {
@@ -97,13 +99,7 @@ func (s *sites) finishSiteCreation(ctx context.Context, st *Site, https *httpsRe
 		return 0, err
 	}
 	defer tx.Rollback()
-	now := time.Now().Unix()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
-	if err != nil {
-		return 0, err
-	}
-	id, err := res.LastInsertId()
+	id, err := s.insertSite(ctx, tx, st)
 	if err != nil {
 		return 0, err
 	}
@@ -114,6 +110,16 @@ func (s *sites) finishSiteCreation(ctx context.Context, st *Site, https *httpsRe
 		return 0, err
 	}
 	return id, tx.Commit()
+}
+
+func (s *sites) insertSite(ctx context.Context, tx *sql.Tx, st *Site) (int64, error) {
+	now := time.Now().Unix()
+	res, err := tx.ExecContext(ctx, `INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
 }
 
 func (s *sites) updateSite(id string, in siteReq) (*Site, error) {

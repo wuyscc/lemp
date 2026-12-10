@@ -147,15 +147,35 @@ func (r *jobRunner) Start(
 	fn func(ctx context.Context, out io.Writer) error,
 	onOK func() []rpc.ToolSecret,
 ) (string, error) {
+	return r.startWithID("", tool, domain, timeout, masks, fn, onOK)
+}
+
+func (r *jobRunner) startWithID(
+	id, tool, domain string,
+	timeout time.Duration,
+	masks []string,
+	fn func(ctx context.Context, out io.Writer) error,
+	onOK func() []rpc.ToolSecret,
+) (string, error) {
 	r.mu.Lock()
 	if r.running || r.ctx.Err() != nil {
 		r.mu.Unlock()
 		return "", errf(rpc.CodeBusy, "another tool is still running")
 	}
-	id, err := newJobID()
-	if err != nil {
-		r.mu.Unlock()
-		return "", errf(rpc.CodeInternal, err.Error())
+	if id == "" {
+		var err error
+		id, err = newJobID()
+		if err != nil {
+			r.mu.Unlock()
+			return "", errf(rpc.CodeInternal, err.Error())
+		}
+	} else {
+		for _, j := range r.jobs {
+			if j.info.ID == id {
+				r.mu.Unlock()
+				return "", errf(rpc.CodeConflict, "a tool job with this identity already exists")
+			}
+		}
 	}
 	j := &job{
 		info:  rpc.ToolJob{ID: id, Tool: tool, Domain: domain, State: rpc.ToolRunning, ExitCode: -1, StartedAt: time.Now().UTC()},

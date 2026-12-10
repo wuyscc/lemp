@@ -168,8 +168,12 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 	if a.Admin != nil && a.Admin.Password != "" {
 		masks = append(masks, a.Admin.Password)
 	}
-	id, err := s.tools.Start(
-		a.Tool, a.Domain, s.cfg.ToolTimeout, masks,
+	jobID := ""
+	if a.CreationKey != "" {
+		jobID = rpc.AppJobID(a.CreationKey)
+	}
+	id, err := s.tools.startWithID(
+		jobID, a.Tool, a.Domain, s.cfg.ToolTimeout, masks,
 		func(ctx context.Context, out io.Writer) error { return s.runTool(ctx, a, out) },
 		func() []rpc.ToolSecret { return s.harvest(credKeys, prevCreds) },
 	)
@@ -280,14 +284,14 @@ func (s *Server) runCoreTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writ
 		} else {
 			wpMgr.SkipCoreInstall = true
 		}
-		_, err := wpMgr.Install(ctx, site.AddOptions{Domain: a.Domain, PHP: ver})
+		_, err := wpMgr.Install(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, PanelCreationKey: a.CreationKey})
 		return err
 	case rpc.ToolLaravelNew:
 		ver := a.PHP
 		if ver == "" {
 			ver = stk.DefaultPHP()
 		}
-		_, err := stk.Laravel().New(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, DB: a.DB})
+		_, err := stk.Laravel().New(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, DB: a.DB, PanelCreationKey: a.CreationKey})
 		return err
 	default:
 		return fmt.Errorf("unknown tool %q", a.Tool)

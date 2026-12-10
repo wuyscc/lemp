@@ -377,6 +377,12 @@ type SiteScanResult struct {
 	Sites []ScannedSite `json:"sites"`
 }
 
+// SiteScanArgs optionally looks up the active site created by a specific panel app job.
+type SiteScanArgs struct {
+	Domain      string `json:"domain,omitempty"`
+	CreationKey string `json:"creation_key,omitempty"`
+}
+
 // Redirect: exact-path match From (absolute path) to To (absolute path or
 // http(s) URL) with Code 301 or 302.
 type Redirect struct {
@@ -830,12 +836,13 @@ type ToolSpec struct {
 // (PHPSettingKeys). Admin (wp_install only) is optional; its password goes to
 // meow through the environment, never argv, and is masked in job output.
 type ToolRunArgs struct {
-	Tool     string            `json:"tool"`
-	Domain   string            `json:"domain,omitempty"`
-	PHP      string            `json:"php,omitempty"`
-	DB       bool              `json:"db,omitempty"` // laravel_new
-	Admin    *WPAdmin          `json:"admin,omitempty"`
-	Settings map[string]string `json:"settings,omitempty"` // php_set
+	Tool        string            `json:"tool"`
+	Domain      string            `json:"domain,omitempty"`
+	PHP         string            `json:"php,omitempty"`
+	DB          bool              `json:"db,omitempty"` // laravel_new
+	Admin       *WPAdmin          `json:"admin,omitempty"`
+	Settings    map[string]string `json:"settings,omitempty"`     // php_set
+	CreationKey string            `json:"creation_key,omitempty"` // panel application installs only
 }
 
 // WPAdmin is the optional `wp core install` account. User is required when

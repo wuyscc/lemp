@@ -428,20 +428,8 @@ func (s *sites) importScannedLocked(ctx context.Context, domains []string) ([]*S
 		return nil, err
 	}
 	defer tx.Rollback()
-	now := time.Now().Unix()
 	for _, d := range domains {
-		c := byDomain[d]
-		dir := c.Dir
-		if dir == "" {
-			dir = path.Join("/meow", d)
-		}
-		st := &Site{Domain: d, User: c.User, Dir: dir, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: true, MonitorPath: "/",
-			Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
-		st.HTTPPort, st.HTTPSPort = coresite.Ports(c.HTTPPort, c.HTTPSPort)
-		st.AppType = c.Type
-		st.recordAppOrigin()
-		if _, err := tx.Exec(`INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(s.values(st), now, now)...); err != nil {
+		if _, err := s.insertSite(ctx, tx, scannedSite(byDomain[d], true)); err != nil {
 			return nil, err
 		}
 	}
@@ -457,6 +445,18 @@ func (s *sites) importScannedLocked(ctx context.Context, domains []string) ([]*S
 		out = append(out, st)
 	}
 	return out, nil
+}
+
+func scannedSite(c rpc.ScannedSite, imported bool) *Site {
+	dir := c.Dir
+	if dir == "" {
+		dir = path.Join("/meow", c.Domain)
+	}
+	st := &Site{Domain: c.Domain, User: c.User, Dir: dir, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: imported, MonitorPath: "/",
+		Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}, AppType: c.Type}
+	st.HTTPPort, st.HTTPSPort = coresite.Ports(c.HTTPPort, c.HTTPSPort)
+	st.recordAppOrigin()
+	return st
 }
 
 // remove deletes the vhost and pool; the site's files under sites_root stay.

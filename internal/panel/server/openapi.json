@@ -6245,7 +6245,7 @@
      "tools"
     ],
     "summary": "Run a tool as a background job",
-    "description": "Session only. Runs a fixed `meow` subcommand as root through the helper; one job at a time. 202 with the job id; follow it with GET /tools/jobs/{id}. 409 busy while another job runs, 409 site_exists when wp_install/laravel_new target a domain that already has a site, 422 no_site when pma_attach targets a domain without one, 503 tools_unavailable when the helper has no installer configured.",
+    "description": "Session only. Runs a fixed `meow` subcommand as root through the helper; one job at a time. 202 with the job id; follow it with GET /tools/jobs/{id}. 409 busy while another job runs, 409 site_exists when wp_install/laravel_new target a domain that already has a site, 503 tools_unavailable when the helper has no installer configured.",
     "parameters": [
      {
       "name": "tool",
@@ -6457,7 +6457,7 @@
     ],
     "responses": {
      "200": {
-      "description": "HTTPS setup state, or null if HTTPS was not requested",
+      "description": "HTTPS setup state, or null if there is no HTTPS setup for this job",
       "content": {
        "application/json": {
         "schema": {
@@ -6467,6 +6467,63 @@
            "oneOf": [
             {
              "$ref": "#/components/schemas/ToolHTTPSSetup"
+            },
+            {
+             "type": "null"
+            }
+           ]
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   }
+  },
+  "/tools/jobs/{id}/site": {
+   "get": {
+    "tags": [
+     "tools"
+    ],
+    "summary": "Read registration status for a panel application installer job",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Site registration status, or null for other tool jobs",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "data": {
+           "oneOf": [
+            {
+             "type": "object",
+             "required": ["state"],
+             "properties": {
+              "state": {"type": "string", "enum": ["pending", "ready", "failed"]},
+              "site_id": {"type": "integer"},
+              "error": {"type": "string"}
+             }
             },
             {
              "type": "null"

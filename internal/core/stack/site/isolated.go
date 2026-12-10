@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/siteschedule"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
@@ -285,7 +286,7 @@ func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, ph
 			return AddResult{}, err
 		}
 	}
-	creation, err := m.provisionSite(ctx, domain, opts.User, "")
+	creation, err := m.provisionSite(ctx, domain, opts.User, opts.PanelCreationKey)
 	if err != nil {
 		return AddResult{}, err
 	}
@@ -353,9 +354,25 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 			return err
 		}
 	}
-	body, err := m.renderVhost(siteType, s.Domain, s.DocRoot, sock, "",
-		filepath.Join(paths.NginxLogs, "access.log"), filepath.Join(paths.NginxLogs, "error.log"),
-		"    include "+paths.NginxConf+"/*.conf;\n")
+	vhosts := m.vhosts()
+	accessLog := filepath.Join(paths.NginxLogs, "access.log")
+	errorLog := filepath.Join(paths.NginxLogs, "error.log")
+	var config string
+	var err error
+	if opts.PanelCreationKey != "" {
+		config, err = RenderPanelVhost(PanelVhostData{
+			Header: Header(siteType, s.PHP, paths.Code), Domain: s.Domain,
+			Names: s.Domain + " www." + s.Domain, AppType: siteType,
+			DocRoot: s.DocRoot, Sock: sock, AccessLog: accessLog, ErrorLog: errorLog,
+			Include: filepath.Join(paths.NginxConf, "*.conf"),
+			Snippet: vhosts.Snippet(), DisableIPv6: !nginx.HasIPv6(),
+		})
+	} else {
+		var body string
+		body, err = m.renderVhost(siteType, s.Domain, s.DocRoot, sock, "", accessLog, errorLog,
+			"    include "+paths.NginxConf+"/*.conf;\n")
+		config = installHeader(siteType, s.PHP, s.Base) + body
+	}
 	if err != nil {
 		return err
 	}
@@ -375,11 +392,10 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 			Edit:    m.reportWrite(poolFile, txn.RootWrite(dir, filepath.Base(poolFile), poolBody, 0o644)),
 		}
 	}
-	vhosts := m.vhosts()
 	if err := os.MkdirAll(vhosts.Dir, 0o755); err != nil {
 		return err
 	}
-	vhost := txn.RootWrite(vhosts.Dir, filepath.Base(conf), installHeader(siteType, s.PHP, s.Base)+body, 0o644)
+	vhost := txn.RootWrite(vhosts.Dir, filepath.Base(conf), config, 0o644)
 	change.Nginx = []txn.Step{
 		m.reportWrite(conf, vhost),
 		m.reportWrite(creation.logrotate, writeLogrotate),

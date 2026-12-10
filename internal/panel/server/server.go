@@ -50,7 +50,7 @@ func WithMonitor(m *monitoring.Monitor) Option { return func(o *options) { o.mon
 // Without it New builds one using the shared sealer and the system clock.
 func WithNotifier(n *monitoring.Notifier) Option { return func(o *options) { o.notifier = n } }
 
-// WithHTTPSWorker runs durable site HTTPS setup until ctx is cancelled.
+// WithHTTPSWorker runs application site registration and HTTPS setup until ctx is cancelled.
 func WithHTTPSWorker(ctx context.Context) Option { return func(o *options) { o.httpsWorker = ctx } }
 
 // New builds the app. db holds panel state (sites, database registry); h is the root helper client.
@@ -118,8 +118,10 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/security/sessions/:id", sessionOnly, sec.revokeSession)
 	st := &sites{db: db, env: e, h: h}
 	https := &httpsSetup{sites: st}
+	apps := &appSiteCreations{sites: st}
 	if o.httpsWorker != nil {
 		go https.run(o.httpsWorker)
+		go apps.run(o.httpsWorker)
 	}
 	v1.Get("/system/env", func(c fiber.Ctx) error {
 		ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
@@ -224,12 +226,13 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Get("/logs", lg.list)
 	v1.Get("/logs/:id", lg.tail)
 	v1.Get("/logs/:id/stream", lg.stream)
-	tl := newTools(e, h, https.requests())
+	tl := &tools{env: e, h: h, https: https.requests(), apps: apps}
 	v1.Get("/tools", sessionOnly, tl.list)
 	v1.Post("/tools/:tool/run", sessionOnly, tl.run)
 	v1.Get("/tools/jobs", sessionOnly, tl.jobs)
 	v1.Get("/tools/jobs/:id", sessionOnly, tl.job)
 	v1.Get("/tools/jobs/:id/https", sessionOnly, tl.jobHTTPS)
+	v1.Get("/tools/jobs/:id/site", sessionOnly, tl.jobSite)
 	mh := &monitorHandler{mon: o.monitor}
 	v1.Get("/monitoring/status", mh.status)
 	v1.Get("/monitoring/settings", mh.getSettings)

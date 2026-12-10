@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/isolation"
 	"meow/internal/panel/certtest"
 	"meow/internal/panel/helper/rpc"
 )
@@ -252,77 +251,5 @@ func TestSiteHTTPSLateCompletionLeavesRetryQueued(t *testing.T) {
 	}
 	if err := worker.finish(ctx, retry, nil); !errors.Is(err, errHTTPSJobGone) {
 		t.Fatalf("deleted request completion returned %v, want errHTTPSJobGone", err)
-	}
-}
-
-func TestApplicationJobQueuesSiteHTTPS(t *testing.T) {
-	for tool, appType := range map[string]string{rpc.ToolWPInstall: "wordpress", rpc.ToolLaravelNew: "laravel"} {
-		t.Run(appType, func(t *testing.T) {
-			se := newSiteEnv(t)
-			domain, jobID := appType+".example.com", "0123456789abcdef"
-			var state = rpc.ToolRunning
-			var forgotJob bool
-			se.h.on = func(action string, args any) (any, bool) {
-				switch action {
-				case rpc.ActionToolsRun:
-					return rpc.ToolRunResult{Job: jobID}, true
-				case rpc.ActionToolsList:
-					if forgotJob {
-						return rpc.ToolListResult{}, true
-					}
-					return rpc.ToolListResult{Jobs: []rpc.ToolJob{{ID: jobID, Domain: domain, Tool: tool, State: state}}}, true
-				case rpc.ActionSiteServing:
-					a := args.(rpc.SiteServingArgs)
-					if a.Vhost.AppType != appType || !a.Vhost.SSL || !a.Adopt {
-						t.Errorf("wrong app activation: %+v", a)
-					}
-					return struct{}{}, true
-				default:
-					return nil, false
-				}
-			}
-			code, out := se.req(t, "POST", "/api/v1/tools/"+tool+"/run", map[string]any{
-				"domain": domain, "php": "8.3", "lets_encrypt": map[string]string{"email": "admin@example.com"},
-			})
-			if code != 202 {
-				t.Fatalf("start: %d %v", code, out)
-			}
-			statusPath := "/api/v1/tools/jobs/" + jobID + "/https"
-			worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
-			if err := worker.processJobs(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			_, out = se.req(t, "GET", statusPath, nil)
-			if out["data"].(map[string]any)["state"] != "waiting_for_app" {
-				t.Fatalf("job started HTTPS before install finished: %v", out)
-			}
-			state = rpc.ToolOK
-			// Exercise the installer-vhost fallback when helper history has been lost.
-			forgotJob = tool == rpc.ToolLaravelNew
-			root := filepath.Dir(se.www)
-			p, _ := isolation.PathsFor(root, domain)
-			if err := os.MkdirAll(filepath.Join(p.Code, "public"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := isolation.RegistryAt(root).Put(isolation.Entry{Domain: domain, ID: "00112233", User: isolation.DefaultUser(domain),
-				UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive}); err != nil {
-				t.Fatal(err)
-			}
-			conf := installerVhost(se, domain, appType, "8.3", false)
-			if err := os.WriteFile(filepath.Join(se.nginx, domain+".conf"), []byte(conf), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := worker.processJobs(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			_, out = se.req(t, "GET", statusPath, nil)
-			data := out["data"].(map[string]any)
-			if data["state"] != "ready" || data["site_id"] == nil {
-				t.Fatalf("HTTPS was not completed in the background: %v", data)
-			}
-			if len(se.acme.Argv) != 1 || !strings.Contains(strings.Join(se.acme.Argv[0], " "), "-d www."+domain) {
-				t.Fatalf("certificate did not request the installer alias: %v", se.acme.Argv)
-			}
-		})
 	}
 }

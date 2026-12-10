@@ -56,8 +56,12 @@ func mayDelete(v site.Vhost, exists, adopt bool) error {
 
 // siteScan lists installer vhosts in conf.d that the panel does not manage.
 func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error) {
-	if _, err := decodeArgs[struct{}](raw); err != nil {
+	a, err := decodeArgs[rpc.SiteScanArgs](raw)
+	if err != nil {
 		return nil, err
+	}
+	if a.Domain != "" || a.CreationKey != "" {
+		return s.scanAppSite(a)
 	}
 	found, err := s.vhosts().Scan(rpc.ValidDomain)
 	if err != nil {
@@ -80,6 +84,34 @@ func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error)
 		}
 		out.Sites = append(out.Sites, s.scanned(f.Domain, f.Vhost, e, paths, inventory))
 	}
+	return out, nil
+}
+
+func (s *Server) scanAppSite(a rpc.SiteScanArgs) (rpc.SiteScanResult, error) {
+	out := rpc.SiteScanResult{Sites: []rpc.ScannedSite{}}
+	if !rpc.ValidDomain(a.Domain) || !isolation.ValidCreationKey(a.CreationKey) {
+		return out, errf(rpc.CodeInvalidArgs, "invalid application site identity")
+	}
+	e, ok, err := isolation.RegistryAt(s.cfg.Root).Get(a.Domain)
+	if err != nil {
+		return out, errf(rpc.CodeIO, err.Error())
+	}
+	if !ok || e.CreationKey != a.CreationKey || e.State != isolation.StateActive {
+		return out, nil
+	}
+	v, found, err := s.existing(a.Domain)
+	if err != nil || !found || !v.Meow || (!v.Managed && !v.UserEdited) {
+		return out, err
+	}
+	paths, err := isolation.PathsFor(s.cfg.Root, a.Domain)
+	if err != nil {
+		return out, err
+	}
+	inventory, err := s.loadPHPInventory()
+	if err != nil {
+		return out, err
+	}
+	out.Sites = append(out.Sites, s.scanned(a.Domain, v, e, paths, inventory))
 	return out, nil
 }
 

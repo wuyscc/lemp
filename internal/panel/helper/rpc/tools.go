@@ -1,16 +1,19 @@
 package rpc
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"regexp"
 	"slices"
 	"unicode"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/site"
 )
 
 // toolCatalog is the whole allowlist in display order. wp_install and
 // laravel_new create a new site and refuse an existing vhost, so they require
-// the domain to be free; the panel imports the site afterwards (site.scan).
+// the domain to be free.
 var toolCatalog = []ToolSpec{
 	{ID: ToolWPInstall, Domain: "new", PHP: true, Admin: true},
 	{ID: ToolLaravelNew, Domain: "new", PHP: true, DB: true},
@@ -60,6 +63,12 @@ var (
 // ValidJobID reports whether id matches the 16-hex-char tool job ID format.
 func ValidJobID(id string) bool { return jobIDRe.MatchString(id) }
 
+// AppJobID gives the panel and helper the same job identity before dispatch.
+func AppJobID(creationKey string) string {
+	sum := sha256.Sum256([]byte(creationKey))
+	return hex.EncodeToString(sum[:8])
+}
+
 func toolFieldErr(field, reason string) *Error {
 	return &Error{Code: CodeInvalidArgs, Field: field, Message: reason}
 }
@@ -86,6 +95,8 @@ func CheckToolRunArgs(a ToolRunArgs) *Error {
 		return toolFieldErr("domain", "not used by this tool")
 	case sp.Domain != "" && !ValidDomain(a.Domain):
 		return toolFieldErr("domain", "must be a valid domain")
+	case a.CreationKey != "" && ((a.Tool != ToolWPInstall && a.Tool != ToolLaravelNew) || !isolation.ValidCreationKey(a.CreationKey)):
+		return toolFieldErr("creation_key", "invalid application creation key")
 	case !sp.PHP && a.PHP != "":
 		return toolFieldErr("php", "not used by this tool")
 	case !sp.DB && a.DB:

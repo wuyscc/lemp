@@ -208,7 +208,6 @@
 				...(preset === 'laravel' && pDb ? { db: true } : {})
 			});
 			createOpen = false;
-			if (r.https_error) toast.error(r.https_error);
 			await goto(`/tools/jobs/${r.job}`);
 		} catch (err) {
 			const f = err instanceof ApiError ? err.fields[0] : undefined;

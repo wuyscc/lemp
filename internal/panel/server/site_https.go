@@ -18,8 +18,8 @@ type httpsRequest struct {
 	Email string `json:"email" validate:"omitempty,acme_email"`
 }
 
-// httpsSetup owns the persisted request from enqueue through activation. Site
-// import and changes to Serving configuration are delegated to sites.
+// httpsSetup owns the persisted request from enqueue through activation. Changes
+// to Serving configuration are delegated to sites.
 type httpsSetup struct {
 	sites *sites
 }
@@ -137,22 +137,11 @@ func (q *httpsSetup) processJobs(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := q.processJob(ctx, j); err != nil && !errors.Is(err, errHTTPSJobGone) {
+		if err := q.activate(ctx, j); err != nil && !errors.Is(err, errHTTPSJobGone) {
 			log.Printf("HTTPS setup for %s: %v", j.domain, err)
 		}
 	}
 	return nil
-}
-
-func (q *httpsSetup) processJob(ctx context.Context, j httpsJob) error {
-	if j.siteID == 0 {
-		var err error
-		j, err = q.linkInstalledSite(ctx, j)
-		if err != nil || j.siteID == 0 {
-			return err
-		}
-	}
-	return q.activate(ctx, j)
 }
 
 func (q *httpsSetup) finish(ctx context.Context, j httpsJob, err error) error {
@@ -174,55 +163,6 @@ func (q *httpsSetup) finish(ctx context.Context, j httpsJob, err error) error {
 		}
 	}
 	return q.requests().setPhase(ctx, j, httpsFailed, message)
-}
-
-func (q *httpsSetup) linkInstalledSite(ctx context.Context, j httpsJob) (httpsJob, error) {
-	s := q.sites
-	requests := q.requests()
-	call, cancel := context.WithTimeout(ctx, toolHelperTimeout)
-	defer cancel()
-	jobs, err := s.h.ToolsList(call) // Reading job summaries does not consume installer credentials.
-	if err != nil {
-		return httpsJob{}, err
-	}
-	for _, job := range jobs.Jobs {
-		if job.ID != j.tool || job.Domain != j.domain {
-			continue
-		}
-		if job.State == rpc.ToolRunning {
-			return httpsJob{}, nil
-		}
-		if job.State != rpc.ToolOK {
-			return httpsJob{}, requests.setPhase(ctx, j, httpsFailed, "The application install failed. Check the job output.")
-		}
-		break
-	}
-	// The helper can forget completed jobs on restart. Recover from the installer
-	// vhost, which is written only after the application hook succeeds.
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := requests.checkCurrent(ctx, j); err != nil {
-		return httpsJob{}, err
-	}
-	var id int64
-	err = s.db.QueryRowContext(ctx, `SELECT id FROM sites WHERE domain = ?`, j.domain).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		importCtx, stop := context.WithTimeout(ctx, helperTimeout)
-		defer stop()
-		sites, importErr := s.importScannedLocked(importCtx, []string{j.domain})
-		if importErr != nil {
-			var ae *api.Error
-			if errors.As(importErr, &ae) && ae.Code == "validation_failed" {
-				return httpsJob{}, requests.setPhase(ctx, j, httpsFailed, "The installed site could not be imported. Check the job output and import the site before setting up HTTPS.")
-			}
-			return httpsJob{}, importErr
-		}
-		id, err = sites[0].ID, nil
-	}
-	if err != nil {
-		return httpsJob{}, err
-	}
-	return requests.attachInstalled(ctx, j, id)
 }
 
 func (q *httpsSetup) activeSite(id string) (*Site, error) {

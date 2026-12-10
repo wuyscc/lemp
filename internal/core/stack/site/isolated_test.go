@@ -199,7 +199,7 @@ func TestAddIsolatedPHP(t *testing.T) {
 	p := isoPaths(t, te)
 	hookAt := -1
 	res, err := te.mgr.Add(context.Background(), AddOptions{
-		Domain:   isoDomain,
+		Domain: isoDomain,
 		AppHook: func(_ context.Context, s Site) error {
 			hookAt = len(te.runner.Lines())
 			if s.Base != p.Code || s.DocRoot != p.Code || s.User != "s_a_example_com" {
@@ -329,6 +329,24 @@ func TestAddIsolatedLaravelServesPublic(t *testing.T) {
 	}
 	if !strings.Contains(readFile(t, res.Vhost), "    root "+docroot+";\n") {
 		t.Error("vhost does not serve public/")
+	}
+}
+
+func TestPanelApplicationInstallWritesManagedVhost(t *testing.T) {
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	const key = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	res, err := te.mgr.Add(context.Background(), AddOptions{Domain: isoDomain, Type: "laravel", PanelCreationKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vhost := Parse(readFile(t, res.Vhost))
+	if !vhost.Managed || vhost.Type != "laravel" || vhost.DocRoot != res.Site.DocRoot || !vhost.HasName("www."+isoDomain) {
+		t.Fatalf("unexpected panel application vhost: %+v", vhost)
+	}
+	entry, ok, err := te.mgr.isolatedSite(isoDomain)
+	if err != nil || !ok || entry.CreationKey != key || entry.State != isolation.StateActive {
+		t.Fatalf("unexpected application creation identity: %+v, %t, %v", entry, ok, err)
 	}
 }
 

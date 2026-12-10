@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -80,14 +81,14 @@ func TestToolsRunProxy(t *testing.T) {
 	se.h.on = func(action string, args any) (any, bool) {
 		if action == rpc.ActionToolsRun {
 			got = args.(rpc.ToolRunArgs)
-			return rpc.ToolRunResult{Job: "0123456789abcdef"}, true
+			return rpc.ToolRunResult{Job: rpc.AppJobID(got.CreationKey)}, true
 		}
 		return nil, false
 	}
 	pw := "Sup3r-secret-pw"
 	code, out := se.req(t, "POST", "/api/v1/tools/wp_install/run", map[string]any{"domain": "wp.example.com", "php": "8.3",
 		"admin": map[string]any{"user": "admin", "email": "a@example.com", "password": pw, "title": "Blog"}})
-	if code != 202 || out["data"].(map[string]any)["job"] != "0123456789abcdef" {
+	if code != 202 || out["data"].(map[string]any)["job"] != rpc.AppJobID(got.CreationKey) || got.CreationKey == "" {
 		t.Fatalf("%d %v", code, out)
 	}
 	if got.Tool != rpc.ToolWPInstall || got.Domain != "wp.example.com" || got.PHP != "8.3" || got.Admin == nil || got.Admin.Password != pw {
@@ -137,7 +138,7 @@ func TestToolsRunErrors(t *testing.T) {
 		{&rpc.Error{Code: rpc.CodeConflict, Message: "a vhost for this domain already exists"}, 409, "site_exists"},
 		{&rpc.Error{Code: rpc.CodeNoSite, Message: "domain has no managed vhost"}, 422, "no_site"},
 		{&rpc.Error{Code: rpc.CodeInvalidArgs, Field: "php", Message: "version not installed"}, 422, "validation_failed"},
-		{errors.New("dial unix: no such file"), 502, "helper_unavailable"},
+		{&net.OpError{Op: "dial", Net: "unix", Err: errors.New("no such file")}, 502, "helper_unavailable"},
 	}
 	for _, c := range cases {
 		se.h.fail = map[string]error{rpc.ActionToolsRun: c.err}

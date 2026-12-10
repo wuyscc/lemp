@@ -89,7 +89,11 @@ func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) error {
 }
 
 func (c *Client) SiteScan(ctx context.Context) (SiteScanResult, error) {
-	return callResult[SiteScanResult](ctx, c, ActionSiteScan, struct{}{})
+	return callResult[SiteScanResult](ctx, c, ActionSiteScan, SiteScanArgs{})
+}
+
+func (c *Client) ScanAppSite(ctx context.Context, domain, key string) (SiteScanResult, error) {
+	return callResult[SiteScanResult](ctx, c, ActionSiteScan, SiteScanArgs{Domain: domain, CreationKey: key})
 }
 
 func (c *Client) WriteVhost(ctx context.Context, args VhostArgs) error {

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"log"
 	"strconv"
 
 	"github.com/gofiber/fiber/v3"
@@ -53,7 +52,7 @@ type toolMeta struct {
 var toolCatalogMeta = map[string]toolMeta{
 	rpc.ToolWPInstall: {
 		Label: "Install WordPress", Group: "apps", DomainHelp: "A new domain: meow creates its nginx site.",
-		Description: "Creates a new site with a database and wp-cli (meow wp install). The domain must not have a site yet; it is imported into the panel afterwards.",
+		Description: "Creates a panel-managed WordPress site with a database and wp-cli. Use a domain without an existing site.",
 	},
 	rpc.ToolLaravelNew: {
 		Label: "New Laravel project", Group: "apps", DomainHelp: "A new domain: meow creates its nginx site.",
@@ -167,12 +166,9 @@ type toolRunReq struct {
 
 type tools struct {
 	https httpsRequests
+	apps  *appSiteCreations
 	env   *state.Env
 	h     *rpc.Client
-}
-
-func newTools(e *state.Env, h *rpc.Client, https httpsRequests) *tools {
-	return &tools{env: e, h: h, https: https}
 }
 
 func (t *tools) list(c fiber.Ctx) error {
@@ -192,7 +188,7 @@ func (t *tools) run(c fiber.Ctx) error {
 	}
 	if in.LetsEncrypt != nil {
 		switch {
-		case id != rpc.ToolWPInstall && id != rpc.ToolLaravelNew:
+		case !isAppInstall(id):
 			return api.FieldErr("lets_encrypt", "is supported for WordPress and Laravel")
 		case !rpc.ValidEmail(in.LetsEncrypt.Email):
 			return api.FieldErr("lets_encrypt.email", "must be a valid email address")
@@ -202,19 +198,18 @@ func (t *tools) run(c fiber.Ctx) error {
 	if in.Admin != nil {
 		a.Admin = &rpc.WPAdmin{User: in.Admin.User, Email: in.Admin.Email, Password: in.Admin.Password, Title: in.Admin.Title}
 	}
-	res, err := callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
-		return t.h.ToolsRun(ctx, a)
-	})
+	var res rpc.ToolRunResult
+	if isAppInstall(id) {
+		res, err = t.apps.start(a, in.LetsEncrypt)
+	} else {
+		res, err = callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
+			return t.h.ToolsRun(ctx, a)
+		})
+	}
 	if err != nil {
 		return err
 	}
 	status := fiber.Map{"job": res.Job, "tool": id}
-	if in.LetsEncrypt != nil {
-		if err := t.https.queueForTool(context.Background(), res.Job, in.Domain, in.LetsEncrypt.Email); err != nil {
-			log.Printf("queue HTTPS for app job %s: %v", res.Job, err)
-			status["https_error"] = "The install started, but HTTPS setup could not be saved. Enable HTTPS from the site page once installation finishes."
-		}
-	}
 	auditActor(c, nil, "tool "+id) // a catalog id, never user input
 	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: status})
 }
@@ -257,6 +252,18 @@ func (t *tools) jobHTTPS(c fiber.Ctx) error {
 		return api.Err(fiber.StatusNotFound, "not_found", "no such job")
 	}
 	data, err := t.https.toolStatus(c.Context(), id)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, data)
+}
+
+func (t *tools) jobSite(c fiber.Ctx) error {
+	id := c.Params("id")
+	if !rpc.ValidJobID(id) {
+		return api.Err(fiber.StatusNotFound, "not_found", "no such job")
+	}
+	data, err := t.apps.status(c.Context(), id)
 	if err != nil {
 		return err
 	}

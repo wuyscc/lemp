@@ -53,15 +53,11 @@ func (r httpsRequests) queueForSite(ctx context.Context, siteID int64, domain, e
 	return enqueueHTTPS(ctx, r.db, &siteID, nil, domain, email, true)
 }
 
-func (r httpsRequests) queueForTool(ctx context.Context, tool, domain, email string) error {
-	return enqueueHTTPS(ctx, r.db, nil, &tool, domain, email, false)
-}
-
 func enqueueHTTPS(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, siteID *int64, tool *string, domain, email string, replaceInactive bool) error {
 	phase := httpsQueued
-	if tool != nil {
+	if siteID == nil {
 		phase = httpsWaitingForApp
 	}
 	query := `INSERT INTO site_https_setup (site_id, tool_job, domain, email, state, generation) VALUES (?, ?, ?, ?, ?, ?)`
@@ -75,7 +71,9 @@ func enqueueHTTPS(ctx context.Context, db interface {
 
 func (r httpsRequests) toolStatus(ctx context.Context, tool string) (*toolHTTPSStatus, error) {
 	var status toolHTTPSStatus
-	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(site_id, 0), state, error FROM site_https_setup WHERE tool_job = ?`, tool).
+	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(site_id, 0), state, error FROM site_https_setup WHERE tool_job = ?
+		UNION ALL SELECT 0, ?, '' FROM app_site_creations WHERE job_id = ? AND state = ? AND https_email <> ''`,
+		tool, httpsWaitingForApp, tool, appCreationPending).
 		Scan(&status.SiteID, &status.State, &status.Error)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -120,8 +118,16 @@ func (r httpsRequests) clear(ctx context.Context, siteID int64) error {
 }
 
 func (r httpsRequests) pending(ctx context.Context) ([]httpsJob, error) {
+	return r.findJobs(ctx, httpsRunning)
+}
+
+func (r httpsRequests) waitingForApp(ctx context.Context) ([]httpsJob, error) {
+	return r.findJobs(ctx, "state = ?", httpsWaitingForApp)
+}
+
+func (r httpsRequests) findJobs(ctx context.Context, where string, args ...any) ([]httpsJob, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id, COALESCE(site_id, 0), COALESCE(tool_job, ''), domain, email, state, generation
-		FROM site_https_setup WHERE state = ? OR `+httpsRunning+` ORDER BY id`, httpsWaitingForApp)
+		FROM site_https_setup WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}

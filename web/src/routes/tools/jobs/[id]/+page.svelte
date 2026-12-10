@@ -1,95 +1,79 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { tick } from 'svelte';
-	import { ArrowDown, ArrowLeft, Check, Copy, Download } from '@lucide/svelte';
+	import { ArrowDown, ArrowLeft, Check, Copy } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import JobStateBadge from '#lib/components/JobStateBadge.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
-	import { ApiError } from '#lib/api/client.js';
-	import { HTTPS_STEP, importSites, pendingHTTPS, type Site } from '#lib/api/sites.js';
-	import { duration, getToolHTTPS, toolLabel, type ToolHTTPS } from '#lib/api/tools.js';
+	import { HTTPS_STEP, pendingHTTPS } from '#lib/api/sites.js';
+	import { duration, getToolHTTPS, getToolSite, toolLabel, type ToolHTTPS, type ToolSite, type Tool } from '#lib/api/tools.js';
 	import { createJobPoller } from '#lib/jobs.svelte.js';
 
 	let { data } = $props();
-
-	/** Jobs that create a site with `meow site add`: the panel adopts it afterwards through the import endpoint. */
-	const SITE_TOOLS = ['wp_install', 'laravel_new'];
+	let tools = $state<Tool[]>([]);
+	$effect(() => {
+		const pending = data.tools;
+		let active = true;
+		void pending.then((items) => { if (active) tools = items; });
+		return () => { active = false; };
+	});
 
 	const poller = createJobPoller();
 	const pollError = $derived(poller.result?.kind === 'error' ? poller.result.message : '');
-	let sawRunning = $state(false);
 	let copyError = $state('');
 	let secret = $state<{ user: string; password: string; items: { label: string; value: string }[] } | null>(null);
 	let copied = $state(false);
 	let view: HTMLElement | undefined = $state();
 	let now = $state(Date.now());
 
-	let importing = $state(false);
-	let imported = $state<Site | null>(null);
-	let importError = $state('');
- let httpsSetup = $state<ToolHTTPS | null>();
+	let site = $state<ToolSite | null>();
+	let httpsSetup = $state<ToolHTTPS | null>();
 
 	async function toBottom() {
 		await tick();
 		if (view) view.scrollTop = view.scrollHeight;
 	}
 
-	async function importSite() {
-		if (!poller.job?.domain || importing) return;
-		importing = true;
-		importError = '';
-		try {
-			imported = (await importSites([poller.job.domain]))[0];
-		} catch (e) {
-			importError = e instanceof ApiError ? e.message : 'Import failed';
-		} finally {
-			importing = false;
-		}
-	}
-
-	// Polls with the previous next_offset until the job ends. The final response may carry the
-	// credentials the job generated; they are shown once and then dropped.
+	// The output fetch may deliver credentials once. Site and HTTPS status
+	// are durable and continue to load after the helper forgets that output.
 	$effect(() => {
 		const id = data.id;
-		sawRunning = false;
 		copyError = '';
-		importError = '';
-		imported = null;
 		secret = null;
 		let active = true;
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		site = undefined;
 		httpsSetup = undefined;
-		async function refreshHTTPS() {
+		async function refreshSite() {
 			try {
+				const nextSite = await getToolSite(id);
+				if (!active) return;
+				site = nextSite;
+				if (nextSite?.state === 'pending') {
+					timer = setTimeout(refreshSite, 2000);
+					return;
+				}
 				const setup = await getToolHTTPS(id);
 				if (!active) return;
 				httpsSetup = setup;
-				if (setup && pendingHTTPS(setup.state)) timer = setTimeout(refreshHTTPS, 2000);
+				if (setup && pendingHTTPS(setup.state)) timer = setTimeout(refreshSite, 2000);
 			} catch {
-				if (active) timer = setTimeout(refreshHTTPS, 4000);
+				if (active) timer = setTimeout(refreshSite, 4000);
 			}
 		}
-		const initialHTTPS = refreshHTTPS();
-		void poller.start(id).then(async (result) => {
-			await initialHTTPS;
+		void refreshSite();
+		void poller.start(id).then((result) => {
 			if (!active || result.kind === 'cancelled') return;
 			if (poller.secrets?.length) secret = { user: '', password: '', items: poller.secrets };
-			if (result.kind === 'ok' && httpsSetup === null && sawRunning && result.status.domain && SITE_TOOLS.includes(result.status.tool)) {
-				void importSite();
-			}
 		});
 		return () => {
 			active = false;
 			clearTimeout(timer);
 			poller.cancel();
 		};
-	});
-
-	$effect(() => {
-		if (poller.job?.state === 'running') sawRunning = true;
 	});
 
 	$effect.pre(() => {
@@ -122,9 +106,9 @@
 	}
 </script>
 
-<svelte:head><title>{poller.job ? toolLabel(data.tools, poller.job.tool) : 'Job'} · Tools · meow</title></svelte:head>
+<svelte:head><title>{poller.job ? toolLabel(tools, poller.job.tool) : 'Job'} · Tools · meow</title></svelte:head>
 
-<PageHeader title={poller.job ? toolLabel(data.tools, poller.job.tool) : 'Tool job'} subtitle={poller.job?.domain}>
+<PageHeader title={poller.job ? toolLabel(tools, poller.job.tool) : 'Tool job'} subtitle={poller.job?.domain}>
 	<Button variant="outline" href="/tools" class="h-9 text-[11px] tracking-[0.14em] uppercase"><ArrowLeft />Tools</Button>
 </PageHeader>
 
@@ -170,23 +154,19 @@
 				<Button variant="outline" size="icon-sm" aria-label="Scroll to bottom" onclick={toBottom} class="absolute right-3 bottom-3 bg-card"><ArrowDown /></Button>
 			</div>
 
-			{#if (!httpsSetup || httpsSetup.state === 'failed' && !httpsSetup.site_id) && poller.job && SITE_TOOLS.includes(poller.job.tool) && poller.job.state === 'ok' && poller.job.domain}
-				<Alert.Root role="status" layout="bar" class="text-sm">
-					{#if imported}
-						<p>{imported.domain} is in the panel.</p>
-						<Button variant="outline" href="/sites/{imported.id}" class="h-9 text-[11px] tracking-[0.14em] uppercase">Open site</Button>
-					{:else}
-						<p>
-							{importing ? 'Adding the new site to the panel…' : 'The installer created this site. Import it to manage it here.'}
-							{#if importError}<span class="text-destructive"> {importError}</span>{/if}
-						</p>
-						<Button variant="outline" disabled={importing} onclick={importSite} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Download />Import into panel</Button>
-					{/if}
-				</Alert.Root>
-			{/if}
+
 		</div>
 	</Panel>
 {/if}
+
+{#if site && !httpsSetup}
+		<Alert.Root role="status" layout="bar" class="mt-4 text-sm">
+			<p>{site.error || (site.state === 'pending' ? 'Waiting for the site to finish installing…' : site.site_id ? 'Site is ready.' : 'Site was removed.')}</p>
+			{#if site.site_id}
+				<Button variant="outline" size="sm" href="/sites/{site.site_id}">Open site</Button>
+			{/if}
+		</Alert.Root>
+	{/if}
 
 {#if httpsSetup}
 	<Alert.Root role="status" layout="bar" class="mt-4 text-sm">

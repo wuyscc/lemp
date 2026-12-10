@@ -129,12 +129,13 @@ type Site struct {
 
 // AddOptions configures Manager.Add.
 type AddOptions struct {
-	Domain  string
-	Type    string
-	PHP     string
-	DB      bool
-	User    string // the account of the site; empty picks one
-	AppHook func(ctx context.Context, s Site) error
+	Domain           string
+	Type             string
+	PHP              string
+	DB               bool
+	User             string // the account of the site; empty picks one
+	AppHook          func(ctx context.Context, s Site) error
+	PanelCreationKey string // correlates a panel application install with its site record
 }
 
 // AddResult is returned by Manager.Add.

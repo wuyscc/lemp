@@ -19,6 +19,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/db"
 	"meow/internal/core/sys"
 	"meow/internal/panel/helper/rpc"
 )
@@ -71,9 +72,10 @@ func newBkFix(t *testing.T) *bkFix {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	owned := filepath.Join(base, "db-owned.json")
-	b, _ := json.Marshal(defaultOwned)
-	os.WriteFile(owned, b, 0o600)
+	owned := filepath.Join(base, db.OwnedFile)
+	if err := db.SaveOwned(owned, defaultOwned); err != nil {
+		t.Fatal(err)
+	}
 	s, err := New(Config{Root: base, AllowedUIDs: []uint32{uint32(os.Getuid())}, Roots: []string{f.www}, WebUser: isolation.WebUser,
 		WebUID: os.Getuid(), WebGID: os.Getgid(), DB: mariadbDB, OwnedFile: owned, BackupDir: f.dir, Runner: f.x})
 	if err != nil {

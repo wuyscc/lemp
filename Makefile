@@ -29,7 +29,7 @@ release-cli:
 	set -e; for a in $(ARCHES); do \
 		d=dist/cli-$$a; rm -rf $$d; mkdir -p $$d; \
 		GOARCH=$$a $(GOBUILD) -o $$d/meow ./cmd/meow; \
-		tar -czf dist/meowlemp-cli-linux-$$a.tar.gz -C $$d meow; \
+		COPYFILE_DISABLE=1 tar -czf dist/meowlemp-cli-linux-$$a.tar.gz -C $$d meow; \
 		(cd dist && if command -v sha256sum >/dev/null; then sha256sum meowlemp-cli-linux-$$a.tar.gz; else shasum -a 256 meowlemp-cli-linux-$$a.tar.gz; fi) > dist/meowlemp-cli-linux-$$a.tar.gz.sha256; \
 		rm -rf $$d; \
 	done
@@ -41,7 +41,7 @@ release-full: web
 		d=dist/full-$$a; rm -rf $$d; mkdir -p $$d; \
 		GOARCH=$$a $(GOBUILD) -o $$d/meow ./cmd/meow; \
 		GOARCH=$$a $(GOBUILD) -o $$d/meow-panel ./cmd/meow-panel; \
-		tar -czf dist/meowlemp-linux-$$a.tar.gz -C $$d meow meow-panel; \
+		COPYFILE_DISABLE=1 tar -czf dist/meowlemp-linux-$$a.tar.gz -C $$d meow meow-panel; \
 		(cd dist && if command -v sha256sum >/dev/null; then sha256sum meowlemp-linux-$$a.tar.gz; else shasum -a 256 meowlemp-linux-$$a.tar.gz; fi) > dist/meowlemp-linux-$$a.tar.gz.sha256; \
 		rm -rf $$d; \
 	done

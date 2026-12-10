@@ -149,8 +149,11 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 		Runner:   runner,
 	})
 	creds := openCredsStore(root)
-	if err := migrateIfNeeded(cmdCtx(cmd), h, root, creds, errOut, dry); err != nil {
-		return nil, err
+	// The updater owns migration and must verify a release before mutating the host.
+	if cmd.Name() != "update" {
+		if err := migrateIfNeeded(cmdCtx(cmd), h, root, creds, errOut, dry); err != nil {
+			return nil, err
+		}
 	}
 	st := state.Store{
 		Root:    root,

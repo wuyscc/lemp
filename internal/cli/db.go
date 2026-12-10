@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
@@ -42,11 +40,6 @@ func dbRun(h Host, f func(e *cliEnv, srv *db.Server, args []string) error) func(
 		}
 		if env.DB.Engine == "" {
 			return errors.New("db: no database engine is installed - run 'meow install' first")
-		}
-		if !e.dry { // the ledger directory is root-owned 0755, shared with the panel
-			if err := os.MkdirAll(filepath.Dir(filepath.Join(e.root, db.OwnedFile)), 0o755); err != nil {
-				return err
-			}
 		}
 		if err := e.stack.InitDB(env); err != nil {
 			return err

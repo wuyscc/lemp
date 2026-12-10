@@ -102,13 +102,13 @@ Last run (arm64): nginx 1.30.8, PHP 8.4 on Debian 13: all 105 pass. The symlink 
 - [ ] Import a small `.sql` and export one; check file integrity and that a large file fails cleanly with a size error.
 - [ ] Deleting a database needs the typed confirmation and the `?confirm=` check.
 - [ ] `meow db list` on a server with an installer-provisioned site (`wp`/`laravel`): databases, users and grants match `SHOW DATABASES` / `SHOW GRANTS`; the managed ones are flagged. **expect** a database with `_` in its name shows its grants under that name (not `shop\_a`).
-- [ ] `meow db create shop_a`, `meow db user add app --db shop_a --priv read_only` (password printed once, also in the credentials store), `meow db grant app shop_a --priv select,insert,create view`, `meow db user passwd app`, `meow db revoke app shop_a`, `meow db user drop app`, `meow db drop shop_a`. **expect** each matches `SHOW GRANTS FOR 'app'@'localhost'`; `--dry-run` previews and changes nothing; `/var/lib/lemp/db-owned.json` (0600 root) lists exactly what exists.
+- [ ] `meow db create shop_a`, `meow db user add app --db shop_a --priv read_only` (password printed once, also in the credentials store), `meow db grant app shop_a --priv select,insert,create view`, `meow db user passwd app`, `meow db revoke app shop_a`, `meow db user drop app`, `meow db drop shop_a`. **expect** each matches `SHOW GRANTS FOR 'app'@'localhost'`; `--dry-run` previews and changes nothing; the `owned_resources` table in `/var/lib/lemp/meow-db/state.db` lists exactly what exists.
 - [ ] `meow db drop mysql`, `meow db drop test_x`, `meow db drop <a database meow did not create>`: refused before any SQL. `ps -ef | grep -E 'mariadb|mysql'` while a `meow db user add` runs never shows the password.
 - [ ] **RHEL + MySQL only**: the commands work through `/root/.my.cnf` (`--defaults-extra-file`); move the file away and expect a clean `db client failed: ERROR 1045` with no client output.
 - [ ] Panel **Databases**: the live list (`/api/v1/db-server/live`) shows databases and accounts created outside the panel as unmanaged; **Adopt** one database and one account, then manage them (grant, password, drop). **expect** an account whose live privileges are outside the allowlist (MariaDB `DELETE HISTORY` only, say) shows as not expressible and cannot be silently rewritten.
 - [ ] Adopt an account created with `GRANT ALL ON db.* ... WITH GRANT OPTION`, set its grant to read_write in the panel. **expect** `SHOW GRANTS` has no `WITH GRANT OPTION` afterwards; the same after a revoke.
 - [ ] Custom privileges: pick a list (e.g. SELECT, INSERT, TRIGGER); the panel shows it back in canonical order; one equal to a preset shows as that preset; `GRANT OPTION`, `FILE`, `SUPER` cannot be chosen and are refused by the API.
-- [ ] Panel and CLI at once: create a database in the panel while `meow db create` runs in a shell. **expect** both end up in `db-owned.json` (the ledger lock), nothing lost.
+- [ ] Panel and CLI at once: create a database in the panel while `meow db create` runs in a shell. **expect** both end up in `owned_resources` (serialized SQLite transactions), nothing lost.
 
 ## 6. Services and logs
 

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"meow/internal/core/applog"
+	"meow/internal/core/hostdb"
 	"meow/internal/core/render"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/nginx"
@@ -244,6 +245,11 @@ func renderAndRestartPanelUnits(ctx context.Context, runner sys.Runner, panelBin
 	}
 	if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"daemon-reload"}}); err != nil {
 		return fmt.Errorf("systemctl daemon-reload: %w", err)
+	}
+	if _, err := os.Stat(filepath.Join(unitDir, hostdb.DatabaseService)); err == nil {
+		if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"try-restart", hostdb.DatabaseService}}); err != nil {
+			return fmt.Errorf("restart panel database service: %w", err)
+		}
 	}
 	if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"restart", "meow-helper", "meow-panel"}}); err != nil {
 		return fmt.Errorf("systemctl restart meow-helper meow-panel: %w", err)

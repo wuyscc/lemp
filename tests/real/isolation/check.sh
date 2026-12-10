@@ -93,10 +93,12 @@ case 'opstatus':
     break;
 }
 EOF
+# Query the same registry the CLI and helper use.
+reg() { sqlite3 /var/lib/lemp/meow-db/state.db "SELECT $2 FROM isolated_sites WHERE domain = '$1'"; }
 PROBE_POOL=/etc/php/$V/fpm/pool.d/zz-opcache-probe.conf
 cat >"$PROBE_POOL" <<EOF
 [opcache-probe]
-user = $(php -r '$r=json_decode(file_get_contents("/etc/meow-lemp/sites.json"),true); foreach($r["sites"] as $s) if($s["domain"]==="b.test") echo $s["user"];')
+user = $(reg b.test account)
 listen = /run/php/opcache-probe.sock
 listen.owner = root
 listen.mode = 0600
@@ -139,11 +141,9 @@ until [ -S /run/php/opcache-probe.sock ]; do
 done
 run site add legacy.test
 
-# user <domain>, sockid <domain>: from the registry, which is what meow uses.
-reg() { php -r '$r=json_decode(file_get_contents("/etc/meow-lemp/sites.json"),true); foreach($r["sites"] as $s) if($s["domain"]===$argv[1]) echo $s[$argv[2]];' "$1" "$2"; }
-UA=$(reg a.test user)
-UB=$(reg b.test user)
-[ -n "$UA" ] && [ -n "$UB" ] || die "no registry entries: $(cat /etc/meow-lemp/sites.json)"
+UA=$(reg a.test account)
+UB=$(reg b.test account)
+[ -n "$UA" ] && [ -n "$UB" ] || die "no isolation registry entries"
 SOCK_A=/run/php/meow-$(reg a.test id)-$(echo "$V" | tr -d .).sock
 SOCK_B=/run/php/meow-$(reg b.test id)-$(echo "$V" | tr -d .).sock
 A=/meow/a.test

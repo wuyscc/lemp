@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"meow/internal/core/applog"
+	"meow/internal/core/hostdb"
 	"meow/internal/core/packages"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
@@ -367,6 +368,13 @@ func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool, p
 		}
 		if err := ctx.Err(); err != nil {
 			return InstallResult{}, fmt.Errorf("marking the stack installed: %w", err)
+		}
+		progress.detail("Preparing the shared state database")
+		if err := hostdb.Initialize(ctx, s.opts.Root); err != nil {
+			return InstallResult{}, fmt.Errorf("initializing host state: %w", err)
+		}
+		if err := hostdb.InstallSchedule(ctx, s.opts.Root, s.opts.Runner); err != nil {
+			return InstallResult{}, err
 		}
 		progress.detail("Recording the completed installation")
 		store := s.opts.State

@@ -126,21 +126,24 @@ type CheckResult struct {
 
 // Updater checks for and installs release updates into BinDir.
 type Updater struct {
-	HTTP           HTTPDoer
-	UI             *ui.UI
-	Prompter       *ui.Prompter
-	BaseURL        string
-	Ref            string
-	Arch           string
-	Edition        string
-	BinDir         string // default /usr/local/bin
-	CurrentVersion string
-	DryRun         bool
-	LocalSHA256    string // optional expected sha256 of the currently installed release tarball
-	ChecksumPath   string // optional path to read/write the installed release .sha256
-	Root           string // optional filesystem root for server migration (default "/")
-	UnitDir        string // optional systemd unit directory (default <Root>/etc/systemd/system)
-	Runner         sys.Runner
+	File                string // verified offline release archive
+	ChecksumFile        string // optional detached sidecar for File
+	HTTP                HTTPDoer
+	UI                  *ui.UI
+	Prompter            *ui.Prompter
+	BaseURL             string
+	Ref                 string
+	Arch                string
+	Edition             string
+	BinDir              string // default /usr/local/bin
+	CurrentVersion      string
+	DryRun              bool
+	InteractiveDownload bool
+	LocalSHA256         string // optional expected sha256 of the currently installed release tarball
+	ChecksumPath        string // optional path to read/write the installed release .sha256
+	Root                string // optional filesystem root for server migration (default "/")
+	UnitDir             string // optional systemd unit directory (default <Root>/etc/systemd/system)
+	Runner              sys.Runner
 }
 
 func (u *Updater) binDir() string { return resolveBinDir(u.BinDir) }
@@ -206,13 +209,34 @@ func (u *Updater) drySkip(what string) bool {
 
 // Check fetches <asset>.sha256 and reports whether an update is available.
 func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
-	target, err := resolveReleaseTarget(u.BinDir, u.Edition, u.Arch, u.BaseURL, u.Ref)
+	if u.File != "" {
+		assessment, rel, err := u.checkLocal(ctx, detectInstalledEdition(u.Root, u.binDir()))
+		if err == nil {
+			rel.Cleanup()
+		}
+		return assessment.CheckResult, err
+	}
+	assessment, err := u.check(ctx)
+	return assessment.CheckResult, err
+}
+
+type assessedRelease struct {
+	CheckResult
+	release checkedRelease
+}
+
+func (u *Updater) check(ctx context.Context) (assessedRelease, error) {
+	edition := u.Edition
+	if edition == "" {
+		edition = detectInstalledEdition(u.Root, u.binDir())
+	}
+	target, err := resolveReleaseTarget(u.BinDir, edition, u.Arch, u.BaseURL, u.Ref)
 	if err != nil {
-		return CheckResult{}, err
+		return assessedRelease{}, err
 	}
 	release, err := checkRelease(ctx, u.HTTP, target.releaseURL, target.asset, u.Ref)
 	if err != nil {
-		return CheckResult{}, err
+		return assessedRelease{}, err
 	}
 
 	localSum := u.localChecksum(target.binDir, target.asset)
@@ -244,27 +268,69 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 			}
 		}
 	}
-	return res, nil
+	return assessedRelease{CheckResult: res, release: release}, nil
 }
 
 // Run checks for an update and, unless checkOnly or DryRun is set or the user
 // declines, downloads, verifies, extracts, and atomically installs it.
 func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	uOut := defaultUI(u.UI, u.DryRun)
-	res, err := u.Check(ctx)
+	if u.File == "" {
+		uOut.Info("Checking for a meow release")
+	} else {
+		uOut.Info("Verifying local meow release")
+	}
+	readOnly := checkOnly || u.DryRun || uOut.DryRun()
+	installation, err := u.openReleaseInstallation(uOut, readOnly)
 	if err != nil {
 		return err
 	}
-	if !res.UpdateAvailable {
+	defer installation.close()
+	if asset := installation.pendingAsset(); asset != "" && u.File == "" {
+		uOut.Info("Pending release installation: %s", asset)
+		if checkOnly {
+			uOut.Info("Run 'meow update' to finish it.")
+			return nil
+		}
+		if u.drySkip("would finish the pending release installation") {
+			return nil
+		}
+		return installation.resume(ctx)
+	}
+
+	var res assessedRelease
+	var rel VerifiedRelease
+	if u.File != "" {
+		res, rel, err = u.checkLocal(ctx, installation.localReleaseEdition())
+		if err == nil {
+			defer rel.Cleanup()
+		}
+	} else {
+		res, err = u.check(ctx)
+	}
+	if err != nil {
+		return fmt.Errorf("release check: %w", err)
+	}
+	if !readOnly {
+		if resumed, err := installation.resumeChecked(ctx, res.release); resumed {
+			return err
+		}
+	}
+	switch {
+	case !res.UpdateAvailable:
+		needsState, err := installation.needsHostState()
+		if err != nil {
+			return err
+		}
 		if u.CurrentVersion != "" {
 			uOut.OK("meow-lemp is up to date (%s)", u.CurrentVersion)
 		} else {
 			uOut.OK("meow-lemp is up to date")
 		}
-		return nil
-	}
-
-	switch {
+		if !needsState {
+			return nil
+		}
+		uOut.Info("Shared state setup is pending")
 	case res.RemoteVersion != "" && res.CurrentVersion != "":
 		uOut.Info("Update available: %s (%s -> %s)", res.Asset, res.CurrentVersion, res.RemoteVersion)
 	case res.RemoteVersion != "":
@@ -276,10 +342,18 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	}
 
 	if checkOnly {
-		uOut.Info("Run 'meow update' to install it.")
+		if u.File == "" {
+			uOut.Info("Run 'meow update' to install it.")
+		} else {
+			uOut.Info("Run 'meow update --file' with this archive to install it.")
+		}
 		return nil
 	}
-	if u.drySkip(fmt.Sprintf("would download and install %s from %s", res.Asset, res.ReleaseURL)) {
+	preview := fmt.Sprintf("would download and install %s from %s", res.Asset, res.ReleaseURL)
+	if u.File != "" {
+		preview = fmt.Sprintf("would install verified local release %s", res.Asset)
+	}
+	if u.drySkip(preview) {
 		return nil
 	}
 
@@ -292,38 +366,15 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		return nil
 	}
 
-	bins := editionBinaries(res.Edition)
-	rel, err := fetchRelease(ctx, u.HTTP, res.ReleaseURL, res.Asset, res.RemoteSHA256, bins, nil)
-	if err != nil {
-		return err
-	}
-	defer rel.Cleanup()
-
-	if err := installBinaries(rel.Dir, u.binDir(), bins); err != nil {
-		return err
-	}
-	if _, err := MigrateServer(ctx, MigrateOptions{
-		Root:    u.Root,
-		BinDir:  u.binDir(),
-		UnitDir: u.UnitDir,
-		Edition: res.Edition,
-		Runner:  u.Runner,
-		UI:      uOut,
-		DryRun:  u.DryRun,
-	}); err != nil {
-		return err
-	}
-	if u.ChecksumPath != "" {
-		if err := os.MkdirAll(filepath.Dir(u.ChecksumPath), 0o755); err != nil {
+	if u.File == "" {
+		bins := editionBinaries(res.Edition)
+		rel, err = fetchRelease(ctx, u.HTTP, res.release, bins, nil, &downloadTranscript{out: uOut, interactive: u.InteractiveDownload})
+		if err != nil {
 			return err
 		}
-		if err := sys.WriteFile(u.ChecksumPath, []byte(strings.ToLower(rel.SHA256)+"  "+res.Asset+"\n"), 0o644); err != nil {
-			return err
-		}
+		defer rel.Cleanup()
 	}
-
-	uOut.OK("meow-lemp updated. Existing sites keep their current vhosts; new sites use the new templates.")
-	return nil
+	return installation.install(ctx, res.Edition, res.release, rel.Dir, u.File != "")
 }
 
 func (u *Updater) askUpdate(uOut *ui.UI) (bool, error) {
@@ -348,8 +399,8 @@ func (u *Updater) localChecksum(binDir, asset string) string {
 		candidates = append(candidates, u.ChecksumPath)
 	}
 	candidates = append(candidates,
-		filepath.Join(binDir, asset+".sha256"),
 		filepath.Join(binDir, "."+asset+".sha256"),
+		filepath.Join(binDir, asset+".sha256"),
 	)
 	for _, p := range candidates {
 		if b, err := os.ReadFile(p); err == nil {
@@ -393,11 +444,12 @@ func (e *MissingReleaseBinaryError) Error() string {
 // The caller must call Cleanup on success. verified runs after checksum
 // verification and before extraction, if provided.
 func FetchRelease(ctx context.Context, client HTTPDoer, releaseURL, asset string, binaries []string, verified func()) (VerifiedRelease, error) {
-	return fetchRelease(ctx, client, releaseURL, asset, "", binaries, verified)
+	return fetchRelease(ctx, client, checkedRelease{asset: asset, downloadBase: releaseURL}, binaries, verified, nil)
 }
 
-// A non-empty wantSum pins staging to the checksum retrieved during Check.
-func fetchRelease(ctx context.Context, client HTTPDoer, releaseURL, asset, wantSum string, binaries []string, verified func()) (VerifiedRelease, error) {
+// A checked release pins staging to the checksum retrieved before confirmation.
+func fetchRelease(ctx context.Context, client HTTPDoer, release checkedRelease, binaries []string, verified func(), transcript *downloadTranscript) (VerifiedRelease, error) {
+	asset, releaseURL, wantSum := release.asset, release.downloadBase, release.sha256
 	if !validReleaseName(asset) {
 		return VerifiedRelease{}, fmt.Errorf("invalid release asset name %q", asset)
 	}
@@ -409,7 +461,7 @@ func fetchRelease(ctx context.Context, client HTTPDoer, releaseURL, asset, wantS
 	client = defaultHTTPClient(client)
 	tmpDir, err := os.MkdirTemp("", "meow-release-*")
 	if err != nil {
-		return VerifiedRelease{}, err
+		return VerifiedRelease{}, fmt.Errorf("download staging: %w", err)
 	}
 	rel := VerifiedRelease{Dir: filepath.Join(tmpDir, "extract"), tmpDir: tmpDir}
 	keep := false
@@ -427,20 +479,33 @@ func fetchRelease(ctx context.Context, client HTTPDoer, releaseURL, asset, wantS
 		}
 	}
 	tgzPath := filepath.Join(tmpDir, asset)
-	if err := downloadToFile(ctx, client, assetURL, tgzPath); err != nil {
+	if transcript != nil {
+		transcript.out.Info("Downloading %s", asset)
+	}
+	if err := downloadToFile(ctx, client, assetURL, tgzPath, transcript); err != nil {
 		return VerifiedRelease{}, fmt.Errorf("Cannot download %s from %s: %w", asset, releaseURL, err)
 	}
+	if err := ctx.Err(); err != nil {
+		return VerifiedRelease{}, fmt.Errorf("checksum verification: %w", err)
+	}
+	if transcript != nil {
+		transcript.out.Info("Verifying checksum")
+	}
 	if err := VerifySum(tgzPath, "sha256", wantSum); err != nil {
-		return VerifiedRelease{}, &ReleaseChecksumError{err: err}
+		return VerifiedRelease{}, &ReleaseChecksumError{err: fmt.Errorf("checksum verification: %w", err)}
 	}
 	if verified != nil {
 		verified()
 	}
+	if transcript != nil {
+		transcript.out.OK("Checksum verified")
+		transcript.out.Info("Extracting binaries")
+	}
 	if err := os.Mkdir(rel.Dir, 0o755); err != nil {
-		return VerifiedRelease{}, err
+		return VerifiedRelease{}, fmt.Errorf("extraction: %w", err)
 	}
 	if err := extractBinaries(tgzPath, rel.Dir, binaries); err != nil {
-		return VerifiedRelease{}, err
+		return VerifiedRelease{}, fmt.Errorf("extraction: %w", err)
 	}
 	rel.SHA256 = wantSum
 	keep = true
@@ -452,7 +517,7 @@ func validReleaseName(name string) bool {
 		!strings.ContainsAny(name, "/\\") && url.PathEscape(name) == name
 }
 
-func downloadToFile(ctx context.Context, client HTTPDoer, url, dst string) error {
+func downloadToFile(ctx context.Context, client HTTPDoer, url, dst string, transcript *downloadTranscript) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -469,7 +534,15 @@ func downloadToFile(ctx context.Context, client HTTPDoer, url, dst string) error
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(f, resp.Body)
+	var body io.Reader = resp.Body
+	if transcript != nil {
+		transcript.total = resp.ContentLength
+		body = io.TeeReader(body, transcript)
+	}
+	count, copyErr := io.Copy(f, body)
+	if transcript != nil {
+		transcript.finish(count, copyErr)
+	}
 	closeErr := f.Close()
 	if copyErr != nil {
 		os.Remove(dst)
@@ -482,7 +555,51 @@ func downloadToFile(ctx context.Context, client HTTPDoer, url, dst string) error
 	return nil
 }
 
+// downloadTranscript updates just the current progress line on a terminal.
+type downloadTranscript struct {
+	out          *ui.UI
+	interactive  bool
+	total, count int64
+	last         time.Time
+}
+
+func (p *downloadTranscript) status() string {
+	if p.total > 0 {
+		return fmt.Sprintf("%d%%", min(100, int(float64(p.count)*100/float64(p.total))))
+	}
+	return fmt.Sprintf("%d bytes", p.count)
+}
+
+func (p *downloadTranscript) Write(data []byte) (int, error) {
+	p.count += int64(len(data))
+	if p.interactive && time.Since(p.last) >= 120*time.Millisecond {
+		fmt.Fprintf(p.out.Stdout(), "\r\033[2K  Downloading %s", p.status())
+		p.last = time.Now()
+	}
+	return len(data), nil
+}
+
+func (p *downloadTranscript) finish(count int64, err error) {
+	p.count = count
+	if p.interactive && !p.last.IsZero() {
+		fmt.Fprint(p.out.Stdout(), "\r\033[2K")
+	}
+	if err != nil {
+		p.out.Info("Download stopped at %s", p.status())
+	} else {
+		if p.total > 0 {
+			p.out.OK("Downloaded %s (%d bytes)", p.status(), count)
+		} else {
+			p.out.OK("Downloaded %s", p.status())
+		}
+	}
+}
+
 func extractBinaries(tgzPath, dstDir string, names []string) error {
+	return extractReleaseBinaries(tgzPath, dstDir, names, false)
+}
+
+func extractReleaseBinaries(tgzPath, dstDir string, names []string, strict bool) error {
 	want := make(map[string]bool, len(names))
 	for _, n := range names {
 		want[n] = true
@@ -500,15 +617,22 @@ func extractBinaries(tgzPath, dstDir string, names []string) error {
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	stream := &archiveReader{Reader: gz}
+	tr := tar.NewReader(stream)
+	var padding int64
 	for {
+		start := stream.count
 		hdr, err := tr.Next()
 		if err == io.EOF {
+			if strict && stream.count-start != padding+1024 {
+				return fmt.Errorf("bad archive: missing tar end marker")
+			}
 			break
 		}
 		if err != nil {
 			return err
 		}
+		padding = (-hdr.Size) & 511
 		clean := path.Clean(hdr.Name)
 		if hdr.Typeflag == tar.TypeDir && clean == "." {
 			continue
@@ -517,6 +641,9 @@ func extractBinaries(tgzPath, dstDir string, names []string) error {
 			return fmt.Errorf("bad archive: unsafe path %q", hdr.Name)
 		}
 		base := path.Base(clean)
+		if strict && (!want[base] || clean != base || (hdr.Name != base && hdr.Name != "./"+base)) {
+			return fmt.Errorf("bad archive: unexpected entry %q", hdr.Name)
+		}
 		if !want[base] {
 			continue
 		}
@@ -532,6 +659,16 @@ func extractBinaries(tgzPath, dstDir string, names []string) error {
 		got[base] = true
 	}
 
+	if strict {
+		// Consume gzip's trailer and reject payload after tar's end marker.
+		padding, err := io.ReadAll(io.LimitReader(gz, 1<<20))
+		if err != nil {
+			return err
+		}
+		if len(padding) == 1<<20 || strings.Trim(string(padding), "\x00") != "" {
+			return fmt.Errorf("bad archive: unexpected data after tar end marker")
+		}
+	}
 	for _, n := range names {
 		if !got[n] {
 			return &MissingReleaseBinaryError{Name: n}
@@ -542,6 +679,17 @@ func extractBinaries(tgzPath, dstDir string, names []string) error {
 		}
 	}
 	return nil
+}
+
+type archiveReader struct {
+	io.Reader
+	count int64
+}
+
+func (r *archiveReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.count += int64(n)
+	return n, err
 }
 
 func writeExtractedFile(dst string, r io.Reader) error {

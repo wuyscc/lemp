@@ -1,16 +1,17 @@
 package isolation
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
+	"meow/internal/core/hostdb"
 	"meow/internal/core/sys"
 )
 
@@ -38,14 +39,12 @@ type registryFile struct {
 	Sites   []Entry `json:"sites"`
 }
 
-// Registry is the root-only list of isolated sites, the source of truth for
-// which user a site runs as. It re-reads the file on every use because the CLI
-// and the panel helper are separate processes.
+// Registry is the shared SQLite record of which user each isolated site runs as.
 type Registry struct{ Path string }
 
 // RegistryAt is the registry of the host under root ("" = real /).
 func RegistryAt(root string) Registry {
-	return Registry{Path: sys.NewRoot(root).Path("etc/meow-lemp/sites.json")}
+	return Registry{Path: sys.NewRoot(root).Path(hostdb.Path)}
 }
 
 // Get returns the entry of domain and whether it is registered.
@@ -61,11 +60,19 @@ func (r Registry) Get(domain string) (Entry, bool, error) {
 	return sites[i], true, nil
 }
 
-// List returns every entry sorted by domain. A missing file is empty; a file
-// of another version is an error, so it is never rewritten with data lost. No
-// lock is needed because saves are atomic renames.
+// List returns every entry sorted by domain.
 func (r Registry) List() ([]Entry, error) {
-	b, err := os.ReadFile(r.Path)
+	db, err := hostdb.OpenRegistry(r.Path)
+	if db == nil {
+		return nil, err
+	}
+	defer db.Close()
+	return readEntries(db)
+}
+
+// LoadLegacyRegistry reads the pre-SQLite registry during cutover.
+func LoadLegacyRegistry(path string) ([]Entry, error) {
+	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -74,10 +81,10 @@ func (r Registry) List() ([]Entry, error) {
 	}
 	var f registryFile
 	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("%s is corrupt: %w", r.Path, err)
+		return nil, fmt.Errorf("%s is corrupt: %w", path, err)
 	}
 	if f.Version != registryVersion {
-		return nil, fmt.Errorf("%s has unsupported version %d", r.Path, f.Version)
+		return nil, fmt.Errorf("%s has unsupported version %d", path, f.Version)
 	}
 	slices.SortFunc(f.Sites, byDomain)
 	return f.Sites, nil
@@ -146,52 +153,6 @@ func without(sites []Entry, domain string) []Entry {
 	return slices.DeleteFunc(sites, func(e Entry) bool { return e.Domain == domain })
 }
 
-// update is a read-modify-write that no other writer can interleave.
-func (r Registry) update(change func([]Entry) ([]Entry, error)) error {
-	unlock, err := r.lock()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	sites, err := r.List()
-	if err != nil {
-		return err
-	}
-	sites, err = change(sites)
-	if err != nil {
-		return err
-	}
-	slices.SortFunc(sites, byDomain)
-	b, err := json.MarshalIndent(registryFile{Version: registryVersion, Sites: sites}, "", "  ")
-	if err != nil {
-		return err
-	}
-	return sys.WriteFile(r.Path, append(b, '\n'), 0o600)
-}
-
-// lock flocks <Path>.lock (never deleted): the registry itself is replaced on
-// every save, and the installer already flocks its directory.
-func (r Registry) lock() (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(r.Path), 0o755); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(r.Path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
-		if !errors.Is(err, syscall.EINTR) {
-			break
-		}
-	}
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return func() { f.Close() }, nil // closing drops the flock
-}
-
 // PoolHolder returns the isolated site whose PHP pool file has the name that
 // domain's own pool would have: meow-<d>.conf is both the pool of isolated <d>
 // and the installer pool of an ordinary site meow-<d>. Any state counts, as a
@@ -205,4 +166,71 @@ func (r Registry) PoolHolder(domain string) (string, bool, error) {
 		return "", false, err
 	}
 	return d, true, nil
+}
+
+type registryReader interface {
+	Query(string, ...any) (*sql.Rows, error)
+}
+
+func readEntries(db registryReader) ([]Entry, error) {
+	rows, err := db.Query("SELECT domain, id, account, uid, gid, state, creation_key FROM isolated_sites ORDER BY domain")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Entry
+	for rows.Next() {
+		var e Entry
+		if err := rows.Scan(&e.Domain, &e.ID, &e.User, &e.UID, &e.GID, &e.State, &e.CreationKey); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// WriteEntries replaces the isolation registry inside the caller's transaction.
+func WriteEntries(tx *sql.Tx, entries []Entry) error {
+	if _, err := tx.Exec("DELETE FROM isolated_sites"); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := e.validate(); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO isolated_sites (domain, id, account, uid, gid, state, creation_key) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			e.Domain, e.ID, e.User, e.UID, e.GID, e.State, e.CreationKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// update takes SQLite's write lock before reading the registry.
+func (r Registry) update(change func([]Entry) ([]Entry, error)) error {
+	if err := hostdb.InitializeAt(context.Background(), r.Path); err != nil {
+		return err
+	}
+	db, err := hostdb.Open(r.Path, false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	entries, err := readEntries(tx)
+	if err != nil {
+		return err
+	}
+	entries, err = change(entries)
+	if err != nil {
+		return err
+	}
+	if err := WriteEntries(tx, entries); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

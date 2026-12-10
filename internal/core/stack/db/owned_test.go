@@ -13,7 +13,7 @@ import (
 // interleaved read-modify-write must neither lose an entry nor resurrect a
 // removed one.
 func TestLedgerTwoInstancesLoseNothing(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "db-owned.json")
+	path := filepath.Join(t.TempDir(), "state.db")
 	a, err := NewLedger(path)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestLedgerTwoInstancesLoseNothing(t *testing.T) {
 // A removal that is never lost means a later create of the same name starts
 // unowned.
 func TestLedgerRemovalThenSameNameCreateNotInherited(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "db-owned.json")
+	path := filepath.Join(t.TempDir(), "state.db")
 	a, _ := NewLedger(path)
 	b, _ := NewLedger(path)
 	for round := 0; round < 30; round++ {
@@ -100,7 +100,7 @@ func TestLedgerRemovalThenSameNameCreateNotInherited(t *testing.T) {
 }
 
 func TestDryLedgerOverlayStaysInMemory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "db-owned.json")
+	path := filepath.Join(t.TempDir(), "state.db")
 	base, _ := NewLedger(path)
 	if err := base.Update(func(o *Owned) { o.Add(&o.DBs, "real") }); err != nil {
 		t.Fatal(err)

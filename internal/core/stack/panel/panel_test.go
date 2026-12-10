@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/hostdb"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/login"
@@ -124,8 +125,8 @@ func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
 		State:     st,
 		CredsPath: credsPath,
 	}
-	r.On(mgr.BinPath+" setup-admin -data "+mgr.DataDir+" -user admin", sys.Result{Stdout: []byte(`{"created":false}`)}, nil)
-	r.On(mgr.BinPath+" setup-admin -data "+mgr.DataDir+" -user meowadmin", sys.Result{Stdout: []byte(`{"created":true,"username":"meowadmin"}`)}, nil)
+	r.On(mgr.BinPath+" setup-admin -data "+mgr.DataDir+" -user admin -state-db "+filepath.Join(root, hostdb.Path), sys.Result{Stdout: []byte(`{"created":false}`)}, nil)
+	r.On(mgr.BinPath+" setup-admin -data "+mgr.DataDir+" -user meowadmin -state-db "+filepath.Join(root, hostdb.Path), sys.Result{Stdout: []byte(`{"created":true,"username":"meowadmin"}`)}, nil)
 	return &testEnv{
 		root:   root,
 		runner: r,

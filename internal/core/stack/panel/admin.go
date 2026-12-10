@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"meow/internal/core/hostdb"
 	"meow/internal/core/paneladmin"
 	"meow/internal/core/sys"
 )
@@ -26,7 +27,7 @@ func (m *Manager) initializeAdmin(ctx context.Context, username, password string
 	var setup adminSetup
 	res, err := m.Runner.Run(ctx, sys.Cmd{
 		Name:  m.binPath(),
-		Args:  []string{"setup-admin", "-data", m.dataDir(), "-user", username},
+		Args:  []string{"setup-admin", "-data", m.dataDir(), "-user", username, "-state-db", sys.NewRoot(m.State.Root).Path(hostdb.Path)},
 		Stdin: strings.NewReader(password),
 	})
 	if err != nil {
@@ -84,8 +85,7 @@ func (m *Manager) showAdminSetup(setup adminSetup) error {
 	return nil
 }
 
-// ResetPassword invokes the local panel account manager as the service user so
-// SQLite files keep the same ownership as the running panel.
+// ResetPassword invokes the local panel account manager with root database access.
 func (m *Manager) ResetPassword(ctx context.Context, username, password string) error {
 	if m.ui().DrySkip("reset the panel password and revoke existing sessions") {
 		return nil
@@ -94,8 +94,8 @@ func (m *Manager) ResetPassword(ctx context.Context, username, password string) 
 		return err
 	}
 	_, err := m.Runner.Run(ctx, sys.Cmd{
-		Name:  "runuser",
-		Args:  []string{"-u", panelSysUser, "--", m.binPath(), "reset-password", "-data", m.dataDir(), "-user", username},
+		Name:  m.binPath(),
+		Args:  []string{"reset-password", "-data", m.dataDir(), "-user", username, "-state-db", sys.NewRoot(m.State.Root).Path(hostdb.Path)},
 		Stdin: strings.NewReader(password),
 	})
 	if err != nil {

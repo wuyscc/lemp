@@ -11,8 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"meow/internal/core/buildinfo"
+	"meow/internal/core/hostdb"
 	"meow/internal/core/stack"
-	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
 )
@@ -105,12 +105,15 @@ func TestReadDashboardCollectsConfiguredServices(t *testing.T) {
 func TestStatusReadsWithoutDatabaseOwnership(t *testing.T) {
 	root := t.TempDir()
 	setupInstalledRoot(t, root)
-	ledger := filepath.Join(root, db.OwnedFile)
-	if err := os.MkdirAll(filepath.Dir(ledger), 0o755); err != nil {
+	if err := hostdb.Initialize(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
-	const malformedLedger = "{"
-	if err := os.WriteFile(ledger, []byte(malformedLedger), 0o600); err != nil {
+	conn, err := hostdb.Open(filepath.Join(root, hostdb.Path), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Exec("DROP TABLE owned_resources"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,9 +127,9 @@ func TestStatusReadsWithoutDatabaseOwnership(t *testing.T) {
 			t.Errorf("%v: exit=%d output=%q stderr=%q", args, code, out, stderr)
 		}
 	}
-	persisted, err := os.ReadFile(ledger)
-	if err != nil || string(persisted) != malformedLedger {
-		t.Fatalf("status changed ownership data: contents=%q err=%v", persisted, err)
+	var count int
+	if err := conn.QueryRow("SELECT count(*) FROM sqlite_schema WHERE name = 'owned_resources'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("status changed ownership schema: count=%d err=%v", count, err)
 	}
 }
 

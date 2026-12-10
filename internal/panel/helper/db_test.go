@@ -26,16 +26,15 @@ var mysqlRHEL = state.DB{Engine: "mysql", Service: "mysqld", Socket: "/var/lib/m
 var defaultOwned = db.Owned{DBs: []string{"shop", "shop_db"}, Users: []string{"app@localhost", "app@127.0.0.1"}}
 
 // dbServerAt starts a helper whose ownership file is path, seeded with o (nil = no file).
-func dbServerAt(t *testing.T, db state.DB, path string, o *db.Owned) (*Server, *fakeExec) {
+func dbServerAt(t *testing.T, engine state.DB, path string, o *db.Owned) (*Server, *fakeExec) {
 	t.Helper()
 	if o != nil {
-		b, _ := json.Marshal(o)
-		if err := os.WriteFile(path, b, 0o600); err != nil {
+		if err := db.SaveOwned(path, *o); err != nil {
 			t.Fatal(err)
 		}
 	}
 	fx := &fakeExec{out: map[string][]byte{}, fail: map[string]error{}}
-	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, DB: db, OwnedFile: path, Runner: fx})
+	s, err := New(Config{AllowedUIDs: []uint32{uint32(os.Getuid())}, DB: engine, OwnedFile: path, Runner: fx})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +44,7 @@ func dbServerAt(t *testing.T, db state.DB, path string, o *db.Owned) (*Server, *
 func newDBServer(t *testing.T, db state.DB) (*Server, *fakeExec) {
 	t.Helper()
 	o := defaultOwned
-	return dbServerAt(t, db, filepath.Join(t.TempDir(), "db-owned.json"), &o)
+	return dbServerAt(t, db, filepath.Join(t.TempDir(), "state.db"), &o)
 }
 
 func readOwned(t *testing.T, path string) db.Owned {
@@ -387,13 +386,13 @@ func TestDBOwnershipEnforced(t *testing.T) {
 		t.Fatal(fx.calls)
 	}
 	// a known name with a different host is a different account
-	s2, _ := dbServerAt(t, mariadbDB, filepath.Join(t.TempDir(), "o.json"), &db.Owned{DBs: []string{"shop"}, Users: []string{"app@localhost"}})
+	s2, _ := dbServerAt(t, mariadbDB, filepath.Join(t.TempDir(), "state.db"), &db.Owned{DBs: []string{"shop"}, Users: []string{"app@localhost"}})
 	wantCode(t, do(s2, rpc.ActionDBUserDrop, rpc.DBUserRef{User: "app", Host: "127.0.0.1"}), rpc.CodeInvalidArgs)
 }
 
 // Names are listed only after the SQL succeeded, and unlisted after a drop.
 func TestDBOwnershipLifecycle(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "db-owned.json")
+	path := filepath.Join(t.TempDir(), "state.db")
 	s, fx := dbServerAt(t, mariadbDB, path, nil) // no file yet: empty
 	listedDuringExec := false
 	fx.fn = func(in string) ([]byte, error) {
@@ -439,18 +438,18 @@ func TestDBOwnershipLifecycle(t *testing.T) {
 	wantCode(t, do(s2, rpc.ActionDBDrop, rpc.DBNameArgs{Name: "kept"}), "")
 }
 
-// Atomic write: 0600, exact JSON, no temp files left behind.
+// The ledger persists atomically in a private SQLite file.
 func TestOwnedFileAtomicWrite(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "db-owned.json")
+	path := filepath.Join(dir, "state.db")
 	s, _ := dbServerAt(t, mariadbDB, path, nil)
 	wantCode(t, do(s, rpc.ActionDBCreate, rpc.DBCreateArgs{Name: "blog", Charset: "utf8mb4", Collation: "utf8mb4_bin"}), "")
 	fi, err := os.Stat(path)
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("%v %v", err, fi)
 	}
-	if b, _ := os.ReadFile(path); string(b) != `{"dbs":["blog"],"users":[]}` {
-		t.Fatalf("%s", b)
+	if owned := readOwned(t, path); !slices.Equal(owned.DBs, []string{"blog"}) || len(owned.Users) != 0 {
+		t.Fatalf("%+v", owned)
 	}
 	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
 		t.Fatalf("leftovers: %v", ents)
@@ -473,16 +472,21 @@ func TestOwnedFileRefusesStart(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
+	good := filepath.Join(dir, "good")
+	if err := db.SaveOwned(good, db.Owned{}); err != nil {
+		t.Fatal(err)
+	}
 	for _, mode := range []os.FileMode{0o640, 0o604, 0o644, 0o660} {
-		p := filepath.Join(dir, "mode")
-		os.WriteFile(p, []byte(`{"dbs":[],"users":[]}`), 0o600)
-		os.Chmod(p, mode)
-		if start(p) == nil {
+		if err := os.Chmod(good, mode); err != nil {
+			t.Fatal(err)
+		}
+		if start(good) == nil {
 			t.Errorf("mode %o accepted", mode)
 		}
 	}
-	good := filepath.Join(dir, "good")
-	os.WriteFile(good, []byte(`{"dbs":[],"users":[]}`), 0o600)
+	if err := os.Chmod(good, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(dir, "link")
 	os.Symlink(good, link)
 	if start(link) == nil {
@@ -494,7 +498,7 @@ func TestOwnedFileRefusesStart(t *testing.T) {
 	if start("") == nil || start("relative.json") == nil {
 		t.Error("missing/relative OwnedFile accepted with an engine")
 	}
-	if start(good) != nil || start(filepath.Join(dir, "missing.json")) != nil {
+	if start(good) != nil || start(filepath.Join(dir, "missing.db")) != nil {
 		t.Error("good or missing file refused")
 	}
 }
@@ -506,7 +510,7 @@ func TestOwnedWriteFailureCompensates(t *testing.T) {
 	}
 	dir := filepath.Join(t.TempDir(), "lemp")
 	os.Mkdir(dir, 0o700)
-	path := filepath.Join(dir, "db-owned.json")
+	path := filepath.Join(dir, "state.db")
 	s, fx := dbServerAt(t, mariadbDB, path, nil)
 	os.Chmod(dir, 0o500)
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
@@ -552,7 +556,7 @@ func TestDBListAction(t *testing.T) {
 }
 
 func TestDBAdoptAction(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "db-owned.json")
+	path := filepath.Join(t.TempDir(), "state.db")
 	s, fx := dbServerAt(t, mariadbDB, path, &db.Owned{DBs: []string{}, Users: []string{}})
 	fx.fn = func(string) ([]byte, error) { return []byte(liveListing), nil }
 	wantCode(t, do(s, rpc.ActionDBAdopt, rpc.DBAdoptArgs{DB: "wordpress"}), "")

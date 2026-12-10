@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/hostdb"
 	"meow/internal/core/isolation"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
@@ -619,18 +620,23 @@ func TestAddIsolatedWarnsAboutAPCu(t *testing.T) {
 // what is left fails: a pool whose user is deleted stops every site on that
 // PHP version.
 func TestAddIsolatedDropSticksWhenTheCheckFails(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root writes to a read-only directory")
-	}
 	te := newTestEnv(t, false)
 	acc := enableIsolation(t, te)
-	regDir := filepath.Dir(isolation.RegistryAt(te.tmp).Path)
-	t.Cleanup(func() { _ = os.Chmod(regDir, 0o755) })
+	if err := hostdb.Initialize(context.Background(), te.tmp); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := hostdb.Open(filepath.Join(te.tmp, hostdb.Path), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.Exec(`CREATE TRIGGER reject_activation BEFORE INSERT ON isolated_sites
+		WHEN NEW.state = 'active' BEGIN SELECT RAISE(ABORT, 'activation failed'); END`)
+	conn.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	te.svc.onReload = func(svc string) {
 		if svc == "nginx" {
-			if err := os.Chmod(regDir, 0o555); err != nil { // Activate fails
-				t.Fatal(err)
-			}
 			te.runner.On("php-fpm8.3 -t", sys.Result{}, errors.New("another pool is broken"))
 		}
 	}

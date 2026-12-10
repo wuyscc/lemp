@@ -391,7 +391,7 @@ func TestDBCollision32Char(t *testing.T) {
 	d2 := "very-long-subdomain-prefix-12345.example.org"
 	sanitizedPrefix := "very_long_subdomain_prefix_12345" // 32 chars
 
-	ownedPath := filepath.Join(te.tmp, "db-owned.json")
+	ownedPath := filepath.Join(te.tmp, "state.db")
 	if err := db.SaveOwned(ownedPath, db.Owned{
 		DBs:   []string{sanitizedPrefix},
 		Users: []string{sanitizedPrefix + "@localhost"},

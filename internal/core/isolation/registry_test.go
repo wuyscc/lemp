@@ -18,10 +18,10 @@ func entry(domain string) Entry {
 }
 
 func TestRegistryAt(t *testing.T) {
-	if got := RegistryAt("").Path; got != "/etc/meow-lemp/sites.json" {
+	if got := RegistryAt("").Path; got != "/var/lib/lemp/meow-db/state.db" {
 		t.Errorf("RegistryAt(\"\") = %q", got)
 	}
-	if got := RegistryAt("/tmp/r").Path; got != "/tmp/r/etc/meow-lemp/sites.json" {
+	if got := RegistryAt("/tmp/r").Path; got != "/tmp/r/var/lib/lemp/meow-db/state.db" {
 		t.Errorf("RegistryAt = %q", got)
 	}
 }
@@ -87,10 +87,8 @@ func TestRegistryFileFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"version": 1`, `"domain": "a.com"`, `"id": "0123abcd"`, `"user": "s_a_com"`, `"uid": 990`, `"gid": 991`, `"state": "active"`} {
-		if !strings.Contains(string(body), want) {
-			t.Errorf("file lacks %s:\n%s", want, body)
-		}
+	if !strings.HasPrefix(string(body), "SQLite format 3\x00") {
+		t.Fatal("registry is not stored as SQLite")
 	}
 }
 

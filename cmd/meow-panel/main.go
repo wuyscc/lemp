@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"flag"
 	"io"
 	"log"
@@ -15,11 +17,13 @@ import (
 	"syscall"
 	"time"
 
+	"meow/internal/core/hostdb"
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/panel/auth"
 	"meow/internal/panel/backups"
+	"meow/internal/panel/dbsocket"
 	"meow/internal/panel/helper"
 	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/monitoring"
@@ -37,6 +41,8 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		serve()
+	case "state-db":
+		serveDatabase()
 	case "helper":
 		runHelper()
 	case "init-admin":
@@ -54,7 +60,8 @@ func usage() {
 	log.Fatal("usage: meow-panel serve [-listen addr] [-data dir] [-env file] [-helper-socket path]\n" +
 		"       meow-panel helper [-socket path] [-env file] [-group name] [-panel-user name]\n" +
 		"       meow-panel init-admin [-data dir] [-user name] [-pass pw]\n" +
-		"       meow-panel setup-admin|reset-password [-data dir] [-user name]")
+		"       meow-panel setup-admin|reset-password [-data dir] [-user name]\n" +
+		"       meow-panel state-db (systemd socket activation)")
 }
 
 func serve() {
@@ -62,6 +69,7 @@ func serve() {
 	listen := fs.String("listen", "127.0.0.1:8443", "listen address")
 	data := fs.String("data", "/var/lib/meow-panel", "data directory")
 	envPath := fs.String("env", "/etc/lemp/env.json", "path to env.json")
+	dbSocket := fs.String("db-socket", dbsocket.Path, "panel database socket")
 	helperSock := fs.String("helper-socket", "/run/lemp/helper.sock", "root helper unix socket")
 	fs.Parse(os.Args[2:])
 
@@ -72,7 +80,12 @@ func serve() {
 	if err := os.MkdirAll(*data, 0o750); err != nil {
 		log.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(*data, "panel.db"))
+	var db *sql.DB
+	if *data == "/var/lib/meow-panel" || flagWasSet(fs, "db-socket") {
+		db = dbsocket.Open(*dbSocket)
+	} else {
+		db, err = store.Open(filepath.Join(*data, "panel.db"))
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -110,7 +123,7 @@ func initAdmin() {
 	if err := os.MkdirAll(*data, 0o750); err != nil {
 		log.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(*data, "panel.db"))
+	db, err := openAdminDB(*data, "", false)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -162,10 +175,7 @@ func runHelper() {
 		Sealer: &secrets.Sealer{Path: secrets.DefaultKeyPath},
 	}
 	// Vhosts are written to <nginx_conf_dir>/conf.d, which the installer's nginx.conf includes.
-	// /var/lib/lemp holds the DB ownership file (root-owned, 0755).
-	if err := os.MkdirAll(filepath.Dir(cfg.OwnedFile), 0o755); err != nil {
-		log.Fatal(err)
-	}
+
 	// The backup dir itself (root-only, 0700) is created by the helper on first use;
 	// best-effort here since ProtectSystem=strict may make /var read-only.
 	if err := os.MkdirAll(filepath.Dir(cfg.BackupDir), 0o755); err != nil {
@@ -224,4 +234,34 @@ func sdNotifyReady() {
 	if _, err := c.Write([]byte("READY=1")); err != nil {
 		log.Printf("helper: sd_notify write: %v", err)
 	}
+}
+
+func flagWasSet(fs *flag.FlagSet, name string) bool {
+	found := false
+	fs.Visit(func(f *flag.Flag) { found = found || f.Name == name })
+	return found
+}
+
+func serveDatabase() {
+	if os.Getenv("LISTEN_PID") != strconv.Itoa(os.Getpid()) || os.Getenv("LISTEN_FDS") != "1" {
+		log.Fatal("the panel database requires the systemd socket")
+	}
+	f := os.NewFile(3, "meow-db.socket")
+	listener, err := net.FileListener(f)
+	f.Close()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer listener.Close()
+	if listener.Addr().Network() != "unix" {
+		log.Fatal("the panel database requires a Unix socket")
+	}
+	db, err := hostdb.Open(hostdb.Path, false)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := errors.Join(hostdb.MigratePanel(context.Background(), db), db.Close()); err != nil {
+		log.Fatal(err)
+	}
+	log.Fatal(dbsocket.Serve(listener, hostdb.Path))
 }

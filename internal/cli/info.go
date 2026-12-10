@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/buildinfo"
@@ -114,26 +115,44 @@ func newUpdateCmd(h Host) *cobra.Command {
 	}
 	check := cmd.Flags().Bool("check", false, "only report whether an update is available")
 	checkPackages := cmd.Flags().Bool("check-packages", false, "refresh repository metadata and report LEMP package candidates")
+	file := cmd.Flags().String("file", "", "install from a local release archive")
+	checksumFile := cmd.Flags().String("checksum-file", "", "use a detached SHA-256 sidecar for --file")
+	cmd.MarkFlagsMutuallyExclusive("file", "check-packages")
 	cmd.MarkFlagsMutuallyExclusive("check", "check-packages")
 	cmd.Flags().Bool("dry-run", false, "preview update without replacing the binary")
 	cmd.MarkFlagsMutuallyExclusive("dry-run", "check-packages")
 	release := cliRun(h, func(e *cliEnv, _ []string) error {
+		out, ok := e.out.(*os.File)
+		interactive := ok && term.IsTerminal(out.Fd()) && e.getenv("TERM") != "dumb"
+		ctx, stop := signal.NotifyContext(e.ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		e.prompter.Interruptible = true
 		u := &update.Updater{
-			HTTP:           e.http,
-			UI:             e.ui,
-			Prompter:       e.prompter,
-			BaseURL:        e.getenv("MEOW_BASE_URL"),
-			Ref:            e.getenv("MEOW_REF"),
-			Arch:           runtime.GOARCH,
-			BinDir:         filepath.Join(e.root, "usr/local/bin"),
-			CurrentVersion: buildinfo.Version,
-			DryRun:         e.dry,
-			Root:           e.root,
-			Runner:         e.runner,
+			File:                *file,
+			ChecksumFile:        *checksumFile,
+			HTTP:                e.http,
+			UI:                  e.ui,
+			Prompter:            e.prompter,
+			BaseURL:             e.getenv("MEOW_BASE_URL"),
+			Ref:                 e.getenv("MEOW_REF"),
+			Arch:                runtime.GOARCH,
+			Edition:             e.getenv("MEOW_EDITION"),
+			InteractiveDownload: interactive,
+			BinDir:              filepath.Join(e.root, "usr/local/bin"),
+			CurrentVersion:      buildinfo.Version,
+			DryRun:              e.dry,
+			Root:                e.root,
+			Runner:              e.runner,
 		}
-		return u.Run(e.ctx, *check)
+		return u.Run(ctx, *check)
 	})
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("file") && *file == "" {
+			return errors.New("--file requires a release archive path")
+		}
+		if cmd.Flags().Changed("checksum-file") && (*file == "" || *checksumFile == "") {
+			return errors.New("--checksum-file requires a sidecar path and --file")
+		}
 		if !*checkPackages {
 			return release(cmd, args)
 		}

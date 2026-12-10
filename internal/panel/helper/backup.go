@@ -58,7 +58,7 @@ var longRunning = map[string]bool{rpc.ActionBackupRun: true, rpc.ActionBackupRes
 
 // networkOnly actions do not mutate local stack configuration and skip
 // the action mutex (a slow remote must not stall other actions) but keep the default timeout.
-var networkOnly = map[string]bool{rpc.ActionPHPLegacy: true, rpc.ActionBackupRemoteList: true, rpc.ActionBackupRemoteDelete: true, rpc.ActionBackupTargetTest: true,
+var networkOnly = map[string]bool{rpc.ActionPackageStatus: true, rpc.ActionPackageCheck: true, rpc.ActionPHPPackages: true, rpc.ActionPHPLegacy: true, rpc.ActionBackupRemoteList: true, rpc.ActionBackupRemoteDelete: true, rpc.ActionBackupTargetTest: true,
 	// Public certificate metadata is read from atomically replaced files.
 	rpc.ActionCertGet: true,
 	// tools.* keep their own state (toolState) and must answer while a job runs.

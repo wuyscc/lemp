@@ -18,30 +18,33 @@ done
 mkdir -p /etc/meow-lemp /meow /var/lib/meow-lemp/acme
 groupadd -f meow-web
 
-SANDBOX_PROPS="
-  -p PrivateTmp=yes
-  -p ProtectSystem=strict
-  -p ProtectHome=tmpfs
-  -p ProtectKernelModules=yes
-  -p ProtectControlGroups=yes
-  -p ReadWritePaths=/meow /etc/meow-lemp /etc/logrotate.d -/var/lib/meow-lemp/acme
-"
+sandboxed() {
+  systemd-run --wait --pipe --collect --quiet \
+    -p PrivateTmp=yes \
+    -p ProtectSystem=strict \
+    -p ProtectHome=tmpfs \
+    -p ProtectKernelModules=yes \
+    -p ProtectControlGroups=yes \
+    -p 'ReadWritePaths=/meow /etc/meow-lemp /etc/logrotate.d -/var/lib/meow-lemp/acme' \
+    "$@"
+}
 
 # 1. Plain useradd inside the helper sandbox must fail.
-if systemd-run --wait --pipe --collect --quiet $SANDBOX_PROPS useradd --system s_direct_fail 2>/dev/null; then
+if sandboxed useradd --system s_direct_fail 2>/dev/null; then
   fail "plain useradd inside helper sandbox unexpectedly succeeded"
 else
   pass "plain useradd inside helper sandbox fails"
 fi
 
 # 2. meow isolation account add succeeds through systemd-run inside the sandbox.
-out=$(systemd-run --wait --pipe --collect --quiet $SANDBOX_PROPS \
+out=$(sandboxed \
   systemd-run --wait --pipe --collect --quiet /usr/local/bin/meow isolation account add proof.test 2>&1)
 rc=$?
 if [ $rc -eq 0 ] && id s_proof_test >/dev/null 2>&1; then
   pass "account add via systemd-run creates s_proof_test ($out)"
 else
   fail "account add via systemd-run failed (rc=$rc): $out"
+  journalctl -n 40 --no-pager
 fi
 
 # 3. Leave a file in host /tmp owned by s_proof_test.
@@ -53,7 +56,7 @@ else
 fi
 
 # 4. meow isolation account remove deletes the user and the host /tmp file.
-if systemd-run --wait --pipe --collect --quiet $SANDBOX_PROPS \
+if sandboxed \
   systemd-run --wait --pipe --collect --quiet /usr/local/bin/meow isolation account remove proof.test; then
   if ! id s_proof_test >/dev/null 2>&1; then
     pass "account remove via systemd-run deleted s_proof_test"

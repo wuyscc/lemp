@@ -141,14 +141,32 @@ for w in $WHAT; do
     fi
     ;;
   systemd)
-    (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -o "$OUT/meow" ./cmd/meow)
+    mkdir "$OUT/releases"
+    (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags "-s -w" -o "$OUT/meow" ./cmd/meow)
+    (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags "-s -w" -o "$OUT/meow-panel" ./cmd/meow-panel)
+    build dbsocket ./internal/panel/dbsocket
+    (cd "$OUT" && COPYFILE_DISABLE=1 tar -czf "releases/meowlemp-cli-linux-$ARCH.tar.gz" meow)
+    (cd "$OUT" && COPYFILE_DISABLE=1 tar -czf "releases/meowlemp-linux-$ARCH.tar.gz" meow meow-panel)
+    (cd "$OUT/releases" && for archive in *.tar.gz; do
+      if command -v sha256sum >/dev/null; then
+        sha256sum "$archive" >"$archive.sha256"
+      else
+        shasum -a 256 "$archive" >"$archive.sha256"
+      fi
+    done)
     docker build -q -t meow-verify-systemd "$ROOT/tests/real/systemd" >/dev/null
-    docker run -d --name "$P-systemd" --privileged --cgroupns=host \
+    docker run -d --name "$P-systemd" --network none --privileged --cgroupns=host \
       --tmpfs /tmp --tmpfs /run --tmpfs /run/lock \
       -v /sys/fs/cgroup:/sys/fs/cgroup:rw meow-verify-systemd >/dev/null
-    docker cp "$OUT/meow" "$P-systemd:/usr/local/bin/meow" >/dev/null
+    docker cp "$OUT/releases" "$P-systemd:/opt/releases" >/dev/null
+    docker cp "$OUT/dbsocket.test" "$P-systemd:/opt/dbsocket.test" >/dev/null
+    docker cp "$ROOT/testdata/env.json" "$P-systemd:/opt/env.json" >/dev/null
+    docker cp "$ROOT/tests/real/systemd/state.sh" "$P-systemd:/state.sh" >/dev/null
     docker cp "$ROOT/tests/real/systemd/check.sh" "$P-systemd:/check.sh" >/dev/null
     echo "--- systemd"
+    if ! docker exec "$P-systemd" sh /state.sh "$ARCH"; then
+      fails=$((fails + 1))
+    fi
     if ! docker exec "$P-systemd" sh /check.sh; then
       fails=$((fails + 1))
     fi

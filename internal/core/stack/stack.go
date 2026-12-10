@@ -338,17 +338,17 @@ func (s *Stack) Site() *site.Manager {
 		}
 	}
 	m := &site.Manager{
-		Runner:  s.opts.Runner,
-		UI:      s.opts.UI,
-		Distro:  s.Distro,
-		Layout:  s.Layout,
-		State:   s.opts.State,
-		Txn:     s.Txn(),
-		Env:     envVal,
-		PHPCfg:  s.PHPCfg(),
-		DB:      dbProv,
-		DBOwned: dbOwned,
-		Creds:   creds,
+		Runner:   s.opts.Runner,
+		UI:       s.opts.UI,
+		Distro:   s.Distro,
+		Layout:   s.Layout,
+		State:    s.opts.State,
+		Txn:      s.Txn(),
+		Env:      envVal,
+		PHPCfg:   s.PHPCfg(),
+		DB:       dbProv,
+		DBOwned:  dbOwned,
+		Creds:    creds,
 		Accounts: s.opts.Accounts,
 		Lookup:   s.opts.Lookup,
 	}

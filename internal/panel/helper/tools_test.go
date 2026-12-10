@@ -79,7 +79,7 @@ func newToolFix(t *testing.T, mod func(*Config)) *toolFix {
 		CredsStore:  store,
 		PHP:         []state.PHP{{Ver: "8.3"}, {Ver: "8.2"}},
 		DB:          state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"},
-		OwnedFile:   filepath.Join(base, "owned.json"),
+		OwnedFile:   filepath.Join(base, "state.db"),
 		Runner:      f.exec,
 		ToolRunner:  f.x.run,
 		ToolTimeout: 5 * time.Second,

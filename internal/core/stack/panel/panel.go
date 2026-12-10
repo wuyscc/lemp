@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"meow/internal/core/hostdb"
 	"meow/internal/core/render"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/login"
@@ -223,6 +224,9 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return err
 	}
+	if err := hostdb.ConfigurePanel(ctx, m.State.Root, unitDir, binPath, m.Runner); err != nil {
+		return err
+	}
 	adminSetup, err := m.initializeAdmin(ctx, adminUser, adminPass)
 	if err != nil {
 		return err
@@ -310,6 +314,9 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 		return err
 	}
 	if panelActive {
+		if _, err := m.Runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"try-restart", hostdb.DatabaseService}}); err != nil {
+			return err
+		}
 		if err := m.Svc.Restart(ctx, "meow-panel"); err != nil {
 			return err
 		}
@@ -541,12 +548,15 @@ func (m *Manager) Remove(ctx context.Context) error {
 	}
 
 	if m.Runner != nil {
-		_, _ = m.Runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"disable", "--now", "meow-panel", "meow-helper"}})
+		_, _ = m.Runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"disable", "--now", "meow-panel", "meow-helper", hostdb.DatabaseSocket, hostdb.DatabaseService}})
 	}
 	unitDir := m.unitDir()
 	for _, p := range []string{
 		filepath.Join(unitDir, "meow-panel.service"),
 		filepath.Join(unitDir, "meow-helper.service"),
+		filepath.Join(unitDir, hostdb.DatabaseService),
+		filepath.Join(unitDir, hostdb.DatabaseSocket),
+		filepath.Join(unitDir, hostdb.PanelDependency),
 		m.binPath(),
 	} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {

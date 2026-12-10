@@ -12,7 +12,6 @@ import (
 
 var forbiddenPrefixes = []string{
 	"github.com/gofiber/fiber",
-	"modernc.org/sqlite",
 	"filippo.io/age",
 	"github.com/minio/minio-go",
 	"github.com/pkg/sftp",

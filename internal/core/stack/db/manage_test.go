@@ -18,7 +18,7 @@ const testPass = "S3cret-Pa55word!"
 // mgmt returns a Server with a ledger seeded with shop/shop_db and app@localhost.
 func mgmt(t *testing.T, x fix, engine string) (Server, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "db-owned.json")
+	path := filepath.Join(t.TempDir(), "state.db")
 	if err := SaveOwned(path, Owned{DBs: []string{"shop", "shop_db"}, Users: []string{"app@localhost", "app@127.0.0.1"}}); err != nil {
 		t.Fatal(err)
 	}

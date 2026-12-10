@@ -15,7 +15,7 @@ The panel adopts the installer's layout: sites made by either tool appear in bot
 | `/etc/letsencrypt/` | certbot | `live/DOMAIN/{fullchain,privkey}.pem` (symlinks into `archive/`), `renewal/`, `renewal-hooks/deploy/meow-lemp-nginx.sh` |
 | PHP ini `99-lemp.ini` (install), `99-meow-user.ini` (`meow php set`), `98-lemp-tuning.ini` | installer | the panel's `/php` page writes `zz-meow-panel.ini`, which loads last and therefore wins over `meow php set` for the keys both set |
 | PHP-FPM pools | installer: the distro's shared `www` pool (`distro_php_sock`) | panel: one pool per site `lemp-DOMAIN.conf` with socket `<sock_dir>/lemp-DOMAIN-phpNN.sock` |
-| `/var/lib/meow-panel/panel.db`, `<nginx>/lemp-certs/`, `/var/lib/lemp/*` | panel | sites table, uploaded certificates, sessions, DB ownership |
+| `/var/lib/lemp/meow-db/state.db`, `<nginx>/lemp-certs/`, `/var/lib/lemp/*` | CLI, helper, panel | site isolation, uploaded certificates, sessions, DB ownership |
 
 ## Vhost file format (`conf.d/DOMAIN.conf`)
 
@@ -62,7 +62,7 @@ Apart from that editor, the panel never touches other files in `conf.d` (`00-lem
 
 ## Import (`site.scan`, `GET /sites/importable`, `POST /sites/import`)
 
-`site.scan` is read-only: every `conf.d/DOMAIN.conf` with the installer header, a site type, no panel marker, and a registered isolated site in `/etc/meow-lemp/sites.json`. A site is importable when its document root is inside `/meow/DOMAIN/public_html` and its PHP version is installed.
+`site.scan` is read-only: every `conf.d/DOMAIN.conf` with the installer header, a site type, no panel marker, and a registered isolated site in the shared SQLite isolation registry. A site is importable when its document root is inside `/meow/DOMAIN/public_html` and its PHP version is installed.
 
 Importing creates a `sites` row (PHP version, document root, HTTPS flag from `listen 443 ssl`) with `imported = 1` and writes nothing. The installer's vhost keeps working as is, on the installer's shared FPM pool. Redirects, basic auth and custom directives are not parsed. The first save re-renders the vhost in the panel format with a per-site pool: custom nginx directives, redirects and basic auth of the installer's vhost are replaced (no merging; the UI warns before). A failed first save leaves the installer's vhost in place. Deleting or disabling an imported site removes its vhost, like `meow site remove`.
 

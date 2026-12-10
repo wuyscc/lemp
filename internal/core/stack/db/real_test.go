@@ -45,7 +45,7 @@ func realDB(t *testing.T) Server {
 	if _, err := exec.LookPath(s.Client()); err != nil {
 		t.Skip(s.Client() + " not on PATH")
 	}
-	l, err := NewLedger(filepath.Join(t.TempDir(), "db-owned.json"))
+	l, err := NewLedger(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

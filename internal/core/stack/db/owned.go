@@ -2,21 +2,25 @@ package db
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"syscall"
+
+	"meow/internal/core/hostdb"
 )
 
 // OwnedFile is where the databases and accounts created through meow (CLI,
-// panel helper, Provision) are recorded. Fixed by the callers, never taken
+// panel helper, Provision) are recorded. The path is fixed by the callers, never taken
 // from env or requests.
-const OwnedFile = "/var/lib/lemp/db-owned.json"
+const OwnedFile = hostdb.Path
 
 // Owned lists what meow created. Users are "name@host".
 type Owned struct {
@@ -37,10 +41,18 @@ func (o *Owned) Remove(list *[]string, v string) {
 	*list = slices.DeleteFunc(*list, func(x string) bool { return x == v })
 }
 
-// LoadOwned reads the ownership file. A missing file is empty; anything that
-// is not a regular file owned by the caller's euid with no group/other
-// access, or does not parse strictly, is an error.
+// LoadOwned reads one consistent snapshot from the shared SQLite ledger.
 func LoadOwned(path string) (Owned, error) {
+	conn, err := hostdb.OpenRegistry(path)
+	if conn == nil {
+		return Owned{DBs: []string{}, Users: []string{}}, err
+	}
+	defer conn.Close()
+	return readOwned(conn)
+}
+
+// LoadLegacyOwned reads the pre-SQLite registry during cutover.
+func LoadLegacyOwned(path string) (Owned, error) {
 	o := Owned{DBs: []string{}, Users: []string{}}
 	fi, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -59,52 +71,20 @@ func LoadOwned(path string) (Owned, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&o); err != nil || dec.More() || o.DBs == nil || o.Users == nil {
+	if err := dec.Decode(&o); err != nil || dec.Decode(new(any)) != io.EOF || o.DBs == nil || o.Users == nil {
 		return o, fmt.Errorf("helper: %s is corrupt", path)
 	}
 	return o, nil
 }
 
-// SaveOwned writes o atomically (temp file 0600 + fsync + rename).
+// SaveOwned replaces the recorded databases and users in one transaction.
 func SaveOwned(path string, o Owned) error {
-	b, err := json.Marshal(o)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	_, err = f.Write(b)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
-	}
-	return err
+	return (&Ledger{Path: path}).Update(func(current *Owned) { *current = o })
 }
 
-// Ledger is the ownership file as seen by one process. It re-reads the file
-// on every use, so the CLI and the helper (separate processes) see each
-// other's changes. Update is an atomic read-modify-write: a process-local
-// mutex serialises goroutines and an advisory flock on the ledger's directory
-// serialises processes (and Ledger instances). The lock is taken on the
-// directory, not on the file (which is replaced by rename on every save) and
-// not on a sibling lock file (which would be a leftover in the directory).
-// Without it two writers could lose an entry, or a stale write could bring
-// back a removed one so a later same-name create wrongly looks owned.
-type Ledger struct {
-	Path string
-	mu   sync.Mutex
-}
+// Ledger represents the ownership table shared by CLI and helper processes.
+// Each write starts an immediate SQLite transaction before reading the ledger.
+type Ledger struct{ Path string }
 
 // NewLedger checks that path is loadable (missing is fine) and returns the Ledger.
 func NewLedger(path string) (*Ledger, error) {
@@ -114,45 +94,31 @@ func NewLedger(path string) (*Ledger, error) {
 	return &Ledger{Path: path}, nil
 }
 
-// lockDir takes the exclusive cross-process lock; the returned func releases it.
-func (l *Ledger) lockDir() (func(), error) {
-	d, err := os.Open(filepath.Dir(l.Path))
-	if err != nil {
-		return nil, err
-	}
-	for {
-		err = syscall.Flock(int(d.Fd()), syscall.LOCK_EX)
-		if !errors.Is(err, syscall.EINTR) {
-			break
-		}
-	}
-	if err != nil {
-		d.Close()
-		return nil, err
-	}
-	return func() { d.Close() }, nil // closing drops the flock
-}
-
-// Snapshot returns the current content (one consistent read; saves are
-// atomic renames, so no lock is needed).
 func (l *Ledger) Snapshot() (Owned, error) { return LoadOwned(l.Path) }
 
-// Update applies change to the freshly loaded content and saves it, atomically
-// with respect to every other Update on this path.
 func (l *Ledger) Update(change func(*Owned)) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	unlock, err := l.lockDir()
+	if err := hostdb.InitializeAt(context.Background(), l.Path); err != nil {
+		return err
+	}
+	conn, err := hostdb.Open(l.Path, false)
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	o, err := LoadOwned(l.Path)
+	defer conn.Close()
+	tx, err := conn.Begin()
 	if err != nil {
 		return err
 	}
-	change(&o)
-	return SaveOwned(l.Path, o)
+	defer tx.Rollback()
+	owned, err := readOwned(tx)
+	if err != nil {
+		return err
+	}
+	change(&owned)
+	if err := WriteOwned(tx, owned); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Owns refuses a database or account that was not created through meow.
@@ -227,4 +193,47 @@ func (d *DryLedger) Owns(db, user, host string) error {
 	defer d.mu.Unlock()
 	m := Owned{DBs: append(slices.Clone(o.DBs), d.assumed.DBs...), Users: append(slices.Clone(o.Users), d.assumed.Users...)}
 	return m.owns(db, user, host)
+}
+
+type ownedReader interface {
+	Query(string, ...any) (*sql.Rows, error)
+}
+
+func readOwned(conn ownedReader) (Owned, error) {
+	out := Owned{DBs: []string{}, Users: []string{}}
+	rows, err := conn.Query("SELECT kind, name FROM owned_resources ORDER BY rowid")
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, name string
+		if err := rows.Scan(&kind, &name); err != nil {
+			return out, err
+		}
+		if kind == "database" {
+			out.DBs = append(out.DBs, name)
+		} else {
+			out.Users = append(out.Users, name)
+		}
+	}
+	return out, rows.Err()
+}
+
+// WriteOwned replaces the ledger inside the caller's transaction.
+func WriteOwned(tx *sql.Tx, o Owned) error {
+	if _, err := tx.Exec("DELETE FROM owned_resources"); err != nil {
+		return err
+	}
+	for _, group := range []struct {
+		kind  string
+		names []string
+	}{{"database", o.DBs}, {"user", o.Users}} {
+		for _, name := range group.names {
+			if _, err := tx.Exec("INSERT INTO owned_resources (kind, name) VALUES (?, ?)", group.kind, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

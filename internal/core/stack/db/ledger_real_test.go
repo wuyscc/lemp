@@ -1,6 +1,6 @@
 package db
 
-// Cross-process check of the ledger's directory flock on a real Linux
+// Cross-process check of the SQLite ownership ledger on a real Linux
 // filesystem: several processes (this test binary re-executed) and
 // goroutines with their own Ledger race read-modify-writes on one file. It
 // runs only with MEOW_REAL_LEDGER=1 (tests/real/run.sh sets it inside the
@@ -70,7 +70,7 @@ func TestRealLedgerChild(t *testing.T) {
 // came back.
 func race(t *testing.T, locked bool) (missing, resurrected int) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "db-owned.json")
+	path := filepath.Join(t.TempDir(), "state.db")
 	seed := Owned{DBs: []string{}, Users: []string{}}
 	for i := 0; i < raceSeeds; i++ {
 		seed.DBs = append(seed.DBs, "seed_"+strconv.Itoa(i))
@@ -126,7 +126,7 @@ func race(t *testing.T, locked bool) (missing, resurrected int) {
 			resurrected++
 		}
 	}
-	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".db-owned.json.tmp-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".state-*")); len(left) != 0 {
 		t.Fatalf("temp files left: %v", left)
 	}
 	return missing, resurrected

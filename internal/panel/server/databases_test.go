@@ -49,7 +49,7 @@ func newDBEnv(t *testing.T) *dbEnv {
 	t.Helper()
 	se := newSiteEnv(t)
 	x := &sqlExec{}
-	ownedFile := filepath.Join(t.TempDir(), "db-owned.json")
+	ownedFile := filepath.Join(t.TempDir(), "state.db")
 	srv, err := helper.New(helper.Config{DB: state.DB{Engine: "mariadb", Service: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"},
 		OwnedFile: ownedFile, Runner: x})
 	if err != nil {

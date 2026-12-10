@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -39,7 +40,7 @@ func TestMigrateDBUsersByHostKeepsExistingGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := migrations.ReadFile("migrations/003_databases.sql")
+	old, err := os.ReadFile("../../core/hostdb/migrations/003_databases.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

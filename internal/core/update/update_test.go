@@ -595,8 +595,20 @@ func TestRunInstallCLIAndFull(t *testing.T) {
 		if err := up.Run(ctx, false); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out.String(), "meow-lemp updated") {
-			t.Fatalf("unexpected output: %q", out.String())
+		transcript := out.String()
+		for _, stage := range []string{
+			"Checking for a meow release", "Update available", "Downloading", "Downloaded 100%",
+			"Verifying checksum", "Checksum verified", "Extracting binaries", "Installing binaries",
+			"Finalizing server update", "meow-lemp updated",
+		} {
+			_, rest, found := strings.Cut(transcript, stage)
+			if !found {
+				t.Fatalf("missing stage %q in transcript: %s", stage, out.String())
+			}
+			transcript = rest
+		}
+		if strings.ContainsAny(out.String(), "\r\x1b") {
+			t.Fatalf("redirected output contains terminal controls: %q", out.String())
 		}
 		info, err := os.Lstat(meowPath)
 		if err != nil {

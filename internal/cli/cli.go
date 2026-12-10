@@ -79,6 +79,7 @@ func NewRootWith(stdout, stderr io.Writer, host Host) *cobra.Command {
 		newSecretCmd(h),
 		newVersionsCmd(h),
 		newUpdateCmd(h),
+		newBackupCmd(h),
 		newVerifyCmd(h),
 		newStatusCmd(h),
 		newDashboardCmd(h),

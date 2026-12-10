@@ -1,10 +1,7 @@
 import { pageRequest } from '#lib/page-request.js';
 import type { PageLoadEvent } from './$types';
-import { listSites } from '#lib/api/sites.js';
+import { loadSelectedSite } from '#lib/site-selection.svelte.js';
 
-async function getPage({ fetch }: PageLoadEvent) {
-	const sites = await listSites('per_page=100&sort=domain', fetch);
-	return { sites: sites.data };
-}
-
-export const load = (event: PageLoadEvent) => ({ request: pageRequest(getPage(event)) });
+export const load = ({ fetch, url }: PageLoadEvent) => ({
+	request: pageRequest(loadSelectedSite(fetch, url.searchParams.get('site')))
+});

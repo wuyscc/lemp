@@ -1,7 +1,7 @@
 import { pageRequest } from '#lib/page-request.js';
 import type { PageLoadEvent } from './$types';
 import { listCerts, PER_PAGE } from '#lib/api/certs.js';
-import { listSites } from '#lib/api/sites.js';
+import { loadSiteOptions } from '#lib/site-selection.svelte.js';
 
 async function getPage({ fetch, url }: PageLoadEvent) {
 	const p = url.searchParams;
@@ -12,9 +12,9 @@ async function getPage({ fetch, url }: PageLoadEvent) {
 	const [list, sites] = await Promise.all([
 		listCerts(qs.toString(), fetch),
 		// Only active sites have a vhost, which issuing and uploading require.
-		listSites('per_page=100&sort=domain&filter[status]=active', fetch)
+		loadSiteOptions(fetch, true)
 	]);
-	return { certs: list.data, meta: list.meta, domains: sites.data.map((s) => s.domain) };
+	return { certs: list.data, meta: list.meta, sites };
 }
 
 export const load = (event: PageLoadEvent) => ({ request: pageRequest(getPage(event)) });

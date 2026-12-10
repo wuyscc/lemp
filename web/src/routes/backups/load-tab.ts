@@ -1,6 +1,6 @@
 import { listBackupJobs, listBackupRuns, listBackupTargets, PER_PAGE } from '#lib/api/backups.js';
 import { listDatabases } from '#lib/api/databases.js';
-import { listSites } from '#lib/api/sites.js';
+import { loadSiteOptions } from '#lib/site-selection.svelte.js';
 
 export async function loadBackupTab(fetch: typeof globalThis.fetch, p: URLSearchParams, tab: 'jobs' | 'runs' | 'targets') {
 	if (tab === 'targets') {
@@ -13,15 +13,15 @@ export async function loadBackupTab(fetch: typeof globalThis.fetch, p: URLSearch
 		if (p.get('site')) qs.set('filter[site]', p.get('site')!);
 		const [runs, sites] = await Promise.all([
 			listBackupRuns(qs.toString(), fetch),
-			listSites('per_page=100&sort=domain', fetch)
+			loadSiteOptions(fetch)
 		]);
-		return { tab, runs: runs.data, meta: runs.meta, sites: sites.data };
+		return { tab, runs: runs.data, meta: runs.meta, sites };
 	}
 	const [jobs, sites, dbs, targets] = await Promise.all([
 		listBackupJobs('per_page=100&sort=domain', fetch),
-		listSites('per_page=100&sort=domain', fetch),
+		loadSiteOptions(fetch),
 		listDatabases('per_page=100&sort=name', fetch),
 		listBackupTargets('per_page=100&sort=name', fetch)
 	]);
-	return { tab, jobs: jobs.data, sites: sites.data, databases: dbs.data.map((d) => d.name), targets: targets.data };
+	return { tab, jobs: jobs.data, sites, databases: dbs.data.map((d) => d.name), targets: targets.data };
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SitePicker from '#lib/components/SitePicker.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
@@ -33,7 +34,7 @@
 	} from '#lib/api/backups.js';
 	import { RUN_STATUS_DOT } from '#lib/status.js';
 	import type { SystemRules } from '#lib/api/rules.js';
-	import type { Site } from '#lib/api/sites.js';
+	import type { SiteSelectionPage } from '#lib/site-selection.svelte.js';
 
 	let {
 		jobs,
@@ -44,7 +45,7 @@
 		createOpen = $bindable(false)
 	}: {
 		jobs: BackupJob[];
-		sites: Site[];
+		sites: SiteSelectionPage;
 		databases: string[];
 		targets: BackupTarget[];
 		rules: SystemRules;
@@ -91,7 +92,7 @@
 		jobError = '';
 		const v = j
 			? { site_id: j.site_id, schedule: j.schedule, keep_last: j.keep_last, keep_days: j.keep_days, databases: [...j.databases], encrypted: j.encrypted, passphrase: '', target_id: j.target_id, keep_local: j.keep_local, enabled: j.enabled }
-			: { ...initial, site_id: sites[0]?.id ?? 0 };
+			: { ...initial, site_id: sites.items[0]?.id ?? 0 };
 		reset({ data: v });
 		preset = PRESETS.some((p) => p.value === v.schedule) ? v.schedule : CUSTOM;
 		jobOpen = true;
@@ -181,8 +182,8 @@
 
 {#if jobs.length === 0}
 	<div class="border bg-card p-8 text-center">
-		<p class="text-sm">{sites.length === 0 ? 'Create a site first.' : 'No backup jobs yet.'}</p>
-		{#if sites.length > 0}<Button onclick={() => openJob(null)} class="mt-4 h-9 {btn}"><Plus />Add job</Button>{/if}
+		<p class="text-sm">{sites.items.length === 0 ? 'Create a site first.' : 'No backup jobs yet.'}</p>
+		{#if sites.items.length > 0}<Button onclick={() => openJob(null)} class="mt-4 h-9 {btn}"><Plus />Add job</Button>{/if}
 	</div>
 {:else}
 	<div class="border bg-card">
@@ -248,11 +249,7 @@
 <Modal bind:open={jobOpen} title={editing ? `Edit backup job · ${editing.domain}` : 'Add backup job'}>
 	<form method="POST" use:enhance novalidate class="grid gap-4">
 		<Field id="job-site" label="Site" error={$errors.site_id}>
-			<NativeSelect id="job-site" class="w-full" disabled={editing !== null} bind:value={$form.site_id} aria-invalid={$errors.site_id ? 'true' : undefined}>
-				{#each sites as s}<option value={s.id}>{s.domain}</option>{/each}
-				<!-- The lists are capped at 100 rows: keep an option for what this job already uses. -->
-				{#if editing && !sites.some((s) => s.id === editing?.site_id)}<option value={editing.site_id}>{editing.domain}</option>{/if}
-			</NativeSelect>
+			<SitePicker id="job-site" initial={sites} value={$form.site_id} onpick={(v) => ($form.site_id = Number(v))} disabled={editing !== null} selectedLabel={editing?.domain} invalid={!!$errors.site_id} />
 		</Field>
 		<Field id="job-preset" label="Schedule" error={$errors.schedule} hint={preview}>
 			<NativeSelect id="job-preset" class="w-full" value={preset} onchange={(e) => onPreset(e.currentTarget.value)}>

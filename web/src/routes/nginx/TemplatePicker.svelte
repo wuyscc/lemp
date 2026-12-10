@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SitePicker from '#lib/components/SitePicker.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { onMount } from 'svelte';
@@ -8,7 +9,7 @@
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
 	import { requestError } from '#lib/errors.js';
 	import { initialValues, previewSnippet, type SnippetInfo, type SnippetPreview } from '#lib/api/nginx.js';
-	import type { Site } from '#lib/api/sites.js';
+	import type { SiteSelectionPage } from '#lib/site-selection.svelte.js';
 	import { checkSnippetVars } from '#lib/schemas/nginx.js';
 
 	let {
@@ -18,7 +19,7 @@
 		oninsert
 	}: {
 		catalogue: SnippetInfo[];
-		sites: Site[];
+		sites: SiteSelectionPage;
 		hasCurrent: boolean;
 		oninsert: (snippet: string) => void;
 	} = $props();
@@ -35,7 +36,7 @@
 
 	let pickName = $state('');
 	// svelte-ignore state_referenced_locally
-	let pickDomain = $state(sites[0]?.domain ?? 'example.com');
+	let pickDomain = $state(sites.items[0]?.domain ?? 'example.com');
 	let pickValues = $state<Record<string, string>>({});
 	let pickErrors = $state<Record<string, string>>({});
 	let pickError = $state('');
@@ -84,10 +85,7 @@
 				</NativeSelect>
 			</Field>
 			<Field id="ng-dom" label="Render for site" hint="The site name is used in the preview.">
-				<NativeSelect id="ng-dom" class="w-full" bind:value={pickDomain}>
-					{#each sites as s (s.id)}<option value={s.domain}>{s.domain}</option>{/each}
-					{#if sites.length === 0}<option value="example.com">example.com</option>{/if}
-				</NativeSelect>
+				<SitePicker id="ng-dom" initial={sites} byDomain value={pickDomain} onpick={(v) => (pickDomain = v)} />
 			</Field>
 		</div>
 		{#if picked}

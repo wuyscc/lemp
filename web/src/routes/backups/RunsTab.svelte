@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SitePicker from '#lib/components/SitePicker.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
@@ -32,7 +33,7 @@
 	} from '#lib/api/backups.js';
 	import { RUN_STATUS_DOT } from '#lib/status.js';
 	import type { BackupRules } from '#lib/api/rules.js';
-	import type { Site } from '#lib/api/sites.js';
+	import type { SiteSelectionPage } from '#lib/site-selection.svelte.js';
 
 	let {
 		runs,
@@ -42,7 +43,7 @@
 		ongo, params
 	}: {
 		runs: BackupRun[];
-		sites: Site[];
+		sites: SiteSelectionPage;
 		meta: Meta;
 		backupRules: BackupRules;
 		params: URLSearchParams;
@@ -113,10 +114,7 @@
 <div class="flex flex-wrap items-end gap-3 pb-4">
 	<div class="grid gap-1.5">
 		<label for="f-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<NativeSelect id="f-site" class="w-48" value={params.get('site') ?? ''} onchange={(e) => ongo({ site: e.currentTarget.value || null })}>
-			<option value="">All</option>
-			{#each sites as s}<option value={String(s.id)}>{s.domain}</option>{/each}
-		</NativeSelect>
+		<SitePicker id="f-site" initial={sites} value={params.get('site') ?? ''} emptyLabel="All" onpick={(v) => ongo({ site: v || null })} />
 	</div>
 	<div class="grid gap-1.5">
 		<label for="f-status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>

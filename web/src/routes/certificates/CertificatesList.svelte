@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SitePicker from '#lib/components/SitePicker.svelte';
 	import { untrack } from 'svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -246,10 +247,7 @@
 <Modal bind:open={issueOpen} title="Issue Let's Encrypt certificate">
 	<form method="POST" use:iEnhance novalidate class="grid gap-4">
 		<Field id="issue-domain" label="Domain" error={$iErrors.domain} hint="Active sites only. DNS must point here and port 80 must be reachable.">
-			<NativeSelect id="issue-domain" class="w-full" bind:value={$iForm.domain} aria-invalid={$iErrors.domain ? 'true' : undefined} aria-describedby="issue-domain-hint{$iErrors.domain ? ' issue-domain-err' : ''}">
-				<option value="">Select a site</option>
-				{#each data.domains as d}<option value={d}>{d}</option>{/each}
-			</NativeSelect>
+			<SitePicker id="issue-domain" initial={data.sites} byDomain value={$iForm.domain} emptyLabel="Select a site" onpick={(v) => ($iForm.domain = v)} invalid={!!$iErrors.domain} describedby="issue-domain-hint{$iErrors.domain ? ' issue-domain-err' : ''}" />
 		</Field>
 		<Field id="issue-email" label="Contact email" error={$iErrors.email} hint="Used by Let's Encrypt for expiry notices.">
 			<Input id="issue-email" type="email" bind:value={$iForm.email} autocomplete="email" spellcheck="false" aria-invalid={$iErrors.email ? 'true' : undefined} aria-describedby="issue-email-hint{$iErrors.email ? ' issue-email-err' : ''}" />
@@ -265,10 +263,7 @@
 <Modal bind:open={uploadOpen} title="Upload certificate">
 	<form method="POST" use:uEnhance novalidate class="grid gap-4">
 		<Field id="up-domain" label="Domain" error={$uErrors.domain}>
-			<NativeSelect id="up-domain" class="w-full" bind:value={$uForm.domain} aria-invalid={$uErrors.domain ? 'true' : undefined} aria-describedby={$uErrors.domain ? 'up-domain-err' : undefined}>
-				<option value="">Select a site</option>
-				{#each data.domains as d}<option value={d}>{d}</option>{/each}
-			</NativeSelect>
+			<SitePicker id="up-domain" initial={data.sites} byDomain value={$uForm.domain} emptyLabel="Select a site" onpick={(v) => ($uForm.domain = v)} invalid={!!$uErrors.domain} describedby={$uErrors.domain ? 'up-domain-err' : undefined} />
 		</Field>
 		<Field id="up-cert" label="Certificate chain (PEM)" error={$uErrors.cert} hint="Leaf first, then intermediates.">
 			<Textarea id="up-cert" bind:value={$uForm.cert} rows={6} spellcheck="false" autocomplete="off" class="font-mono text-xs" aria-invalid={$uErrors.cert ? 'true' : undefined} aria-describedby="up-cert-hint{$uErrors.cert ? ' up-cert-err' : ''}" />

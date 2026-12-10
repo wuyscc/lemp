@@ -1,4 +1,6 @@
 <script lang="ts">
+	import SitePicker from '#lib/components/SitePicker.svelte';
+	import type { SiteSelectionPage } from '#lib/site-selection.svelte.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
@@ -17,7 +19,7 @@
 	 * Run dialog generated from a tool's argument list (GET /tools). `sites` are the domains offered for
 	 * tools that need an existing site. Starting a job navigates to its page.
 	 */
-	let { tool = $bindable(), sites, siteRules }: { tool: Tool | null; sites: string[]; siteRules: SiteRules } = $props();
+	let { tool = $bindable(), sites, siteRules }: { tool: Tool | null; sites: SiteSelectionPage; siteRules: SiteRules } = $props();
 
 	let f = $state<ToolForm>(emptyToolForm());
 	let errors = $state<Record<string, string>>({});
@@ -76,10 +78,7 @@
 				{#if a.type === 'domain'}
 					<Field id="t-domain" label={a.label} error={errors.domain} hint={a.help}>
 						{#if tool.site === 'existing'}
-							<NativeSelect id="t-domain" class="w-full" bind:value={f.domain} aria-invalid={errors.domain ? 'true' : undefined}>
-								<option value="">Choose a site</option>
-								{#each sites as d}<option value={d}>{d}</option>{/each}
-							</NativeSelect>
+							<SitePicker id="t-domain" initial={sites} byDomain value={f.domain} emptyLabel="Select a site" onpick={(v) => (f.domain = v)} invalid={!!errors.domain} />
 						{:else}
 							<Input id="t-domain" bind:value={f.domain} placeholder="example.com" autocomplete="off" spellcheck="false" aria-invalid={errors.domain ? 'true' : undefined} />
 						{/if}

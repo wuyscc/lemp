@@ -41,7 +41,7 @@
 <svelte:document onvisibilitychange={() => (visible = !document.hidden)} />
 
 {#if backup.tab === 'jobs'}
-	<Button onclick={() => (createOpen = true)} disabled={backup.sites.length === 0} class="mb-3"><Plus />Add job</Button>
+	<Button onclick={() => (createOpen = true)} disabled={backup.sites.items.length === 0} class="mb-3"><Plus />Add job</Button>
 	<JobsTab jobs={backup.jobs} sites={backup.sites} databases={backup.databases} targets={backup.targets} {rules} bind:createOpen />
 {:else if backup.tab === 'runs'}
 	<RunsTab runs={backup.runs} sites={backup.sites} meta={backup.meta} backupRules={rules.backup} {ongo} {params} />

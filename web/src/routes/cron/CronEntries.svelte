@@ -1,4 +1,5 @@
 <script lang="ts">
+	import SitePicker from '#lib/components/SitePicker.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -121,14 +122,12 @@
 	{#if data.site}<Button onclick={() => openEdit(null)} disabled={data.entries.length >= cronRules.max_entries} class="h-9 {btn}"><Plus />Add job</Button>{/if}
 </PageHeader>
 
-{#if data.sites.length === 0}
+{#if data.sites.items.length === 0}
 	<div class="border bg-card p-8 text-center text-sm">No sites yet. <a href="/sites" class="text-primary hover:underline">Create a site</a> first.</div>
 {:else}
 	<div class="grid max-w-sm gap-1.5 pb-4">
 		<label for="cron-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<NativeSelect id="cron-site" class="w-full" value={data.site?.id ?? ''} onchange={(e) => pick(e.currentTarget.value)}>
-			{#each data.sites as s (s.id)}<option value={s.id}>{s.domain}</option>{/each}
-		</NativeSelect>
+		<SitePicker id="cron-site" initial={data.sites} value={data.site?.id ?? ''} selectedLabel={data.site?.domain} onpick={pick} />
 	</div>
 
 	{#if toggleError}<Alert.Root variant="destructive" class="mb-3">{toggleError}</Alert.Root>{/if}

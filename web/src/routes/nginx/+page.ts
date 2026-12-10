@@ -1,13 +1,13 @@
 import { pageRequest } from '#lib/page-request.js';
 import type { PageLoadEvent } from './$types';
 import { listNginxFiles, listSnippets } from '#lib/api/nginx.js';
-import { listSites } from '#lib/api/sites.js';
+import { loadSiteOptions } from '#lib/site-selection.svelte.js';
 
 async function getPage({ fetch }: PageLoadEvent) {
 	const [files, catalogue, sites] = await Promise.all([
-		listNginxFiles(fetch), listSnippets(fetch), listSites('per_page=100&sort=domain', fetch)
+		listNginxFiles(fetch), listSnippets(fetch), loadSiteOptions(fetch)
 	]);
-	return { files, catalogue, sites: sites.data };
+	return { files, catalogue, sites };
 }
 
 export const load = (event: PageLoadEvent) => ({ request: pageRequest(getPage(event)) });

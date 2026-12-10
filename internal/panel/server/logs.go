@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -46,8 +47,8 @@ func (l *logs) list(c fiber.Ctx) error {
 
 // logID rejects ids the helper could never have issued.
 func logID(c fiber.Ctx) (string, error) {
-	id := c.Params("id")
-	if !rpc.LogIDRe.MatchString(id) {
+	id, err := url.PathUnescape(c.Params("id"))
+	if err != nil || !rpc.LogIDRe.MatchString(id) {
 		return "", api.Err(fiber.StatusNotFound, "not_found", "log not found")
 	}
 	return id, nil

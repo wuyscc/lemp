@@ -204,15 +204,17 @@ func TestLogsListAndTail(t *testing.T) {
 	if code, l := lines("/api/v1/logs/nginx-access?lines=99999"); code != 200 || len(l) != 3 {
 		t.Fatalf("cap: %d %v", code, l)
 	}
-	if code, _ := lines("/api/v1/logs/site:example.com:error"); code != 200 {
-		t.Fatalf("site log %d", code)
+	for _, id := range []string{"site:example.com:error", "site%3Aexample.com%3Aerror"} {
+		if code, l := lines("/api/v1/logs/" + id); code != 200 || len(l) != 1 || l[0] != "site err" {
+			t.Fatalf("site log %s: %d %v", id, code, l)
+		}
 	}
 	for _, u := range []string{"/api/v1/logs/nginx-access?lines=abc", "/api/v1/logs/nginx-access?lines=0", "/api/v1/logs/nginx-access?q=" + strings.Repeat("a", 101)} {
 		if code, _ := lines(u); code != 422 {
 			t.Errorf("%s: %d", u, code)
 		}
 	}
-	for _, u := range []string{"/api/v1/logs/nope", "/api/v1/logs/UPPER", "/api/v1/logs/%2Fetc%2Fpasswd", "/api/v1/logs/..%2F..%2Fetc%2Fpasswd", "/api/v1/logs/site:..:access"} {
+	for _, u := range []string{"/api/v1/logs/nope", "/api/v1/logs/UPPER", "/api/v1/logs/%2Fetc%2Fpasswd", "/api/v1/logs/..%2F..%2Fetc%2Fpasswd", "/api/v1/logs/site:..:access", "/api/v1/logs/site%253Aexample.com%253Aerror", "/api/v1/logs/%00"} {
 		if code, _ := lines(u); code != 404 {
 			t.Errorf("%s: %d", u, code)
 		}
@@ -261,6 +263,31 @@ func TestLogStream(t *testing.T) {
 	if strings.Contains(body, "old") {
 		t.Errorf("stream replayed existing lines: %q", body)
 	}
+	// Site logs work with both raw IDs and the browser's encoded IDs.
+	paths, _ := isolation.PathsFor(filepath.Dir(se.www), "example.com")
+	if err := os.MkdirAll(paths.NginxLogs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(paths.NginxLogs, "error.log"), []byte("site err\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := isolation.RegistryAt(filepath.Dir(se.www)).Put(isolation.Entry{Domain: "example.com", ID: "00112233", User: "s_example_com", UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"site:example.com:error", "site%3Aexample.com%3Aerror"} {
+		req := httptest.NewRequest("GET", "/api/v1/logs/"+id+"/stream", nil)
+		req.Header.Set("Cookie", "lemp_session="+se.tok)
+		res, err := se.app.Test(req, fiber.TestConfig{Timeout: 5 * time.Second, FailOnTimeout: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 200 || !strings.Contains(string(b), "event: ready") {
+			t.Fatalf("site stream %s: %d %s (%v)", id, res.StatusCode, b, err)
+		}
+	}
+
 	// Unknown log: normal 404 envelope, no stream.
 	if res, _ := do(t, se.app, "GET", "/api/v1/logs/nope/stream", "", se.tok, true); res.StatusCode != 404 {
 		t.Fatalf("%d", res.StatusCode)

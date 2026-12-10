@@ -105,6 +105,7 @@ const (
 	CodePHPTestFailed   = "php_test_failed" // php-fpm -t rejected the config; rolled back
 	CodeDBExists        = "db_exists"       // database or user already exists on the server
 	CodeDBFailed        = "db_failed"       // DB client failed; message is "ERROR <n> (<state>)" or the exit status only
+	CodeDBDropUnknown   = "db_drop_unknown" // connection failed before the drop outcome could be confirmed
 	CodeCertInvalid     = "cert_invalid"    // uploaded/issued cert or key rejected; Field is "cert" or "key"
 	CodeACMEFailed      = "acme_failed"     // message is one of the ACMEReason* tokens
 	CodeBusy            = "busy"            // another long-running operation is still in flight
@@ -496,6 +497,14 @@ type DBListResult struct {
 	Databases []DBListDatabase `json:"databases"`
 	Users     []DBListUser     `json:"users"`
 	Grants    []DBListGrant    `json:"grants"`
+	Ownership *DBOwnership     `json:"ownership,omitempty"`
+}
+
+// DBOwnership includes names missing from the live inventory. A panel can
+// use it to reconcile a deletion whose helper response was lost.
+type DBOwnership struct {
+	Databases []string `json:"databases"`
+	Users     []string `json:"users"`
 }
 
 type DBListDatabase struct {

@@ -1,0 +1,163 @@
+package server
+
+import (
+	"io"
+	"net"
+	"reflect"
+	"strings"
+	"testing"
+
+	"meow/internal/core/stack/db"
+	"meow/internal/panel/helper/rpc"
+)
+
+func TestRegistryDeleteRecoversAfterRowWriteFails(t *testing.T) {
+	for _, tc := range []struct {
+		table, route, confirm, action string
+		body                          map[string]any
+	}{
+		{"databases", "/api/v1/databases", "?confirm=shop", rpc.ActionDBDrop, map[string]any{"name": "shop"}},
+		{"db_users", "/api/v1/db-users", "", rpc.ActionDBUserDrop, map[string]any{"name": "app", "host": "127.0.0.1", "generate_password": true}},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			de := newDBEnv(t)
+			first := de.mustCreate(t, tc.route, tc.body)
+			path := tc.route + "/" + idOf(first)
+			de.breakWrites(t, "DELETE ON "+tc.table)
+			de.h.calls = nil
+			if code, out := de.req(t, "DELETE", path+tc.confirm, nil); code != 500 {
+				t.Fatalf("failed registry write: %d %v", code, out)
+			} else if _, msg, _ := errOf(out); !strings.Contains(msg, "Retry deletion or sync") {
+				t.Fatalf("missing recovery instructions: %v", out)
+			}
+			if !reflect.DeepEqual(de.h.calls, []string{tc.action}) {
+				t.Fatalf("unexpected helper calls: %v", de.h.calls)
+			}
+			if _, err := de.db.Exec(`DROP TRIGGER break_writes`); err != nil {
+				t.Fatal(err)
+			}
+			de.h.calls = nil
+			if code, out := de.req(t, "DELETE", path+tc.confirm, nil); code != 200 || len(de.h.calls) != 0 {
+				t.Fatalf("retry must only clean up SQLite: %d %v %v", code, out, de.h.calls)
+			}
+			recreated := de.mustCreate(t, tc.route, tc.body)
+			if idOf(recreated) == idOf(first) {
+				t.Fatalf("recreated object got the deleted object's panel ID: %v", recreated)
+			}
+			de.h.calls = nil
+			if code, out := de.req(t, "DELETE", path+tc.confirm, nil); code != 404 || len(de.h.calls) != 0 {
+				t.Fatalf("stale request touched the replacement: %d %v %v", code, out, de.h.calls)
+			}
+		})
+	}
+}
+
+func TestRegistrySyncRecoversAfterLostDropReply(t *testing.T) {
+	de := newDBEnv(t)
+	const users = "/api/v1/db-users"
+	localhost := de.mustCreate(t, users, map[string]any{"name": "app", "generate_password": true})
+	otherHost := de.mustCreate(t, users, map[string]any{"name": "app", "host": "127.0.0.1", "generate_password": true})
+	droppedPath := users + "/" + idOf(localhost)
+	de.h.after = func(action string) error {
+		if action == rpc.ActionDBUserDrop {
+			return io.EOF
+		}
+		return nil
+	}
+	if code, out := de.req(t, "DELETE", droppedPath, nil); code != 502 {
+		t.Fatalf("lost drop reply: %d %v", code, out)
+	}
+	de.h.after = nil
+	de.h.calls = nil
+	// The first account has been recreated outside meow. The other host
+	// still belongs to the registry and must stay separate.
+	de.x.out = "U\t'app'@'localhost'\t\t\nU\t'app'@'127.0.0.1'\t\t\n"
+	if code, out := de.req(t, "POST", "/api/v1/db-server/sync", nil); code != 200 {
+		t.Fatalf("sync: %d %v", code, out)
+	} else if got := out["data"].(map[string]any)["users"]; !reflect.DeepEqual(got, []any{
+		map[string]any{"user": "app", "host": "localhost", "registered": false, "adoptable": true},
+		map[string]any{"user": "app", "host": "127.0.0.1", "registered": true, "adoptable": false},
+	}) {
+		t.Fatalf("live account registration: %v", got)
+	}
+	if !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBList}) {
+		t.Fatalf("sync issued a destructive helper call: %v", de.h.calls)
+	}
+	if code, out := de.req(t, "GET", droppedPath, nil); code != 404 {
+		t.Fatalf("stale row remains: %d %v", code, out)
+	}
+	if code, out := de.req(t, "GET", users+"/"+idOf(otherHost), nil); code != 200 {
+		t.Fatalf("other host was removed: %d %v", code, out)
+	}
+}
+
+func TestRegistrySyncFinishesConfirmedDeleteBeforeImportingReplacement(t *testing.T) {
+	de := newDBEnv(t)
+	const databases = "/api/v1/databases"
+	first := de.mustCreate(t, databases, map[string]any{"name": "shop"})
+	oldPath := databases + "/" + idOf(first)
+	de.breakWrites(t, "DELETE ON databases")
+	if code, out := de.req(t, "DELETE", oldPath+"?confirm=shop", nil); code != 500 {
+		t.Fatalf("failed registry write: %d %v", code, out)
+	}
+	if _, err := de.db.Exec(`DROP TRIGGER break_writes`); err != nil {
+		t.Fatal(err)
+	}
+	// A subsequent CLI creation claims the same name before the panel
+	// receives a retry. Sync can register it under a fresh identity.
+	if err := db.SaveOwned(de.ownedFile, db.Owned{DBs: []string{"shop"}, Users: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	de.x.out = "D\tshop\tutf8mb4\tutf8mb4_bin\n"
+	de.h.calls = nil
+	if code, out := de.req(t, "POST", "/api/v1/db-server/sync", nil); code != 200 || !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBList}) {
+		t.Fatalf("sync must leave the replacement alone: %d %v %v", code, out, de.h.calls)
+	}
+	de.h.calls = nil
+	if code, out := de.req(t, "DELETE", oldPath+"?confirm=shop", nil); code != 404 || len(de.h.calls) != 0 {
+		t.Fatalf("stale delete reached the replacement: %d %v %v", code, out, de.h.calls)
+	}
+	if code, out := de.req(t, "GET", databases, nil); code != 200 {
+		t.Fatalf("list after sync: %d %v", code, out)
+	} else if rows := out["data"].([]any); len(rows) != 1 || rows[0].(map[string]any)["collation"] != "utf8mb4_bin" {
+		t.Fatalf("wrong registry state after importing replacement: %v", out)
+	}
+}
+
+func TestRegistryDeleteDoesNotReplayUnconfirmedDrop(t *testing.T) {
+	de := newDBEnv(t)
+	account := de.mustCreate(t, "/api/v1/db-users", map[string]any{"name": "app", "generate_password": true})
+	path := "/api/v1/db-users/" + idOf(account)
+	de.h.fail[rpc.ActionDBUserDrop] = &rpc.Error{Code: rpc.CodeDBDropUnknown, Message: "lost DB connection"}
+	if code, out := de.req(t, "DELETE", path, nil); code != 502 {
+		t.Fatalf("unconfirmed drop: %d %v", code, out)
+	}
+	delete(de.h.fail, rpc.ActionDBUserDrop)
+	de.h.calls = nil
+	// The listing of live accounts is empty, but the ledger still claims
+	// this identity. Absence from the live list alone proves nothing.
+	if code, out := de.req(t, "DELETE", path, nil); code != 409 || !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBList}) {
+		t.Fatalf("retry might have touched a live object: %d %v %v", code, out, de.h.calls)
+	}
+	de.h.calls = nil
+	if code, out := de.req(t, "POST", path+"/password", map[string]any{"generate_password": true}); code != 409 || len(de.h.calls) != 0 {
+		t.Fatalf("password change reached an unresolved account: %d %v %v", code, out, de.h.calls)
+	}
+}
+
+func TestRegistryDeleteRetriesWhenHelperWasNeverReached(t *testing.T) {
+	de := newDBEnv(t)
+	account := de.mustCreate(t, "/api/v1/db-users", map[string]any{"name": "app", "generate_password": true})
+	path := "/api/v1/db-users/" + idOf(account)
+	de.h.fail[rpc.ActionDBUserDrop] = &net.OpError{Op: "dial", Net: "unix", Err: io.EOF}
+	if code, out := de.req(t, "DELETE", path, nil); code != 502 {
+		t.Fatalf("helper dial failure: %d %v", code, out)
+	} else if got, _, _ := errOf(out); got != "helper_unavailable" {
+		t.Fatalf("wrong dial error: %v", out)
+	}
+	delete(de.h.fail, rpc.ActionDBUserDrop)
+	de.h.calls = nil
+	if code, out := de.req(t, "DELETE", path, nil); code != 200 || !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBUserDrop}) {
+		t.Fatalf("expected retry of undelivered drop: %d %v %v", code, out, de.h.calls)
+	}
+}

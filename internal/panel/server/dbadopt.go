@@ -194,7 +194,8 @@ func (inventory registryInventory) ownedForImport() registryInventory {
 			object := registryObject{kind: registryUser, name: u.User, host: u.Host}
 			return !u.Managed || !object.valid()
 		}),
-		Grants: inventory.Grants,
+		Grants:    inventory.Grants,
+		Ownership: inventory.Ownership,
 	}
 }
 
@@ -303,6 +304,11 @@ func (d *dbs) writeRegistryImport(ctx context.Context, selected registryInventor
 		return registryImportResult{}, err
 	}
 	defer tx.Rollback()
+	if !adopting {
+		if err := completeRegistryDeletions(ctx, tx, selected.Ownership); err != nil {
+			return registryImportResult{}, err
+		}
+	}
 	now := time.Now().Unix()
 	var result registryImportResult
 	for _, x := range selected.Databases {
@@ -344,6 +350,7 @@ func importGrants(ctx context.Context, registry *sql.Tx, grants []rpc.DBListGran
 		}
 		if _, err := registry.ExecContext(ctx, `INSERT INTO db_grants (database_id, user_id, privileges)
 			SELECT d.id, u.id, ? FROM databases d, db_users u WHERE d.name = ? AND u.name = ? AND u.host = ?
+				AND d.deletion_state = '' AND u.deletion_state = ''
 			ON CONFLICT (database_id, user_id) DO NOTHING`, privs, g.DB, g.User, g.Host); err != nil {
 			return err
 		}

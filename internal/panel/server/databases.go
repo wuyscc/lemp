@@ -24,37 +24,41 @@ import (
 
 // Database is a panel-managed database. Grants list the panel users with access.
 type Database struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	Charset   string    `json:"charset"`
-	Collation string    `json:"collation"`
-	Grants    []dbGrant `json:"grants"`
-	CreatedAt time.Time `json:"created_at"`
+	ID            int64     `json:"id"`
+	Name          string    `json:"name"`
+	Charset       string    `json:"charset"`
+	Collation     string    `json:"collation"`
+	Grants        []dbGrant `json:"grants"`
+	CreatedAt     time.Time `json:"created_at"`
+	deletionState string
 }
 
 type dbGrant struct {
-	UserID     int64  `json:"user_id"`
-	User       string `json:"user"`
-	Host       string `json:"host"`
-	Privileges string `json:"privileges"`
+	UserID            int64  `json:"user_id"`
+	User              string `json:"user"`
+	Host              string `json:"host"`
+	Privileges        string `json:"privileges"`
+	userDeletionState string
 }
 
 // DBUser is a panel-managed database user. Password is set only in the
 // response that generated it; the panel never stores it.
 type DBUser struct {
-	ID        int64       `json:"id"`
-	Name      string      `json:"name"`
-	Host      string      `json:"host"`
-	Grants    []userGrant `json:"grants"`
-	Password  string      `json:"password,omitempty"`
-	CreatedAt time.Time   `json:"created_at"`
-	UpdatedAt time.Time   `json:"updated_at"`
+	ID            int64       `json:"id"`
+	Name          string      `json:"name"`
+	Host          string      `json:"host"`
+	Grants        []userGrant `json:"grants"`
+	Password      string      `json:"password,omitempty"`
+	deletionState string
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type userGrant struct {
-	DatabaseID int64  `json:"database_id"`
-	Database   string `json:"database"`
-	Privileges string `json:"privileges"`
+	DatabaseID            int64  `json:"database_id"`
+	Database              string `json:"database"`
+	Privileges            string `json:"privileges"`
+	databaseDeletionState string
 }
 
 type dbReq struct {
@@ -159,8 +163,8 @@ func (d *dbs) getDB(id string) (*Database, error) {
 	}
 	x := &Database{}
 	var created int64
-	err := d.db.QueryRow(`SELECT id, name, charset, collation, created_at FROM databases WHERE id = ?`, n).
-		Scan(&x.ID, &x.Name, &x.Charset, &x.Collation, &created)
+	err := d.db.QueryRow(`SELECT id, name, charset, collation, created_at, deletion_state FROM databases WHERE id = ?`, n).
+		Scan(&x.ID, &x.Name, &x.Charset, &x.Collation, &created, &x.deletionState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, dbNotFound("database")
 	}
@@ -172,7 +176,7 @@ func (d *dbs) getDB(id string) (*Database, error) {
 }
 
 func (d *dbs) loadDBGrants(x *Database) error {
-	rows, err := d.db.Query(`SELECT u.id, u.name, u.host, g.privileges FROM db_grants g JOIN db_users u ON u.id = g.user_id
+	rows, err := d.db.Query(`SELECT u.id, u.name, u.host, g.privileges, u.deletion_state FROM db_grants g JOIN db_users u ON u.id = g.user_id
 		WHERE g.database_id = ? ORDER BY u.name`, x.ID)
 	if err != nil {
 		return err
@@ -181,7 +185,7 @@ func (d *dbs) loadDBGrants(x *Database) error {
 	x.Grants = []dbGrant{}
 	for rows.Next() {
 		var g dbGrant
-		if err := rows.Scan(&g.UserID, &g.User, &g.Host, &g.Privileges); err != nil {
+		if err := rows.Scan(&g.UserID, &g.User, &g.Host, &g.Privileges, &g.userDeletionState); err != nil {
 			return err
 		}
 		x.Grants = append(x.Grants, g)
@@ -329,30 +333,9 @@ func (d *dbs) deleteDatabase(id, confirm string) error {
 		if confirm != x.Name {
 			return invalid(api.FieldError{Field: "confirm", Message: "must equal the database name"})
 		}
-		// Each revoke's inverse is recorded before its call, so one that fails
-		// part-way is restored too.
-		plan := newStepPlan(ctx, helperErr)
-		for _, g := range x.Grants {
-			g := g
-			plan.callReversible("revoke "+x.Name+" from "+g.User+"@"+g.Host,
-				func(ctx context.Context) error {
-					return d.h.DBGrantRevoke(ctx, rpc.DBGrantRef{DB: x.Name, User: g.User, Host: g.Host})
-				},
-				func(ctx context.Context) error {
-					return d.h.DBGrantSet(ctx, rpc.DBGrantArgs{DB: x.Name, User: g.User, Host: g.Host, Privileges: g.Privileges})
-				})
-		}
-		plan.call("drop database "+x.Name,
-			func(ctx context.Context) error { return d.h.DBDrop(ctx, rpc.DBNameArgs{Name: x.Name}) },
-			nil)
-		if err := plan.run(); err != nil {
-			return err
-		}
-		if _, err := d.db.Exec(`DELETE FROM databases WHERE id = ?`, x.ID); err != nil {
-			log.Printf("databases: %s dropped on the server but registry delete failed: %v", x.Name, err)
-			return err
-		}
-		return nil
+		return d.deleteRegistryObject(ctx, registryDeletion{
+			registryObject: registryObject{kind: registryDatabase, name: x.Name}, id: x.ID, state: x.deletionState,
+		}, x.Grants)
 	})
 }
 
@@ -365,8 +348,8 @@ func (d *dbs) getUser(id string) (*DBUser, error) {
 	}
 	u := &DBUser{}
 	var created, updated int64
-	err := d.db.QueryRow(`SELECT id, name, host, created_at, updated_at FROM db_users WHERE id = ?`, n).
-		Scan(&u.ID, &u.Name, &u.Host, &created, &updated)
+	err := d.db.QueryRow(`SELECT id, name, host, created_at, updated_at, deletion_state FROM db_users WHERE id = ?`, n).
+		Scan(&u.ID, &u.Name, &u.Host, &created, &updated, &u.deletionState)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, dbNotFound("database user")
 	}
@@ -378,7 +361,7 @@ func (d *dbs) getUser(id string) (*DBUser, error) {
 }
 
 func (d *dbs) loadUserGrants(u *DBUser) error {
-	rows, err := d.db.Query(`SELECT x.id, x.name, g.privileges FROM db_grants g JOIN databases x ON x.id = g.database_id
+	rows, err := d.db.Query(`SELECT x.id, x.name, g.privileges, x.deletion_state FROM db_grants g JOIN databases x ON x.id = g.database_id
 		WHERE g.user_id = ? ORDER BY x.name`, u.ID)
 	if err != nil {
 		return err
@@ -387,7 +370,7 @@ func (d *dbs) loadUserGrants(u *DBUser) error {
 	u.Grants = []userGrant{}
 	for rows.Next() {
 		var g userGrant
-		if err := rows.Scan(&g.DatabaseID, &g.Database, &g.Privileges); err != nil {
+		if err := rows.Scan(&g.DatabaseID, &g.Database, &g.Privileges, &g.databaseDeletionState); err != nil {
 			return err
 		}
 		u.Grants = append(u.Grants, g)
@@ -507,7 +490,7 @@ func (d *dbs) resolveGrants(gs []grantReq) (map[int64]string, error) {
 			continue
 		}
 		var name string
-		err := d.db.QueryRow(`SELECT name FROM databases WHERE id = ?`, g.DatabaseID).Scan(&name)
+		err := d.db.QueryRow(`SELECT name FROM databases WHERE id = ? AND deletion_state = ''`, g.DatabaseID).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
 			bad = append(bad, api.FieldError{Field: fmt.Sprintf("grants[%d].database_id", i), Message: "does not exist"})
 			continue
@@ -638,6 +621,9 @@ func (d *dbs) setDBUserPassword(id, pw string) (*DBUser, error) {
 		if err != nil {
 			return nil, err
 		}
+		if u.deletionState != "" {
+			return nil, registryDeletionPending()
+		}
 		if err := d.h.DBUserSetPassword(ctx, rpc.DBUserArgs{User: u.Name, Host: u.Host, Password: pw}); err != nil {
 			return nil, helperErr(err)
 		}
@@ -671,12 +657,18 @@ func (d *dbs) setDBUserGrants(id string, grants []grantReq) (*DBUser, error) {
 		if err != nil {
 			return nil, err
 		}
+		if u.deletionState != "" {
+			return nil, registryDeletionPending()
+		}
 		names, err := d.resolveGrants(grants)
 		if err != nil {
 			return nil, err
 		}
 		old := map[int64]userGrant{}
 		for _, g := range u.Grants {
+			if g.databaseDeletionState != "" {
+				return nil, registryDeletionPending()
+			}
 			old[g.DatabaseID] = g
 		}
 		want := map[int64]string{}
@@ -765,13 +757,8 @@ func (d *dbs) deleteDBUser(id string) error {
 		if err != nil {
 			return err
 		}
-		if err := d.h.DBUserDrop(ctx, rpc.DBUserRef{User: u.Name, Host: u.Host}); err != nil {
-			return helperErr(err)
-		}
-		if _, err := d.db.Exec(`DELETE FROM db_users WHERE id = ?`, u.ID); err != nil {
-			log.Printf("databases: user %s dropped on the server but registry delete failed: %v", u.Name, err)
-			return err
-		}
-		return nil
+		return d.deleteRegistryObject(ctx, registryDeletion{
+			registryObject: registryObject{kind: registryUser, name: u.Name, host: u.Host}, id: u.ID, state: u.deletionState,
+		}, nil)
 	})
 }

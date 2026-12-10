@@ -302,6 +302,7 @@ type Listing struct {
 	Databases []DatabaseInfo
 	Users     []UserInfo
 	Grants    []GrantInfo
+	Owned     Owned
 }
 
 // DatabaseInfo is a schema; Managed means meow created it.
@@ -352,7 +353,7 @@ func (s Server) List(ctx context.Context) (Listing, error) {
 }
 
 func parseListing(out []byte, owned Owned) Listing {
-	var l Listing
+	l := Listing{Owned: owned}
 	grants := map[string]*GrantInfo{}
 	var order []string
 	for _, line := range strings.Split(string(out), "\n") {

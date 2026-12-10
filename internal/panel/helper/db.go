@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
@@ -105,7 +106,7 @@ func (s *Server) dbDrop(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return struct{}{}, dbErr(ctx, s.dbServer().DropDB(ctx, a.Name))
+	return struct{}{}, dbDropErr(ctx, s.dbServer().DropDB(ctx, a.Name))
 }
 
 func (s *Server) dbUserCreate(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -129,7 +130,20 @@ func (s *Server) dbUserDrop(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	return struct{}{}, dbErr(ctx, s.dbServer().DropUser(ctx, a.User, a.Host))
+	return struct{}{}, dbDropErr(ctx, s.dbServer().DropUser(ctx, a.User, a.Host))
+}
+
+func dbDropErr(ctx context.Context, err error) error {
+	var client *db.ClientError
+	if errors.As(err, &client) {
+		// The client error range, or a failure without a SQL diagnostic, can
+		// mean the connection was lost after the server applied the DROP.
+		number, parseErr := strconv.Atoi(client.Num)
+		if parseErr != nil || number >= 2000 && number < 3000 {
+			return errf(rpc.CodeDBDropUnknown, client.Error())
+		}
+	}
+	return dbErr(ctx, err)
 }
 
 func (s *Server) dbGrantSet(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -162,6 +176,9 @@ func (s *Server) dbList(ctx context.Context, raw json.RawMessage) (any, error) {
 		return nil, dbErr(ctx, err)
 	}
 	r := rpc.DBListResult{Databases: []rpc.DBListDatabase{}, Users: []rpc.DBListUser{}, Grants: []rpc.DBListGrant{}}
+	if s.ledger != nil {
+		r.Ownership = &rpc.DBOwnership{Databases: l.Owned.DBs, Users: l.Owned.Users}
+	}
 	for _, d := range l.Databases {
 		r.Databases = append(r.Databases, rpc.DBListDatabase{Name: d.Name, Charset: d.Charset, Collation: d.Collation, Managed: d.Managed})
 	}

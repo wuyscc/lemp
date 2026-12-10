@@ -66,10 +66,10 @@ func TestMigrateDBUsersByHostKeepsExistingGrants(t *testing.T) {
 		created != 10 || updated != 11 || privileges != "read_only" {
 		t.Fatalf("existing row: %d %d %q %v", created, updated, privileges, err)
 	}
-	if _, err := db.Exec(`INSERT INTO db_users VALUES (43, 'wp', '127.0.0.1', 12, 12)`); err != nil {
+	if _, err := db.Exec(`INSERT INTO db_users (id, name, host, created_at, updated_at) VALUES (43, 'wp', '127.0.0.1', 12, 12)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO db_users VALUES (44, 'wp', '127.0.0.1', 12, 12)`); err == nil {
+	if _, err := db.Exec(`INSERT INTO db_users (id, name, host, created_at, updated_at) VALUES (44, 'wp', '127.0.0.1', 12, 12)`); err == nil {
 		t.Fatal("duplicate account was accepted")
 	}
 	if _, err := db.Exec(`DELETE FROM db_users WHERE id = 42`); err != nil {

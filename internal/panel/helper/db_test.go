@@ -421,6 +421,10 @@ func TestDBOwnershipLifecycle(t *testing.T) {
 		t.Fatalf("%+v", o)
 	}
 
+	fx.fn = func(string) ([]byte, error) { return sqlFail("2013") }
+	wantCode(t, do(s, rpc.ActionDBDrop, rpc.DBNameArgs{Name: "blog"}), rpc.CodeDBDropUnknown)
+	wantCode(t, do(s, rpc.ActionDBUserDrop, rpc.DBUserRef{User: "bloguser", Host: "localhost"}), rpc.CodeDBDropUnknown)
+
 	fx.fn = nil
 	wantCode(t, do(s, rpc.ActionDBDrop, rpc.DBNameArgs{Name: "blog"}), "")
 	wantCode(t, do(s, rpc.ActionDBUserDrop, rpc.DBUserRef{User: "bloguser", Host: "localhost"}), "")

@@ -15,15 +15,63 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
+func (d *databaseRegistry) deleteDatabase(id, confirm string) error {
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	return mutate(&d.mu, func(ctx context.Context) error {
+		x, err := d.getDB(id)
+		if err != nil {
+			return err
+		}
+		if confirm != x.Name {
+			return invalid(api.FieldError{Field: "confirm", Message: "must equal the database name"})
+		}
+		return d.deleteRegistryObject(ctx, registryDeletion{
+			registryObject: registryObject{kind: registryDatabase, name: x.Name}, id: x.ID, state: x.deletionState,
+		}, x.Grants)
+	})
+}
+
+func (d *databaseRegistry) deleteDBUser(id string) error {
+	if err := d.needEngine(); err != nil {
+		return err
+	}
+	return mutate(&d.mu, func(ctx context.Context) error {
+		u, err := d.getUser(id)
+		if err != nil {
+			return err
+		}
+		return d.deleteRegistryObject(ctx, registryDeletion{
+			registryObject: registryObject{kind: registryUser, name: u.Name, host: u.Host}, id: u.ID, state: u.deletionState,
+		}, nil)
+	})
+}
+
+type registryDeletionState string
+
 const (
-	dbDropping = "dropping"
-	dbDropped  = "dropped"
+	registryDeletionNone     registryDeletionState = ""
+	registryDeletionDropping registryDeletionState = "dropping"
+	registryDeletionDropped  registryDeletionState = "dropped"
 )
+
+func (state registryDeletionState) pending() bool {
+	return state != registryDeletionNone
+}
+
+func (state registryDeletionState) requireActive() error {
+	if state.pending() {
+		return api.Err(fiber.StatusConflict, "conflict",
+			"A database or account involved in this change has a pending deletion. Retry that deletion or sync the database registry.")
+	}
+	return nil
+}
 
 type registryDeletion struct {
 	registryObject
 	id    int64
-	state string
+	state registryDeletionState
 }
 
 func (x registryDeletion) table() string {
@@ -33,11 +81,13 @@ func (x registryDeletion) table() string {
 	return "db_users"
 }
 
-func (x registryDeletion) isComplete(ownership *rpc.DBOwnership) bool {
-	if x.state == dbDropped {
+// canFinalize requires a recorded attempt and either a drop acknowledgement
+// or ownership evidence that the helper has released the identity.
+func (x registryDeletion) canFinalize(ownership *rpc.DBOwnership) bool {
+	if x.state == registryDeletionDropped {
 		return true
 	}
-	if ownership == nil {
+	if !x.state.pending() || ownership == nil {
 		return false
 	}
 	if x.kind == registryDatabase {
@@ -53,25 +103,26 @@ func (x registryDeletion) removeRow(ctx context.Context, registry interface {
 	return err
 }
 
-func (d *dbs) setDeletionState(ctx context.Context, x registryDeletion, state string) error {
+func (d *databaseRegistry) setDeletionState(ctx context.Context, x registryDeletion, state registryDeletionState) error {
 	_, err := d.db.ExecContext(ctx, "UPDATE "+x.table()+" SET deletion_state = ? WHERE id = ?", state, x.id)
 	return err
 }
 
 // deleteRegistryObject records the destructive step before sending it. A
-// later attempt can finish the registry change, but never sends another
-// DROP against an object that might have been recreated under the same name.
+// later attempt uses the recorded state and ownership ledger to finish the
+// deletion without risking a drop of a replacement with the same name.
 // The caller holds d.mu.
-func (d *dbs) deleteRegistryObject(ctx context.Context, x registryDeletion, grants []dbGrant) error {
-	if x.state != "" {
+func (d *databaseRegistry) deleteRegistryObject(ctx context.Context, x registryDeletion, grants []dbGrant) error {
+	if x.state.pending() {
 		return d.resumeRegistryDeletion(ctx, x)
 	}
 
+	// DROP DATABASE leaves grants behind, so revoke them before the drop.
 	var mayHaveDropped bool
 	plan := newStepPlan(ctx, helperErr)
 	for _, grant := range grants {
-		if grant.userDeletionState != "" {
-			return registryDeletionPending()
+		if err := grant.userDeletionState.requireActive(); err != nil {
+			return err
 		}
 		plan.callReversible("revoke "+x.name+" from "+grant.User+"@"+grant.Host,
 			func(ctx context.Context) error {
@@ -86,7 +137,7 @@ func (d *dbs) deleteRegistryObject(ctx context.Context, x registryDeletion, gran
 	}
 	var marked bool
 	plan.do("drop "+string(x.kind)+" "+x.name, func() error {
-		if err := d.setDeletionState(ctx, x, dbDropping); err != nil {
+		if err := d.setDeletionState(ctx, x, registryDeletionDropping); err != nil {
 			return err
 		}
 		marked = true
@@ -113,7 +164,7 @@ func (d *dbs) deleteRegistryObject(ctx context.Context, x registryDeletion, gran
 	defer cancel()
 	if err != nil {
 		if marked && !mayHaveDropped {
-			if resetErr := d.setDeletionState(finish, x, ""); resetErr != nil {
+			if resetErr := d.setDeletionState(finish, x, registryDeletionNone); resetErr != nil {
 				log.Printf("database registry: reset deletion of %s %s: %v", x.kind, x.name, resetErr)
 			}
 		}
@@ -121,7 +172,7 @@ func (d *dbs) deleteRegistryObject(ctx context.Context, x registryDeletion, gran
 	}
 	// Persist the positive acknowledgement separately from the final DELETE.
 	// If the row write fails, a retry needs no helper call or ownership check.
-	if err := d.setDeletionState(finish, x, dbDropped); err != nil {
+	if err := d.setDeletionState(finish, x, registryDeletionDropped); err != nil {
 		return registryDeleteSaveError(x, err)
 	}
 	if err := x.removeRow(finish, d.db); err != nil {
@@ -151,13 +202,13 @@ func registryDeleteSaveError(x registryDeletion, err error) error {
 		"The drop succeeded, but the panel could not save the change. Retry deletion or sync the database registry.")
 }
 
-func (d *dbs) resumeRegistryDeletion(ctx context.Context, x registryDeletion) error {
-	if x.state != dbDropped {
+func (d *databaseRegistry) resumeRegistryDeletion(ctx context.Context, x registryDeletion) error {
+	if !x.canFinalize(nil) {
 		inventory, err := d.listRegistryInventory(ctx)
 		if err != nil {
 			return err
 		}
-		if !x.isComplete(inventory.Ownership) {
+		if !x.canFinalize(inventory.Ownership) {
 			return api.Err(fiber.StatusConflict, "conflict",
 				"The panel cannot confirm the drop. Check the object on the database server before continuing.")
 		}
@@ -165,17 +216,13 @@ func (d *dbs) resumeRegistryDeletion(ctx context.Context, x registryDeletion) er
 	return x.removeRow(ctx, d.db)
 }
 
-func registryDeletionPending() error {
-	return api.Err(fiber.StatusConflict, "conflict",
-		"A database or account involved in this change has a pending deletion. Retry that deletion or sync the database registry.")
-}
-
 // completeRegistryDeletions only cleans up rows with a recorded deletion
 // attempt. Import runs in the same transaction so a new owned object can be
 // registered under a fresh panel ID.
 func completeRegistryDeletions(ctx context.Context, tx *sql.Tx, ownership *rpc.DBOwnership) error {
-	rows, err := tx.QueryContext(ctx, `SELECT 'database', id, name, '', deletion_state FROM databases WHERE deletion_state <> ''
-		UNION ALL SELECT 'user', id, name, host, deletion_state FROM db_users WHERE deletion_state <> ''`)
+	rows, err := tx.QueryContext(ctx, `SELECT 'database', id, name, '', deletion_state FROM databases WHERE deletion_state <> ?
+		UNION ALL SELECT 'user', id, name, host, deletion_state FROM db_users WHERE deletion_state <> ?`,
+		registryDeletionNone, registryDeletionNone)
 	if err != nil {
 		return err
 	}
@@ -186,7 +233,7 @@ func completeRegistryDeletions(ctx context.Context, tx *sql.Tx, ownership *rpc.D
 		if err := rows.Scan(&x.kind, &x.id, &x.name, &x.host, &x.state); err != nil {
 			return err
 		}
-		if x.isComplete(ownership) {
+		if x.canFinalize(ownership) {
 			deletions = append(deletions, x)
 		}
 	}

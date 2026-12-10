@@ -161,3 +161,61 @@ func TestRegistryDeleteRetriesWhenHelperWasNeverReached(t *testing.T) {
 		t.Fatalf("expected retry of undelivered drop: %d %v %v", code, out, de.h.calls)
 	}
 }
+
+func TestRegistryPendingDeletionBlocksGrantChanges(t *testing.T) {
+	de := newDBEnv(t)
+	const (
+		databases = "/api/v1/databases"
+		users     = "/api/v1/db-users"
+	)
+	shop := de.mustCreate(t, databases, map[string]any{"name": "shop"})
+	archive := de.mustCreate(t, databases, map[string]any{"name": "archive"})
+	de.mustCreate(t, databases, map[string]any{"name": "reports"})
+	shopGrants := []any{map[string]any{"database_id": shop["id"], "privileges": "all"}}
+	shopApp := de.mustCreate(t, users, map[string]any{"name": "shop_app", "generate_password": true, "grants": shopGrants})
+	archiveApp := de.mustCreate(t, users, map[string]any{"name": "archive_app", "generate_password": true,
+		"grants": []any{map[string]any{"database_id": archive["id"], "privileges": "all"}}})
+	observer := de.mustCreate(t, users, map[string]any{"name": "observer", "generate_password": true})
+	shopAppPath, archiveAppPath := users+"/"+idOf(shopApp), users+"/"+idOf(archiveApp)
+
+	unknown := &rpc.Error{Code: rpc.CodeDBDropUnknown, Message: "lost DB connection"}
+	de.h.fail[rpc.ActionDBDrop] = unknown
+	de.h.fail[rpc.ActionDBUserDrop] = unknown
+	for _, path := range []string{databases + "/" + idOf(shop) + "?confirm=shop", archiveAppPath} {
+		if code, out := de.req(t, "DELETE", path, nil); code != 502 {
+			t.Fatalf("unconfirmed delete %s: %d %v", path, code, out)
+		}
+	}
+	delete(de.h.fail, rpc.ActionDBDrop)
+	delete(de.h.fail, rpc.ActionDBUserDrop)
+
+	emptyGrants := map[string]any{"grants": []any{}}
+	for _, req := range []struct {
+		method, path string
+		body         any
+		want         int
+	}{
+		{"POST", users, map[string]any{"name": "new_app", "generate_password": true, "grants": shopGrants}, 422},
+		{"PUT", shopAppPath + "/grants", emptyGrants, 409},
+		{"PUT", archiveAppPath + "/grants", emptyGrants, 409},
+		{"DELETE", databases + "/" + idOf(archive) + "?confirm=archive", nil, 409},
+	} {
+		if code, out := de.req(t, req.method, req.path, req.body); code != req.want || len(de.h.calls) != 0 {
+			t.Fatalf("%s %s reached an unresolved grant: %d %v %v", req.method, req.path, code, out, de.h.calls)
+		}
+	}
+
+	// These live grants are absent from SQLite and each has one pending endpoint.
+	de.x.out = "D\tshop\tutf8mb4\tutf8mb4_bin\nD\treports\tutf8mb4\tutf8mb4_bin\n" +
+		"U\t'observer'@'localhost'\t\t\nU\t'archive_app'@'localhost'\t\t\n" +
+		"G\t'observer'@'localhost'\tshop\tSELECT\nG\t'archive_app'@'localhost'\treports\tSELECT\n"
+	if code, out := de.req(t, "POST", "/api/v1/db-server/sync", nil); code != 200 || !reflect.DeepEqual(de.h.calls, []string{rpc.ActionDBList}) {
+		t.Fatalf("sync around pending deletions: %d %v %v", code, out, de.h.calls)
+	}
+	for _, account := range []map[string]any{shopApp, archiveApp, observer} {
+		code, out := de.req(t, "GET", users+"/"+idOf(account), nil)
+		if code != 200 || !reflect.DeepEqual(out["data"].(map[string]any)["grants"], account["grants"]) {
+			t.Fatalf("unexpected grants for %s after sync: %d %v", account["name"], code, out)
+		}
+	}
+}

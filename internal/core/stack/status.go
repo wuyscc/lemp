@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/pma"
 	"meow/internal/core/stack/site"
@@ -202,7 +203,7 @@ func printStatus(rep *StatusReport, u *ui.UI, runner sys.Runner) {
 		u = ui.New(ui.Options{Runner: runner})
 	}
 
-	u.Title("meow-lemp status")
+	u.Title("meow-lemp status " + buildinfo.Version)
 	u.Info("OS: %s %s (%s, %s)", rep.OS.ID, rep.OS.Version, rep.OS.Family, rep.OS.Arch)
 
 	row(u, rep.Nginx.State, fmt.Sprintf("nginx: %s [%s]", rep.Nginx.Version, rep.Nginx.State))

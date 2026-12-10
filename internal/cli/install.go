@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/panel"
 	"meow/internal/core/stack/php"
@@ -47,7 +48,7 @@ func newInstallCmd(h Host) *cobra.Command {
 }
 
 func (e *cliEnv) runWelcome() error {
-	e.ui.Title("meow " + Version + " is ready")
+	e.ui.Title("meow " + buildinfo.Version + " is ready")
 	if e.getenv("MEOW_YES") != "1" && !e.isTTY() && e.getenv("MEOW_START_INSTALL") == "" {
 		e.ui.Info("Next: meow install     (all commands: meow help)")
 		return nil

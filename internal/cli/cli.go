@@ -8,12 +8,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/ui"
 	"meow/internal/core/update"
 )
-
-// Version is set at build time with -ldflags "-X meow/internal/cli.Version=...".
-var Version = "dev"
 
 const (
 	groupSetup = "setup"
@@ -35,7 +33,7 @@ func NewRootWith(stdout, stderr io.Writer, host Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "meow",
 		Short:         "meow - LEMP stack manager (Ubuntu, Debian, Rocky/Alma)",
-		Version:       Version,
+		Version:       buildinfo.Version,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -100,7 +98,7 @@ func NewRootWith(stdout, stderr io.Writer, host Host) *cobra.Command {
 					return err
 				}
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "meow %s\n", Version)
+			fmt.Fprintf(cmd.OutOrStdout(), "meow %s\n", buildinfo.Version)
 			return nil
 		},
 	})

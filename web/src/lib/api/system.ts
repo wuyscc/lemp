@@ -38,3 +38,18 @@ export const tailLog = (file: string, query: string, f: typeof fetch = fetch) =>
 	api<{ lines: string[] }>('GET', `logs/${encodeURIComponent(file)}?${query}`, undefined, f);
 export const search = (q: string, f: typeof fetch = fetch) =>
 	api<SearchHit[]>('GET', `search?q=${encodeURIComponent(q)}`, undefined, f);
+
+export type ReleaseStatus = {
+	current: string;
+	latest?: string;
+	release_url?: string;
+	status?: 'development' | 'update_available' | 'ahead' | 'up_to_date';
+	checked_at?: string;
+	next_check_at?: string;
+	check_failed: boolean;
+	server_time: string;
+};
+
+export const getReleaseStatus = () => api<ReleaseStatus>('GET', 'system/version');
+export const checkRelease = (mode: 'if_due' | 'force') =>
+	api<ReleaseStatus>('POST', 'system/version/check', { mode });

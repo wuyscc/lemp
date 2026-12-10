@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/stack"
 	"meow/internal/core/state"
 )
@@ -111,7 +112,7 @@ func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *dashboard) View() tea.View {
-	v := tea.NewView("meow · Server status\n\n" + m.viewport.View() + "\nr Refresh   ↑↓ Scroll   q Quit")
+	v := tea.NewView("meow " + dashboardText(buildinfo.Version) + " · Server status\n\n" + m.viewport.View() + "\nr Refresh   ↑↓ Scroll   q Quit")
 	v.AltScreen = true
 	return v
 }

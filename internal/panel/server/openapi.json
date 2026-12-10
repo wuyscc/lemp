@@ -1551,6 +1551,100 @@
     }
    }
   },
+  "/system/version": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Read the running version and cached release status",
+    "responses": {
+     "200": {
+      "description": "Release status",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ReleaseStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/system/version/check": {
+   "post": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Check for the latest stable release",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "mode"
+        ],
+        "properties": {
+         "mode": {
+          "type": "string",
+          "enum": [
+           "if_due",
+           "force"
+          ]
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Release status",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ReleaseStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
   "/system/env": {
    "get": {
     "tags": [
@@ -8301,6 +8395,50 @@
      },
      "current": {
       "type": "boolean"
+     }
+    }
+   },
+   "ReleaseStatus": {
+    "type": "object",
+    "required": [
+     "current",
+     "check_failed",
+     "server_time"
+    ],
+    "properties": {
+     "current": {
+      "type": "string"
+     },
+     "latest": {
+      "type": "string"
+     },
+     "release_url": {
+      "type": "string",
+      "format": "uri"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "development",
+       "update_available",
+       "ahead",
+       "up_to_date"
+      ]
+     },
+     "checked_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "next_check_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "check_failed": {
+      "type": "boolean"
+     },
+     "server_time": {
+      "type": "string",
+      "format": "date-time"
      }
     }
    },

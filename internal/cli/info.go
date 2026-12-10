@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/update"
 	"meow/internal/core/versions"
 )
@@ -114,7 +115,7 @@ func newUpdateCmd(h Host) *cobra.Command {
 			Ref:            e.getenv("MEOW_REF"),
 			Arch:           runtime.GOARCH,
 			BinDir:         filepath.Join(e.root, "usr/local/bin"),
-			CurrentVersion: Version,
+			CurrentVersion: buildinfo.Version,
 			DryRun:         e.dry,
 			Root:           e.root,
 			Runner:         e.runner,

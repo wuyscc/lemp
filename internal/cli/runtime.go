@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/distro"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack"
@@ -143,7 +144,7 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 		Colour:   isTTY && getenv("TERM") != "dumb" && getenv("NO_COLOR") == "",
 		Unicode:  isTTY && getenv("TERM") != "dumb" && isUTF8Locale(getenv),
 		DryRun:   dry,
-		Version:  Version,
+		Version:  buildinfo.Version,
 		Runner:   runner,
 	})
 	creds := openCredsStore(root)
@@ -152,7 +153,7 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 	}
 	st := state.Store{
 		Root:    root,
-		Version: Version,
+		Version: buildinfo.Version,
 	}
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	prompter := &ui.Prompter{UI: u, In: in, Getenv: getenv}

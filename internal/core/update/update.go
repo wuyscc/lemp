@@ -16,7 +16,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -37,17 +36,13 @@ const (
 	// EditionFull installs both meow and meow-panel.
 	EditionFull = "full"
 
-	maxChecksumBytes = 4096
-	maxBinaryBytes   = 256 << 20 // 256 MiB safety cap per extracted binary
+	maxBinaryBytes = 256 << 20 // 256 MiB safety cap per extracted binary
 )
 
 // HTTPDoer performs HTTP requests (for example *http.Client).
 type HTTPDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
-
-var githubReleaseTagRe = regexp.MustCompile(`/releases/download/([^/]+)(?:/|$)`)
-var releaseTagRe = regexp.MustCompile(`/releases/([^/]+)/downloads(?:/|$)`)
 
 // ReleaseURL returns the release download base URL. If baseURL is non-empty
 // (for example MEOW_BASE_URL), it is returned with any trailing slash removed.
@@ -215,40 +210,35 @@ func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 	if err != nil {
 		return CheckResult{}, err
 	}
-	sumURL := target.releaseURL + "/" + target.asset + ".sha256"
-	remoteSum, finalURL, err := fetchChecksum(ctx, defaultHTTPClient(u.HTTP), sumURL)
+	release, err := checkRelease(ctx, u.HTTP, target.releaseURL, target.asset, u.Ref)
 	if err != nil {
-		return CheckResult{}, fmt.Errorf("Cannot reach %s: %w", target.releaseURL, err)
-	}
-	if remoteSum == "" {
-		return CheckResult{}, fmt.Errorf("empty checksum from %s", sumURL)
+		return CheckResult{}, err
 	}
 
-	remoteVer := parseRemoteVersion(u.Ref, finalURL)
 	localSum := u.localChecksum(target.binDir, target.asset)
 
 	res := CheckResult{
 		Edition:        target.edition,
 		Arch:           target.arch,
-		Asset:          target.asset,
-		ReleaseURL:     checkedReleaseURL(target.releaseURL, target.asset, finalURL),
-		RemoteSHA256:   remoteSum,
+		Asset:          release.asset,
+		ReleaseURL:     release.downloadBase,
+		RemoteSHA256:   release.sha256,
 		LocalSHA256:    localSum,
-		RemoteVersion:  remoteVer,
+		RemoteVersion:  release.version,
 		CurrentVersion: u.CurrentVersion,
 	}
 
 	switch {
 	case localSum != "":
-		res.UpdateAvailable = !strings.EqualFold(localSum, remoteSum)
-	case remoteVer != "" && u.CurrentVersion != "" && u.CurrentVersion != "dev":
-		res.UpdateAvailable = !sameVersion(u.CurrentVersion, remoteVer)
+		res.UpdateAvailable = !strings.EqualFold(localSum, release.sha256)
+	case release.version != "" && u.CurrentVersion != "" && u.CurrentVersion != "dev":
+		res.UpdateAvailable = !sameVersion(u.CurrentVersion, release.version)
 	default:
 		res.UpdateAvailable = true
 		if target.edition == EditionCLI {
 			binPath := filepath.Join(target.binDir, "meow")
 			if info, statErr := os.Stat(binPath); statErr == nil && info.Mode().IsRegular() {
-				if got, sumErr := fileSum(binPath, "sha256"); sumErr == nil && strings.EqualFold(got, remoteSum) {
+				if got, sumErr := fileSum(binPath, "sha256"); sumErr == nil && strings.EqualFold(got, release.sha256) {
 					res.UpdateAvailable = false
 				}
 			}
@@ -371,52 +361,6 @@ func (u *Updater) localChecksum(binDir, asset string) string {
 	return ""
 }
 
-func parseRemoteVersion(ref, finalURL string) string {
-	ref = strings.Trim(strings.TrimSpace(ref), "/")
-	if ref != "" && ref != "latest" {
-		return ref
-	}
-	if m := githubReleaseTagRe.FindStringSubmatch(finalURL); len(m) == 2 {
-		return m[1]
-	}
-	if m := releaseTagRe.FindStringSubmatch(finalURL); len(m) == 2 && m[1] != "permalink" {
-		return m[1]
-	}
-	return ""
-}
-
-func checkedReleaseURL(base, asset, checksumURL string) string {
-	source, err := url.Parse(base)
-	if err != nil {
-		return base
-	}
-	// An arbitrary mirror can redirect its checksum and archive independently.
-	// Resolve tagged siblings only for recognized mutable release paths.
-	sourcePath, ok := strings.CutSuffix(source.EscapedPath(), "/latest/download")
-	if !ok {
-		sourcePath, ok = strings.CutSuffix(source.EscapedPath(), "/permalink/downloads")
-	}
-	if !ok || !strings.HasSuffix(sourcePath, "/releases") {
-		return base
-	}
-	resolved, err := url.Parse(checksumURL)
-	if err != nil || resolved.Scheme != source.Scheme || resolved.Host != source.Host ||
-		resolved.RawQuery != "" || resolved.ForceQuery || resolved.Fragment != "" {
-		return base
-	}
-	tagged, ok := strings.CutSuffix(resolved.EscapedPath(), "/"+asset+".sha256")
-	if !ok || parseRemoteVersion("", tagged) == "" {
-		return base
-	}
-	for _, pattern := range []*regexp.Regexp{githubReleaseTagRe, releaseTagRe} {
-		if match := pattern.FindStringIndex(tagged); match != nil &&
-			match[1] == len(tagged) && tagged[:match[0]]+"/releases" == sourcePath {
-			return strings.TrimSuffix(checksumURL, "/"+asset+".sha256")
-		}
-	}
-	return base
-}
-
 func sameVersion(a, b string) bool {
 	return strings.TrimPrefix(strings.TrimSpace(a), "v") == strings.TrimPrefix(strings.TrimSpace(b), "v")
 }
@@ -506,41 +450,6 @@ func fetchRelease(ctx context.Context, client HTTPDoer, releaseURL, asset, wantS
 func validReleaseName(name string) bool {
 	return name != "" && name != "." && name != ".." &&
 		!strings.ContainsAny(name, "/\\") && url.PathEscape(name) == name
-}
-
-func fetchChecksum(ctx context.Context, client HTTPDoer, url string) (sum, finalURL string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", "", err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf("HTTP %d fetching %s", resp.StatusCode, url)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxChecksumBytes))
-	if err != nil {
-		return "", "", err
-	}
-	if resp.Request != nil && resp.Request.URL != nil {
-		finalURL = resp.Request.URL.String()
-		for request := resp.Request; request != nil; request = request.Response.Request {
-			if request.URL != nil && parseRemoteVersion("", request.URL.EscapedPath()) != "" {
-				finalURL = request.URL.String()
-				break
-			}
-			if request.Response == nil {
-				break
-			}
-		}
-	}
-	if fields := strings.Fields(string(b)); len(fields) > 0 {
-		sum = fields[0]
-	}
-	return sum, finalURL, nil
 }
 
 func downloadToFile(ctx context.Context, client HTTPDoer, url, dst string) error {

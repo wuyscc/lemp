@@ -131,6 +131,9 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 		}
 		return api.OK(c, fiber.Map{"os": e.OS, "family": e.Family, "db": e.DB, "php": vers})
 	})
+	releases := newReleaseCheck()
+	v1.Get("/system/version", releases.show)
+	v1.Post("/system/version/check", sessionOnly, releases.check)
 	v1.Get("/system/rules", systemRules)
 	v1.Get("/sites", st.list)
 	v1.Get("/sites/importable", st.listImportable)

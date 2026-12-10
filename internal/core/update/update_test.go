@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -237,6 +238,39 @@ func TestCheckAndUpToDate(t *testing.T) {
 			t.Fatal("expected error for unreachable server")
 		}
 	})
+}
+
+func TestCheckExplicitRefAndInstalledChecksumOnMirror(t *testing.T) {
+	const asset = "meowlemp-cli-linux-amd64.tar.gz"
+	sum := strings.Repeat("a", 64)
+	client := &http.Client{Transport: releaseTransport(func(r *http.Request) (*http.Response, error) {
+		res := &http.Response{Request: r, Header: make(http.Header), Body: http.NoBody}
+		switch r.URL.Path {
+		case "/mirror/" + asset + ".sha256":
+			res.StatusCode = http.StatusFound
+			res.Header.Set("Location", "/project/releases/download/v4.0.0/"+asset+".sha256")
+		case "/project/releases/download/v4.0.0/" + asset + ".sha256":
+			res.StatusCode = http.StatusOK
+			res.Body = io.NopCloser(strings.NewReader(sum))
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			res.StatusCode = http.StatusNotFound
+		}
+		return res, nil
+	})}
+	u := Updater{
+		HTTP: client, BaseURL: "https://mirror.example/mirror", Ref: "v1.0.0",
+		Arch: "amd64", Edition: EditionCLI, BinDir: t.TempDir(), CurrentVersion: "v2.0.0",
+	}
+	got, err := u.Check(context.Background())
+	if err != nil || got.RemoteVersion != u.Ref || !got.UpdateAvailable || got.ReleaseURL != u.BaseURL || got.RemoteSHA256 != sum {
+		t.Fatalf("Check = %+v, %v, want explicit downgrade on mirror", got, err)
+	}
+	u.LocalSHA256 = strings.ToUpper(sum)
+	got, err = u.Check(context.Background())
+	if err != nil || got.UpdateAvailable {
+		t.Fatalf("Check = %+v, %v, want matching installed checksum to take precedence", got, err)
+	}
 }
 
 func TestRunCheckOnlyDryRunDecline(t *testing.T) {

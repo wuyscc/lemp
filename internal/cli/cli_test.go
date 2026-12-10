@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/sys"
 )
 
@@ -101,7 +102,7 @@ func setupInstalledRoot(t *testing.T, root string) {
 func TestVersion(t *testing.T) {
 	for _, a := range []string{"version", "--version"} {
 		code, out, _ := run(a)
-		if code != 0 || out != "meow dev\n" {
+		if code != 0 || out != "meow "+buildinfo.Version+"\n" {
 			t.Errorf("%s: code=%d out=%q", a, code, out)
 		}
 	}

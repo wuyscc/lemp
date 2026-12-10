@@ -18,7 +18,7 @@ web:
 	cd web && pnpm install --frozen-lockfile && pnpm build
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS = -s -w -X meow/internal/cli.Version=$(VERSION)
+LDFLAGS = -s -w -X meow/internal/core/buildinfo.Version=$(VERSION)
 GOBUILD = CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "$(LDFLAGS)"
 
 release: release-cli release-full

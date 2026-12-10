@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
@@ -36,7 +37,7 @@ func TestDashboardLoadRefreshAndQuit(t *testing.T) {
 		t.Fatalf("missing loading state: %q", got)
 	}
 	m.Update(m.Init()())
-	for _, want := range []string{"nginx 1.28 — running", "Panel · admin.example.com — running"} {
+	for _, want := range []string{"meow " + buildinfo.Version + " · Server status", "nginx 1.28 — running", "Panel · admin.example.com — running"} {
 		if got := m.View().Content; !strings.Contains(got, want) {
 			t.Errorf("dashboard missing %q: %q", want, got)
 		}

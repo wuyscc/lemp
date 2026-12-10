@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/distro"
 	"meow/internal/core/isolation"
 	"meow/internal/core/stack/nginx"
@@ -85,7 +86,7 @@ func TestShowOracleParity(t *testing.T) {
 
 	got := out.String()
 	wants := []string{
-		"meow-lemp status",
+		"meow-lemp status " + buildinfo.Version,
 		"OS: debian 12 (debian, x86_64)",
 		"nginx: 1.26.2 [active]",
 		"mariadb: 11.8.2 [active]",

@@ -20,7 +20,7 @@ func TestRenderPoolIsolated(t *testing.T) {
 	got := RenderPool(PoolConfig{
 		Domain:      "a.example.com",
 		Name:        "meow-a.example.com",
-		User:        "s_a_example_com",
+		User:        "s_a_example_com_e6d88828f9",
 		ListenGroup: "meow-web",
 		Sock:        "/run/php/meow-0123abcd-83.sock",
 		PM:          "ondemand",
@@ -33,10 +33,10 @@ func TestRenderPoolIsolated(t *testing.T) {
 	})
 	want := `; Managed by meow-lemp
 [meow-a.example.com]
-user = s_a_example_com
-group = s_a_example_com
+user = s_a_example_com_e6d88828f9
+group = s_a_example_com_e6d88828f9
 listen = /run/php/meow-0123abcd-83.sock
-listen.owner = s_a_example_com
+listen.owner = s_a_example_com_e6d88828f9
 listen.group = meow-web
 listen.mode = 0660
 
@@ -203,7 +203,7 @@ func TestAddIsolatedPHP(t *testing.T) {
 		Domain: isoDomain,
 		AppHook: func(_ context.Context, s Site) error {
 			hookAt = len(te.runner.Lines())
-			if s.Base != p.Code || s.DocRoot != p.Code || s.User != "s_a_example_com" {
+			if s.Base != p.Code || s.DocRoot != p.Code || s.User != "s_a_example_com_e6d88828f9" {
 				t.Errorf("hook site = %+v", s)
 			}
 			return os.WriteFile(filepath.Join(s.DocRoot, "index.php"), []byte("<?php\n"), 0o644)
@@ -212,7 +212,7 @@ func TestAddIsolatedPHP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Site.User != "s_a_example_com" || res.Site.Base != p.Code {
+	if res.Site.User != "s_a_example_com_e6d88828f9" || res.Site.Base != p.Code {
 		t.Errorf("site = %+v", res.Site)
 	}
 	e, ok, err := isolation.RegistryAt(te.tmp).Get(isoDomain)
@@ -242,9 +242,9 @@ func TestAddIsolatedPHP(t *testing.T) {
 	pool := readFile(t, isoPoolFile(te, "8.3"))
 	for _, want := range []string{
 		"[meow-a.example.com]\n",
-		"user = s_a_example_com\ngroup = s_a_example_com\n",
+		"user = s_a_example_com_e6d88828f9\ngroup = s_a_example_com_e6d88828f9\n",
 		"listen = " + sock + "\n",
-		"listen.owner = s_a_example_com\nlisten.group = meow-web\n",
+		"listen.owner = s_a_example_com_e6d88828f9\nlisten.group = meow-web\n",
 		"pm = ondemand\npm.max_children = 5\n",
 		"php_admin_value[open_basedir] = " + p.Code + "/:" + p.Tmp + "/:" + p.Sessions + "/\n",
 		"php_admin_value[session.save_path] = " + p.Sessions + "\n",
@@ -282,7 +282,7 @@ func TestAddIsolatedPHP(t *testing.T) {
 		t.Errorf("the account was not made before AppHook: %q", lines[:hookAt])
 	}
 	// Repair hands the files the hook wrote to the site user.
-	if !slices.Contains(lines[hookAt:], "chown -R s_a_example_com:meow-web "+p.Code) {
+	if !slices.Contains(lines[hookAt:], "chown -R s_a_example_com_e6d88828f9:meow-web "+p.Code) {
 		t.Errorf("no repair after AppHook: %q", lines[hookAt:])
 	}
 	// The OPcache drop-in of the site's PHP was missing.
@@ -292,7 +292,7 @@ func TestAddIsolatedPHP(t *testing.T) {
 	if !slices.Contains(lines, "systemctl restart php8.3-fpm") {
 		t.Errorf("PHP 8.3 not restarted for the drop-in: %q", lines)
 	}
-	if !strings.Contains(te.out.String(), "s_a_example_com") {
+	if !strings.Contains(te.out.String(), "s_a_example_com_e6d88828f9") {
 		t.Errorf("summary does not name the user:\n%s", te.out.String())
 	}
 }
@@ -550,7 +550,7 @@ func TestAddIsolatedActivateFailureDropsTheConfig(t *testing.T) {
 			t.Errorf("%s left: %v", f, err)
 		}
 	}
-	if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || acc.uids["s_a_example_com"] != 0 {
+	if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || acc.uids["s_a_example_com_e6d88828f9"] != 0 {
 		t.Errorf("registered=%v accounts=%v", ok, acc.uids)
 	}
 }
@@ -568,7 +568,7 @@ func TestAddIsolatedRefusesWhenAMeowNamedVhostExists(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), te.mgr.Layout.Vhost("meow-"+isoDomain)) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || acc.uids["s_a_example_com"] != 0 {
+	if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || acc.uids["s_a_example_com_e6d88828f9"] != 0 {
 		t.Errorf("registered=%v accounts=%v", ok, acc.uids)
 	}
 }
@@ -684,7 +684,7 @@ func TestAddIsolatedKeepsTheAccountOfAPoolLeftBehind(t *testing.T) {
 	if _, err := os.Stat(isoPoolFile(te, "8.3")); err != nil {
 		t.Fatalf("pool: %v", err)
 	}
-	if _, ok := acc.uids["s_a_example_com"]; !ok {
+	if _, ok := acc.uids["s_a_example_com_e6d88828f9"]; !ok {
 		t.Errorf("the pool's account was deleted: %v", acc.uids)
 	}
 	if slices.ContainsFunc(te.runner.Lines(), func(l string) bool { return strings.HasPrefix(l, "userdel") }) {
@@ -699,7 +699,7 @@ func TestAddIsolatedKeepsTheAccountOfAPoolLeftBehind(t *testing.T) {
 // processes, or -1.
 func killIndex(calls []sys.Cmd) int {
 	return slices.IndexFunc(calls, func(c sys.Cmd) bool {
-		return c.Name == "sh" && c.User == "s_a_example_com" && strings.Contains(strings.Join(c.Args, " "), "kill -9 -1")
+		return c.Name == "sh" && c.User == "s_a_example_com_e6d88828f9" && strings.Contains(strings.Join(c.Args, " "), "kill -9 -1")
 	})
 }
 
@@ -716,7 +716,7 @@ func TestAddIsolatedKillsWhatTheAppHookLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := te.runner.Calls()[hookAt:]
-	repair := slices.IndexFunc(after, func(c sys.Cmd) bool { return c.String() == "chown -R s_a_example_com:meow-web "+p.Code })
+	repair := slices.IndexFunc(after, func(c sys.Cmd) bool { return c.String() == "chown -R s_a_example_com_e6d88828f9:meow-web "+p.Code })
 	if kill := killIndex(after); kill < 0 || kill > repair {
 		t.Fatalf("kill=%d repair=%d after the hook", kill, repair)
 	}

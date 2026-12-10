@@ -100,6 +100,8 @@ func (r Registry) reserve(e Entry) error {
 	return r.save(e, true)
 }
 
+var errUserReserved = errors.New("user name is already reserved")
+
 func (r Registry) save(e Entry, reserve bool) error {
 	if err := e.validate(); err != nil {
 		return err
@@ -110,7 +112,7 @@ func (r Registry) save(e Entry, reserve bool) error {
 				return nil, fmt.Errorf("%s already has an isolated site account", e.Domain)
 			}
 			if other.User == e.User && other.Domain != e.Domain {
-				return nil, fmt.Errorf("user %s already belongs to %s", e.User, other.Domain)
+				return nil, fmt.Errorf("user %s already belongs to %s: %w", e.User, other.Domain, errUserReserved)
 			}
 		}
 		return append(without(sites, e.Domain), e), nil

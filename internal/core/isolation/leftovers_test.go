@@ -75,7 +75,7 @@ func TestProvisionAgainKillsWhatTheInterruptedRunLeft(t *testing.T) {
 	n := len(h.Lines())
 	h.provision(t)
 	lines := h.since(n)
-	if k, d := slices.Index(lines, killLine), slices.Index(lines, "userdel s_a_example_com"); k < 0 || d < k {
+	if k, d := slices.Index(lines, killLine), slices.Index(lines, "userdel s_a_example_com_e6d88828f9"); k < 0 || d < k {
 		t.Errorf("commands:\n%s", strings.Join(lines, "\n"))
 	}
 }
@@ -87,7 +87,7 @@ func TestUndoKillsBeforeUserdel(t *testing.T) {
 		t.Fatal("Provision succeeded")
 	}
 	lines := h.Lines()
-	if k, d := slices.Index(lines, killLine), slices.Index(lines, "userdel s_a_example_com"); k < 0 || d < k {
+	if k, d := slices.Index(lines, killLine), slices.Index(lines, "userdel s_a_example_com_e6d88828f9"); k < 0 || d < k {
 		t.Errorf("commands:\n%s", strings.Join(lines, "\n"))
 	}
 }

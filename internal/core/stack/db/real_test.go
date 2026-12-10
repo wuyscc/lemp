@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"meow/internal/core/secrets"
 	"meow/internal/core/sys"
 )
 
@@ -29,8 +30,8 @@ import (
 // characters that matter to a SQL literal or a client (; # $ ! @ % ...).
 const realPass = "Mv1!#$%&()*+,./:;<=>?@[]^_{|}~-x"
 
-var realDBs = []string{"mv_shop_a", "mv_shopxa", "mv_adopt", "mv_ledger"}
-var realUsers = []string{"mv_u1", "mv_u2", "mv_ghost", "mv_adoptu", "mv_wide"}
+var realDBs = []string{"mv_shop_a", "mv_shopxa", "mv_adopt", "mv_ledger", "mv_site_db"}
+var realUsers = []string{"mv_u1", "mv_u2", "mv_ghost", "mv_adoptu", "mv_wide", "mv_site_user"}
 
 func realDB(t *testing.T) Server {
 	t.Helper()
@@ -471,5 +472,39 @@ func TestRealPasswordNeverInArgv(t *testing.T) {
 	}
 	if err := s.DropUser(ctx, "mv_u2", "localhost"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRealSiteDatabaseProvisioning(t *testing.T) {
+	server := realDB(t)
+	dir := t.TempDir()
+	server.Creds = &secrets.Store{
+		Path:   filepath.Join(dir, "creds.enc"),
+		Sealer: &secrets.Sealer{Path: filepath.Join(dir, "key")},
+	}
+	ctx := context.Background()
+	rootSQL(t, server, "CREATE USER 'mv_u1'@'localhost' IDENTIFIED BY 'ExistingPass9';")
+	opts := SiteOptions{Name: "mv_site_db", User: "mv_u1", Creation: "example"}
+	_, err := server.Provision(ctx, "site.example.com", opts)
+	if !errors.Is(err, ErrExists) {
+		t.Fatalf("existing account: %v", err)
+	}
+	if err := asUser(t, server, "mv_u1", "ExistingPass9", "SELECT 1;"); err != nil {
+		t.Fatalf("pre-existing account password changed: %v", err)
+	}
+	if got := rootSQL(t, server, "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'mv_site_db';"); got != "" {
+		t.Fatal("partially created database was retained")
+	}
+
+	opts.User = "mv_site_user"
+	p, err := server.Provision(ctx, "site.example.com", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := asUser(t, server, p.User, p.Pass, "CREATE TABLE mv_site_db.demo (id INT);"); err != nil {
+		t.Fatalf("site user cannot use its database: %v", err)
+	}
+	if retry, err := server.Provision(ctx, "site.example.com", opts); err != nil || retry != p {
+		t.Fatal("retry did not recover the same credentials")
 	}
 }

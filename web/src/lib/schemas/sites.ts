@@ -80,12 +80,6 @@ export function checkAuth(
 	}
 }
 
-export function suggestedUser(domain: string): string {
-	const d = domain.trim().toLowerCase();
-	if (!d) return 's_example_com';
-	return 's_' + d.replace(/[^a-z0-9]/g, '_');
-}
-
 export function acmeEmailSchema(r: SiteRules) {
 	const email = new RegExp(`^[A-Za-z0-9._%+-]{1,64}@${r.domain_pattern}$`);
 	return z.string().max(254).refine((value) => email.test(value), 'Enter an email address with a lowercase domain.');

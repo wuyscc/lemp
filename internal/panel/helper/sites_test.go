@@ -443,13 +443,13 @@ func TestSiteScan(t *testing.T) {
 	wantCode(t, r, "")
 	json.Unmarshal(r.Data, &res)
 	want := []rpc.ScannedSite{
-		{Domain: "custom.example.com", User: "s_custom_example_com", Dir: filepath.Join(f.base, "meow/custom.example.com"), Type: "php", PHP: "8.3", Reason: "site directory is outside the site folder", HTTPPort: 80, HTTPSPort: 443},
-		{Domain: "lar.example.com", User: "s_lar_example_com", Dir: larP.Base, Type: "laravel", PHP: "8.3", Root: "public", Importable: true, HTTPPort: 80, HTTPSPort: 443},
-		{Domain: "odd.example.com", User: "s_odd_example_com", Dir: filepath.Join(f.base, "meow/odd.example.com"), Type: "php", PHP: "8.3", Reason: "document root is outside the site directory", HTTPPort: 80, HTTPSPort: 443},
-		{Domain: "old.example.com", User: "s_old_example_com", Dir: oldP.Base, Type: "static", Root: "public", Importable: true, HTTPPort: 80, HTTPSPort: 443},
-		{Domain: "oldphp.example.com", User: "s_oldphp_example_com", Dir: oldphpP.Base, Type: "php", PHP: "7.4", Reason: "PHP 7.4 is not installed", HTTPPort: 80, HTTPSPort: 443},
-		{Domain: "php.example.com", User: "s_php_example_com", Dir: phpP.Base, Type: "php", PHP: "8.3", Root: "", Importable: true, HTTPPort: 80, HTTPSPort: 443},
-		{Domain: "wp.example.com", User: "s_wp_example_com", Dir: wpP.Base, Type: "wordpress", PHP: "8.3", Root: "public", SSL: true, HTTPPort: 80, HTTPSPort: 443, Importable: true},
+		{HostID: "00112233", Domain: "custom.example.com", User: "s_custom_example_com_4cb1928379", Dir: filepath.Join(f.base, "meow/custom.example.com"), Type: "php", PHP: "8.3", Reason: "site directory is outside the site folder", HTTPPort: 80, HTTPSPort: 443},
+		{HostID: "00112233", Domain: "lar.example.com", User: "s_lar_example_com_c099b00785", Dir: larP.Base, Type: "laravel", PHP: "8.3", Root: "public", Importable: true, HTTPPort: 80, HTTPSPort: 443},
+		{HostID: "00112233", Domain: "odd.example.com", User: "s_odd_example_com_3b71d963f5", Dir: filepath.Join(f.base, "meow/odd.example.com"), Type: "php", PHP: "8.3", Reason: "document root is outside the site directory", HTTPPort: 80, HTTPSPort: 443},
+		{HostID: "00112233", Domain: "old.example.com", User: "s_old_example_com_419eb41613", Dir: oldP.Base, Type: "static", Root: "public", Importable: true, HTTPPort: 80, HTTPSPort: 443},
+		{HostID: "00112233", Domain: "oldphp.example.com", User: "s_oldphp_example_com_1c1702b1ea", Dir: oldphpP.Base, Type: "php", PHP: "7.4", Reason: "PHP 7.4 is not installed", HTTPPort: 80, HTTPSPort: 443},
+		{HostID: "00112233", Domain: "php.example.com", User: "s_php_example_com_8a12be14a7", Dir: phpP.Base, Type: "php", PHP: "8.3", Root: "", Importable: true, HTTPPort: 80, HTTPSPort: 443},
+		{HostID: "00112233", Domain: "wp.example.com", User: "s_wp_example_com_5f1804e4f6", Dir: wpP.Base, Type: "wordpress", PHP: "8.3", Root: "public", SSL: true, HTTPPort: 80, HTTPSPort: 443, Importable: true},
 	}
 	if !reflect.DeepEqual(res.Sites, want) {
 		t.Fatalf("got  %+v\nwant %+v", res.Sites, want)

@@ -98,7 +98,7 @@ func enableIsolation(t *testing.T, m *Manager, dir string) *isoHost {
 
 const (
 	isoDomain = "app.example.com"
-	isoUser   = "s_app_example_com"
+	isoUser   = "s_app_example_com_63c6b45dd8"
 )
 
 func isoOptions() site.AddOptions {

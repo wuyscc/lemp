@@ -3,12 +3,14 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
@@ -28,10 +30,13 @@ func lookupUser(name string) (uid, gid int, err error) {
 	return uid, gid, err
 }
 
-type helperDistro struct{ s *Server }
+type helperDistro struct {
+	s   *Server
+	php []state.PHP
+}
 
 func (d helperDistro) PHPSock(ver string) string {
-	for _, p := range d.s.cfg.PHP {
+	for _, p := range d.php {
 		if p.Ver == ver {
 			return filepath.Join(p.SockDir, "www.sock")
 		}
@@ -40,7 +45,7 @@ func (d helperDistro) PHPSock(ver string) string {
 }
 
 func (d helperDistro) PHPPoolFile(ver string) string {
-	for _, p := range d.s.cfg.PHP {
+	for _, p := range d.php {
 		if p.Ver == ver {
 			return filepath.Join(p.PoolDir, "www.conf")
 		}
@@ -85,22 +90,29 @@ func (s *Server) isolationHost() isolation.Host {
 		Txn:        s.txn(),
 		PHP:        s.cfg.PHP,
 		PHPService: s.phpService,
-		Labels:     helperDistro{s: s},
+		Labels:     helperDistro{s: s, php: s.cfg.PHP},
 	}
 }
 
-func (s *Server) siteManager() *site.Manager {
+func (s *Server) siteManager(versions []state.PHP) *site.Manager {
 	host := s.isolationHost()
+	adapter := helperTxn{s: s, sitePHP: make(map[string]*state.PHP, len(versions))}
+	for _, php := range versions {
+		adapter.sitePHP[php.Ver] = &php
+	}
+	host.Txn = txn.New(adapter, nil, adapter, &adapter)
 	return &site.Manager{
-		Runner:    s.cfg.Runner,
-		Distro:    helperDistro{s: s},
-		Layout:    host.Layout,
-		State:     state.Store{Root: s.cfg.Root},
-		Txn:       host.Txn,
-		Env:       state.Env{PHP: s.cfg.PHP, WebUser: s.cfg.WebUser},
-		Isolation: &host,
-		Accounts:  s.accounts(),
-		Lookup:    s.cfg.LookupUser,
+		Runner:       s.cfg.Runner,
+		Distro:       helperDistro{s: s, php: versions},
+		Layout:       host.Layout,
+		State:        state.Store{Root: s.cfg.Root},
+		Txn:          host.Txn,
+		Env:          state.Env{PHP: versions, WebUser: s.cfg.WebUser},
+		BasicAuthDir: s.cfg.HtpasswdDir,
+		ScheduleDir:  s.cfg.CronDir,
+		Isolation:    &host,
+		Accounts:     s.accounts(),
+		Lookup:       s.cfg.LookupUser,
 	}
 }
 
@@ -136,7 +148,7 @@ func (s *Server) siteCreate(ctx context.Context, raw json.RawMessage) (any, erro
 	if !s.isolationHost().Enabled() {
 		return nil, errf(rpc.CodeIsolationOff, "run 'sudo meow install' first")
 	}
-	e, paths, reused, err := s.siteManager().PrepareForCreation(ctx, a.Domain, a.User, a.CreationKey)
+	e, paths, reused, err := s.siteManager(s.cfg.PHP).PrepareForCreation(ctx, a.Domain, a.User, a.CreationKey)
 	if err != nil {
 		msg := err.Error()
 		switch {
@@ -148,7 +160,56 @@ func (s *Server) siteCreate(ctx context.Context, raw json.RawMessage) (any, erro
 			return nil, errf(rpc.CodeExecFailed, msg)
 		}
 	}
-	return rpc.SiteInfo{Domain: e.Domain, User: e.User, Dir: paths.Base, Reused: reused}, nil
+	return rpc.SiteInfo{HostID: e.ID, Domain: e.Domain, User: e.User, Dir: paths.Base, Reused: reused}, nil
+}
+
+func (s *Server) siteDatabase(ctx context.Context, raw json.RawMessage) (any, error) {
+	args, err := decodeArgs[rpc.SiteDatabaseArgs](raw)
+	if err != nil {
+		return nil, err
+	}
+	if !rpc.ValidDomain(args.Domain) || !isolation.ValidCreationKey(args.CreationKey) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid site creation identity")
+	}
+	entry, _, err := s.registeredSite(args.Domain)
+	if err != nil {
+		return nil, err
+	}
+	if entry.CreationKey != args.CreationKey || entry.State != isolation.StateActive {
+		return nil, errf(rpc.CodeInvalidArgs, "site creation identity does not match")
+	}
+	if err := s.needDB(); err != nil {
+		return nil, err
+	}
+	server := s.dbServer()
+	server.Creds = s.cfg.CredsStore
+	result, err := server.Provision(ctx, args.Domain, db.SiteOptions{Name: args.DBName, User: args.DBUser, Creation: args.CreationKey})
+	var fieldErr *db.SiteFieldFailure
+	if errors.As(err, &fieldErr) && errors.Is(err, db.ErrExists) {
+		return nil, &rpc.Error{Code: rpc.CodeDBExists, Field: fieldErr.Field, Message: "name is already in use on the database server"}
+	}
+	if errors.As(err, &fieldErr) && db.KindOf(err) == db.KindInvalid {
+		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: fieldErr.Field, Message: fieldErr.Err.Error()}
+	}
+	return result, dbErr(ctx, err)
+}
+
+func (s *Server) siteIdentity(ctx context.Context, raw json.RawMessage) (any, error) {
+	args, err := decodeArgs[rpc.SiteIdentityArgs](raw)
+	if err != nil {
+		return nil, err
+	}
+	if !rpc.ValidDomain(args.Domain) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+	}
+	entry, _, err := s.registeredSite(args.Domain)
+	if err != nil {
+		return nil, err
+	}
+	if entry.User != args.User || entry.State != isolation.StateActive {
+		return nil, errf(rpc.CodeConflict, "site account does not match the panel record")
+	}
+	return entry.ID, nil
 }
 
 func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -159,20 +220,34 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	if !rpc.ValidDomain(a.Domain) {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
-	if a.CreationKey != "" {
-		if !isolation.ValidCreationKey(a.CreationKey) {
-			return nil, errf(rpc.CodeInvalidArgs, "invalid site creation key")
-		}
-		entry, ok, err := isolation.RegistryAt(s.cfg.Root).Get(a.Domain)
-		if err != nil {
-			return nil, errf(rpc.CodeIO, err.Error())
-		}
-		if !ok || entry.CreationKey != a.CreationKey {
-			return struct{}{}, nil
-		}
+	if a.HostID != "" && !isolation.ValidID(a.HostID) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid site identity")
 	}
-	if err := s.siteManager().Release(ctx, a.Domain); err != nil {
-		return nil, errf(rpc.CodeExecFailed, err.Error())
+	if a.CreationKey != "" && (!isolation.ValidCreationKey(a.CreationKey) ||
+		a.HostID != "" || a.User != "" || a.DeleteFiles || a.Adopted) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid creation cleanup")
 	}
-	return struct{}{}, nil
+	if a.DeleteFiles && a.HostID == "" {
+		return nil, errf(rpc.CodeInvalidArgs, "file deletion requires a site identity")
+	}
+	opts := site.Retirement{
+		HostID: a.HostID, User: a.User, CreationKey: a.CreationKey,
+		DeleteFiles: a.DeleteFiles, Adopted: a.Adopted,
+		Panel: a.CreationKey == "",
+	}
+	inventory, err := s.loadPHPInventory()
+	if err != nil {
+		return nil, err
+	}
+	err = s.siteManager(inventory.versions).Retire(ctx, a.Domain, opts)
+	switch {
+	case err == nil:
+		return struct{}{}, nil
+	case errors.Is(err, site.ErrSiteIdentityChanged):
+		return nil, errf(rpc.CodeSiteIdentityChanged, err.Error())
+	case errors.Is(err, site.ErrConflict):
+		return nil, mapOwnershipErr(err)
+	default:
+		return nil, transactionError(ctx, err)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/site"
 )
 
@@ -89,6 +90,20 @@ func CheckToolRunArgs(a ToolRunArgs) *Error {
 	sp, ok := LookupToolSpec(a.Tool)
 	if !ok {
 		return toolFieldErr("tool", "unknown tool")
+	}
+	if a.DBName != "" || a.DBUser != "" {
+		if a.Tool != ToolWPInstall && !(a.Tool == ToolLaravelNew && a.DB) {
+			return toolFieldErr("db", "select database creation to set a name")
+		}
+		if a.DBName != "" && !db.ValidName(a.DBName) {
+			return toolFieldErr("db_name", "invalid database name")
+		}
+		if a.DBUser != "" && !db.ValidUser(a.DBUser) {
+			return toolFieldErr("db_user", "invalid database user")
+		}
+	}
+	if a.User != "" && ((a.Tool != ToolWPInstall && a.Tool != ToolLaravelNew) || !isolation.ValidUser(a.User)) {
+		return toolFieldErr("user", "invalid system user")
 	}
 	switch {
 	case sp.Domain == "" && a.Domain != "":

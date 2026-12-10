@@ -3,8 +3,6 @@ package site
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/secrets"
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/php"
@@ -62,13 +60,15 @@ func (s *fakeSvc) Restart(_ context.Context, svc string) error {
 
 type fakeDB struct {
 	calls []string
+	opts  db.SiteOptions
 }
 
-func (f *fakeDB) Provision(_ context.Context, name string) (db.Provisioned, error) {
+func (f *fakeDB) Provision(_ context.Context, name string, options ...db.SiteOptions) (db.Provisioned, error) {
 	f.calls = append(f.calls, name)
-	short := nonAlnumRe.ReplaceAllString(strings.ToLower(name), "_")
-	if len(short) > db.MaxIdent {
-		short = short[:db.MaxIdent]
+	short := strings.NewReplacer(".", "_", "-", "_").Replace(strings.ToLower(name))
+	f.opts = options[0]
+	if f.opts.Name != "" || f.opts.User != "" {
+		return db.Provisioned{Name: f.opts.Name, User: f.opts.User, Pass: "pass1234"}, nil
 	}
 	return db.Provisioned{Name: short, User: short, Pass: "pass1234"}, nil
 }
@@ -365,7 +365,7 @@ func TestFix(t *testing.T) {
 		t.Fatalf("Fix laravel: %v", err)
 	}
 	lines := strings.Join(te.runner.Lines()[before:], "\n")
-	if !strings.Contains(lines, "chown -R s_l_example_com:meow-web") {
+	if !strings.Contains(lines, "chown -R "+isolation.DefaultUser("l.example.com")+":meow-web") {
 		t.Errorf("unexpected Fix commands:\n%s", lines)
 	}
 
@@ -380,59 +380,19 @@ func TestFix(t *testing.T) {
 	}
 }
 
-func TestDBCollision32Char(t *testing.T) {
+func TestAddCustomDatabase(t *testing.T) {
 	te := newTestEnv(t, false)
 	enableIsolation(t, te)
-	ctx := context.Background()
-	te.mgr.Env.DB = state.DB{Engine: "mariadb", Service: "mariadb"}
-
-	// Two distinct domains whose sanitized 32-char prefixes are identical.
-	d1 := "very-long-subdomain-prefix-12345.example.com"
-	d2 := "very-long-subdomain-prefix-12345.example.org"
-	sanitizedPrefix := "very_long_subdomain_prefix_12345" // 32 chars
-
-	ownedPath := filepath.Join(te.tmp, "state.db")
-	if err := db.SaveOwned(ownedPath, db.Owned{
-		DBs:   []string{sanitizedPrefix},
-		Users: []string{sanitizedPrefix + "@localhost"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	ledger, err := db.NewLedger(ownedPath)
+	te.mgr.Env.DB = state.DB{Engine: "mariadb"}
+	database := &fakeDB{}
+	te.mgr.DB = database
+	options := AddOptions{Domain: "shop.example.com", DB: true, DBNames: db.SiteOptions{Name: "shop_db", User: "shop_user"}}
+	result, err := te.mgr.Add(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fdb := &fakeDB{}
-	te.mgr.DB = fdb
-	te.mgr.DBOwned = ledger
-
-	// Store d1 as owning sanitizedPrefix in Creds
-	sealer := &secrets.Sealer{Path: filepath.Join(te.tmp, "master.key")}
-	creds := &secrets.Store{Path: filepath.Join(te.tmp, "creds.enc"), Sealer: sealer}
-	d1Sanitized := nonAlnumRe.ReplaceAllString(d1, "_")
-	if err := creds.Set(d1Sanitized+"_db_name", sanitizedPrefix); err != nil {
-		t.Fatal(err)
-	}
-	te.mgr.Creds = creds
-
-	// Adding d1 should keep sanitizedPrefix (same domain)
-	res1, err := te.mgr.Add(ctx, AddOptions{Domain: d1, DB: true})
-	if err != nil {
-		t.Fatalf("Add d1: %v", err)
-	}
-	if res1.Site.DBName != sanitizedPrefix {
-		t.Errorf("d1 DBName = %q, want %q", res1.Site.DBName, sanitizedPrefix)
-	}
-
-	// Adding d2 should detect collision with d1 and append deterministic 4-hex suffix
-	res2, err := te.mgr.Add(ctx, AddOptions{Domain: d2, DB: true})
-	if err != nil {
-		t.Fatalf("Add d2: %v", err)
-	}
-	sum := sha256.Sum256([]byte(d2))
-	wantD2 := sanitizedPrefix[:27] + "_" + hex.EncodeToString(sum[:2])
-	if len(res2.Site.DBName) != 32 || res2.Site.DBName != wantD2 {
-		t.Errorf("d2 DBName = %q (len %d), want %q (len 32)", res2.Site.DBName, len(res2.Site.DBName), wantD2)
+	if result.Site.DBName != "shop_db" || result.Site.DBUser != "shop_user" || database.opts.Creation == "" {
+		t.Fatalf("database options = %+v, database = %s/%s", database.opts, result.Site.DBName, result.Site.DBUser)
 	}
 }
 

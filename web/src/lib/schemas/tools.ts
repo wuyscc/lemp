@@ -18,6 +18,9 @@ export type ToolForm = {
 	domain: string;
 	php: string;
 	db: boolean;
+	user: string;
+	db_name: string;
+	db_user: string;
 	admin: { enabled: boolean; user: string; email: string; password: string; title: string };
 	settings: Record<string, string>;
 };
@@ -26,6 +29,9 @@ export const emptyToolForm = (): ToolForm => ({
 	domain: '',
 	php: '',
 	db: false,
+	user: '',
+	db_name: '',
+	db_user: '',
 	admin: { enabled: false, user: '', email: '', password: '', title: '' },
 	settings: {}
 });
@@ -49,6 +55,9 @@ export function toolFormSchema(tool: Tool, siteRules: SiteRules) {
 				break;
 			case 'bool':
 				shape[a.name] = z.boolean();
+				break;
+			case 'text':
+				shape[a.name] = z.string().trim().max(32, 'at most 32 characters');
 				break;
 			case 'wp_admin':
 				shape.admin = z
@@ -89,6 +98,10 @@ export function toolRunBody(tool: Tool, f: ToolForm): Record<string, unknown> {
 			if (f.php) body.php = f.php;
 		} else if (a.name === 'db') {
 			if (f.db) body.db = true;
+		} else if (a.name === 'user') {
+			if (f.user.trim()) body.user = f.user.trim();
+		} else if (a.name === 'db_name' || a.name === 'db_user') {
+			if ((tool.id === 'wp_install' || f.db) && f[a.name].trim()) body[a.name] = f[a.name].trim();
 		} else if (a.name === 'admin') {
 			if (f.admin.enabled) {
 				const { enabled: _, ...rest } = f.admin;

@@ -2142,7 +2142,7 @@
     },
     "responses": {
      "201": {
-      "description": "OK",
+      "description": "Created. When requested, the database credentials are returned once.",
       "content": {
        "application/json": {
         "schema": {
@@ -2154,7 +2154,19 @@
            "type": "object",
            "properties": {
             "data": {
-             "$ref": "#/components/schemas/Site"
+             "allOf": [
+              {
+               "$ref": "#/components/schemas/Site"
+              },
+              {
+               "type": "object",
+               "properties": {
+                "database": {
+                 "$ref": "#/components/schemas/SiteDatabaseCredentials"
+                }
+               }
+              }
+             ]
             }
            }
           }
@@ -2413,7 +2425,7 @@
     "tags": [
      "sites"
     ],
-    "summary": "Delete a site's vhost and pool (files stay)",
+    "summary": "Delete a site",
     "parameters": [
      {
       "name": "id",
@@ -2427,6 +2439,15 @@
      },
      {
       "$ref": "#/components/parameters/CsrfHeader"
+     },
+     {
+      "name": "delete_files",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "Permanently delete /meow/<domain>/."
      }
     ],
     "responses": {
@@ -2467,8 +2488,12 @@
      },
      "502": {
       "$ref": "#/components/responses/BadGateway"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
      }
-    }
+    },
+    "description": "Removes the vhost, PHP pool and system account. Use delete_files to permanently remove the site folder. Database resources and backups are retained."
    }
   },
   "/sites/{id}/https": {
@@ -6911,11 +6936,24 @@
            "oneOf": [
             {
              "type": "object",
-             "required": ["state"],
+             "required": [
+              "state"
+             ],
              "properties": {
-              "state": {"type": "string", "enum": ["pending", "ready", "failed"]},
-              "site_id": {"type": "integer"},
-              "error": {"type": "string"}
+              "state": {
+               "type": "string",
+               "enum": [
+                "pending",
+                "ready",
+                "failed"
+               ]
+              },
+              "site_id": {
+               "type": "integer"
+              },
+              "error": {
+               "type": "string"
+              }
              }
             },
             {
@@ -9403,6 +9441,21 @@
       "required": [
        "email"
       ]
+     },
+     "db": {
+      "type": "boolean",
+      "default": false,
+      "description": "Create a database and local login for a new PHP site. Requires a panel session."
+     },
+     "db_name": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "Optional database name. Omit to generate one."
+     },
+     "db_user": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "Optional database login. Omit to generate one."
      }
     },
     "required": [
@@ -10559,7 +10612,10 @@
        "db",
        "pma",
        "admin",
-       "settings"
+       "settings",
+       "user",
+       "db_name",
+       "db_user"
       ],
       "description": "The request field"
      },
@@ -10570,7 +10626,8 @@
        "php",
        "bool",
        "wp_admin",
-       "php_settings"
+       "php_settings",
+       "text"
       ]
      },
      "label": {
@@ -10748,6 +10805,21 @@
       "required": [
        "email"
       ]
+     },
+     "db_name": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "Optional database name for WordPress or Laravel with database setup."
+     },
+     "db_user": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "Optional database login for WordPress or Laravel with database setup."
+     },
+     "user": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "Optional system user for WordPress or Laravel."
      }
     }
    },
@@ -11595,6 +11667,27 @@
     "required": [
      "state"
     ]
+   },
+   "SiteDatabaseCredentials": {
+    "type": "object",
+    "description": "Credentials returned only in the successful site creation response.",
+    "required": [
+     "name",
+     "user",
+     "password"
+    ],
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "user": {
+      "type": "string"
+     },
+     "password": {
+      "type": "string",
+      "format": "password"
+     }
+    }
    }
   }
  }

@@ -130,7 +130,7 @@ func TestCronWriteIsolatedAndPHPBin(t *testing.T) {
 
 	paths, _ := isolation.PathsFor(f.root, "a.example.com")
 	got := readOr(filepath.Join(f.cronDir, "lemp-a_example_com"), "")
-	wantLine := "* * * * * s_a_example_com /usr/bin/php8.3 " + paths.Code + "/artisan schedule:run >/dev/null 2>&1"
+	wantLine := "* * * * * s_a_example_com_e6d88828f9 /usr/bin/php8.3 " + paths.Code + "/artisan schedule:run >/dev/null 2>&1"
 	if !strings.Contains(got, wantLine) {
 		t.Errorf("cron file missing %q:\n%s", wantLine, got)
 	}
@@ -141,7 +141,7 @@ func TestCronWriteIsolatedAndPHPBin(t *testing.T) {
 		Entries: []rpc.CronEntry{{Schedule: "0 * * * *", Kind: rpc.CronPHP, Script: "job.php", Enabled: true}},
 	}), "")
 	got = readOr(filepath.Join(f.cronDir, "lemp-a_example_com"), "")
-	wantStatic := "0 * * * * s_a_example_com /usr/bin/php8.3 " + paths.Code + "/job.php >/dev/null 2>&1"
+	wantStatic := "0 * * * * s_a_example_com_e6d88828f9 /usr/bin/php8.3 " + paths.Code + "/job.php >/dev/null 2>&1"
 	if !strings.Contains(got, wantStatic) {
 		t.Errorf("static cron missing %q:\n%s", wantStatic, got)
 	}

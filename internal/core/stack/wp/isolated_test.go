@@ -113,7 +113,7 @@ func TestInstallWordPressIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	const owner = "s_blog_example_com"
+	const owner = "s_blog_example_com_04fe22c884"
 	docroot := res.Site.DocRoot
 	tmp := filepath.Join(dir, "meow/blog.example.com/tmp")
 	config := filepath.Join(docroot, "wp-config.php")

@@ -380,11 +380,11 @@ func TestProvisionRecordsAndValidates(t *testing.T) {
 	x := newFix(t, false)
 	s, path := mgmt(t, x, "mariadb")
 	p, err := s.Provision(ctx, "My-Site.example.com")
-	if err != nil || p.Name != "my_site_example_com" {
+	if err != nil || p.Name != siteDBName("my-site.example.com", 0) {
 		t.Fatalf("%+v %v", p, err)
 	}
 	o, _ := LoadOwned(path)
-	if o.DBs[len(o.DBs)-1] != "my_site_example_com" || o.Users[len(o.Users)-1] != "my_site_example_com@localhost" {
+	if !slices.Contains(o.DBs, p.Name) || !slices.Contains(o.Users, p.User+"@localhost") {
 		t.Fatalf("%+v", o)
 	}
 	if !ValidPassword(p.Pass) {
@@ -405,7 +405,7 @@ func TestProvisionRecordsAndValidates(t *testing.T) {
 		"mysql":        "db_mysql",
 	} {
 		p, err := s.Provision(ctx, input)
-		if err != nil || p.Name != want || p.User != want {
+		if err != nil || !strings.HasPrefix(p.Name, want+"_") || p.User != p.Name {
 			t.Errorf("Provision(%q) = %+v, %v; want %q", input, p, err, want)
 		}
 	}

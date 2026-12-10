@@ -170,6 +170,15 @@ func (s *Store) Get(name string) (string, bool, error) {
 
 // Set stores name=value, resealing the whole file with a fresh nonce.
 func (s *Store) Set(name, value string) error {
+	return s.set(name, value, true)
+}
+
+// SetPrivate stores an encrypted value without the legacy plaintext mirror.
+func (s *Store) SetPrivate(name, value string) error {
+	return s.set(name, value, false)
+}
+
+func (s *Store) set(name, value string, mirror bool) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
@@ -186,7 +195,10 @@ func (s *Store) Set(name, value string) error {
 	if err := s.save(m); err != nil {
 		return err
 	}
-	return s.appendPlaintext(name, value)
+	if mirror {
+		return s.appendPlaintext(name, value)
+	}
+	return nil
 }
 
 // appendPlaintext appends name=value to PlaintextPath when it already exists on

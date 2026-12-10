@@ -9,27 +9,27 @@ import (
 )
 
 func TestDefaultUser(t *testing.T) {
-	if got := DefaultUser("a.example.com"); got != "s_a_example_com" {
-		t.Errorf("DefaultUser = %q, want s_a_example_com", got)
+	if got := DefaultUser("a.example.com"); got != "s_a_example_com_e6d88828f9" {
+		t.Errorf("DefaultUser = %q, want s_a_example_com_e6d88828f9", got)
 	}
 	long := strings.Repeat("a", 36) + ".com" // 40 characters
 	got := DefaultUser(long)
-	if len(got) != 32 || got != HashedUser(long) {
-		t.Errorf("DefaultUser(40 chars) = %q (%d), want the 32-char HashedUser %q", got, len(got), HashedUser(long))
+	if len(got) != 32 || got == HashedUser(long) {
+		t.Errorf("DefaultUser(40 chars) = %q (%d), want 32 characters and a different value from the fallback %q", got, len(got), HashedUser(long))
 	}
 }
 
 func TestHashedUser(t *testing.T) {
-	sum := sha256.Sum256([]byte("a-b.com"))
-	if got, want := HashedUser("a-b.com"), "s_a_b_com_"+hex.EncodeToString(sum[:])[:6]; got != want {
+	sum := sha256.Sum256([]byte("a-b.com:1"))
+	if got, want := HashedUser("a-b.com"), "s_a_b_com_"+hex.EncodeToString(sum[:])[:10]; got != want {
 		t.Errorf("HashedUser = %q, want %q", got, want)
 	}
 	if HashedUser("a-b.com") == HashedUser("a.b.com") {
 		t.Error("domains differing only in punctuation share a hashed name")
 	}
 	long := "abcdefghij.klmnopqrst.uvwxyz.example.com"
-	if got := HashedUser(long); !strings.HasPrefix(got, "s_abcdefghij_klmnopqrst_u_") || len(got) != 32 {
-		t.Errorf("HashedUser(long) = %q, want s_, 23 of the slug, _, 6 hex", got)
+	if got := HashedUser(long); !strings.HasPrefix(got, "s_abcdefghij_klmnopqr_") || len(got) != 32 {
+		t.Errorf("HashedUser(long) = %q, want s_, 19 of the slug, _, 10 hex", got)
 	}
 }
 

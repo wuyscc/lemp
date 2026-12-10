@@ -45,7 +45,7 @@ func (fakeSvc) Restart(context.Context, string) error { return nil }
 
 type fakeDB struct{}
 
-func (fakeDB) Provision(_ context.Context, name string) (db.Provisioned, error) {
+func (fakeDB) Provision(_ context.Context, name string, _ ...db.SiteOptions) (db.Provisioned, error) {
 	short := strings.ReplaceAll(strings.ToLower(name), ".", "_")
 	return db.Provisioned{Name: short, User: short, Pass: "secretpw"}, nil
 }
@@ -146,12 +146,12 @@ func setupWP(t *testing.T, env map[string]string) (*Manager, *fakeHTTP, *fakeRun
 	_ = os.WriteFile(filepath.Join(layout.VhostDir(), "00-meow-isolation.conf"), []byte("disable_symlinks if_not_owner;\n"), 0o644)
 
 	sMgr := &site.Manager{
-		Runner:   runner,
-		UI:       u,
-		Distro:   fakeDistro{},
-		Layout:   layout,
-		State:    st,
-		Txn:      tx,
+		Runner: runner,
+		UI:     u,
+		Distro: fakeDistro{},
+		Layout: layout,
+		State:  st,
+		Txn:    tx,
 		Env: state.Env{
 			PHP:     []state.PHP{{Ver: "8.3"}},
 			DB:      state.DB{Engine: "mariadb"},

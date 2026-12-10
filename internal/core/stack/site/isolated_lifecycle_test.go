@@ -73,7 +73,7 @@ func TestAddIsolatedWritesLogrotate(t *testing.T) {
 }
 
 ` + p.PHPLogs + `/*.log {
-    su s_a_example_com s_a_example_com
+    su s_a_example_com_e6d88828f9 s_a_example_com_e6d88828f9
     daily
     rotate 14
     compress
@@ -124,8 +124,8 @@ func TestAddIsolatedFailureLeavesNoLogrotate(t *testing.T) {
 func TestRemoveIsolated(t *testing.T) {
 	te, acc, p := addIsolatedSite(t, AddOptions{})
 	// a pool left on another version
-	writeTestFile(t, isoPoolFile(te, "8.2"), "[meow-a.example.com]\nuser = s_a_example_com\n")
-	writeTestFile(t, te.cronFile(), "* * * * * s_a_example_com cd "+p.Code+" && php artisan schedule:run\n")
+	writeTestFile(t, isoPoolFile(te, "8.2"), "[meow-a.example.com]\nuser = s_a_example_com_e6d88828f9\n")
+	writeTestFile(t, te.cronFile(), "* * * * * s_a_example_com_e6d88828f9 cd "+p.Code+" && php artisan schedule:run\n")
 	configs := []string{te.mgr.Layout.Vhost(isoDomain), isoPoolFile(te, "8.3"), isoPoolFile(te, "8.2"), te.rotateFile(), te.cronFile()}
 	te.mgr.Runner = sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
 		if c.Name == "userdel" {
@@ -174,7 +174,7 @@ func TestRemoveIsolatedKeepsEverythingWhenTheCheckFails(t *testing.T) {
 // The account of that name is not the one made for the site.
 func TestRemoveIsolatedKeepsAForeignAccount(t *testing.T) {
 	te, acc, _ := addIsolatedSite(t, AddOptions{})
-	acc.uids["s_a_example_com"] = 1234
+	acc.uids["s_a_example_com_e6d88828f9"] = 1234
 	if err := te.mgr.Remove(context.Background(), isoDomain, RemoveOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -187,13 +187,13 @@ func TestRemoveIsolatedKeepsAForeignAccount(t *testing.T) {
 // although the vhost is already gone.
 func TestRemoveIsolatedCanBeRepeated(t *testing.T) {
 	te, acc, _ := addIsolatedSite(t, AddOptions{})
-	te.runner.On("userdel s_a_example_com", sys.Result{}, errors.New("user is currently used by process 7"))
+	te.runner.On("userdel s_a_example_com_e6d88828f9", sys.Result{}, errors.New("user is currently used by process 7"))
 	ctx := context.Background()
 	err := te.mgr.Remove(ctx, isoDomain, RemoveOptions{Yes: true})
 	if err == nil || !strings.Contains(err.Error(), "meow site remove "+isoDomain) {
 		t.Fatalf("err = %v", err)
 	}
-	te.runner.On("userdel s_a_example_com", sys.Result{}, nil)
+	te.runner.On("userdel s_a_example_com_e6d88828f9", sys.Result{}, nil)
 	if err := te.mgr.Remove(ctx, isoDomain, RemoveOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestFixIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(asked) != 1 || asked[0].User != "s_a_example_com" || asked[0].Root != p.Code {
+	if len(asked) != 1 || asked[0].User != "s_a_example_com_e6d88828f9" || asked[0].Root != p.Code {
 		t.Errorf("asked about %+v", asked)
 	}
 	pool := readFile(t, isoPoolFile(te, "8.2"))
@@ -238,7 +238,7 @@ func TestFixIsolated(t *testing.T) {
 		t.Errorf("pool =\n%s\nwant:\n%s", pool, want)
 	}
 	lines := te.runner.Lines()[n:]
-	if !slices.Contains(lines, "chown -R s_a_example_com:meow-web "+p.Code) {
+	if !slices.Contains(lines, "chown -R s_a_example_com_e6d88828f9:meow-web "+p.Code) {
 		t.Errorf("no repair: %q", lines)
 	}
 	for _, l := range lines {
@@ -342,7 +342,7 @@ func TestFixIsolatedStatic(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertGone(t, isoPoolFile(te, "8.3"))
-	if !slices.Contains(te.runner.Lines()[n:], "chown -R s_a_example_com:meow-web "+p.Code) {
+	if !slices.Contains(te.runner.Lines()[n:], "chown -R s_a_example_com_e6d88828f9:meow-web "+p.Code) {
 		t.Errorf("no repair: %q", te.runner.Lines()[n:])
 	}
 }
@@ -353,7 +353,7 @@ func TestListShowsTheUserOfIsolatedSites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].Domain != isoDomain || list[0].User != "s_a_example_com" {
+	if len(list) != 1 || list[0].Domain != isoDomain || list[0].User != "s_a_example_com_e6d88828f9" {
 		t.Errorf("list = %+v", list)
 	}
 }
@@ -367,14 +367,14 @@ func TestRemoveIsolatedDeletesPoolsOfUninstalledPHP(t *testing.T) {
 		filepath.Join(te.tmp, "etc/opt/remi/php80/php-fpm.d/meow-"+isoDomain+".conf"),
 	}
 	for _, f := range left {
-		writeTestFile(t, f, "[meow-a.example.com]\nuser = s_a_example_com\n")
+		writeTestFile(t, f, "[meow-a.example.com]\nuser = s_a_example_com_e6d88828f9\n")
 	}
 	te.svc.reloads = nil
 	if err := te.mgr.Remove(context.Background(), isoDomain, RemoveOptions{Yes: true}); err != nil {
 		t.Fatal(err)
 	}
 	assertGone(t, left...)
-	if !slices.Equal(te.svc.reloads, []string{"reload php8.3-fpm", "reload nginx"}) {
+	if !slices.Equal(te.svc.reloads, []string{"reload nginx", "reload php8.3-fpm"}) {
 		t.Errorf("reloads = %q", te.svc.reloads)
 	}
 }
@@ -390,9 +390,9 @@ func (s *stubAccounts) ProvisionForCreation(ctx context.Context, domain, wantUse
 	return s.inner.ProvisionForCreation(ctx, domain, wantUser, key)
 }
 
-func (s *stubAccounts) Remove(ctx context.Context, domain string) error {
+func (s *stubAccounts) Retire(ctx context.Context, domain, id string, deleteFiles bool) error {
 	s.removed++
-	return s.inner.Remove(ctx, domain)
+	return s.inner.Retire(ctx, domain, id, deleteFiles)
 }
 
 func TestPrepareLeavesActiveSiteWithoutVhostOrPool(t *testing.T) {
@@ -458,7 +458,7 @@ func TestReleaseRemovesPanelCronAndWorksWithoutVhost(t *testing.T) {
 	panelCron := filepath.Join(te.tmp, "etc/cron.d/lemp-a_example_com")
 	writeTestFile(t, panelCron, "* * * * * "+e.User+" /usr/bin/php\n")
 
-	if err := te.mgr.Release(context.Background(), isoDomain); err != nil {
+	if err := te.mgr.Retire(context.Background(), isoDomain, Retirement{}); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
 	assertGone(t, te.rotateFile(), panelCron)
@@ -468,7 +468,7 @@ func TestReleaseRemovesPanelCronAndWorksWithoutVhost(t *testing.T) {
 	if _, ok, err := isolation.RegistryAt(te.tmp).Get(isoDomain); err != nil || ok {
 		t.Errorf("registry entry still exists: ok=%v err=%v", ok, err)
 	}
-	if err := te.mgr.Release(context.Background(), "unknown.example.com"); err != nil {
+	if err := te.mgr.Retire(context.Background(), "unknown.example.com", Retirement{}); err != nil {
 		t.Errorf("Release unknown domain: %v", err)
 	}
 }

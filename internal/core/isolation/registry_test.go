@@ -98,7 +98,7 @@ func TestRegistryRefusesAUserAnotherDomainHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := entry("b.com")
-	other.User = "s_a_com"
+	other.User = entry("a.com").User
 	if err := r.Put(other); err == nil {
 		t.Fatal("Put accepted a user held by another domain")
 	}

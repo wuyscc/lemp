@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/stack/certbot"
+	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/ui"
 )
@@ -101,7 +102,9 @@ func newWPCmd(h Host) *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 	}
 	phpVer := install.Flags().String("php", "", "PHP version (default: installed PHP)")
-	siteUser := install.Flags().String("user", "", "account for the site (default: s_DOMAIN)")
+	siteUser := install.Flags().String("user", "", "system user (default: generated)")
+	dbName := install.Flags().String("db-name", "", "database name (default: generated)")
+	dbUser := install.Flags().String("db-user", "", "database login (default: generated)")
 	install.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
@@ -109,9 +112,10 @@ func newWPCmd(h Host) *cobra.Command {
 		ver := flagOrEnv(install, "php", "MEOW_PHP_VERSION", e.stack.DefaultPHP(), e.getenv)
 		_ = phpVer
 		_, err := e.stack.WP().Install(e.ctx, site.AddOptions{
-			Domain: args[0],
-			PHP:    ver,
-			User:   *siteUser,
+			Domain:  args[0],
+			PHP:     ver,
+			User:    *siteUser,
+			DBNames: db.SiteOptions{Name: *dbName, User: *dbUser},
 		})
 		return err
 	})
@@ -134,7 +138,9 @@ func newLaravelCmd(h Host) *cobra.Command {
 	}
 	phpVer := newCmd.Flags().String("php", "", "PHP version (default: installed PHP)")
 	withDB := newCmd.Flags().Bool("db", false, "create a database and user for the site")
-	siteUser := newCmd.Flags().String("user", "", "account for the site (default: s_DOMAIN)")
+	siteUser := newCmd.Flags().String("user", "", "system user (default: generated)")
+	dbName := newCmd.Flags().String("db-name", "", "database name (default: generated)")
+	dbUser := newCmd.Flags().String("db-user", "", "database login (default: generated)")
 	newCmd.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
@@ -142,10 +148,11 @@ func newLaravelCmd(h Host) *cobra.Command {
 		ver := flagOrEnv(newCmd, "php", "MEOW_PHP_VERSION", e.stack.DefaultPHP(), e.getenv)
 		_ = phpVer
 		_, err := e.stack.Laravel().New(e.ctx, site.AddOptions{
-			Domain: args[0],
-			PHP:    ver,
-			DB:     *withDB,
-			User:   *siteUser,
+			Domain:  args[0],
+			PHP:     ver,
+			DB:      *withDB,
+			User:    *siteUser,
+			DBNames: db.SiteOptions{Name: *dbName, User: *dbUser},
 		})
 		return err
 	})

@@ -222,6 +222,8 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionNginxSnippetApply:   s.nginxSnippetApply,
 		rpc.ActionNginxSnippetRemove:  s.nginxSnippetRemove,
 		rpc.ActionSiteCreate:          s.siteCreate,
+		rpc.ActionSiteDatabase:        s.siteDatabase,
+		rpc.ActionSiteIdentity:        s.siteIdentity,
 		rpc.ActionSiteRemove:          s.siteRemove,
 		rpc.ActionSiteServing:         s.applySiteServing,
 		rpc.ActionSiteScan:            s.siteScan,
@@ -282,9 +284,9 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionBackupTargetTest:   s.backupTargetTest,
 
 		rpc.ActionSecurityFail2ban: s.fail2ban,
+		rpc.ActionFail2banChange:   s.fail2banChange,
 		rpc.ActionSecurityFirewall: s.firewall,
 
-		rpc.ActionFail2banChange:   s.fail2banChange,
 		rpc.ActionToolsRun:    s.toolsRun,
 		rpc.ActionToolsStatus: s.toolsStatus,
 		rpc.ActionToolsList:   s.toolsList,

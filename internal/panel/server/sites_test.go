@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +20,7 @@ import (
 
 	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
+	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/panel/auth"
@@ -225,7 +227,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	d := out["data"].(map[string]any)
 	id := fmt.Sprint(d["id"])
 	if d["domain"] != "example.com" || d["status"] != "active" || d["php_version"] != "8.3" || d["root"] != "public" ||
-		d["user"] != "s_example_com" || d["doc_root"] != fmt.Sprint(d["dir"])+"/public_html/public" || d["basic_auth"].(map[string]any)["user"] != "admin" ||
+		d["user"] != isolation.DefaultUser("example.com") || d["doc_root"] != fmt.Sprint(d["dir"])+"/public_html/public" || d["basic_auth"].(map[string]any)["user"] != "admin" ||
 		d["pool"].(map[string]any)["pm"] != "dynamic" || d["ini"].(map[string]any)["memory_limit"] != 256.0 ||
 		len(d["redirects"].([]any)) != 1 || d["created_at"] == "" {
 		t.Fatalf("site %v", d)
@@ -291,7 +293,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code, _ = se.req(t, "DELETE", "/api/v1/sites/"+id, nil); code != 200 {
 		t.Fatalf("delete %d", code)
 	}
-	if want := []string{rpc.ActionSiteServing, rpc.ActionSiteRemove}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionSiteRemove}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	if code, _ = se.req(t, "GET", "/api/v1/sites/"+id, nil); code != 404 {
@@ -848,4 +850,160 @@ func (r *serverAccountRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, e
 		delete(r.users, name)
 	}
 	return res, nil
+}
+
+func TestSiteRetirementRetryKeepsOneIdentity(t *testing.T) {
+	for _, purge := range []bool{false, true} {
+		label := "keep"
+		if purge {
+			label = "purge"
+		}
+		t.Run(label, func(t *testing.T) {
+			se := newSiteEnv(t)
+			const domain = "retire.example.com"
+			code, out := se.req(t, "POST", "/api/v1/sites", site(domain))
+			if code != 201 {
+				t.Fatalf("create: %d %v", code, out)
+			}
+			row := out["data"].(map[string]any)
+			url := fmt.Sprintf("/api/v1/sites/%.0f", row["id"])
+			folder := row["dir"].(string)
+			outside := filepath.Join(t.TempDir(), "keep")
+			if err := os.WriteFile(outside, []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(folder, "public_html", "link")); err != nil {
+				t.Fatal(err)
+			}
+			authFile := filepath.Join(filepath.Dir(se.nginx), "lemp-htpasswd", domain)
+			if _, err := os.Stat(authFile); err != nil {
+				t.Fatal(err)
+			}
+			se.h.after = func(action string) error {
+				if action == rpc.ActionSiteRemove {
+					return io.ErrUnexpectedEOF
+				}
+				return nil
+			}
+			removeURL := fmt.Sprintf("%s?delete_files=%t", url, purge)
+			if code, _ := se.req(t, "DELETE", removeURL, nil); code != 502 {
+				t.Fatalf("lost helper reply: %d", code)
+			}
+			se.h.after = nil
+			_, err := os.Lstat(folder)
+			if purge && !errors.Is(err, os.ErrNotExist) || !purge && err != nil {
+				t.Fatalf("unexpected folder disposition: %v", err)
+			}
+			if _, err := os.Stat(authFile); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("Basic Auth file remains: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(se.pool83, "meow-"+domain+".conf")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("PHP-FPM pool remains: %v", err)
+			}
+			if _, err := os.Stat(outside); err != nil {
+				t.Fatal(err)
+			}
+			if purge {
+				if code, _ := se.req(t, "DELETE", url, nil); code != 409 {
+					t.Fatalf("retry without purge: %d", code)
+				}
+			}
+			if code, out := se.req(t, "DELETE", removeURL, nil); code != 200 {
+				t.Fatalf("retry: %d %v", code, out)
+			}
+		})
+	}
+}
+
+func TestSiteRetirementRejectsRecreatedSite(t *testing.T) {
+	for _, purge := range []bool{false, true} {
+		label := "keep"
+		if purge {
+			label = "purge"
+		}
+		t.Run(label, func(t *testing.T) {
+			se := newSiteEnv(t)
+			const domain = "recreated.example.com"
+			code, out := se.req(t, "POST", "/api/v1/sites", site(domain))
+			if code != 201 {
+				t.Fatalf("create: %d %v", code, out)
+			}
+			row := out["data"].(map[string]any)
+			reg := isolation.RegistryAt(filepath.Dir(se.www))
+			e, ok, err := reg.Get(domain)
+			if err != nil || !ok {
+				t.Fatalf("read isolated site: %v", err)
+			}
+			e.ID = "abcd1234"
+			if err := reg.Put(e); err != nil {
+				t.Fatal(err)
+			}
+			url := fmt.Sprintf("/api/v1/sites/%.0f?delete_files=%t", row["id"], purge)
+			if code, _ := se.req(t, "DELETE", url, nil); code != 409 {
+				t.Fatalf("stale panel record: %d", code)
+			}
+			if _, err := os.Stat(filepath.Join(se.nginx, domain+".conf")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(row["dir"].(string)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSiteCreateWithDatabase(t *testing.T) {
+	se := newSiteEnv(t)
+	var request rpc.SiteDatabaseArgs
+	se.h.on = func(action string, args any) (any, bool) {
+		if action != rpc.ActionSiteDatabase {
+			return nil, false
+		}
+		request = args.(rpc.SiteDatabaseArgs)
+		return db.Provisioned{Name: request.DBName, User: request.DBUser, Pass: "my-fake-password"}, true
+	}
+	in := site("database.example.com")
+	in["db"], in["db_name"], in["db_user"] = true, "custom_db", "custom_user"
+	code, out := se.req(t, "POST", "/api/v1/sites", in)
+	if code != 201 {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	row := out["data"].(map[string]any)
+	database := row["database"].(map[string]any)
+	if database["password"] != "my-fake-password" || database["user"] != "custom_user" ||
+		database["name"] != "custom_db" || !isolation.ValidCreationKey(request.CreationKey) {
+		t.Fatal("database options or credentials were missing")
+	}
+	url := fmt.Sprintf("/api/v1/sites/%.0f", row["id"])
+	_, out = se.req(t, "GET", url, nil)
+	if _, ok := out["data"].(map[string]any)["database"]; ok {
+		t.Fatal("a subsequent read returned the credentials")
+	}
+}
+
+func TestSiteChooserCanReachBeyondFirstHundred(t *testing.T) {
+	se := newSiteEnv(t)
+	_, err := se.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<103)
+		INSERT INTO sites (domain, status, pm, max_children, created_at, updated_at)
+		SELECT printf('site-%03d.example.com', i), 'active', 'ondemand', 5, 0, 0 FROM n`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		query string
+		count int
+		first string
+	}{
+		{"page=2&per_page=100&filter[status]=active", 3, "site-101.example.com"},
+		{"q=site-103&per_page=100&filter[status]=active", 1, "site-103.example.com"},
+	} {
+		code, out := se.req(t, "GET", "/api/v1/sites?"+test.query, nil)
+		if code != 200 {
+			t.Fatalf("list: %d %v", code, out)
+		}
+		rows := out["data"].([]any)
+		if len(rows) != test.count || rows[0].(map[string]any)["domain"] != test.first {
+			t.Fatalf("unexpected result for %s: %v", test.query, rows)
+		}
+	}
 }

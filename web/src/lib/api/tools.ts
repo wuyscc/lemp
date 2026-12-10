@@ -2,8 +2,8 @@ import { api } from './client.js';
 import type { HTTPSSetupState } from './sites.js';
 
 export type ToolArg = {
-	name: 'domain' | 'php' | 'db' | 'admin' | 'settings';
-	type: 'domain' | 'php' | 'bool' | 'wp_admin' | 'php_settings';
+	name: 'domain' | 'php' | 'db' | 'admin' | 'settings' | 'user' | 'db_name' | 'db_user';
+	type: 'domain' | 'php' | 'bool' | 'wp_admin' | 'php_settings' | 'text';
 	label: string;
 	help?: string;
 	required: boolean;

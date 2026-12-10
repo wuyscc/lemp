@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"meow/internal/core/stack"
+	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/pma"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/stack/wp"
@@ -46,7 +47,7 @@ func (s *Server) checkTool(a rpc.ToolRunArgs) (rpc.ToolSpec, error) {
 			return sp, err
 		}
 	}
-	if a.DB && s.cfg.DB.Engine == "" {
+	if (a.DB || a.Tool == rpc.ToolWPInstall && (a.DBName != "" || a.DBUser != "")) && s.cfg.DB.Engine == "" {
 		return sp, toolErr("db", "no database server is installed")
 	}
 	return sp, nil
@@ -175,7 +176,16 @@ func (s *Server) toolsRun(_ context.Context, raw json.RawMessage) (any, error) {
 	id, err := s.tools.startWithID(
 		jobID, a.Tool, a.Domain, s.cfg.ToolTimeout, masks,
 		func(ctx context.Context, out io.Writer) error { return s.runTool(ctx, a, out) },
-		func() []rpc.ToolSecret { return s.harvest(credKeys, prevCreds) },
+		func() []rpc.ToolSecret {
+			out := s.harvest(credKeys, prevCreds)
+			if a.CreationKey != "" && s.cfg.CredsStore != nil && (a.Tool == rpc.ToolWPInstall || a.Tool == rpc.ToolLaravelNew && a.DB) {
+				if p, ok, err := db.ReadSiteCredentials(s.cfg.CredsStore, a.Domain, a.CreationKey); err == nil && ok {
+					out = append(out, rpc.ToolSecret{Label: "Database name", Value: p.Name},
+						rpc.ToolSecret{Label: "Database user", Value: p.User}, rpc.ToolSecret{Label: "Database password", Value: p.Pass})
+				}
+			}
+			return out
+		},
 	)
 	if err != nil {
 		return nil, err
@@ -284,14 +294,14 @@ func (s *Server) runCoreTool(ctx context.Context, a rpc.ToolRunArgs, out io.Writ
 		} else {
 			wpMgr.SkipCoreInstall = true
 		}
-		_, err := wpMgr.Install(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, PanelCreationKey: a.CreationKey})
+		_, err := wpMgr.Install(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, User: a.User, DBNames: db.SiteOptions{Name: a.DBName, User: a.DBUser}, PanelCreationKey: a.CreationKey})
 		return err
 	case rpc.ToolLaravelNew:
 		ver := a.PHP
 		if ver == "" {
 			ver = stk.DefaultPHP()
 		}
-		_, err := stk.Laravel().New(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, DB: a.DB, PanelCreationKey: a.CreationKey})
+		_, err := stk.Laravel().New(ctx, site.AddOptions{Domain: a.Domain, PHP: ver, User: a.User, DB: a.DB, DBNames: db.SiteOptions{Name: a.DBName, User: a.DBUser}, PanelCreationKey: a.CreationKey})
 		return err
 	default:
 		return fmt.Errorf("unknown tool %q", a.Tool)

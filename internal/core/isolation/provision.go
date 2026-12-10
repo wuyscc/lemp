@@ -50,6 +50,11 @@ func (p Provisioner) ProvisionForCreation(ctx context.Context, domain, wantUser,
 	if key != "" && !ValidCreationKey(key) {
 		return fail(errors.New("invalid site creation key"))
 	}
+	unlock, err := lockAccount(p.Root, domain)
+	if err != nil {
+		return fail(err)
+	}
+	defer unlock()
 	reg := RegistryAt(p.Root)
 	old, registered, err := reg.Get(domain)
 	if err != nil {
@@ -75,27 +80,15 @@ func (p Provisioner) ProvisionForCreation(ctx context.Context, domain, wantUser,
 		return fail(err)
 	}
 	if registered { // an earlier run was interrupted
-		if err := p.Remove(ctx, domain); err != nil {
+		if err := p.remove(ctx, domain, "", false); err != nil {
 			return fail(err)
 		}
 	}
-	name, err := p.pickUser(ctx, domain, wantUser)
+	e, err := p.createAccount(ctx, domain, wantUser, key, paths.Base)
 	if err != nil {
 		return fail(err)
 	}
-	id, err := NewID()
-	if err != nil {
-		return fail(err)
-	}
-	// Registered before useradd: this reserves the name against another run,
-	// and a killed run leaves a trace to clean up.
-	e := Entry{Domain: domain, ID: id, User: name, State: StateProvisioning, CreationKey: key}
-	if err := reg.reserve(e); err != nil {
-		return fail(err)
-	}
-	if err := sys.CreateSystemUser(ctx, p.Runner, name, paths.Base); err != nil {
-		return fail(errors.Join(err, reg.Delete(domain)))
-	}
+
 	if err := p.setUp(ctx, &e, paths); err != nil {
 		// Still undo when the failure is the user pressing Ctrl-C.
 		return fail(errors.Join(err, p.undo(context.WithoutCancel(ctx), e, paths)))
@@ -138,6 +131,29 @@ func (p Provisioner) Repair(ctx context.Context, domain string) error {
 // unregistered domain is left alone. The account goes only once nothing of it
 // is left to run: a later account may get its UID, and its name.
 func (p Provisioner) Remove(ctx context.Context, domain string) error {
+	return p.Retire(ctx, domain, "", false)
+}
+
+// Retire applies the folder disposition to the expected account generation.
+func (p Provisioner) Retire(ctx context.Context, domain, id string, deleteFiles bool) error {
+	if (id != "" || deleteFiles) && !ValidID(id) {
+		return errors.New("invalid site identity")
+	}
+	if _, err := PathsFor(p.Root, domain); err != nil {
+		return err
+	}
+	if _, exists, err := RegistryAt(p.Root).Get(domain); err != nil || !exists {
+		return err
+	}
+	unlock, err := lockAccount(p.Root, domain)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return p.remove(ctx, domain, id, deleteFiles)
+}
+
+func (p Provisioner) remove(ctx context.Context, domain, id string, deleteFiles bool) error {
 	reg := RegistryAt(p.Root)
 	e, ok, err := reg.Get(domain)
 	if err != nil || !ok {
@@ -147,26 +163,44 @@ func (p Provisioner) Remove(ctx context.Context, domain string) error {
 	if err != nil {
 		return err
 	}
+	if id != "" && e.ID != id {
+		return errors.New("site identity has changed")
+	}
+	if deleteFiles {
+		if err := checkPurgePath(p.Root, paths.Base); err != nil {
+			return err
+		}
+	}
 	ours, err := p.ownsAccount(e)
 	if err != nil {
 		return err
 	}
+	releaseFiles := p.handBack
+	if deleteFiles {
+		releaseFiles = p.closeTree
+	}
 	if !ours {
 		// Someone else's account now, or none: nothing of it is ours to stop.
-		if err := p.handBack(ctx, paths); err != nil {
+		if err := releaseFiles(ctx, paths); err != nil {
 			return err
 		}
-		return reg.Delete(domain)
-	}
-	if err := p.retire(ctx, e, paths); err != nil {
+	} else if err := p.retire(ctx, e, paths, releaseFiles); err != nil {
 		return err
+	}
+	if deleteFiles {
+		if err := checkPurgePath(p.Root, paths.Base); err != nil {
+			return err
+		}
+		if err := purgeFolder(p.Root, domain); err != nil {
+			return err
+		}
 	}
 	return reg.Delete(domain)
 }
 
 // retire deletes the account of e, which must be the site's own, and first
 // everything that would outlive it. Each step can be run again.
-func (p Provisioner) retire(ctx context.Context, e Entry, paths Paths) error {
+func (p Provisioner) retire(ctx context.Context, e Entry, paths Paths, releaseFiles func(context.Context, Paths) error) error {
 	if p.Pools != nil {
 		pools, err := p.Pools(e.Domain)
 		if err != nil {
@@ -184,7 +218,7 @@ func (p Provisioner) retire(ctx context.Context, e Entry, paths Paths) error {
 		return fmt.Errorf("%w; user %s is kept, run the command again", err, e.User)
 	}
 	// With no process left, nothing can add a file of the UID meanwhile.
-	if err := p.handBack(ctx, paths); err != nil {
+	if err := releaseFiles(ctx, paths); err != nil {
 		return err
 	}
 	if err := p.dropTempFiles(e); err != nil {
@@ -255,7 +289,7 @@ func (p Provisioner) undo(ctx context.Context, e Entry, paths Paths) error {
 		ours = false // the lookup that failed may be what is undone
 	}
 	if ours {
-		err = p.retire(ctx, e, paths)
+		err = p.retire(ctx, e, paths, p.handBack)
 	} else if err = p.handBack(ctx, paths); err == nil {
 		err = sys.RemoveSystemUser(ctx, p.Runner, e.User)
 	}
@@ -300,15 +334,24 @@ func (p Provisioner) ownsAccount(e Entry) (bool, error) {
 	return uid == e.UID, nil
 }
 
-// pickUser returns a name that no account, group or site holds.
-func (p Provisioner) pickUser(ctx context.Context, domain, wantUser string) (string, error) {
+// createAccount reserves the account before useradd and tries a new generated
+// candidate if another creator allocated the name after the availability check.
+func (p Provisioner) createAccount(ctx context.Context, domain, wantUser, key, home string) (Entry, error) {
 	names := []string{wantUser}
 	if wantUser == "" {
-		names = []string{DefaultUser(domain), HashedUser(domain)}
+		names = make([]string, 8)
+		for i := range names {
+			names[i] = hashedUser(domain, i)
+		}
 	}
-	sites, err := RegistryAt(p.Root).List()
+	reg := RegistryAt(p.Root)
+	sites, err := reg.List()
 	if err != nil {
-		return "", err
+		return Entry{}, err
+	}
+	id, err := NewID()
+	if err != nil {
+		return Entry{}, err
 	}
 next:
 	for _, name := range names {
@@ -317,23 +360,42 @@ next:
 				continue next
 			}
 		}
-		for _, c := range []sys.Cmd{
+		for _, check := range []sys.Cmd{
 			{Name: "id", Args: []string{name}},
 			{Name: "getent", Args: []string{"group", name}},
 		} {
-			_, err := p.Runner.Run(ctx, c)
+			_, err := p.Runner.Run(ctx, check)
 			if err == nil {
 				continue next
 			}
-			// Only an exit status means "no such name".
 			var exit *sys.ExitError
 			if !errors.As(err, &exit) {
-				return "", err
+				return Entry{}, err
 			}
 		}
-		return name, nil
+		e := Entry{Domain: domain, ID: id, User: name, State: StateProvisioning, CreationKey: key}
+		if err := reg.reserve(e); err != nil {
+			if wantUser == "" && errors.Is(err, errUserReserved) {
+				continue
+			}
+			return Entry{}, err
+		}
+		if err := sys.CreateSystemUser(ctx, p.Runner, name, home); err != nil {
+			if cleanup := reg.Delete(domain); cleanup != nil {
+				return Entry{}, errors.Join(err, cleanup)
+			}
+			var exit *sys.ExitError
+			if errors.As(err, &exit) && exit.Code == 9 {
+				if wantUser == "" {
+					continue
+				}
+				return Entry{}, fmt.Errorf("user name %s is already taken: %w", name, err)
+			}
+			return Entry{}, err
+		}
+		return e, nil
 	}
-	return "", fmt.Errorf("user name %s is already taken", names[len(names)-1])
+	return Entry{}, fmt.Errorf("user name %s is already taken", names[len(names)-1])
 }
 
 // applyLayout creates the folder tree and sets its owners and modes. It works

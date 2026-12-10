@@ -16,6 +16,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"golang.org/x/crypto/bcrypt"
 
+	"meow/internal/core/stack/db"
 	coresite "meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/panel/api"
@@ -27,29 +28,32 @@ import (
 const helperTimeout = 3 * time.Minute
 
 type Site struct {
-	ID          int64          `json:"id"`
-	Domain      string         `json:"domain"`
-	User        string         `json:"user"`
-	Dir         string         `json:"dir"`
-	Status      string         `json:"status"`
-	PHPVersion  string         `json:"php_version"`
-	Root        string         `json:"root"`
-	DocRoot     string         `json:"doc_root"`
-	Redirects   []rpc.Redirect `json:"redirects"`
-	SSL         bool           `json:"ssl"`
-	HTTPPort    int            `json:"http_port"`
-	HTTPSPort   int            `json:"https_port"`
-	AppType     string         `json:"-"`
-	AppOrigin   string         `json:"-"`
-	Imported    bool           `json:"imported"`     // installer vhost adopted as is; the first save re-renders it
-	BasicAuth   *siteAuth      `json:"basic_auth"`   // null = off
-	Monitor     bool           `json:"monitor"`      // opt-in uptime probe of the site's own domain
-	MonitorPath string         `json:"monitor_path"` // path (and query) the probe requests
-	Snippets    []SiteSnippet  `json:"snippets"`     // enabled nginx snippets; site saves keep them
-	Pool        pool           `json:"pool"`
-	Ini         map[string]int `json:"ini"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
+	hostID      string
+	purgeID     string
+	Database    *db.Provisioned `json:"database,omitempty"` // returned only by a creation with a database
+	ID          int64           `json:"id"`
+	Domain      string          `json:"domain"`
+	User        string          `json:"user"`
+	Dir         string          `json:"dir"`
+	Status      string          `json:"status"`
+	PHPVersion  string          `json:"php_version"`
+	Root        string          `json:"root"`
+	DocRoot     string          `json:"doc_root"`
+	Redirects   []rpc.Redirect  `json:"redirects"`
+	SSL         bool            `json:"ssl"`
+	HTTPPort    int             `json:"http_port"`
+	HTTPSPort   int             `json:"https_port"`
+	AppType     string          `json:"-"`
+	AppOrigin   string          `json:"-"`
+	Imported    bool            `json:"imported"`     // installer vhost adopted as is; the first save re-renders it
+	BasicAuth   *siteAuth       `json:"basic_auth"`   // null = off
+	Monitor     bool            `json:"monitor"`      // opt-in uptime probe of the site's own domain
+	MonitorPath string          `json:"monitor_path"` // path (and query) the probe requests
+	Snippets    []SiteSnippet   `json:"snippets"`     // enabled nginx snippets; site saves keep them
+	Pool        pool            `json:"pool"`
+	Ini         map[string]int  `json:"ini"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
 	authHash    string
 	resetEdited bool // write the vhost over a hand-edited file (set per request, never stored)
 }
@@ -78,6 +82,9 @@ type basicAuthReq struct {
 
 // siteReq is the body of POST /sites and PUT /sites/:id (domain cannot change).
 type siteReq struct {
+	DB          bool           `json:"db"`
+	DBName      string         `json:"db_name" validate:"max=32"`
+	DBUser      string         `json:"db_user" validate:"max=32"`
 	Domain      string         `json:"domain" validate:"required,domain"`
 	User        string         `json:"user" validate:"omitempty,site_user"`
 	Status      string         `json:"status" validate:"omitempty,oneof=active disabled"`
@@ -104,7 +111,7 @@ type sites struct {
 	mu  sync.Mutex // serialises mutations so DB and helper state stay in step
 }
 
-const siteCols = `id, domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at`
+const siteCols = `id, domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at, host_id, purge_id`
 
 var siteSort = []string{"domain", "status", "php_version", "created_at", "updated_at"}
 
@@ -113,7 +120,7 @@ func (s *sites) scan(row interface{ Scan(...any) error }) (*Site, error) {
 	var redirects, user, ini, snips string
 	var created, updated int64
 	err := row.Scan(&st.ID, &st.Domain, &st.User, &st.Dir, &st.Status, &st.PHPVersion, &st.Root, &redirects, &user, &st.authHash,
-		&st.Pool.PM, &st.Pool.MaxChildren, &ini, &st.SSL, &st.Imported, &st.Monitor, &st.MonitorPath, &snips, &st.HTTPPort, &st.HTTPSPort, &st.AppType, &st.AppOrigin, &created, &updated)
+		&st.Pool.PM, &st.Pool.MaxChildren, &ini, &st.SSL, &st.Imported, &st.Monitor, &st.MonitorPath, &snips, &st.HTTPPort, &st.HTTPSPort, &st.AppType, &st.AppOrigin, &created, &updated, &st.hostID, &st.purgeID)
 	if err != nil {
 		return nil, err
 	}
@@ -322,6 +329,9 @@ func (s *sites) create(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if in.DB && c.Locals(tokenKey) != nil {
+		return api.Err(fiber.StatusForbidden, "session_required", "Creating a site with database credentials requires a panel session")
+	}
 	st, err := s.createSite(in)
 	if err != nil {
 		return err
@@ -333,6 +343,9 @@ func (s *sites) update(c fiber.Ctx) error {
 	in, err := api.Bind[siteReq](c)
 	if err != nil {
 		return err
+	}
+	if in.DB || in.DBName != "" || in.DBUser != "" {
+		return api.FieldErr("db", "database setup is only available during site creation")
 	}
 	st, err := s.updateSite(c.Params("id"), in)
 	if err != nil {
@@ -452,16 +465,19 @@ func scannedSite(c rpc.ScannedSite, imported bool) *Site {
 	if dir == "" {
 		dir = path.Join("/meow", c.Domain)
 	}
-	st := &Site{Domain: c.Domain, User: c.User, Dir: dir, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: imported, MonitorPath: "/",
+	st := &Site{hostID: c.HostID, Domain: c.Domain, User: c.User, Dir: dir, Status: "active", PHPVersion: c.PHP, Root: c.Root, SSL: c.SSL, Imported: imported, MonitorPath: "/",
 		Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}, AppType: c.Type}
 	st.HTTPPort, st.HTTPSPort = coresite.Ports(c.HTTPPort, c.HTTPSPort)
 	st.recordAppOrigin()
 	return st
 }
 
-// remove deletes the vhost and pool; the site's files under sites_root stay.
 func (s *sites) remove(c fiber.Ctx) error {
-	if err := s.deleteSite(c.Params("id")); err != nil {
+	flag := c.Query("delete_files")
+	if flag != "" && flag != "true" && flag != "false" {
+		return api.Err(fiber.StatusUnprocessableEntity, "invalid_query", "delete_files must be true or false")
+	}
+	if err := s.deleteSite(c.Params("id"), flag == "true"); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{})
@@ -469,8 +485,8 @@ func (s *sites) remove(c fiber.Ctx) error {
 
 func insertSite(ctx context.Context, tx *sql.Tx, st *Site) (int64, error) {
 	now := time.Now().Unix()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(siteValues(st), now, now)...)
+	res, err := tx.ExecContext(ctx, `INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at, host_id)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(siteValues(st), now, now, st.hostID)...)
 	if err != nil {
 		return 0, err
 	}

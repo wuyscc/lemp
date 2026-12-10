@@ -41,9 +41,10 @@ export type ImportableSite = {
 
 export const listSites = (query: string, f: typeof fetch = fetch) => apiList<Site>(`sites?${query}`, f);
 export const getSite = (id: number | string, f: typeof fetch = fetch) => api<Site>('GET', `sites/${id}`, undefined, f);
-export const createSite = (body: unknown, f: typeof fetch = fetch) => api<Site>('POST', 'sites', body, f);
+export type SiteDatabase = { name: string; user: string; password: string };
+export const createSite = (body: unknown, f: typeof fetch = fetch) => api<Site & { database?: SiteDatabase }>('POST', 'sites', body, f);
 export const updateSite = (id: number, body: unknown, f: typeof fetch = fetch) => api<void>('PUT', `sites/${id}`, body, f);
-export const deleteSite = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `sites/${id}`, undefined, f);
+export const deleteSite = (id: number, deleteFiles = false, f: typeof fetch = fetch) => api<void>('DELETE', `sites/${id}${deleteFiles ? '?delete_files=true' : ''}`, undefined, f);
 export const listImportableSites = (f: typeof fetch = fetch) => api<ImportableSite[]>('GET', 'sites/importable', undefined, f);
 export const importSites = (domains: string[], f: typeof fetch = fetch) =>
 	api<Site[]>('POST', 'sites/import', { domains }, f);

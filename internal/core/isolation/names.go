@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -19,7 +20,7 @@ const WebUser = "meow-web"
 const (
 	userPrefix = "s_"
 	maxUserLen = 32 // useradd's limit
-	hashLen    = 6
+	hashLen    = 10
 )
 
 var (
@@ -33,20 +34,20 @@ func ValidCreationKey(key string) bool { return creationKeyRe.MatchString(key) }
 
 func slug(domain string) string { return nonAlnumRe.ReplaceAllString(domain, "_") }
 
-// DefaultUser is the user name suggested for domain. Domains that differ only
-// in punctuation share it, so a taken name falls back to HashedUser.
+// DefaultUser is the first generated account name for the full domain.
 func DefaultUser(domain string) string {
-	if name := userPrefix + slug(domain); len(name) <= maxUserLen {
-		return name
-	}
-	return HashedUser(domain)
+	return hashedUser(domain, 0)
 }
 
-// HashedUser is the user name made unique by a hash of the domain.
+// HashedUser is the next candidate if the default is occupied.
 func HashedUser(domain string) string {
+	return hashedUser(domain, 1)
+}
+
+func hashedUser(domain string, attempt int) string {
 	const keep = maxUserLen - len(userPrefix) - 1 - hashLen
 	s := slug(domain)
-	sum := sha256.Sum256([]byte(domain))
+	sum := sha256.Sum256([]byte(domain + ":" + strconv.Itoa(attempt)))
 	return userPrefix + s[:min(len(s), keep)] + "_" + hex.EncodeToString(sum[:])[:hashLen]
 }
 
@@ -59,6 +60,10 @@ func ValidUser(name string) bool {
 		!strings.HasPrefix(name, "meow") && !strings.HasPrefix(name, "systemd") &&
 		!strings.HasPrefix(name, "site_")
 }
+
+var siteIDRe = regexp.MustCompile(`^[a-f0-9]{8}$`)
+
+func ValidID(id string) bool { return siteIDRe.MatchString(id) }
 
 // NewID returns a random site id. Socket names use it instead of the domain or
 // user, so they stay short and survive a rename.

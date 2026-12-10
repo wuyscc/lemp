@@ -74,15 +74,19 @@ func newIsolationAccountCmd(h Host) *cobra.Command {
 	add.Flags().StringVar(&wantUser, "user", "", "system user name for the site")
 	add.Flags().StringVar(&creationKey, "creation-key", "", "identifier for a retried panel account creation")
 
+	var hostID string
+	var deleteFiles bool
 	remove := &cobra.Command{
 		Use:   "remove <domain>",
 		Short: "remove a site account",
 		Args:  cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
-			return accountProvisioner(e).Remove(e.ctx, args[0])
+			return accountProvisioner(e).Retire(e.ctx, args[0], hostID, deleteFiles)
 		}),
 	}
 
+	remove.Flags().StringVar(&hostID, "host-id", "", "expected site identity")
+	remove.Flags().BoolVar(&deleteFiles, "delete-files", false, "delete files for the expected site identity")
 	pmaCmd := &cobra.Command{
 		Use:    "pma",
 		Short:  "create or remove the meow-pma system user",

@@ -120,6 +120,7 @@ func (s *Server) scanned(domain string, v site.Vhost, e isolation.Entry, paths i
 	c := site.ScanImportableAt(domain, v, paths.Code, inventory.has)
 	http, https := site.Ports(v.HTTPPort, v.HTTPSPort)
 	return rpc.ScannedSite{
+		HostID:     e.ID,
 		Domain:     c.Domain,
 		User:       e.User,
 		Dir:        paths.Base,

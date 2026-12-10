@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/site"
 )
 
@@ -28,17 +29,20 @@ func newSiteCmd(h Host) *cobra.Command {
 	typ := add.Flags().String("type", "php", "site type: php, static, wordpress, or laravel")
 	phpVer := add.Flags().String("php", "", "PHP version (default: installed PHP)")
 	withDB := add.Flags().Bool("db", false, "create a database and user for the site")
-	siteUser := add.Flags().String("user", "", "account for the site (default: s_DOMAIN)")
+	siteUser := add.Flags().String("user", "", "system user (default: generated)")
+	dbName := add.Flags().String("db-name", "", "database name (default: generated)")
+	dbUser := add.Flags().String("db-user", "", "database login (default: generated)")
 	add.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
 		_, err := e.stack.Site().Add(e.ctx, site.AddOptions{
-			Domain: args[0],
-			Type:   *typ,
-			PHP:    *phpVer,
-			DB:     *withDB,
-			User:   *siteUser,
+			Domain:  args[0],
+			Type:    *typ,
+			PHP:     *phpVer,
+			DB:      *withDB,
+			DBNames: db.SiteOptions{Name: *dbName, User: *dbUser},
+			User:    *siteUser,
 		})
 		return err
 	})
@@ -59,6 +63,7 @@ func newSiteCmd(h Host) *cobra.Command {
 		}),
 	}
 
+	var deleteFiles bool
 	remove := &cobra.Command{
 		Use:   "remove DOMAIN",
 		Short: "remove a site",
@@ -68,13 +73,19 @@ func newSiteCmd(h Host) *cobra.Command {
 				return err
 			}
 			return e.stack.Site().Remove(e.ctx, args[0], site.RemoveOptions{
+				DeleteFiles: deleteFiles,
 				Confirm: func(d string) (bool, error) {
-					return e.prompter.AskYN("REMOVE", fmt.Sprintf("Remove the nginx site %s? (files and databases are kept)", d), false)
+					prompt := fmt.Sprintf("Remove site %s and keep its files?", d)
+					if deleteFiles {
+						prompt = fmt.Sprintf("Remove site %s and permanently delete /meow/%s?", d, d)
+					}
+					return e.prompter.AskYN("REMOVE", prompt, false)
 				},
 			})
 		}),
 	}
 
+	remove.Flags().BoolVar(&deleteFiles, "delete-files", false, "permanently delete the site folder")
 	fix := &cobra.Command{
 		Use:   "fix [DOMAIN]",
 		Short: "reset owner and permissions of one site or all sites",

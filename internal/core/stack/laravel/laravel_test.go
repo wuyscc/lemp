@@ -40,7 +40,7 @@ func (fakeSvc) Restart(context.Context, string) error { return nil }
 
 type fakeDB struct{}
 
-func (fakeDB) Provision(_ context.Context, name string) (db.Provisioned, error) {
+func (fakeDB) Provision(_ context.Context, name string, _ ...db.SiteOptions) (db.Provisioned, error) {
 	short := strings.ReplaceAll(strings.ToLower(name), ".", "_")
 	return db.Provisioned{Name: short, User: short, Pass: "secretpw"}, nil
 }
@@ -96,7 +96,7 @@ func setupLaravel(t *testing.T, env map[string]string) (*Manager, string) {
 	for path, data := range map[string]string{
 		layout.MainConf(): "user meow-web;\n",
 		filepath.Join(layout.VhostDir(), "00-meow-isolation.conf"): "disable_symlinks if_not_owner;\n",
-		filepath.Join(ini, ".keep"):                               "",
+		filepath.Join(ini, ".keep"):                                "",
 	} {
 		if path != filepath.Join(ini, ".keep") {
 			_ = os.MkdirAll(filepath.Dir(path), 0o755)
@@ -106,12 +106,12 @@ func setupLaravel(t *testing.T, env map[string]string) (*Manager, string) {
 		}
 	}
 	sMgr := &site.Manager{
-		Runner:   runner,
-		UI:       u,
-		Distro:   fakeDistro{},
-		Layout:   layout,
-		State:    st,
-		Txn:      tx,
+		Runner: runner,
+		UI:     u,
+		Distro: fakeDistro{},
+		Layout: layout,
+		State:  st,
+		Txn:    tx,
 		Env: state.Env{
 			PHP:     []state.PHP{{Ver: "8.3"}},
 			DB:      state.DB{Engine: "mariadb"},

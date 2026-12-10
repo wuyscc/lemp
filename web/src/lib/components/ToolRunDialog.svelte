@@ -95,6 +95,13 @@
 						<Checkbox class="mt-0.5 size-4 accent-primary" bind:checked={f.db} />
 						<span>{a.label}{#if a.help}<span class="block text-xs text-muted-foreground">{a.help}</span>{/if}</span>
 					</label>
+				{:else if a.type === 'text' && (a.name === 'user' || a.name === 'db_name' || a.name === 'db_user')}
+					{@const key = a.name}
+					{#if key === 'user' || tool.id === 'wp_install' || f.db}
+						<Field id="t-{key}" label={a.label} error={errors[key]} hint={a.help}>
+							<Input id="t-{key}" bind:value={f[key]} maxlength={32} autocomplete="off" spellcheck="false" />
+						</Field>
+					{/if}
 				{:else if a.type === 'wp_admin'}
 					<fieldset class="grid gap-3 border p-3">
 						<legend class="px-1 text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Admin account</legend>

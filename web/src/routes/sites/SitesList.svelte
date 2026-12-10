@@ -24,10 +24,11 @@
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
 	import { ApiError } from '#lib/api/client.js';
-	import { acmeEmailSchema, authBody, createSiteSchema, domainSchema, siteBody, siteFormError, suggestedUser } from '#lib/schemas/sites.js';
+	import { acmeEmailSchema, authBody, createSiteSchema, domainSchema, siteBody, siteFormError } from '#lib/schemas/sites.js';
 	import { createSite, getSite, updateSite, type ImportableSite, type Site } from '#lib/api/sites.js';
 	import { daysText, STATUS_LABEL, type Cert } from '#lib/api/certs.js';
 	import { CERT_STATUS_DOT } from '#lib/status.js';
+	import type { SiteDatabase } from '#lib/api/sites.js';
 	import { runTool } from '#lib/api/tools.js';
 	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
@@ -48,6 +49,12 @@
 	const sort = $derived(params.get('sort') ?? 'domain');
 	let q = $derived(page.url.searchParams.get('q') ?? '');
 	let php = $state<string[] | null>(null);
+	let databaseAvailable = $state(false);
+	$effect(() => {
+		let active = true;
+		void data.databaseAvailable.then((available) => { if (active) databaseAvailable = available; });
+		return () => { active = false; };
+	});
 	let importable = $state<ImportableSite[] | undefined>();
 	let importFailed = $state(false);
 	let phpFailed = $state(false);
@@ -97,6 +104,25 @@
 	let createOpen = $state(false);
 	let toDelete = $state<Site | null>(null);
 	let formError = $state('');
+	let createDB = $state(false);
+	let dbName = $state('');
+	let dbUser = $state('');
+	let dbError = $state<Record<string, string>>({});
+	let credentials = $state<SiteDatabase | null>(null);
+	let credentialsOpen = $derived(credentials !== null);
+	let createdSiteHref = $state('');
+	const databaseNames = () => ({
+		...(dbName.trim() ? { db_name: dbName.trim() } : {}),
+		...(dbUser.trim() ? { db_user: dbUser.trim() } : {})
+	});
+
+	function handleDBError(error: unknown): boolean {
+		if (!(error instanceof ApiError)) return false;
+		for (const field of error.fields) {
+			if (field.field === 'db_name' || field.field === 'db_user') dbError[field.field] = field.message;
+		}
+		return Object.keys(dbError).length > 0;
+	}
 	let toggling = $state<Record<number, boolean>>({});
 
 	async function toggleStatus(s: Site) {
@@ -141,9 +167,10 @@
 		resetForm: false,
 		async onUpdate({ form }) {
 			formError = '';
+			dbError = {};
 			if (!form.valid) return;
 			const d = form.data;
-			let site: Site;
+			let site: Awaited<ReturnType<typeof createSite>>;
 			try {
 				site = await createSite({
 					domain: d.domain,
@@ -152,14 +179,17 @@
 					root: d.root,
 					redirects: d.redirects,
 					basic_auth: authBody(d),
+					...(preset === 'php' && createDB && databaseAvailable ? { db: true, ...databaseNames() } : {}),
 					...(d.enable_https ? { lets_encrypt: { email: d.https_email.trim() } } : {})
 				});
 			} catch (e) {
-				formError = siteFormError(form, e);
+				if (!handleDBError(e)) formError = siteFormError(form, e);
 				return;
 			}
 			createOpen = false;
-			await goto(`/sites/${site.id}${d.enable_https ? '?tab=network' : ''}`);
+			createdSiteHref = `/sites/${site.id}${d.enable_https ? '?tab=network' : ''}`;
+			if (site.database) credentials = site.database;
+			else await goto(createdSiteHref);
 		}
 	});
 	// Presets. Static and PHP use the panel's own create flow. WordPress and Laravel run the installer
@@ -195,6 +225,7 @@
 	async function startPreset(e: SubmitEvent) {
 		e.preventDefault();
 		pError = pDomainError = pEmailError = '';
+		dbError = {};
 		if (pBusy) return;
 		const d = checkDomain.safeParse($form.domain);
 		if (!d.success) {
@@ -212,8 +243,10 @@
 			const r = await runTool(tool, {
 				domain: d.data,
 				php: selectedPHP || undefined,
+				user: $form.user || undefined,
+				...((preset === 'wordpress' || pDb && databaseAvailable) ? databaseNames() : {}),
 				...($form.enable_https ? { lets_encrypt: { email } } : {}),
-				...(preset === 'laravel' && pDb ? { db: true } : {})
+				...(preset === 'laravel' && pDb && databaseAvailable ? { db: true } : {})
 			});
 			createOpen = false;
 			await goto(`/tools/jobs/${r.job}`);
@@ -221,7 +254,7 @@
 			const f = err instanceof ApiError ? err.fields[0] : undefined;
 			if (f?.field === 'domain') pDomainError = f.message;
 			else if (f?.field === 'lets_encrypt.email') pEmailError = f.message;
-			else pError = err instanceof ApiError ? err.message : 'Could not reach the panel.';
+			else if (!handleDBError(err)) pError = err instanceof ApiError ? err.message : 'Could not reach the panel.';
 		} finally {
 			pBusy = false;
 		}
@@ -232,6 +265,9 @@
 		pError = pDomainError = pEmailError = '';
 		selectedPHP = php?.[0] ?? '';
 		pDb = true;
+		createDB = false;
+		dbName = dbUser = '';
+		dbError = {};
 		preset = (php?.length ?? 0) > 0 ? 'php' : 'static';
 		createOpen = true;
 	}
@@ -410,7 +446,11 @@
 	{/if}
 {/if}
 
-<DeleteSiteDialog bind:site={toDelete} ondone={() => invalidateAll()} />
+<DeleteSiteDialog bind:site={toDelete} ondone={async () => {
+	await invalidateAll();
+	const current = Number(page.url.searchParams.get('page')) || 1;
+	if (current > data.meta.page) go({ page: data.meta.page === 1 ? null : String(data.meta.page) });
+}} />
 
 <Modal bind:open={createOpen} title="Add site" busy={pBusy || $submitting}>
 	{#if php === null && !phpFailed}
@@ -437,10 +477,16 @@
 					{#each php ?? [] as v}<option value={v}>{v}</option>{/each}
 				</NativeSelect>
 			</Field>
-			{#if preset === 'laravel'}
+			<Field id="p-user" label="System user" hint="Leave blank to generate a name.">
+				<Input id="p-user" bind:value={$form.user} autocomplete="off" spellcheck="false" />
+			</Field>
+			{#if preset === 'laravel' && databaseAvailable}
 				<label class="flex items-center gap-2 text-sm">
 					<Checkbox bind:checked={pDb} />Create a database and user
 				</label>
+			{/if}
+			{#if databaseAvailable && (preset === 'wordpress' || pDb)}
+				{@render dbFields()}
 			{/if}
 			{@render letsEncryptFields(pEmailError)}
 		{#if pError}<Alert.Root variant="destructive">{pError}</Alert.Root>{/if}
@@ -455,7 +501,7 @@
 			<Input id="domain" bind:value={$form.domain} placeholder="example.com" autocomplete="off" spellcheck="false" aria-invalid={$errors.domain ? 'true' : undefined} aria-describedby="domain-hint{$errors.domain ? ' domain-err' : ''}" />
 		</Field>
 		<Field id="user" label="System user" error={$errors.user} hint="Optional. Leave blank to auto-generate one. Cannot be changed later.">
-			<Input id="user" bind:value={$form.user} placeholder={suggestedUser($form.domain)} autocomplete="off" spellcheck="false" aria-invalid={$errors.user ? 'true' : undefined} aria-describedby="user-hint{$errors.user ? ' user-err' : ''}" />
+			<Input id="user" bind:value={$form.user} placeholder="Generate automatically" autocomplete="off" spellcheck="false" aria-invalid={$errors.user ? 'true' : undefined} aria-describedby="user-hint{$errors.user ? ' user-err' : ''}" />
 		</Field>
 		{#if preset === 'php'}
 		<Field id="php_version" label="PHP version" error={$errors.php_version}>
@@ -463,6 +509,12 @@
 				{#each php ?? [] as v}<option value={v}>{v}</option>{/each}
 			</NativeSelect>
 		</Field>
+		{/if}
+		{#if preset === 'php' && databaseAvailable}
+			<label class="flex items-center gap-2 text-sm">
+				<Checkbox bind:checked={createDB} />Create a database and user
+			</label>
+			{#if createDB}{@render dbFields()}{/if}
 		{/if}
 		<Field id="root" label="Document root folder" error={$errors.root} hint="Relative to the site folder. Leave blank to serve the site folder itself.">
 			<Input id="root" bind:value={$form.root} placeholder="public" autocomplete="off" spellcheck="false" aria-invalid={$errors.root ? 'true' : undefined} aria-describedby="root-hint{$errors.root ? ' root-err' : ''}" />
@@ -479,6 +531,34 @@
 	{/if}
 	</SegTabs>
 </Modal>
+
+<Modal bind:open={() => credentialsOpen, (open) => {
+	if (!open && credentials) {
+		credentials = null;
+		void goto(createdSiteHref);
+	}
+}} title="Database credentials">
+	{#if credentials}
+		<div class="grid gap-3">
+			<p class="text-sm">Copy these credentials for your application. The panel shows this password once.</p>
+			<dl class="grid gap-2 text-sm">
+				<div><dt>Database name</dt><dd class="break-all font-mono">{credentials.name}</dd></div>
+				<div><dt>Database user</dt><dd class="break-all font-mono">{credentials.user}</dd></div>
+				<div><dt>Password</dt><dd class="break-all font-mono">{credentials.password}</dd></div>
+			</dl>
+			<Button onclick={() => { credentials = null; void goto(createdSiteHref); }}>Open site</Button>
+		</div>
+	{/if}
+</Modal>
+
+{#snippet dbFields()}
+	<Field id="new-db-name" label="Database name" error={dbError.db_name} hint="Leave blank to generate a name.">
+		<Input id="new-db-name" bind:value={dbName} maxlength={32} autocomplete="off" spellcheck="false" />
+	</Field>
+	<Field id="new-db-user" label="Database user" error={dbError.db_user} hint="Leave blank to generate a name.">
+		<Input id="new-db-user" bind:value={dbUser} maxlength={32} autocomplete="off" spellcheck="false" />
+	</Field>
+{/snippet}
 
 {#snippet letsEncryptFields(error?: string | string[])}
 	<div class="grid gap-3 border bg-background p-3">

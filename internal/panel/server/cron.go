@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log"
 	"path"
@@ -265,20 +264,4 @@ func (cj *cronJobs) remove(c fiber.Ctx) error {
 		return err
 	}
 	return api.OK(c, fiber.Map{})
-}
-
-func cronCount(db *sql.DB, siteID int64) int {
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM cron_entries WHERE site_id = ?`, siteID).Scan(&n); err != nil {
-		return 0
-	}
-	return n
-}
-
-// dropCron removes the cron file of a deleted site (its rows went with it via
-// ON DELETE CASCADE). Best effort: the site is already gone.
-func dropCron(ctx context.Context, h *rpc.Client, site *Site) {
-	if err := h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain}); err != nil {
-		log.Printf("cron: remove file for %s: %v", site.Domain, err)
-	}
 }

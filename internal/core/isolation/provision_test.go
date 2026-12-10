@@ -149,7 +149,7 @@ func TestProvision(t *testing.T) {
 	h := newFakeHost(t)
 	e, p := h.provision(t)
 
-	const u = "s_a_example_com"
+	const u = "s_a_example_com_e6d88828f9"
 	if e.Domain != testDomain || e.User != u || e.UID != 990 || e.GID != 991 || e.State != StateProvisioning || len(e.ID) != 8 {
 		t.Errorf("entry = %+v", e)
 	}
@@ -230,7 +230,7 @@ func TestProvisionRefusesAnInvalidName(t *testing.T) {
 // A name that cannot be checked must not be assumed free.
 func TestProvisionStopsWhenTheNameCheckCannotRun(t *testing.T) {
 	h := newFakeHost(t)
-	h.On("getent group s_a_example_com", sys.Result{}, errors.New("no getent"))
+	h.On("getent group s_a_example_com_e6d88828f9", sys.Result{}, errors.New("no getent"))
 	if _, _, err := h.provisioner().Provision(context.Background(), testDomain, ""); err == nil {
 		t.Fatal("Provision succeeded")
 	}
@@ -241,19 +241,21 @@ func TestProvisionStopsWhenTheNameCheckCannotRun(t *testing.T) {
 
 func TestProvisionHashesATakenDefaultName(t *testing.T) {
 	h := newFakeHost(t)
-	h.accounts["s_a_example_com"] = 33
+	h.accounts["s_a_example_com_e6d88828f9"] = 33
 	e, _ := h.provision(t)
 	if e.User != HashedUser(testDomain) {
 		t.Errorf("user = %q, want %q", e.User, HashedUser(testDomain))
 	}
-	if h.accounts["s_a_example_com"] != 33 {
+	if h.accounts["s_a_example_com_e6d88828f9"] != 33 {
 		t.Error("the existing account was touched")
 	}
 
 	h = newFakeHost(t)
-	h.accounts["s_a_example_com"], h.accounts[HashedUser(testDomain)] = 33, 34
+	for i := range 8 {
+		h.accounts[hashedUser(testDomain, i)] = 33 + i
+	}
 	if _, _, err := h.provisioner().Provision(context.Background(), testDomain, ""); err == nil {
-		t.Fatal("Provision succeeded with both names taken")
+		t.Fatal("Provision succeeded with all candidates taken")
 	}
 	if h.ran("useradd") || h.ran("userdel") {
 		t.Errorf("accounts were changed: %v", h.Lines())
@@ -305,16 +307,16 @@ func TestProvisionAgainAfterAnInterruptedRun(t *testing.T) {
 	h.provision(t)
 	n := len(h.Lines())
 	e, _ := h.provision(t)
-	if e.User != "s_a_example_com" {
+	if e.User != "s_a_example_com_e6d88828f9" {
 		t.Errorf("user = %q, want the default again", e.User)
 	}
-	if !slices.Contains(h.since(n), "userdel s_a_example_com") {
+	if !slices.Contains(h.since(n), "userdel s_a_example_com_e6d88828f9") {
 		t.Errorf("the leftover account was not removed: %v", h.since(n))
 	}
 }
 
 func TestProvisionUndoesAFailure(t *testing.T) {
-	const u = "s_a_example_com"
+	const u = "s_a_example_com_e6d88828f9"
 	for name, broken := range map[string]func(*testing.T, *fakeHost, *Provisioner){
 		"chown": func(t *testing.T, h *fakeHost, _ *Provisioner) {
 			h.On("chown "+u+":"+u+" "+h.paths(t).Sessions, sys.Result{}, errors.New("boom"))
@@ -362,7 +364,7 @@ func TestProvisionRetryAfterAFailure(t *testing.T) {
 		t.Fatal("Provision succeeded")
 	}
 	h.labelErr = nil
-	if e, _ := h.provision(t); e.User != "s_a_example_com" {
+	if e, _ := h.provision(t); e.User != "s_a_example_com_e6d88828f9" {
 		t.Errorf("user = %q", e.User)
 	}
 }
@@ -470,7 +472,7 @@ func TestProvisionEmptiesTmpAndSessions(t *testing.T) {
 func TestProvisionKeepsTheEntryWhenUndoCannotDeleteTheAccount(t *testing.T) {
 	h := newFakeHost(t)
 	h.labelErr = errors.New("label boom")
-	h.On("userdel s_a_example_com", sys.Result{}, errors.New("userdel boom"))
+	h.On("userdel s_a_example_com_e6d88828f9", sys.Result{}, errors.New("userdel boom"))
 	_, _, err := h.provisioner().Provision(context.Background(), testDomain, "")
 	if err == nil || !strings.Contains(err.Error(), "label boom") || !strings.Contains(err.Error(), "userdel boom") {
 		t.Fatalf("err = %v", err)
@@ -638,7 +640,7 @@ func TestRemoveFailureKeepsTheEntry(t *testing.T) {
 			pr.Lookup = func(string) (int, int, error) { return 0, 0, errors.New("boom") }
 		},
 		"userdel": func(h *fakeHost, _ Paths, _ *Provisioner) {
-			h.On("userdel s_a_example_com", sys.Result{}, errors.New("boom"))
+			h.On("userdel s_a_example_com_e6d88828f9", sys.Result{}, errors.New("boom"))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -678,6 +680,6 @@ func TestRemoveAfterTheFilesAreGone(t *testing.T) {
 	if err := h.provisioner().Remove(context.Background(), testDomain); err != nil {
 		t.Fatal(err)
 	}
-	assertLines(t, h.since(n), []string{`sh -c [ "$(id -u)" = "$1" ] && kill -9 -1 sh 990`, "id s_a_example_com", "userdel s_a_example_com"})
+	assertLines(t, h.since(n), []string{`sh -c [ "$(id -u)" = "$1" ] && kill -9 -1 sh 990`, "id s_a_example_com_e6d88828f9", "userdel s_a_example_com_e6d88828f9"})
 	assertNotRegistered(t, h.root)
 }

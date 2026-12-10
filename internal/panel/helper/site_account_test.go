@@ -160,7 +160,7 @@ func TestSiteCreateRefusesExistingFilesAndSucceedsAfterEmptying(t *testing.T) {
 	if err := json.Unmarshal(resp.Data, &info); err != nil {
 		t.Fatal(err)
 	}
-	if info.Domain != "a.example.com" || info.User != "s_a_example_com" || info.Dir != paths.Base {
+	if info.Domain != "a.example.com" || info.User != "s_a_example_com_e6d88828f9" || info.Dir != paths.Base {
 		t.Errorf("info = %+v", info)
 	}
 }
@@ -199,7 +199,7 @@ func TestWritePoolIsolatedConfigAndIniOverride(t *testing.T) {
 	}
 	got := string(b)
 	for _, want := range []string{
-		"user = s_a_example_com",
+		"user = s_a_example_com_e6d88828f9",
 		"listen.group = " + isolation.WebUser,
 		"pm = dynamic",
 		"pm.max_children = 12",
@@ -251,13 +251,13 @@ func TestSiteRemoveDisabledSiteAndIdempotent(t *testing.T) {
 	f := newIsoFixture(t, true)
 	wantCode(t, do(f.s, rpc.ActionSiteCreate, rpc.SiteCreateArgs{Domain: "a.example.com"}), "")
 	panelCron := filepath.Join(f.cronDir, "lemp-a_example_com")
-	if err := os.WriteFile(panelCron, []byte("* * * * * s_a_example_com /usr/bin/php\n"), 0o644); err != nil {
+	if err := os.WriteFile(panelCron, []byte("* * * * * s_a_example_com_e6d88828f9 /usr/bin/php\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rotateFile := filepath.Join(f.root, "etc/logrotate.d/meow-a.example.com")
 
-	wantCode(t, do(f.s, rpc.ActionSiteRemove, rpc.SiteRemoveArgs{Domain: "a.example.com"}), "")
-	if _, ok := f.users["s_a_example_com"]; ok {
+	wantCode(t, do(f.s, rpc.ActionSiteRemove, rpc.SiteRemoveArgs{Domain: "a.example.com", User: isolation.DefaultUser("a.example.com")}), "")
+	if _, ok := f.users["s_a_example_com_e6d88828f9"]; ok {
 		t.Error("user still exists after site.remove")
 	}
 	if _, ok, _ := isolation.RegistryAt(f.root).Get("a.example.com"); ok {
@@ -269,5 +269,5 @@ func TestSiteRemoveDisabledSiteAndIdempotent(t *testing.T) {
 		}
 	}
 	// Second call is idempotent.
-	wantCode(t, do(f.s, rpc.ActionSiteRemove, rpc.SiteRemoveArgs{Domain: "a.example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionSiteRemove, rpc.SiteRemoveArgs{Domain: "a.example.com", User: isolation.DefaultUser("a.example.com")}), "")
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+
+	"meow/internal/core/stack/db"
 )
 
 // Caller executes a helper RPC action. *Client implements Caller; tests may
@@ -82,6 +84,14 @@ func (c *Client) SvcTest(ctx context.Context, unit string) (SvcTestResult, error
 
 func (c *Client) CreateSite(ctx context.Context, a SiteCreateArgs) (SiteInfo, error) {
 	return callResult[SiteInfo](ctx, c, ActionSiteCreate, a)
+}
+
+func (c *Client) CreateSiteDatabase(ctx context.Context, args SiteDatabaseArgs) (db.Provisioned, error) {
+	return callResult[db.Provisioned](ctx, c, ActionSiteDatabase, args)
+}
+
+func (c *Client) SiteIdentity(ctx context.Context, args SiteIdentityArgs) (string, error) {
+	return callResult[string](ctx, c, ActionSiteIdentity, args)
 }
 
 func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) error {
@@ -312,6 +322,10 @@ func (c *Client) BackupTargetTest(ctx context.Context, args TargetTestArgs) (Tar
 	return callResult[TargetTestResult](ctx, c, ActionBackupTargetTest, args)
 }
 
+func (c *Client) ChangeFail2ban(ctx context.Context, args Fail2banChangeArgs) error {
+	return c.Call(ctx, ActionFail2banChange, args, nil)
+}
+
 func (c *Client) SecurityFail2ban(ctx context.Context) (Fail2banResult, error) {
 	return callResult[Fail2banResult](ctx, c, ActionSecurityFail2ban, struct{}{})
 }
@@ -322,10 +336,6 @@ func (c *Client) SecurityFirewall(ctx context.Context) (FirewallResult, error) {
 
 func (c *Client) ToolsList(ctx context.Context) (ToolListResult, error) {
 	return callResult[ToolListResult](ctx, c, ActionToolsList, struct{}{})
-func (c *Client) ChangeFail2ban(ctx context.Context, args Fail2banChangeArgs) error {
-	return c.Call(ctx, ActionFail2banChange, args, nil)
-}
-
 }
 
 func (c *Client) ToolsRun(ctx context.Context, args ToolRunArgs) (ToolRunResult, error) {

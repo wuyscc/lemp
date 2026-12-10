@@ -326,13 +326,9 @@ func (s *Stack) Site() *site.Manager {
 		envVal = *s.Env
 	}
 	var dbProv site.DBProvisioner
-	var dbOwned db.Ownership
 	creds := s.opts.Creds
 	if s.DB != nil {
 		dbProv = s.DB
-		if s.DB.Ledger != nil {
-			dbOwned = s.DB.Ledger
-		}
 		if creds == nil && s.DB.Creds != nil {
 			creds = s.DB.Creds
 		}
@@ -347,7 +343,6 @@ func (s *Stack) Site() *site.Manager {
 		Env:      envVal,
 		PHPCfg:   s.PHPCfg(),
 		DB:       dbProv,
-		DBOwned:  dbOwned,
 		Creds:    creds,
 		Accounts: s.opts.Accounts,
 		Lookup:   s.opts.Lookup,

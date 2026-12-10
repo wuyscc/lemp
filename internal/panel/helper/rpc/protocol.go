@@ -33,6 +33,8 @@ const (
 	ActionNginxSnippetRemove  = "nginx.snippet.remove"
 
 	ActionSiteCreate    = "site.create"
+	ActionSiteDatabase  = "site.database"
+	ActionSiteIdentity  = "site.identity"
 	ActionSiteRemove    = "site.remove"
 	ActionSiteServing   = "site.serving"
 	ActionSiteScan      = "site.scan"
@@ -93,51 +95,52 @@ const (
 	ActionBackupTargetTest   = "backup.target_test"
 
 	ActionSecurityFail2ban = "security.fail2ban"
+	ActionFail2banChange   = "security.fail2ban.change"
 	ActionSecurityFirewall = "security.firewall"
 )
-	ActionFail2banChange   = "security.fail2ban.change"
 
 // Error codes returned in Response.Error.Code.
 const (
-	CodeBadRequest      = "bad_request" // malformed, oversized or too-slow request
-	CodeForbidden       = "forbidden"   // peer uid not allowed
-	CodeUnknownAction   = "unknown_action"
-	CodeInvalidArgs     = "invalid_args"
-	CodePathEscape      = "path_escape" // path outside the allowed roots
-	CodeExecFailed      = "exec_failed"
-	CodeNginxTestFailed = "nginx_test_failed"
-	CodePHPTestFailed   = "php_test_failed" // php-fpm -t rejected the config; rolled back
-	CodeDBExists        = "db_exists"       // database or user already exists on the server
-	CodeDBFailed        = "db_failed"       // DB client failed; message is "ERROR <n> (<state>)" or the exit status only
-	CodeDBDropUnknown   = "db_drop_unknown" // connection failed before the drop outcome could be confirmed
-	CodeCertInvalid     = "cert_invalid"    // uploaded/issued cert or key rejected; Field is "cert" or "key"
-	CodeACMEFailed      = "acme_failed"     // message is one of the ACMEReason* tokens
-	CodeBusy            = "busy"            // another long-running operation is still in flight
-	CodeConflict        = "conflict"        // nginx.*_vhost: conf.d/<domain>.conf exists and is not the panel's to change
-	CodeVhostUserEdited = "vhost_user_edited"
-	CodeNoCert          = "no_certificate"
-	CodeCertUnusable    = "cert_unusable"
-	CodeAppURL          = "app_url_failed"
-	CodeNoSite          = "no_site"
-	CodeCertInUse       = "in_use"
-	CodeACMEExists      = "acme_exists"
-	CodeCustomExists    = "custom_exists"
-	CodeNoDocRoot       = "no_docroot"
-	CodeNotACME         = "not_acme"
-	CodeNotFound        = "not_found"
-	CodeIsolationOff    = "isolation_off"
-	CodeSiteFilesExist  = "site_files_exist"
-	CodeUserTaken       = "user_taken"
-	CodeExists          = "exists"         // fs.*: the target already exists
-	CodeNotEmpty        = "not_empty"      // fs.delete: directory is not empty and recursive was not set
-	CodeTooLarge        = "too_large"      // fs.*: file over the edit/upload cap
-	CodeBinary          = "binary"         // fs.read: not valid UTF-8 text
-	CodeBadPassphrase   = "bad_passphrase" // backup.restore: the archive is encrypted and the passphrase is missing or wrong
-	CodeBadArchive      = "bad_archive"    // backup.restore: corrupt archive or an entry the restore refuses
-	CodeNoSpace         = "no_space"       // backup.*: not enough free disk space
-	CodeTimeout         = "timeout"
-	CodeIO              = "io_error"
-	CodeInternal        = "internal"
+	CodeBadRequest          = "bad_request" // malformed, oversized or too-slow request
+	CodeForbidden           = "forbidden"   // peer uid not allowed
+	CodeUnknownAction       = "unknown_action"
+	CodeInvalidArgs         = "invalid_args"
+	CodePathEscape          = "path_escape" // path outside the allowed roots
+	CodeExecFailed          = "exec_failed"
+	CodeNginxTestFailed     = "nginx_test_failed"
+	CodePHPTestFailed       = "php_test_failed" // php-fpm -t rejected the config; rolled back
+	CodeDBExists            = "db_exists"       // database or user already exists on the server
+	CodeDBFailed            = "db_failed"       // DB client failed; message is "ERROR <n> (<state>)" or the exit status only
+	CodeDBDropUnknown       = "db_drop_unknown" // connection failed before the drop outcome could be confirmed
+	CodeCertInvalid         = "cert_invalid"    // uploaded/issued cert or key rejected; Field is "cert" or "key"
+	CodeACMEFailed          = "acme_failed"     // message is one of the ACMEReason* tokens
+	CodeBusy                = "busy"            // another long-running operation is still in flight
+	CodeConflict            = "conflict"        // nginx.*_vhost: conf.d/<domain>.conf exists and is not the panel's to change
+	CodeVhostUserEdited     = "vhost_user_edited"
+	CodeNoCert              = "no_certificate"
+	CodeCertUnusable        = "cert_unusable"
+	CodeAppURL              = "app_url_failed"
+	CodeNoSite              = "no_site"
+	CodeCertInUse           = "in_use"
+	CodeACMEExists          = "acme_exists"
+	CodeCustomExists        = "custom_exists"
+	CodeNoDocRoot           = "no_docroot"
+	CodeNotACME             = "not_acme"
+	CodeNotFound            = "not_found"
+	CodeIsolationOff        = "isolation_off"
+	CodeSiteIdentityChanged = "site_identity_changed"
+	CodeSiteFilesExist      = "site_files_exist"
+	CodeUserTaken           = "user_taken"
+	CodeExists              = "exists"         // fs.*: the target already exists
+	CodeNotEmpty            = "not_empty"      // fs.delete: directory is not empty and recursive was not set
+	CodeTooLarge            = "too_large"      // fs.*: file over the edit/upload cap
+	CodeBinary              = "binary"         // fs.read: not valid UTF-8 text
+	CodeBadPassphrase       = "bad_passphrase" // backup.restore: the archive is encrypted and the passphrase is missing or wrong
+	CodeBadArchive          = "bad_archive"    // backup.restore: corrupt archive or an entry the restore refuses
+	CodeNoSpace             = "no_space"       // backup.*: not enough free disk space
+	CodeTimeout             = "timeout"
+	CodeIO                  = "io_error"
+	CodeInternal            = "internal"
 )
 
 const (
@@ -216,16 +219,33 @@ type SiteCreateArgs struct {
 
 // SiteInfo describes the account and base directory of a site.
 type SiteInfo struct {
+	HostID string `json:"host_id,omitempty"`
 	Domain string `json:"domain"`
 	User   string `json:"user"`
 	Dir    string `json:"dir"`
 	Reused bool   `json:"reused,omitempty"`
 }
 
-// SiteRemoveArgs deletes an isolated site's account and managed files.
+type SiteDatabaseArgs struct {
+	Domain      string `json:"domain"`
+	CreationKey string `json:"creation_key"`
+	DBName      string `json:"db_name,omitempty"`
+	DBUser      string `json:"db_user,omitempty"`
+}
+
+type SiteIdentityArgs struct {
+	Domain string `json:"domain"`
+	User   string `json:"user"`
+}
+
+// SiteRemoveArgs selects panel retirement or compensation for an unfinished creation.
 type SiteRemoveArgs struct {
 	Domain      string `json:"domain"`
-	CreationKey string `json:"creation_key,omitempty"` // conditional cleanup when creation fails
+	HostID      string `json:"host_id,omitempty"`
+	User        string `json:"user,omitempty"`
+	DeleteFiles bool   `json:"delete_files,omitempty"`
+	Adopted     bool   `json:"adopted,omitempty"`
+	CreationKey string `json:"creation_key,omitempty"`
 }
 
 // VhostArgs: the helper renders <nginx>/conf.d/<domain>.conf (the installer's
@@ -364,6 +384,7 @@ type DeleteVhostArgs struct {
 // manage (site.scan, read-only). Root is the doc root relative to
 // <sites_root>/<domain>. Importable false says why in Reason.
 type ScannedSite struct {
+	HostID     string `json:"host_id,omitempty"`
 	Domain     string `json:"domain"`
 	User       string `json:"user,omitempty"`
 	Dir        string `json:"dir,omitempty"`
@@ -841,6 +862,9 @@ type ToolSpec struct {
 // (PHPSettingKeys). Admin (wp_install only) is optional; its password goes to
 // meow through the environment, never argv, and is masked in job output.
 type ToolRunArgs struct {
+	User        string            `json:"user,omitempty"`
+	DBName      string            `json:"db_name,omitempty"`
+	DBUser      string            `json:"db_user,omitempty"`
 	Tool        string            `json:"tool"`
 	Domain      string            `json:"domain,omitempty"`
 	PHP         string            `json:"php,omitempty"`

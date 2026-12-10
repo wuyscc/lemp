@@ -22,8 +22,8 @@ import (
 // out generated credentials once, which only a logged-in person should see.
 
 type toolArg struct {
-	Name     string             `json:"name"` // the request field: domain | php | db | pma | admin | settings
-	Type     string             `json:"type"` // domain | php | bool | wp_admin | php_settings
+	Name     string             `json:"name"` // the request field
+	Type     string             `json:"type"` // domain | php | bool | text | wp_admin | php_settings
 	Label    string             `json:"label"`
 	Help     string             `json:"help,omitempty"`
 	Required bool               `json:"required"`
@@ -126,6 +126,14 @@ func toolCatalog(ctx context.Context, e *state.Env, h *rpc.Client) []toolDef {
 		if sp.DB && hasDB {
 			args = append(args, toolArg{Name: "db", Type: "bool", Label: "Create a database and user"})
 		}
+		if isAppInstall(sp.ID) {
+			args = append(args, toolArg{Name: "user", Type: "text", Label: "System user", Help: "Leave blank to generate a name."})
+			if hasDB {
+				args = append(args,
+					toolArg{Name: "db_name", Type: "text", Label: "Database name", Help: "Leave blank to generate a name."},
+					toolArg{Name: "db_user", Type: "text", Label: "Database user", Help: "Leave blank to generate a name."})
+			}
+		}
 		if sp.Admin {
 			args = append(args, toolArg{Name: "admin", Type: "wp_admin", Label: "Create the admin account now", Help: "Leave the password empty to have one generated and shown once."})
 		}
@@ -156,6 +164,9 @@ type toolAdminReq struct {
 // only bounds sizes. Passwords are never logged or audited (the audit log
 // stores no bodies).
 type toolRunReq struct {
+	User        string            `json:"user" validate:"max=32"`
+	DBName      string            `json:"db_name" validate:"max=32"`
+	DBUser      string            `json:"db_user" validate:"max=32"`
 	Domain      string            `json:"domain" validate:"omitempty,domain"`
 	PHP         string            `json:"php" validate:"max=8"`
 	DB          bool              `json:"db"`
@@ -194,7 +205,7 @@ func (t *tools) run(c fiber.Ctx) error {
 			return api.FieldErr("lets_encrypt.email", "must be a valid email address")
 		}
 	}
-	a := rpc.ToolRunArgs{Tool: id, Domain: in.Domain, PHP: in.PHP, DB: in.DB, Settings: in.Settings}
+	a := rpc.ToolRunArgs{Tool: id, Domain: in.Domain, PHP: in.PHP, DB: in.DB, Settings: in.Settings, User: in.User, DBName: in.DBName, DBUser: in.DBUser}
 	if in.Admin != nil {
 		a.Admin = &rpc.WPAdmin{User: in.Admin.User, Email: in.Admin.Email, Password: in.Admin.Password, Title: in.Admin.Title}
 	}

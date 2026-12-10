@@ -38,7 +38,7 @@ func TestCronCRUD(t *testing.T) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	b, err := os.ReadFile(cronFile(se))
-	if err != nil || !strings.Contains(string(b), "*/5 * * * * s_example_com /usr/bin/php8.3 "+codeDir+"/scripts/job.php >/dev/null 2>&1\n") {
+	if err != nil || !strings.Contains(string(b), "*/5 * * * * s_example_com_270849da63 /usr/bin/php8.3 "+codeDir+"/scripts/job.php >/dev/null 2>&1\n") {
 		t.Fatalf("file %v:\n%s", err, b)
 	}
 
@@ -53,7 +53,7 @@ func TestCronCRUD(t *testing.T) {
 		t.Fatalf("update %d %v", code, out)
 	}
 	b, _ = os.ReadFile(cronFile(se))
-	if !strings.Contains(string(b), "\n#0 3 * * * s_example_com /usr/bin/php8.3 ") || !strings.Contains(string(b), "\n@daily s_example_com /usr/bin/php8.3 ") {
+	if !strings.Contains(string(b), "\n#0 3 * * * s_example_com_270849da63 /usr/bin/php8.3 ") || !strings.Contains(string(b), "\n@daily s_example_com_270849da63 /usr/bin/php8.3 ") {
 		t.Fatalf("file:\n%s", b)
 	}
 

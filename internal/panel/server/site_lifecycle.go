@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/stack/db"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
@@ -17,6 +19,19 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 	if err != nil {
 		return nil, err
 	}
+	if in.DB && st.PHPVersion == "" {
+		return nil, api.FieldErr("db", "database setup requires a PHP site")
+	}
+	if !in.DB && (in.DBName != "" || in.DBUser != "") {
+		return nil, api.FieldErr("db", "select database creation to set a name")
+	}
+	if err := (db.SiteOptions{Name: in.DBName, User: in.DBUser}).Validate(); err != nil {
+		var field *db.SiteFieldFailure
+		if errors.As(err, &field) {
+			return nil, api.FieldErr(field.Field, field.Err.Error())
+		}
+		return nil, err
+	}
 	return mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
 		creations := siteCreations{db: s.db}
 		attempt, err := creations.reserveDirect(ctx, st.Domain, in.LetsEncrypt)
@@ -24,21 +39,25 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 			return nil, err
 		}
 
-		if err := s.prepareSiteCreation(ctx, st, attempt.key); err != nil {
+		if err := s.prepareSiteCreation(ctx, st, attempt.key, in); err != nil {
 			return nil, err
 		}
 		id, err := creations.complete(ctx, attempt, st)
 		if err != nil {
 			return nil, siteRecordError(st.Domain, "creation", true, err)
 		}
-		return s.get(strconv.FormatInt(id, 10))
+		record, err := s.get(strconv.FormatInt(id, 10))
+		if err == nil {
+			record.Database = st.Database
+		}
+		return record, err
 	})
 }
 
 // prepareSiteCreation compensates for a serving failure only when this call
 // successfully prepared a fresh account. A lost prepare reply or a recovered
 // account leaves the keyed attempt available to the next request.
-func (s *sites) prepareSiteCreation(ctx context.Context, st *Site, key string) error {
+func (s *sites) prepareSiteCreation(ctx context.Context, st *Site, key string, in siteReq) error {
 	var reused bool
 	plan := newStepPlan(ctx, helperErr)
 	plan.call("create site account "+st.Domain, func(ctx context.Context) error {
@@ -46,7 +65,7 @@ func (s *sites) prepareSiteCreation(ctx context.Context, st *Site, key string) e
 		if err != nil {
 			return err
 		}
-		st.User, st.Dir = info.User, info.Dir
+		st.User, st.Dir, st.hostID = info.User, info.Dir, info.HostID
 		reused = info.Reused
 		return nil
 	}, func(ctx context.Context) error {
@@ -55,6 +74,16 @@ func (s *sites) prepareSiteCreation(ctx context.Context, st *Site, key string) e
 		}
 		return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain, CreationKey: key})
 	})
+	if in.DB {
+		plan.call("create site database", func(ctx context.Context) error {
+			result, err := s.h.CreateSiteDatabase(ctx, rpc.SiteDatabaseArgs{Domain: st.Domain, CreationKey: key, DBName: in.DBName, DBUser: in.DBUser})
+			if err != nil {
+				return err
+			}
+			st.Database = &result
+			return nil
+		}, nil)
+	}
 	plan.call("apply serving configuration for "+st.Domain, func(ctx context.Context) error {
 		if args, ok := servingTransition(nil, st); ok {
 			return s.h.ApplySiteServing(ctx, args)
@@ -103,6 +132,9 @@ func (s *sites) setSiteHTTPS(ctx context.Context, current *Site, enabled bool) e
 // fails. The helper commits serving changes separately, so a failed panel
 // write leaves them in place for the next attempt to reconcile.
 func (s *sites) saveSiteChange(ctx context.Context, prev, next *Site) error {
+	if prev.purgeID != "" {
+		return api.Err(fiber.StatusConflict, "purge_pending", "Finish deleting the site folder before changing its settings.")
+	}
 	plan := newStepPlan(ctx, helperErr)
 	if err := s.planSiteScheduleChange(plan, prev, next); err != nil {
 		return err
@@ -138,27 +170,53 @@ func (s *sites) planSiteScheduleChange(plan *stepPlan, prev, next *Site) error {
 	return nil
 }
 
-func (s *sites) deleteSite(id string) error {
+func (s *sites) deleteSite(id string, deleteFiles bool) error {
 	return mutate(&s.mu, func(ctx context.Context) error {
 		prev, err := s.get(id)
 		if err != nil {
 			return err
 		}
-		hadCron := cronCount(s.db, prev.ID) > 0
-		plan := newStepPlan(ctx, helperErr)
-		s.planTransition(plan, prev, nil)
-		plan.call("remove site account "+prev.Domain,
-			func(ctx context.Context) error {
-				return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: prev.Domain})
-			}, nil)
-		if err := plan.run(); err != nil {
-			return err
+		expectedID := prev.hostID
+		hostAbsent := false
+		if prev.purgeID != "" {
+			if !deleteFiles {
+				return api.Err(fiber.StatusConflict, "purge_pending", "File deletion is pending. Select permanently delete site folder to retry.")
+			}
+			expectedID = prev.purgeID
+		} else if deleteFiles || expectedID == "" && prev.User != "" {
+			// Resolve and pin the identity of legacy panel rows before sending
+			// the removal. A lost reply must never redirect a retry to a
+			// replacement site with the same domain and account name.
+			if expectedID == "" {
+				expectedID, err = s.h.SiteIdentity(ctx, rpc.SiteIdentityArgs{Domain: prev.Domain, User: prev.User})
+				var he *rpc.Error
+				if err != nil {
+					if deleteFiles || !errors.As(err, &he) || he.Code != rpc.CodeNotFound {
+						return helperErr(err)
+					}
+					hostAbsent = true
+				}
+			}
+			if deleteFiles {
+				if _, err := s.db.ExecContext(ctx, "UPDATE sites SET purge_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
+					return err
+				}
+			} else if expectedID != "" {
+				if _, err := s.db.ExecContext(ctx, "UPDATE sites SET host_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
+					return err
+				}
+			}
+		}
+		if !hostAbsent {
+			if err := s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{
+				Domain: prev.Domain, HostID: expectedID, User: prev.User,
+				DeleteFiles: deleteFiles, Adopted: prev.Imported,
+			}); err != nil {
+				return helperErr(err)
+			}
 		}
 		if err := (siteCreations{db: s.db}).removeSiteRecord(ctx, prev); err != nil {
 			return siteRecordError(prev.Domain, "delete", true, err)
-		}
-		if hadCron {
-			dropCron(ctx, s.h, prev)
 		}
 		return nil
 	})

@@ -1,0 +1,483 @@
+package db
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"meow/internal/core/secrets"
+)
+
+// SiteOptions permits explicit names for either half of a local database pair.
+// Creation identifies a retried attempt, independently of the generated names.
+type SiteOptions struct {
+	Name     string `json:"db_name,omitempty"`
+	User     string `json:"db_user,omitempty"`
+	Creation string `json:"-"`
+}
+
+type Provisioned struct {
+	Name string `json:"name"`
+	User string `json:"user"`
+	Pass string `json:"password"`
+}
+
+type SiteFieldFailure struct {
+	Field string
+	Err   error
+}
+
+func (e *SiteFieldFailure) Error() string { return e.Field + ": " + e.Err.Error() }
+func (e *SiteFieldFailure) Unwrap() error { return e.Err }
+
+func (o SiteOptions) Validate() error {
+	if o.Name != "" && !ValidName(o.Name) {
+		return &SiteFieldFailure{Field: "db_name", Err: invalid("invalid database name")}
+	}
+	if o.User != "" && !ValidUser(o.User) {
+		return &SiteFieldFailure{Field: "db_user", Err: invalid("invalid database user")}
+	}
+	return nil
+}
+
+func siteDBName(domain string, attempt int) string {
+	slug := strings.Trim(nonAlnumRE.ReplaceAllString(domain, "_"), "_")
+	digest := sha256.Sum256([]byte(domain + ":" + strconv.Itoa(attempt)))
+	suffix := "_" + hex.EncodeToString(digest[:5])
+	const prefix = "db_"
+	return prefix + slug[:min(len(slug), MaxIdent-len(prefix)-len(suffix))] + suffix
+}
+
+// SiteCredentialKey contains the full site identity in its digest, so names
+// that normalize to the same slug never share a credential record.
+func SiteCredentialKey(domain, creation string) string {
+	digest := sha256.Sum256([]byte(domain + ":" + creation))
+	return "site-db." + hex.EncodeToString(digest[:])
+}
+
+// A record with no phase is a completed allocation. This is also the
+// format of credentials written before provisioning was resumable.
+type siteDBPhase string
+
+const (
+	creatingSiteDB   siteDBPhase = "creating_database"
+	creatingSiteUser siteDBPhase = "creating_user"
+	grantingSiteDB   siteDBPhase = "granting"
+	recordingSiteDB  siteDBPhase = "recording"
+	cleaningSiteDB   siteDBPhase = "cleaning_database"
+)
+
+type siteDBRecord struct {
+	Provisioned
+	Phase     siteDBPhase `json:"phase,omitempty"`
+	Candidate int         `json:"candidate,omitempty"`
+	Creation  string      `json:"creation,omitempty"`
+}
+
+func readSiteDBRecord(store *secrets.Store, key string) (siteDBRecord, bool, error) {
+	var record siteDBRecord
+	raw, ok, err := store.Get(key)
+	if err != nil || !ok {
+		return record, false, err
+	}
+	if err := json.Unmarshal([]byte(raw), &record); err != nil ||
+		!ValidName(record.Name) || !ValidUser(record.User) || !ValidPassword(record.Pass) ||
+		record.Candidate < 0 || record.Candidate >= siteDBCandidates {
+		return siteDBRecord{}, false, errors.New("invalid saved site database credentials")
+	}
+	switch record.Phase {
+	case "", creatingSiteDB, creatingSiteUser, grantingSiteDB, recordingSiteDB, cleaningSiteDB:
+		return record, true, nil
+	default:
+		return siteDBRecord{}, false, errors.New("invalid site database provisioning phase")
+	}
+}
+
+func pendingSiteDBKey(domain string) string {
+	digest := sha256.Sum256([]byte(domain))
+	return "site-db-pending." + hex.EncodeToString(digest[:])
+}
+
+func ReadSiteCredentials(store *secrets.Store, domain, creation string) (Provisioned, bool, error) {
+	record, ok, err := readSiteDBRecord(store, SiteCredentialKey(domain, creation))
+	if err != nil || !ok || record.Phase != "" {
+		return Provisioned{}, false, err
+	}
+	return record.Provisioned, true, nil
+}
+
+func (o SiteOptions) matches(p Provisioned) error {
+	if o.Name != "" && p.Name != o.Name {
+		return &SiteFieldFailure{Field: "db_name", Err: invalid("this site creation already has a database name")}
+	}
+	if o.User != "" && p.User != o.User {
+		return &SiteFieldFailure{Field: "db_user", Err: invalid("this site creation already has a database login")}
+	}
+	return nil
+}
+
+const siteDBCandidates = 8
+
+// Provision creates a fresh database and local account. The credential
+// record journals uncompleted work and becomes the final result at completion.
+func (s Server) Provision(ctx context.Context, domain string, options ...SiteOptions) (Provisioned, error) {
+	if err := ctx.Err(); err != nil {
+		return Provisioned{}, err
+	}
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if strings.Trim(nonAlnumRE.ReplaceAllString(domain, "_"), "_") == "" {
+		return Provisioned{}, invalid("cannot derive a database name from the domain")
+	}
+	var opts SiteOptions
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	if err := opts.Validate(); err != nil {
+		return Provisioned{}, err
+	}
+	pendingKey := pendingSiteDBKey(domain)
+	completedKey := SiteCredentialKey(domain, opts.Creation)
+	var record siteDBRecord
+	var resumed bool
+	if !s.dry() {
+		if s.Creds == nil {
+			return Provisioned{}, errors.New("provisioning needs a credentials store")
+		}
+		unlock, err := lockSiteDB(s.Creds.Path)
+		if err != nil {
+			return Provisioned{}, err
+		}
+		defer unlock()
+		if err := ctx.Err(); err != nil {
+			return Provisioned{}, err
+		}
+
+		if p, complete, err := ReadSiteCredentials(s.Creds, domain, opts.Creation); err != nil || complete {
+			if err != nil {
+				return Provisioned{}, err
+			}
+			if err := opts.matches(p); err != nil {
+				return Provisioned{}, err
+			}
+			return p, nil
+		}
+		record, resumed, err = readSiteDBRecord(s.Creds, pendingKey)
+		if err != nil {
+			return Provisioned{}, err
+		}
+		if resumed {
+			if record.Phase == "" {
+				return Provisioned{}, errors.New("invalid pending site database provisioning phase")
+			}
+			// Saving the completed credentials precedes removing the pending
+			// record. A later creation must not reuse a finished allocation.
+			if _, complete, err := ReadSiteCredentials(s.Creds, domain, record.Creation); err != nil {
+				return Provisioned{}, err
+			} else if complete {
+				resumed = false
+				record = siteDBRecord{}
+			} else if record.Creation != opts.Creation {
+				if err := s.checkAbandonedSiteDB(ctx, &record); err != nil {
+					return Provisioned{}, err
+				}
+				resumed = false
+				record = siteDBRecord{}
+			} else if err := opts.matches(record.Provisioned); err != nil {
+				return Provisioned{}, err
+			}
+		}
+	}
+
+	for candidate := record.Candidate; candidate < siteDBCandidates; candidate++ {
+		if !resumed {
+			generated := siteDBName(domain, candidate)
+			password, err := secrets.RandPass(24)
+			if err != nil {
+				return Provisioned{}, err
+			}
+			record = siteDBRecord{
+				Provisioned: Provisioned{Name: cmp.Or(opts.Name, generated), User: cmp.Or(opts.User, generated), Pass: password},
+				Candidate:   candidate,
+				Creation:    opts.Creation,
+			}
+			if err := s.checkpointSiteDB(pendingKey, &record, creatingSiteDB); err != nil {
+				return Provisioned{}, err
+			}
+		}
+		err := s.advanceSiteDB(ctx, pendingKey, completedKey, &record, resumed)
+		if err == nil {
+			return record.Provisioned, nil
+		}
+		var collision *SiteFieldFailure
+		if errors.Is(err, ErrExists) && errors.As(err, &collision) &&
+			(collision.Field == "db_name" && opts.Name == "" || collision.Field == "db_user" && opts.User == "") {
+			resumed = false
+			continue
+		}
+		return Provisioned{}, err
+	}
+	return Provisioned{}, fmt.Errorf("could not allocate database names for %s", domain)
+}
+
+// Serialize site provisioning through credential persistence. SQL CREATE
+// remains the authority for collisions with other tools or database clients.
+func lockSiteDB(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path+".site-db.lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = unix.Flock(int(f.Fd()), unix.LOCK_EX)
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
+}
+
+func (s Server) checkpointSiteDB(key string, record *siteDBRecord, phase siteDBPhase) error {
+	record.Phase = phase
+	if s.dry() {
+		return nil
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	return s.Creds.SetPrivate(key, string(raw))
+}
+
+func (s Server) advanceSiteDB(ctx context.Context, key, completedKey string, r *siteDBRecord, resumed bool) error {
+	if resumed {
+		switch r.Phase {
+		case creatingSiteDB:
+			// A create-only retry can succeed when the original statement did
+			// not run. An occupied name remains unconfirmed.
+		case cleaningSiteDB:
+			exists, err := s.siteSchemaExists(ctx, r.Name)
+			if err != nil {
+				return err
+			}
+			if exists {
+				return uncertainSiteDB("db_name", r.Name)
+			}
+			return s.finishSiteDBCollision(key, "db_user")
+		default:
+			done, err := s.reconcileSiteDB(ctx, r)
+			if err != nil {
+				return err
+			}
+			if done {
+				return s.saveSiteDBCredentials(key, completedKey, r.Provisioned)
+			}
+			// Every object and ownership entry is gone. Allocate the same
+			// candidate afresh rather than mutating a previously used name.
+			if err := s.checkpointSiteDB(key, r, creatingSiteDB); err != nil {
+				return err
+			}
+			resumed = false
+		}
+	}
+
+	if err := s.exec(ctx, "Creating database "+r.Name,
+		"CREATE DATABASE `"+r.Name+"` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", "1007", ""); err != nil {
+		if errors.Is(err, ErrExists) {
+			if resumed {
+				return uncertainSiteDB("db_name", r.Name)
+			}
+			return s.finishSiteDBCollision(key, "db_name")
+		}
+		return &SiteFieldFailure{Field: "db_name", Err: err}
+	}
+	if err := s.checkpointSiteDB(key, r, creatingSiteUser); err != nil {
+		return err
+	}
+
+	account := Account(r.User, "localhost")
+	err := s.exec(ctx, "Creating database user "+r.User,
+		"CREATE USER "+account+" IDENTIFIED BY '"+r.Pass+"'", "1396", "")
+	if errors.Is(err, ErrExists) {
+		// Only roll back after a known login collision and a CREATE DATABASE
+		// acknowledged in this invocation.
+		if err := s.checkpointSiteDB(key, r, cleaningSiteDB); err != nil {
+			return err
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if err := s.exec(cleanup, "Removing unused database "+r.Name, "DROP DATABASE `"+r.Name+"`", "", ""); err != nil {
+			return fmt.Errorf("cleaning up database after a login collision: %w", err)
+		}
+		return s.finishSiteDBCollision(key, "db_user")
+	}
+	if err != nil {
+		return &SiteFieldFailure{Field: "db_user", Err: err}
+	}
+	if err := s.checkpointSiteDB(key, r, grantingSiteDB); err != nil {
+		return err
+	}
+	grant := "GRANT ALL PRIVILEGES ON " + GrantDB(r.Name) + " TO " + account
+	if s.Engine == "mariadb" {
+		grant = NoAutoCreateUser + grant
+	}
+	if err := s.exec(ctx, "Granting access to "+r.Name, grant, "", ""); err != nil {
+		return err
+	}
+	if err := s.checkpointSiteDB(key, r, recordingSiteDB); err != nil {
+		return err
+	}
+	if s.dry() {
+		return nil
+	}
+	if s.Ledger != nil {
+		if err := s.Ledger.Update(func(o *Owned) {
+			o.Add(&o.DBs, r.Name)
+			o.Add(&o.Users, OwnedUser(r.User, "localhost"))
+		}); err != nil {
+			return &OwnedWriteError{err}
+		}
+	}
+	return s.saveSiteDBCredentials(key, completedKey, r.Provisioned)
+}
+
+func (s Server) saveSiteDBCredentials(pendingKey, completedKey string, p Provisioned) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	if err := s.Creds.SetPrivate(completedKey, string(raw)); err != nil {
+		return err
+	}
+	// If cleanup fails, the completed record remains authoritative and a
+	// later creation safely replaces the stale pending record.
+	_ = s.Creds.Delete(pendingKey)
+	return nil
+}
+
+func uncertainSiteDB(field, name string) error {
+	return &SiteFieldFailure{Field: field, Err: invalid(fmt.Sprintf(
+		"an interrupted database provisioning step could not confirm ownership of %q; inspect the object before retrying", name))}
+}
+
+func (s Server) finishSiteDBCollision(key, field string) error {
+	if !s.dry() {
+		if err := s.Creds.Delete(key); err != nil {
+			return err
+		}
+	}
+	return &SiteFieldFailure{Field: field, Err: ErrExists}
+}
+
+func (s Server) siteSchemaExists(ctx context.Context, name string) (bool, error) {
+	return s.siteObjectExists(ctx, "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '"+name+"'")
+}
+
+func (s Server) siteObjectExists(ctx context.Context, sql string) (bool, error) {
+	out, err := s.query(ctx, sql)
+	if err != nil {
+		return false, ClientFailure(out, err)
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, errors.New("could not verify objects for interrupted site database provisioning")
+	}
+}
+
+// Reconciliation never grants access or claims ownership on the strength
+// of matching names. A grant acknowledgement plus an already written ledger
+// lets us publish the pending result without making any live mutations.
+func (s Server) reconcileSiteDB(ctx context.Context, r *siteDBRecord) (bool, error) {
+	state, err := s.inspectSiteDB(ctx, r)
+	if err != nil {
+		return false, err
+	}
+	if r.Phase == recordingSiteDB && state.schema && state.user &&
+		(s.Ledger == nil || state.schemaRecorded && state.userRecorded) {
+		return true, nil
+	}
+	if state.schema || state.schemaRecorded {
+		return false, uncertainSiteDB("db_name", r.Name)
+	}
+	if state.user || state.userRecorded {
+		return false, uncertainSiteDB("db_user", r.User)
+	}
+	return false, nil
+}
+
+// A new creation can proceed only after the old one has no resources or
+// ownership entries left to reconcile. Its credentials are never reused.
+func (s Server) checkAbandonedSiteDB(ctx context.Context, r *siteDBRecord) error {
+	state, err := s.inspectSiteDB(ctx, r)
+	if err != nil {
+		return err
+	}
+	if state.schema || state.schemaRecorded {
+		return priorSiteDB("db_name", r.Name)
+	}
+	if state.user || state.userRecorded {
+		return priorSiteDB("db_user", r.User)
+	}
+	return nil
+}
+
+type siteDBState struct {
+	schema, user                 bool
+	schemaRecorded, userRecorded bool
+}
+
+func (s Server) inspectSiteDB(ctx context.Context, r *siteDBRecord) (siteDBState, error) {
+	schema, err := s.siteSchemaExists(ctx, r.Name)
+	if err != nil {
+		return siteDBState{}, err
+	}
+	state := siteDBState{schema: schema}
+	// These phases either attempted no login creation or recorded a
+	// collision proving the named account belongs to someone else.
+	mayHaveCreatedUser := r.Phase != creatingSiteDB && r.Phase != cleaningSiteDB
+	if mayHaveCreatedUser {
+		state.user, err = s.siteUserExists(ctx, r.User)
+		if err != nil {
+			return siteDBState{}, err
+		}
+	}
+	if s.Ledger != nil {
+		owned, err := s.Ledger.Snapshot()
+		if err != nil {
+			return siteDBState{}, &OwnedWriteError{err}
+		}
+		state.schemaRecorded = slices.Contains(owned.DBs, r.Name)
+		state.userRecorded = mayHaveCreatedUser && slices.Contains(owned.Users, OwnedUser(r.User, "localhost"))
+	}
+	return state, nil
+}
+
+func priorSiteDB(field, name string) error {
+	return &SiteFieldFailure{Field: field, Err: invalid(fmt.Sprintf(
+		"an earlier site creation has unfinished database provisioning for %q; reconcile the database server and ownership ledger before retrying", name))}
+}
+
+func (s Server) siteUserExists(ctx context.Context, user string) (bool, error) {
+	return s.siteObjectExists(ctx, "SELECT COUNT(*) FROM mysql.user WHERE User = '"+user+"' AND Host = 'localhost'")
+}

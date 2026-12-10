@@ -4,15 +4,12 @@ package site
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"meow/internal/core/isolation"
@@ -35,7 +32,6 @@ const DomainPattern = `(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-
 var (
 	domainRe    = regexp.MustCompile(`^` + DomainPattern + `$`)
 	validRootRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]*$`)
-	nonAlnumRe  = regexp.MustCompile(`[^a-z0-9]`)
 )
 
 var forbiddenRoots = []string{"/etc", "/root", "/usr", "/opt/meow-lemp"}
@@ -100,6 +96,12 @@ func (m *Manager) poolDir(ver string) string {
 			dir = "/etc/php/" + ver + "/fpm/pool.d"
 		}
 	}
+	// The helper supplies resolved pool directories when using a test root.
+	if m.State.Root != "" && filepath.IsAbs(dir) {
+		if rel, err := filepath.Rel(m.State.Root, dir); err == nil && filepath.IsLocal(rel) {
+			return dir
+		}
+	}
 	return filepath.Join(m.State.Root, dir)
 }
 
@@ -112,19 +114,20 @@ type Distro interface {
 
 // DBProvisioner provisions a per-site database and user.
 type DBProvisioner interface {
-	Provision(ctx context.Context, name string) (db.Provisioned, error)
+	Provision(ctx context.Context, domain string, options ...db.SiteOptions) (db.Provisioned, error)
 }
 
 // Site describes a provisioned site passed to AppHook and returned in AddResult.
 type Site struct {
-	Domain  string
-	Base    string
-	DocRoot string
-	PHP     string
-	DBName  string
-	DBUser  string
-	DBPass  string
-	User    string // the account of an isolated site; empty for others
+	Domain          string
+	Base            string
+	DocRoot         string
+	PHP             string
+	DBName          string
+	DBUser          string
+	DBPass          string
+	DBCredentialKey string
+	User            string // the account of an isolated site; empty for others
 }
 
 // AddOptions configures Manager.Add.
@@ -133,6 +136,7 @@ type AddOptions struct {
 	Type             string
 	PHP              string
 	DB               bool
+	DBNames          db.SiteOptions
 	User             string // the account of the site; empty picks one
 	AppHook          func(ctx context.Context, s Site) error
 	PanelCreationKey string // correlates a panel application install with its site record
@@ -155,8 +159,9 @@ type Entry struct {
 
 // RemoveOptions configures Manager.Remove.
 type RemoveOptions struct {
-	Yes     bool
-	Confirm func(domain string) (bool, error)
+	Yes         bool
+	DeleteFiles bool
+	Confirm     func(domain string) (bool, error)
 }
 
 // FixOptions configures Manager.Fix.
@@ -167,17 +172,19 @@ type FixOptions struct {
 
 // Manager manages the lifecycle of meow-lemp sites.
 type Manager struct {
-	Runner  sys.Runner
-	UI      *ui.UI
-	Distro  Distro
-	Layout  nginx.Layout
-	State   state.Store
-	Txn     *txn.Txn
-	Env     state.Env
-	PHPCfg  php.Cfg
-	DB      DBProvisioner
-	DBOwned db.Ownership
-	Creds   *secrets.Store
+	Runner sys.Runner
+	UI     *ui.UI
+	Distro Distro
+	Layout nginx.Layout
+	State  state.Store
+	Txn    *txn.Txn
+	Env    state.Env
+	PHPCfg php.Cfg
+	DB     DBProvisioner
+	Creds  *secrets.Store
+
+	BasicAuthDir string // defaults to the managed directory under the nginx configuration
+	ScheduleDir  string // defaults to the host cron directory
 
 	Isolation *isolation.Host                             // nil: isolated sites are unavailable
 	Accounts  isolation.Accounts                          // nil = the local Provisioner
@@ -242,39 +249,6 @@ func (m *Manager) runner() sys.Runner {
 	return sys.Exec{}
 }
 
-// resolveDBKey returns the identifier to pass to DB.Provision for domain.
-// If the 32-char truncated sanitized name is already owned by a different
-// domain, it appends a deterministic 4-hex-char SHA-256 suffix (<27>_<4hex>).
-func (m *Manager) resolveDBKey(domain string) (string, error) {
-	n := nonAlnumRe.ReplaceAllString(strings.ToLower(domain), "_")
-	short := n
-	if len(short) > db.MaxIdent {
-		short = short[:db.MaxIdent]
-	}
-	if m.DBOwned == nil {
-		return domain, nil
-	}
-	owned, err := m.DBOwned.Snapshot()
-	if err != nil {
-		return "", err
-	}
-	if !slices.Contains(owned.DBs, short) {
-		return domain, nil
-	}
-	if m.Creds != nil {
-		if existing, ok, err := m.Creds.Get(n + "_db_name"); err == nil && ok && existing == short {
-			return domain, nil
-		}
-	}
-	sum := sha256.Sum256([]byte(domain))
-	suffix := hex.EncodeToString(sum[:2])
-	prefixLen := db.MaxIdent - 5 // 27 chars + "_" + 4 hex = 32
-	if len(short) > prefixLen {
-		short = short[:prefixLen]
-	}
-	return short + "_" + suffix, nil
-}
-
 // Add validates options, creates the site account and folder tree, optionally
 // provisions a DB and runs AppHook, ensures snippets, writes the vhost and
 // pool inside a transaction, and reloads nginx and PHP-FPM.
@@ -301,8 +275,21 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 		}
 		return AddResult{}, fmt.Errorf("PHP %s is not installed.", label)
 	}
+	if err := opts.DBNames.Validate(); err != nil {
+		return AddResult{}, err
+	}
+	if !opts.DB && (opts.DBNames.Name != "" || opts.DBNames.User != "") {
+		return AddResult{}, errors.New("database names require database creation")
+	}
 	if opts.DB && m.Env.DB.Engine == "" {
 		return AddResult{}, errors.New("--db needs a database; none was installed.")
+	}
+	if m.UI == nil || !m.UI.DryRun() {
+		unlock, err := isolation.LockLifecycle(m.State.Root, domain)
+		if err != nil {
+			return AddResult{}, err
+		}
+		defer unlock()
 	}
 	conf := m.Layout.Vhost(domain)
 	if _, err := os.Stat(conf); err == nil {
@@ -311,19 +298,16 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 	return m.add(ctx, opts, domain, siteType, phpv, conf)
 }
 
-func (m *Manager) provisionDB(ctx context.Context, s *Site) error {
+func (m *Manager) provisionDB(ctx context.Context, s *Site, opts db.SiteOptions) error {
 	if m.DB == nil {
 		return errors.New("database provisioner is not configured")
 	}
-	dbKey, err := m.resolveDBKey(s.Domain)
-	if err != nil {
-		return err
-	}
-	prov, err := m.DB.Provision(ctx, dbKey)
+	prov, err := m.DB.Provision(ctx, s.Domain, opts)
 	if err != nil {
 		return err
 	}
 	s.DBName, s.DBUser, s.DBPass = prov.Name, prov.User, prov.Pass
+	s.DBCredentialKey = db.SiteCredentialKey(s.Domain, opts.Creation)
 	return nil
 }
 
@@ -365,7 +349,7 @@ func (m *Manager) summary(s Site, siteType string, pma bool) {
 	}
 	credsPath := ""
 	if s.DBName != "" && m.Creds != nil {
-		credsPath = m.Creds.Path
+		credsPath = "meow secret show " + s.DBCredentialKey
 	}
 	typeDesc := siteType
 	if s.PHP != "" {
@@ -456,8 +440,7 @@ func (m *Manager) List() ([]Entry, error) {
 	return entries, nil
 }
 
-// Remove deletes domain's nginx vhost, PHP pools, cron, logrotate, and account
-// (files under /meow/<domain>/ stay).
+// Remove confirms and retires a site through the CLI.
 func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions) error {
 	d := strings.ToLower(strings.TrimSpace(domain))
 	if !ValidDomain(d) {
@@ -484,10 +467,26 @@ func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions)
 		}
 	}
 	conf := m.Layout.Vhost(d)
-	if m.drySkip("remove " + conf) {
+	what := "remove " + conf
+	if opts.DeleteFiles {
+		what += " and " + filepath.Join(isolation.Home(m.State.Root), d)
+	}
+	if m.drySkip(what) {
 		return nil
 	}
-	return m.remove(ctx, iso)
+	unlock, err := isolation.LockLifecycle(m.State.Root, d)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	current, ok, err := m.isolatedSite(d)
+	if err != nil {
+		return err
+	}
+	if !ok || current.ID != iso.ID {
+		return errors.New("site changed while awaiting confirmation")
+	}
+	return m.retire(ctx, current, Retirement{DeleteFiles: opts.DeleteFiles})
 }
 
 // Fix re-applies ownership, permissions, and SELinux labels on domain (or all

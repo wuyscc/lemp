@@ -78,8 +78,15 @@ func helperErr(err error) error {
 		return api.Err(fiber.StatusUnprocessableEntity, "nginx_test_failed", "nginx rejected the configuration; the change was rolled back")
 	case rpc.CodePHPTestFailed:
 		return api.Err(fiber.StatusUnprocessableEntity, "php_test_failed", "PHP-FPM rejected the configuration; the change was rolled back")
+	case rpc.CodeDBExists:
+		if he.Field == "db_name" || he.Field == "db_user" {
+			return &api.Error{Status: fiber.StatusConflict, Code: he.Code, Message: he.Message, Fields: []api.FieldError{{Field: he.Field, Message: he.Message}}}
+		}
+		return api.Err(fiber.StatusConflict, he.Code, "the database resource already exists")
 	case rpc.CodeDBFailed:
 		return api.Err(fiber.StatusBadGateway, "db_failed", "the database server rejected the operation")
+	case rpc.CodeSiteIdentityChanged:
+		return api.Err(fiber.StatusConflict, he.Code, "The current host site differs from this panel record.")
 	case rpc.CodeVhostUserEdited:
 		return api.Err(fiber.StatusConflict, "vhost_user_edited", "the site's nginx config was edited by hand; reset it to the template to let the panel manage it again")
 	case rpc.CodeConflict:
@@ -95,7 +102,7 @@ func helperErr(err error) error {
 	case rpc.CodeCertUnusable, rpc.CodeAppURL:
 		return api.Err(fiber.StatusUnprocessableEntity, he.Code, he.Message)
 	case rpc.CodeInvalidArgs:
-		if he.Field == "http_port" || he.Field == "https_port" {
+		if he.Field == "http_port" || he.Field == "https_port" || he.Field == "db_name" || he.Field == "db_user" {
 			return api.FieldErr(he.Field, he.Message)
 		}
 		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")

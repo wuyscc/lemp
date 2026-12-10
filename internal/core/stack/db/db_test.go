@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -79,50 +80,30 @@ func TestVersionBanners(t *testing.T) {
 	}
 }
 
-const wantSQL = "CREATE DATABASE IF NOT EXISTS `my_site_example_com` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n" +
-	"CREATE USER IF NOT EXISTS 'my_site_example_com'@'localhost' IDENTIFIED BY '%[1]s';\n" +
-	"ALTER USER 'my_site_example_com'@'localhost' IDENTIFIED BY '%[1]s';\n" +
-	"GRANT ALL PRIVILEGES ON `my\\_site\\_example\\_com`.* TO 'my_site_example_com'@'localhost';\n" +
-	"FLUSH PRIVILEGES;\n"
-
 func TestProvision(t *testing.T) {
 	x := newFix(t, false)
 	s := x.server("mariadb")
-	p, err := s.Provision(context.Background(), "my-site.example.com")
+	ctx := context.Background()
+	domain := "my-site.example.com"
+	opts := SiteOptions{Creation: "creation"}
+	p, err := s.Provision(ctx, domain, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Name != "my_site_example_com" || p.User != p.Name || len(p.Pass) != 24 {
-		t.Fatalf("provisioned %+v", p)
+	if p.Name != siteDBName(domain, 0) || p.User != p.Name || len(p.Pass) != 24 {
+		t.Fatalf("unexpected provisioning result for %s/%s", p.Name, p.User)
 	}
-	if got := x.f.Lines(); !reflect.DeepEqual(got, []string{"mariadb"}) {
-		t.Fatalf("lines = %q", got)
+	sql := x.f.Stdins()
+	if len(sql) != 3 || !strings.HasPrefix(string(sql[0]), "CREATE DATABASE `"+p.Name+"`") ||
+		!strings.HasPrefix(string(sql[1]), "CREATE USER "+Account(p.User, "localhost")) ||
+		!strings.Contains(string(sql[2]), "GRANT ALL PRIVILEGES ON "+GrantDB(p.Name)) {
+		t.Fatal("expected a create-only database and user followed by a scoped grant")
 	}
-	if got := string(x.f.Stdins()[0]); got != strings.Replace(wantSQL, "%[1]s", p.Pass, -1) {
-		t.Fatalf("stdin =\n%s", got)
+	if saved, ok, err := ReadSiteCredentials(x.creds, domain, opts.Creation); err != nil || !ok || saved != p {
+		t.Fatal("credentials were not stored by identity")
 	}
-	for k, want := range map[string]string{
-		"my_site_example_com_db_name":     p.Name,
-		"my_site_example_com_db_user":     p.User,
-		"my_site_example_com_db_password": p.Pass,
-	} {
-		if v, ok, err := x.creds.Get(k); err != nil || !ok || v != want {
-			t.Errorf("cred %s = %q %v %v", k, v, ok, err)
-		}
-	}
-	// idempotent: same statements, new password, same keys
-	p2, err := s.Provision(context.Background(), "my-site.example.com")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p2.Name != p.Name || p2.Pass == p.Pass {
-		t.Fatalf("second %+v", p2)
-	}
-	if got := string(x.f.Stdins()[1]); got != strings.Replace(wantSQL, "%[1]s", p2.Pass, -1) {
-		t.Fatalf("second stdin =\n%s", got)
-	}
-	if v, _, _ := x.creds.Get("my_site_example_com_db_password"); v != p2.Pass {
-		t.Fatalf("password not updated")
+	if p2, err := s.Provision(ctx, domain, opts); err != nil || p2 != p || len(x.f.Stdins()) != 3 {
+		t.Fatal("retry did not recover the same credentials without SQL")
 	}
 }
 
@@ -136,10 +117,10 @@ func TestProvisionLongName(t *testing.T) {
 	if len(p.Name) != 32 || len(p.User) != 32 {
 		t.Fatalf("%+v", p)
 	}
-	if v, ok, _ := x.creds.Get(long + "_com_db_name"); !ok || v != p.Name {
-		t.Fatalf("cred key uses the untruncated name: %q %v", v, ok)
+	if got, ok, _ := ReadSiteCredentials(x.creds, long+".com", ""); !ok || got.Name != p.Name {
+		t.Fatal("credentials were not found using the full domain")
 	}
-	if x.f.Lines()[0] != "mysql" {
+	if !strings.HasPrefix(x.f.Lines()[0], "mysql ") {
 		t.Fatalf("lines %q", x.f.Lines())
 	}
 }
@@ -160,21 +141,24 @@ func TestProvisionReservedOrDigitPrefix(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Provision(%q) error: %v", tc.input, err)
 			}
-			if p.Name != tc.want || p.User != tc.want {
+			if !strings.HasPrefix(p.Name, tc.want+"_") || p.User != p.Name {
 				t.Fatalf("Provision(%q) = %+v, want Name/User %q", tc.input, p, tc.want)
 			}
 		})
 	}
 }
 
-func TestProvisionFailureSavesNothing(t *testing.T) {
+func TestProvisionFailureLeavesPendingRecord(t *testing.T) {
 	x := newFix(t, false)
-	x.f.On("mariadb", sys.Result{}, errors.New("down"))
-	if _, err := x.server("mariadb").Provision(context.Background(), "a.com"); err == nil || !strings.Contains(err.Error(), "a_com") {
+	x.f.On("mariadb "+strings.Join(defaultArgs, " "), sys.Result{}, errors.New("down"))
+	if _, err := x.server("mariadb").Provision(context.Background(), "a.com"); err == nil || !strings.Contains(err.Error(), "db_name") {
 		t.Fatalf("err = %v", err)
 	}
-	if names, _ := x.creds.List(); len(names) != 0 {
-		t.Fatalf("saved %v", names)
+	if record, ok, err := readSiteDBRecord(x.creds, pendingSiteDBKey("a.com")); err != nil || !ok || record.Phase != creatingSiteDB {
+		t.Fatalf("interrupted database creation did not retain its checkpoint: %t %v", ok, err)
+	}
+	if _, ok, err := ReadSiteCredentials(x.creds, "a.com", ""); err != nil || ok {
+		t.Fatal("an interrupted creation published credentials")
 	}
 }
 
@@ -415,7 +399,7 @@ func TestPasswordsNeverInArgvOrLines(t *testing.T) {
 			t.Errorf("SQL in line %q", l)
 		}
 	}
-	if !strings.Contains(string(x.f.Stdins()[0]), p.Pass) {
+	if !strings.Contains(string(x.f.Stdins()[1]), p.Pass) {
 		t.Fatal("password should travel over stdin")
 	}
 }
@@ -452,5 +436,53 @@ func TestInstallMySQLNilCredsFailsBeforeAnyCommand(t *testing.T) {
 	}
 	if l := x.f.Lines(); len(l) != 0 {
 		t.Fatalf("commands ran: %q", l)
+	}
+}
+
+func TestProvisionCollisionKeepsExistingResources(t *testing.T) {
+	ctx := context.Background()
+	x := newFix(t, false)
+	server := x.server("mariadb")
+	var statements []string
+	server.Runner = sys.RunnerFunc(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
+		raw, err := io.ReadAll(cmd.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statements = append(statements, string(raw))
+		if len(statements) == 2 {
+			return sys.Result{Stderr: []byte("ERROR 1396 (HY000): existing account")}, &sys.ExitError{Cmd: cmd, Code: 1}
+		}
+		return sys.Result{}, nil
+	})
+	_, err := server.Provision(ctx, "test.example.com", SiteOptions{Name: "test_web_db", User: "occupied_user"})
+	if err == nil {
+		t.Fatal("reserved custom database name was accepted")
+	}
+	_, err = server.Provision(ctx, "test.example.com", SiteOptions{Name: "web_db", User: "occupied_user"})
+	var field *SiteFieldFailure
+	if !errors.As(err, &field) || field.Field != "db_user" || !errors.Is(err, ErrExists) {
+		t.Fatalf("custom login collision was not returned as a field error: %v", err)
+	}
+	if len(statements) != 3 || statements[2] != "DROP DATABASE `web_db`" {
+		t.Fatal("expected cleanup of only the newly created database")
+	}
+}
+
+func TestProvisionRetriesGeneratedCollision(t *testing.T) {
+	ctx := context.Background()
+	x := newFix(t, false)
+	server := x.server("mysql")
+	calls := 0
+	server.Runner = sys.RunnerFunc(func(_ context.Context, _ sys.Cmd) (sys.Result, error) {
+		calls++
+		if calls == 1 {
+			return sys.Result{Stderr: []byte("ERROR 1007 (HY000): existing database")}, errors.New("duplicate")
+		}
+		return sys.Result{}, nil
+	})
+	p, err := server.Provision(ctx, "test.example.com")
+	if err != nil || p.Name != siteDBName("test.example.com", 1) || p.User != p.Name || calls != 4 {
+		t.Fatalf("expected an unused generated pair, got %q and %q after %d calls: %v", p.Name, p.User, calls, err)
 	}
 }

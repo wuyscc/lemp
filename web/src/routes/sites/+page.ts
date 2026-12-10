@@ -21,10 +21,17 @@ async function getPage({ fetch, url }: PageLoadEvent) {
 	const qs = new URLSearchParams({ page: p.get('page') ?? '1', per_page: String(PER_PAGE), sort: p.get('sort') ?? 'domain' });
 	if (p.get('q')) qs.set('q', p.get('q')!);
 	if (p.get('status')) qs.set('filter[status]', p.get('status')!);
-	const php = getEnv(fetch).then((env) => env.php).catch(() => null);
+	const environment = getEnv(fetch).catch(() => null);
+	const php = environment.then((env) => env?.php ?? null);
+	const databaseAvailable = environment.then((env) => !!env?.db.engine);
 	const importable = listImportableSites(fetch).catch(() => null);
-	const list = await listSites(qs.toString(), fetch);
-	return { sites: list.data, meta: list.meta, php, importable, certificates: visibleCertificates(list.data, fetch).catch(() => null) };
+	let list = await listSites(qs.toString(), fetch);
+	const lastPage = Math.max(1, list.meta.total_pages);
+	if (list.meta.page > lastPage) {
+		qs.set('page', String(lastPage));
+		list = await listSites(qs.toString(), fetch);
+	}
+	return { sites: list.data, meta: list.meta, php, databaseAvailable, importable, certificates: visibleCertificates(list.data, fetch).catch(() => null) };
 }
 
 export const load = (event: PageLoadEvent) => ({ request: pageRequest(getPage(event)) });

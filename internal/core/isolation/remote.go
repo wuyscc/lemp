@@ -16,7 +16,7 @@ const defaultMeowBin = "/usr/local/bin/meow"
 // Accounts creates and removes the system account and folder tree of one site.
 type Accounts interface {
 	ProvisionForCreation(ctx context.Context, domain, wantUser, key string) (Entry, Paths, error)
-	Remove(ctx context.Context, domain string) error
+	Retire(ctx context.Context, domain, id string, deleteFiles bool) error
 }
 
 // Remote satisfies Accounts by running "meow isolation account ..." outside the caller's sandbox.
@@ -79,10 +79,23 @@ func (r Remote) ProvisionForCreation(ctx context.Context, domain, wantUser, key 
 
 // Remove deletes the site account outside the caller's sandbox.
 func (r Remote) Remove(ctx context.Context, domain string) error {
+	return r.Retire(ctx, domain, "", false)
+}
+
+func (r Remote) Retire(ctx context.Context, domain, id string, deleteFiles bool) error {
 	if _, err := PathsFor(r.Root, domain); err != nil {
 		return err
 	}
+	if (id != "" || deleteFiles) && !ValidID(id) {
+		return errors.New("invalid site identity")
+	}
 	args := []string{"--wait", "--pipe", "--collect", "--quiet", r.meowBin(), "isolation", "account", "remove", domain}
+	if id != "" {
+		args = append(args, "--host-id", id)
+	}
+	if deleteFiles {
+		args = append(args, "--delete-files")
+	}
 	res, err := r.runner().Run(ctx, sys.Cmd{Name: "systemd-run", Args: args})
 	if err != nil {
 		return remoteErr(res, err)

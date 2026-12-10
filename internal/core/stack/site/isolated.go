@@ -138,7 +138,7 @@ func (c *isolatedCreation) activate() error {
 }
 
 func (c *isolatedCreation) abort(ctx context.Context, cause error) error {
-	return errors.Join(cause, c.accounts.Remove(context.WithoutCancel(ctx), c.entry.Domain))
+	return errors.Join(cause, c.accounts.Retire(context.WithoutCancel(ctx), c.entry.Domain, c.entry.ID, false))
 }
 
 // Prepare creates a site's account, folder tree, starter conf.d/php.ini, and
@@ -157,6 +157,11 @@ func (m *Manager) PrepareForCreation(ctx context.Context, domain, wantUser, key 
 	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
 		return isolation.Entry{}, isolation.Paths{}, false, err
 	}
+	unlock, err := isolation.LockLifecycle(m.State.Root, domain)
+	if err != nil {
+		return isolation.Entry{}, isolation.Paths{}, false, err
+	}
+	defer unlock()
 	creation, err := m.provisionSite(ctx, domain, wantUser, key)
 	if err != nil {
 		return isolation.Entry{}, isolation.Paths{}, false, err
@@ -182,17 +187,6 @@ func (m *Manager) PrepareForCreation(ctx context.Context, domain, wantUser, key 
 		return isolation.Entry{}, isolation.Paths{}, false, creation.abort(ctx, err)
 	}
 	return creation.entry, creation.paths, false, nil
-}
-
-// Release removes a site's PHP pools, vhost (if ours), logrotate config, cron
-// files, and account. It works with no vhost and returns nil for an unknown
-// domain.
-func (m *Manager) Release(ctx context.Context, domain string) error {
-	e, ok, err := isolation.RegistryAt(m.State.Root).Get(domain)
-	if err != nil || !ok {
-		return err
-	}
-	return m.remove(ctx, e)
 }
 
 func ensureSiteIni(path string) error {
@@ -319,7 +313,11 @@ func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, ph
 func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedCreation, s *Site, siteType, conf string) error {
 	e, paths := creation.entry, creation.paths
 	if opts.DB {
-		if err := m.provisionDB(ctx, s); err != nil {
+		opts.DBNames.Creation = opts.PanelCreationKey
+		if opts.DBNames.Creation == "" {
+			opts.DBNames.Creation = e.ID
+		}
+		if err := m.provisionDB(ctx, s, opts.DBNames); err != nil {
 			return err
 		}
 	}
@@ -497,9 +495,54 @@ func IsolatedSite(root string, vh Vhosts, domain string) (isolation.Entry, bool,
 	return e, true, nil
 }
 
+// Retirement describes the identity and disposition of the isolated site.
+type Retirement struct {
+	HostID      string // expected generation, when known
+	User        string // legacy panel record without a host ID
+	CreationKey string // compensates only for this creation attempt
+	DeleteFiles bool
+	Panel       bool // the panel must be allowed to delete the vhost
+	Adopted     bool // the panel record owns an installer vhost
+}
+
+var ErrSiteIdentityChanged = errors.New("site identity has changed")
+
+// Retire removes serving state and then retires the account. A missing
+// registry entry acknowledges a retry after a successful host removal.
+func (m *Manager) Retire(ctx context.Context, domain string, opts Retirement) error {
+	reg := isolation.RegistryAt(m.State.Root)
+	if _, ok, err := reg.Get(domain); err != nil || !ok {
+		return err
+	}
+	unlock, err := isolation.LockLifecycle(m.State.Root, domain)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	entry, ok, err := reg.Get(domain)
+	if err != nil || !ok {
+		return err
+	}
+	if opts.CreationKey != "" && entry.CreationKey != opts.CreationKey {
+		return nil
+	}
+	if opts.HostID != "" && entry.ID != opts.HostID ||
+		opts.Panel && opts.HostID == "" && opts.User != entry.User {
+		return ErrSiteIdentityChanged
+	}
+	return m.retire(ctx, entry, opts)
+}
+
 // remove takes out everything that names the site's user and only then
 // the account: a PHP pool of a missing user stops every site on its version.
-func (m *Manager) remove(ctx context.Context, e isolation.Entry) error {
+func (m *Manager) retire(ctx context.Context, e isolation.Entry, opts Retirement) error {
+	purge := opts.DeleteFiles
+	if purge {
+		if err := isolation.CheckPurge(m.State.Root, e.Domain); err != nil {
+			return err
+		}
+	}
+
 	if m.Txn == nil {
 		return errors.New("transaction manager is required")
 	}
@@ -518,30 +561,67 @@ func (m *Manager) remove(ctx context.Context, e isolation.Entry) error {
 		}
 	}
 	conf := m.Layout.Vhost(e.Domain)
-	if m.vhosts().IsOurs(e.Domain) {
-		files = append(files, conf)
-		targets = append(targets, "nginx")
-	} else if _, err := os.Lstat(conf); err == nil {
-		m.warn("%s is not a meow-lemp vhost; it is kept", conf)
+	vhost, err := m.vhosts().Read(e.Domain)
+	if err != nil {
+		return err
 	}
-	files = append(files, m.rotateFile(e.Domain))
-	if err := siteschedule.At(m.State.Root).Retire(e.Domain, paths.Code, func(cron []string) error {
-		files = append(files, cron...)
-		if err := m.Txn.Begin(files...); err != nil {
+	if opts.Panel {
+		if err := MayDelete(Parse(vhost), vhost != "", opts.Adopted); err != nil {
 			return err
 		}
-		for _, f := range files {
-			if err := removeIfExists(f); err != nil {
-				return errors.Join(err, m.Txn.Rollback())
-			}
+	}
+	_, statErr := os.Lstat(conf)
+	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+		return statErr
+	}
+	ownedVhost := Parse(vhost).Meow
+	if ownedVhost {
+		files = append(files, conf)
+		// Stop routing to the site before reloading PHP-FPM without its pools.
+		targets = append([]string{"nginx"}, targets...)
+	} else if statErr == nil {
+		if purge || opts.Panel {
+			return ErrConflict
 		}
-		return m.Txn.Commit(ctx, false, targets...)
+		m.warn("%s is not a meow-lemp vhost; it is kept", conf)
+	}
+	if ownedVhost || errors.Is(statErr, fs.ErrNotExist) {
+		dir := m.BasicAuthDir
+		if dir == "" {
+			dir = filepath.Join(m.Layout.Dir, "lemp-htpasswd")
+		}
+		files = append(files, filepath.Join(dir, e.Domain))
+	}
+	files = append(files, m.rotateFile(e.Domain))
+	schedules := siteschedule.At(m.State.Root)
+	if m.ScheduleDir != "" {
+		schedules.Dir = m.ScheduleDir
+	}
+	if err := schedules.Retire(e.Domain, paths.Code, func(cron []string) error {
+		paths := append(files, cron...)
+		steps := make([]txn.Step, 0, len(paths))
+		for _, path := range paths {
+			if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			steps = append(steps, txn.RootRemove(filepath.Dir(path), filepath.Base(path)))
+		}
+		return m.Txn.Transact(ctx, false, steps, targets...)
 	}); err != nil {
 		return err
 	}
-	if err := m.accounts().Remove(ctx, e.Domain); err != nil {
+	if err := m.accounts().Retire(ctx, e.Domain, e.ID, purge); err != nil {
+		if purge {
+			return fmt.Errorf("site %s is no longer served; retry deletion to finish removing its account and folder: %w", e.Domain, err)
+		}
 		// A process of the user may not have gone yet.
 		return fmt.Errorf("%w\n%s is no longer served, but user %s is not removed yet; run 'meow site remove %s' again.", err, e.Domain, e.User, e.Domain)
+	}
+	if purge {
+		m.ok(fmt.Sprintf("Removed %s and %s", e.Domain, paths.Base))
+		return nil
 	}
 	m.ok(fmt.Sprintf("Removed %s. Files remain in %s", e.Domain, paths.Base))
 	return nil

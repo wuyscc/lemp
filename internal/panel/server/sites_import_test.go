@@ -151,7 +151,7 @@ func TestImportAdoptsWithoutRewritingThenFirstSaveRerenders(t *testing.T) {
 	if ents, _ := os.ReadDir(se.pool83); len(ents) != 1 || ents[0].Name() != "meow-wp.example.com.conf" {
 		t.Fatalf("pool not written on first save: %v", ents)
 	}
-	if out["data"].(map[string]any)["user"] != "s_wp_example_com" {
+	if out["data"].(map[string]any)["user"] != isolation.DefaultUser("wp.example.com") {
 		t.Fatalf("user not kept on save: %v", out["data"])
 	}
 

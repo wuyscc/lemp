@@ -4,13 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"unicode"
 
-	"charm.land/bubbles/v2/viewport"
-	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/buildinfo"
@@ -21,29 +17,19 @@ import (
 func newDashboardCmd(h Host) *cobra.Command {
 	return &cobra.Command{
 		Use:     "tui",
-		Short:   "open the read-only server status dashboard",
+		Short:   "print read-only server status",
+		Hidden:  true,
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			out := cmd.OutOrStdout()
-			in := cmd.InOrStdin()
-			if !h.IsTTY(out) || !dashboardTerminal(out) || !dashboardTerminal(in) || h.Getenv("TERM") == "dumb" {
-				return errors.New("meow tui requires an interactive terminal. Use meow status for text output")
+			status := readDashboard(cmdCtx(cmd), h)
+			if status.err != nil {
+				return status.err
 			}
-			ctx, cancel := context.WithCancel(cmdCtx(cmd))
-			defer cancel()
-			model := newDashboard(func() tea.Msg { return readDashboard(ctx, h) })
-			_, err := tea.NewProgram(model,
-				tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out),
-			).Run()
-			return err
+			fmt.Fprintf(cmd.OutOrStdout(), "meow %s · Server status\n\n%s\n", buildinfo.Version, status.content())
+			return nil
 		},
 	}
-}
-
-func dashboardTerminal(stream any) bool {
-	file, ok := stream.(*os.File)
-	return ok && term.IsTerminal(file.Fd())
 }
 
 type dashboardStatus struct {
@@ -62,65 +48,7 @@ func readDashboard(ctx context.Context, h Host) dashboardStatus {
 	return dashboardStatus{report: report, err: err}
 }
 
-type dashboard struct {
-	load     tea.Cmd
-	viewport viewport.Model
-	loading  bool
-}
-
-func newDashboard(load tea.Cmd) *dashboard {
-	m := &dashboard{load: load, viewport: viewport.New(viewport.WithWidth(80), viewport.WithHeight(20))}
-	m.viewport.SoftWrap = true
-	m.startLoad()
-	return m
-}
-
-func (m *dashboard) startLoad() tea.Cmd {
-	m.loading = true
-	m.viewport.SetContent("Loading server status…")
-	m.viewport.GotoTop()
-	return m.load
-}
-
-func (m *dashboard) Init() tea.Cmd { return m.load }
-
-func (m *dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "q", "esc", "ctrl+c":
-			return m, tea.Quit
-		case "r":
-			if !m.loading {
-				return m, m.startLoad()
-			}
-			return m, nil
-		}
-	case tea.WindowSizeMsg:
-		m.viewport.SetWidth(max(1, msg.Width))
-		m.viewport.SetHeight(max(1, msg.Height-3))
-		return m, nil
-	case dashboardStatus:
-		m.loading = false
-		m.viewport.SetContent(msg.content())
-		return m, nil
-	}
-
-	var cmd tea.Cmd
-	m.viewport, cmd = m.viewport.Update(msg)
-	return m, cmd
-}
-
-func (m *dashboard) View() tea.View {
-	v := tea.NewView("meow " + dashboardText(buildinfo.Version) + " · Server status\n\n" + m.viewport.View() + "\nr Refresh   ↑↓ Scroll   q Quit")
-	v.AltScreen = true
-	return v
-}
-
 func (s dashboardStatus) content() string {
-	if s.err != nil {
-		return "Couldn't read server status.\n" + dashboardText(s.err.Error()) + "\n\nPress r to retry."
-	}
 	if s.report == nil {
 		return "This host has no meow configuration yet.\nRun sudo meow install to set it up."
 	}

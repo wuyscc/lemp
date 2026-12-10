@@ -8,64 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
-
-	"meow/internal/core/buildinfo"
 	"meow/internal/core/hostdb"
-	"meow/internal/core/stack"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
 )
 
-func TestDashboardRequiresTerminal(t *testing.T) {
-	code, _, stderr := runWith(testHost(t.TempDir(), nil, false, &fakeRunner{}), "tui")
-	if code == 0 || !strings.Contains(stderr, "meow status") {
-		t.Fatalf("tui without terminal: exit=%d stderr=%q", code, stderr)
-	}
-}
-
-func TestDashboardLoadRefreshAndQuit(t *testing.T) {
-	load := func() tea.Msg {
-		return dashboardStatus{report: &stack.StatusReport{
-			Nginx:       stack.ServiceStatus{Name: "nginx", Version: "1.28", Active: true},
-			PanelDomain: "admin.example.com",
-			PanelActive: true,
-		}}
-	}
-	m := newDashboard(load)
-	if got := m.View().Content; !strings.Contains(got, "Loading server status") {
-		t.Fatalf("missing loading state: %q", got)
-	}
-	m.Update(m.Init()())
-	for _, want := range []string{"meow " + buildinfo.Version + " · Server status", "nginx 1.28 — running", "Panel · admin.example.com — running"} {
-		if got := m.View().Content; !strings.Contains(got, want) {
-			t.Errorf("dashboard missing %q: %q", want, got)
-		}
-	}
-
-	m.Update(dashboardStatus{err: errors.New("permission denied")})
-	if got := m.View().Content; !strings.Contains(got, "Press r to retry") {
-		t.Fatalf("missing retry: %q", got)
-	}
-	_, refresh := m.Update(tea.KeyPressMsg(tea.Key{Code: 'r', Text: "r"}))
-	if refresh == nil || !m.loading {
-		t.Fatal("refresh did not start loading")
-	}
-	_, repeated := m.Update(tea.KeyPressMsg(tea.Key{Code: 'r', Text: "r"}))
-	if repeated != nil {
-		t.Fatal("started a second load while the first was in flight")
-	}
-	m.Update(refresh())
-	m.Update(dashboardStatus{})
-	if got := m.View().Content; !strings.Contains(got, "Run sudo meow install") {
-		t.Fatalf("missing empty-state guidance: %q", got)
-	}
-	_, quit := m.Update(tea.KeyPressMsg(tea.Key{Code: 'q', Text: "q"}))
-	if quit == nil {
-		t.Fatal("q did not quit")
-	}
-	if _, ok := quit().(tea.QuitMsg); !ok {
-		t.Fatal("q did not request termination")
+func TestDashboardWorksWithoutTerminal(t *testing.T) {
+	code, out, stderr := runWith(testHost(t.TempDir(), nil, false, &fakeRunner{}), "tui")
+	if code != 0 || !strings.Contains(out, "Run sudo meow install") {
+		t.Fatalf("tui without terminal: exit=%d output=%q stderr=%q", code, out, stderr)
 	}
 }
 

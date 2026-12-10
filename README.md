@@ -78,6 +78,27 @@ replacing binaries and keep the last seven daily backups. See
 [offline bootstrapping and state recovery](docs/STATE-RECOVERY.md) for older
 updaters, migration, and restoring the shared SQLite database.
 
+### Manage sites and IP bans
+
+Site removal keeps the folder by default. To permanently delete the site's
+folder at `/meow/<domain>/`, select the folder checkbox in the panel's delete
+dialog or pass `--delete-files`. Site removal keeps databases, database users,
+and backups.
+
+```sh
+sudo meow site remove example.com --delete-files
+sudo meow site add example.com --db --db-name shop --db-user shop_app
+sudo meow security fail2ban status
+sudo meow security fail2ban ban sshd 192.0.2.10
+sudo meow security fail2ban unban sshd 192.0.2.10
+```
+
+Leave site account and database names empty to generate them. The WordPress
+and Laravel installers accept the same database name options when creating a
+database. In the panel, the PHP site form can create a database and shows the
+generated password after creation. Use **Security → Overview** to manage
+Fail2ban bans. Manual bans use the selected jail's configured duration.
+
 ### Optional apps and panel setup
 
 Choose optional apps in Custom setup, with `MEOW_EXTRAS`, or later with

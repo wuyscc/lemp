@@ -26,3 +26,11 @@ export const removePhpVersion = (version: string, force = false, f: typeof fetch
 	api<{ job: string }>('DELETE', `php/${version}${force ? '?force=true' : ''}`, undefined, f);
 export const setDefaultPhpVersion = (version: string, f: typeof fetch = fetch) =>
 	api<void>('POST', `php/${version}/default`, undefined, f);
+
+export type PhpPackage = { name: string; version: string; modules?: string[]; removable?: boolean };
+export type PhpPackageCatalog = { available: PhpPackage[]; installed: PhpPackage[]; stale: boolean; error?: string };
+export const listPhpPackages = (ver: string) => api<PhpPackageCatalog>('GET', `php/${ver}/packages`);
+export const installPhpPackage = (ver: string, name: string) =>
+	api<{ job: string }>('POST', `php/${ver}/packages`, { package: name });
+export const removePhpPackage = (ver: string, name: string) =>
+	api<{ job: string }>('DELETE', `php/${ver}/packages/${encodeURIComponent(name)}`);

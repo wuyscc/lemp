@@ -2,14 +2,22 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
+	"syscall"
+	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/buildinfo"
+	"meow/internal/core/packages"
+	"meow/internal/core/state"
 	"meow/internal/core/update"
 	"meow/internal/core/versions"
 )
@@ -105,8 +113,11 @@ func newUpdateCmd(h Host) *cobra.Command {
 		Args:    cobra.NoArgs,
 	}
 	check := cmd.Flags().Bool("check", false, "only report whether an update is available")
+	checkPackages := cmd.Flags().Bool("check-packages", false, "refresh repository metadata and report LEMP package candidates")
+	cmd.MarkFlagsMutuallyExclusive("check", "check-packages")
 	cmd.Flags().Bool("dry-run", false, "preview update without replacing the binary")
-	cmd.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
+	cmd.MarkFlagsMutuallyExclusive("dry-run", "check-packages")
+	release := cliRun(h, func(e *cliEnv, _ []string) error {
 		u := &update.Updater{
 			HTTP:           e.http,
 			UI:             e.ui,
@@ -122,6 +133,51 @@ func newUpdateCmd(h Host) *cobra.Command {
 		}
 		return u.Run(e.ctx, *check)
 	})
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if !*checkPackages {
+			return release(cmd, args)
+		}
+		// Scheduled checks bypass the usual CLI entry migration.
+		h := h.withDefaults()
+		if h.Geteuid() != 0 {
+			return errors.New("run as root")
+		}
+		if h.Getenv("MEOW_DRY_RUN") == "1" {
+			fmt.Fprintln(cmd.OutOrStdout(), "Would refresh repository metadata and check LEMP packages.")
+			return nil
+		}
+		env, err := (state.Store{Root: h.Root}).LoadEnv()
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(cmdCtx(cmd), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer stop()
+		fmt.Fprintln(cmd.OutOrStdout(), "Checking LEMP package updates")
+		report, err := (packages.Manager{Root: h.Root, Runner: h.Runner, Env: env, Arch: runtime.GOARCH}).Refresh(ctx, true)
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
+		if len(report.Updates) > 0 {
+			fmt.Fprintln(w, "PACKAGE\tINSTALLED\tCANDIDATE")
+			for _, row := range report.Updates {
+				fmt.Fprintf(w, "%s\t%s\t%s\n", row.Name, row.Installed, row.Candidate)
+			}
+			if err := w.Flush(); err != nil {
+				return err
+			}
+		} else if report.Error == "" {
+			fmt.Fprintln(cmd.OutOrStdout(), "No LEMP package updates available.")
+		}
+		if report.Stale && !report.CheckedAt.IsZero() {
+			fmt.Fprintf(cmd.OutOrStdout(), "Cached result from %s\n", report.CheckedAt.Format(time.RFC3339))
+		}
+		if report.Error != "" {
+			return errors.New(report.Error)
+		}
+		return nil
+	}
+
 	return cmd
 }
 

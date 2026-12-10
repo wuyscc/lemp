@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"meow/internal/core/packages"
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/php"
 	"meow/internal/core/sys"
@@ -46,6 +47,12 @@ func (s *Server) newStack(out io.Writer) *stack.Stack {
 func (s *Server) validatePHPExtArgs(a rpc.PHPExtArgs) error {
 	if err := s.requirePHP(a.PHP); err != nil {
 		return err
+	}
+	if a.ExactPackage {
+		if len(a.Extensions) != 1 || !packages.ValidName(a.Extensions[0]) {
+			return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "package", Message: "invalid package name"}
+		}
+		return nil
 	}
 	if len(a.Extensions) == 0 {
 		return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "extensions", Message: "must not be empty"}
@@ -122,9 +129,12 @@ func (s *Server) runPHPExt(ctx context.Context, out io.Writer, operation string,
 		"--wait", "--pipe", "--collect", "--quiet", "--service-type=exec", "--unit=" + unit,
 		fmt.Sprintf("--property=RuntimeMaxSec=%dus", max(1, s.cfg.ToolTimeout.Microseconds())),
 		"--property=TimeoutStopSec=10s",
-		"/usr/local/bin/meow", "php", "ext", operation, "--php", a.PHP, "--",
+		"/usr/local/bin/meow", "php", "ext", operation, "--php", a.PHP,
 	}
-	args = append(args, a.Extensions...)
+	if a.ExactPackage {
+		args = append(args, "--package")
+	}
+	args = append(append(args, "--"), a.Extensions...)
 	w := &lineWriter{on: func(line string) {
 		fmt.Fprintln(out, packageURLAuth.ReplaceAllString(line, "://***@"))
 	}}

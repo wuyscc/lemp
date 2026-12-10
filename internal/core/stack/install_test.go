@@ -351,7 +351,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 			t.Fatalf("ResumeInstall: %v", err)
 		}
 		for _, line := range retryRunner.Lines() {
-			if strings.HasPrefix(line, "apt") || strings.Contains(line, "enable --now nginx") {
+			if strings.HasPrefix(line, "apt-get") && !strings.HasSuffix(line, "update") || strings.Contains(line, "enable --now nginx") {
 				t.Errorf("resume ran a pre-environment command: %s", line)
 			}
 		}

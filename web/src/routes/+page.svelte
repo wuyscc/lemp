@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PackageUpdates from './PackageUpdates.svelte';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { onMount } from 'svelte';
 	import { Code, Database, Server, Cpu, MemoryStick, HardDrive, Activity, Clock, ChevronDown } from '@lucide/svelte';
@@ -363,3 +364,5 @@
 		</Panel>
 	</div>
 </div>
+
+<PackageUpdates />

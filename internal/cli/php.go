@@ -215,10 +215,17 @@ func newPHPExtCmd(h Host) *cobra.Command {
 		Args:  cobra.MinimumNArgs(1),
 	}
 	addVer := add.Flags().String("php", "", "PHP version (default: default PHP)")
+	addExact := add.Flags().Bool("package", false, "use the exact repository package name")
 	add.Flags().Bool("dry-run", false, "preview changes without modifying the system")
 	add.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
+		}
+		if *addExact {
+			if len(args) != 1 {
+				return fmt.Errorf("--package requires exactly one package name")
+			}
+			return e.stack.ChangePHPPackage(e.ctx, *addVer, args[0], false)
 		}
 		return e.stack.AddPHPExt(e.ctx, *addVer, args)
 	})
@@ -229,10 +236,17 @@ func newPHPExtCmd(h Host) *cobra.Command {
 		Args:  cobra.MinimumNArgs(1),
 	}
 	removeVer := remove.Flags().String("php", "", "PHP version (default: default PHP)")
+	removeExact := remove.Flags().Bool("package", false, "use the exact repository package name")
 	remove.Flags().Bool("dry-run", false, "preview changes without modifying the system")
 	remove.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
+		}
+		if *removeExact {
+			if len(args) != 1 {
+				return fmt.Errorf("--package requires exactly one package name")
+			}
+			return e.stack.ChangePHPPackage(e.ctx, *removeVer, args[0], true)
 		}
 		return e.stack.RemovePHPExt(e.ctx, *removeVer, args)
 	})

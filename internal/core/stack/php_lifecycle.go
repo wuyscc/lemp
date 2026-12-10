@@ -109,7 +109,11 @@ func (s *Stack) InstallPHP(ctx context.Context, ver string, opts PHPInstallOptio
 	if opts.TuneRole == "" {
 		opts.TuneRole = "shared"
 	}
-	return s.TunePHP(ctx, TuneOptions{Role: opts.TuneRole})
+	if err := s.TunePHP(ctx, TuneOptions{Role: opts.TuneRole}); err != nil {
+		return err
+	}
+	s.seedPackageCache(ctx)
+	return nil
 }
 
 // PHPInUseError reports the sites that reference a PHP version.

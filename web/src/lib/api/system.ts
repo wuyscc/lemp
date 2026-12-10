@@ -53,3 +53,12 @@ export type ReleaseStatus = {
 export const getReleaseStatus = () => api<ReleaseStatus>('GET', 'system/version');
 export const checkRelease = (mode: 'if_due' | 'force') =>
 	api<ReleaseStatus>('POST', 'system/version/check', { mode });
+
+export type PackageStatus = {
+	checked_at?: string;
+	updates: { name: string; installed: string; candidate: string }[];
+	stale: boolean;
+	error?: string;
+};
+export const getPackageStatus = () => api<PackageStatus>('GET', 'system/packages');
+export const checkPackages = () => api<PackageStatus>('POST', 'system/packages/check');

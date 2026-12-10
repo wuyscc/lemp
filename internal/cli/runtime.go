@@ -17,6 +17,7 @@ import (
 
 	"meow/internal/core/buildinfo"
 	"meow/internal/core/distro"
+	"meow/internal/core/packages"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack"
 	"meow/internal/core/state"
@@ -245,6 +246,13 @@ func migrateIfNeeded(ctx context.Context, h Host, root string, creds *secrets.St
 		UI:     migUI,
 		DryRun: dry,
 	})
+	if err == nil && !dry && sys.NewRoot(root).IsHost() {
+		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if scheduleErr := packages.EnsureSchedule(checkCtx, root, h.Runner); scheduleErr != nil {
+			migUI.Warn("Could not schedule LEMP package checks: %v", scheduleErr)
+		}
+	}
 	return err
 }
 

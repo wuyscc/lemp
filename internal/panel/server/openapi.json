@@ -1551,6 +1551,87 @@
     }
    }
   },
+  "/system/packages": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Read cached LEMP package updates",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PackageStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/system/packages/check": {
+   "post": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Refresh package metadata and report LEMP candidates",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PackageStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
   "/system/version": {
    "get": {
     "tags": [
@@ -3520,6 +3601,200 @@
      },
      "502": {
       "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/php/{version}/packages": {
+   "get": {
+    "tags": [
+     "php"
+    ],
+    "summary": "List repository and installed PHP packages",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9]\\.[0-9]{1,2}$"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PHPPackageCatalog"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "php"
+    ],
+    "summary": "Install an exact PHP package using an extension job",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9]\\.[0-9]{1,2}$"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "package"
+        ],
+        "properties": {
+         "package": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,191}$"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted job",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PackageJob"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/php/{version}/packages/{package}": {
+   "delete": {
+    "tags": [
+     "php"
+    ],
+    "summary": "Remove an optional PHP package using an extension job",
+    "parameters": [
+     {
+      "name": "version",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9]\\.[0-9]{1,2}$"
+      }
+     },
+     {
+      "name": "package",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,191}$"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Accepted job",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PackageJob"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
      }
     }
    }
@@ -8452,6 +8727,89 @@
      },
      "current": {
       "type": "boolean"
+     }
+    }
+   },
+   "PackageStatus": {
+    "type": "object",
+    "properties": {
+     "checked_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updates": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "installed": {
+         "type": "string"
+        },
+        "candidate": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "stale": {
+      "type": "boolean"
+     },
+     "error": {
+      "type": "string"
+     }
+    }
+   },
+   "PHPPackage": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "version": {
+      "type": "string"
+     },
+     "modules": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "removable": {
+      "type": "boolean"
+     }
+    }
+   },
+   "PHPPackageCatalog": {
+    "type": "object",
+    "properties": {
+     "available": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PHPPackage"
+      }
+     },
+     "installed": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PHPPackage"
+      }
+     },
+     "stale": {
+      "type": "boolean"
+     },
+     "error": {
+      "type": "string"
+     }
+    }
+   },
+   "PackageJob": {
+    "type": "object",
+    "properties": {
+     "job": {
+      "type": "string"
      }
     }
    },

@@ -39,6 +39,9 @@ const (
 	ActionPHPWritePool  = "php.write_pool"
 	ActionPHPDeletePool = "php.delete_pool"
 	ActionPHPWriteIni   = "php.write_ini"
+	ActionPHPPackages   = "php.packages"
+	ActionPackageStatus = "packages.status"
+	ActionPackageCheck  = "packages.check"
 	ActionPHPExtList    = "php.ext.list"
 	ActionPHPExtAdd     = "php.ext.add"
 	ActionPHPExtRemove  = "php.ext.remove"
@@ -445,8 +448,9 @@ type PHPExtListResult struct {
 
 // PHPExtArgs installs or removes PHP extensions for PHP.
 type PHPExtArgs struct {
-	PHP        string   `json:"php"`
-	Extensions []string `json:"extensions"`
+	PHP          string   `json:"php"`
+	Extensions   []string `json:"extensions"`
+	ExactPackage bool     `json:"exact_package,omitempty"`
 }
 
 // DB actions: the helper builds every SQL statement itself from these typed,

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"meow/internal/core/applog"
+	"meow/internal/core/packages"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/php"
@@ -375,6 +376,11 @@ func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool, p
 		// The installed marker wins even if checkpoint cleanup fails.
 		if err := store.ClearInstallCheckpoint(); err != nil {
 			s.info("Could not remove the install checkpoint: %v", err)
+		}
+		progress.detail("Checking LEMP package updates")
+		s.seedPackageCache(ctx)
+		if err := packages.InstallSchedule(ctx, s.opts.Root, s.opts.Runner); err != nil {
+			s.info("Could not schedule LEMP package checks: %v", err)
 		}
 	}
 

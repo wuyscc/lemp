@@ -176,7 +176,7 @@ func remiVer(v string) string { return strings.ReplaceAll(v, ".", "") }
 const remiPHPExtensions = "fpm cli common mysqlnd mbstring xml gd intl bcmath opcache pecl-zip soap"
 
 func (d *rhel) PHPRequiredPackages(version string) []string {
-	return phpPackages("php"+remiVer(version)+"-php-", remiPHPExtensions, false)
+	return phpPackages(PHPPackagePrefix("rhel", version), remiPHPExtensions, false)
 }
 
 func (d *rhel) PHPRemiIndexURL() string {
@@ -184,9 +184,8 @@ func (d *rhel) PHPRemiIndexURL() string {
 }
 
 func (d *rhel) PHPInstall(ctx context.Context, v string) error {
-	n := remiVer(v)
 	var pkgs []string
-	for _, p := range phpPackages("php"+n+"-php-", remiPHPExtensions, true) {
+	for _, p := range phpPackages(PHPPackagePrefix("rhel", v), remiPHPExtensions, true) {
 		// opcache is built into core from PHP 8.5, so only add packages that exist
 		if strings.HasSuffix(p, "-opcache") && !d.PkgExists(ctx, p) {
 			continue
@@ -200,9 +199,9 @@ func (d *rhel) PHPExtPkg(ctx context.Context, ver, ext string) (string, error) {
 	if !validPHPExt(ext) {
 		return "", fmt.Errorf("invalid PHP extension name %q", ext)
 	}
-	n := remiVer(ver)
-	pkg1 := "php" + n + "-php-" + ext
-	pkg2 := "php" + n + "-php-pecl-" + ext
+	prefix := PHPPackagePrefix("rhel", ver)
+	pkg1 := prefix + ext
+	pkg2 := prefix + "pecl-" + ext
 	if d.o.UI != nil && d.o.UI.DryRun() {
 		return pkg1, nil
 	}

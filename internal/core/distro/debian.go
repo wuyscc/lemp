@@ -179,12 +179,12 @@ func (d *debian) PHPRemiIndexURL() string { return "" }
 const debianPHPExtensions = "fpm cli common mysql mbstring xml gd intl bcmath opcache zip soap curl"
 
 func (d *debian) PHPRequiredPackages(version string) []string {
-	return phpPackages("php"+version+"-", debianPHPExtensions, false)
+	return phpPackages(PHPPackagePrefix("debian", version), debianPHPExtensions, false)
 }
 
 func (d *debian) PHPInstall(ctx context.Context, v string) error {
 	var pkgs []string
-	for _, p := range phpPackages("php"+v+"-", debianPHPExtensions, true) {
+	for _, p := range phpPackages(PHPPackagePrefix("debian", v), debianPHPExtensions, true) {
 		// opcache is built into core from PHP 8.5, so only add packages that exist
 		if strings.HasSuffix(p, "-opcache") && !d.PkgExists(ctx, p) {
 			continue
@@ -198,7 +198,7 @@ func (d *debian) PHPExtPkg(ctx context.Context, ver, ext string) (string, error)
 	if !validPHPExt(ext) {
 		return "", fmt.Errorf("invalid PHP extension name %q", ext)
 	}
-	pkg := "php" + ver + "-" + ext
+	pkg := PHPPackagePrefix("debian", ver) + ext
 	if d.o.UI != nil && d.o.UI.DryRun() {
 		return pkg, nil
 	}

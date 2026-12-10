@@ -129,6 +129,14 @@ func (o Options) download(ctx context.Context, desc, url, dest string) error {
 
 var phpExtRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
+// PHPPackagePrefix is the versioned prefix used by the distro's PHP packages.
+func PHPPackagePrefix(family, version string) string {
+	if family == "rhel" {
+		return "php" + remiVer(version) + "-php-"
+	}
+	return "php" + version + "-"
+}
+
 func validPHPExt(ext string) bool {
 	return phpExtRe.MatchString(ext)
 }

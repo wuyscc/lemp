@@ -1,0 +1,165 @@
+// Package packages reads the configured APT or DNF repositories and reports
+// candidates for packages managed by meow.
+package packages
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"meow/internal/core/state"
+	"meow/internal/core/sys"
+)
+
+const FreshFor = 24 * time.Hour
+
+type Update struct {
+	Name      string `json:"name"`
+	Installed string `json:"installed"`
+	Candidate string `json:"candidate"`
+}
+
+type Status struct {
+	CheckedAt time.Time `json:"checked_at,omitzero"`
+	Updates   []Update  `json:"updates"`
+	Stale     bool      `json:"stale"`
+	Error     string    `json:"error,omitempty"`
+}
+
+type Package struct {
+	Name      string   `json:"name"`
+	Version   string   `json:"version"`
+	Modules   []string `json:"modules,omitempty"`
+	Removable bool     `json:"removable,omitempty"`
+}
+
+type Catalog struct {
+	Available []Package `json:"available"`
+	Installed []Package `json:"installed"`
+	Stale     bool      `json:"stale"`
+	Error     string    `json:"error,omitempty"`
+}
+
+type snapshot struct {
+	Status
+	Catalogs map[string][]Package `json:"catalogs"`
+}
+
+type Manager struct {
+	Root   string
+	Runner sys.Runner
+	Env    *state.Env
+	Arch   string
+}
+
+func (m Manager) cachePath() string {
+	return sys.NewRoot(m.Root).Path("var/cache/meow-lemp/packages.json")
+}
+
+func (m Manager) read() (snapshot, error) {
+	var out snapshot
+	data, err := os.ReadFile(m.cachePath())
+	if err == nil {
+		err = json.Unmarshal(data, &out)
+	}
+	if os.IsNotExist(err) {
+		err = nil
+	}
+	if out.Updates == nil {
+		out.Updates = []Update{}
+	}
+	out.Stale = out.Error != "" || time.Since(out.CheckedAt) >= FreshFor
+	return out, err
+}
+
+func (m Manager) Status() (Status, error) {
+	out, err := m.read()
+	return out.Status, err
+}
+
+func (m Manager) write(s snapshot) error {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	return sys.WriteFile(m.cachePath(), b, 0600)
+}
+
+// Refresh serializes metadata refreshes across the CLI, helper and timer.
+// A failed refresh records the failure alongside the previous good snapshot.
+func (m Manager) Refresh(ctx context.Context, force bool) (Status, error) {
+	if err := os.MkdirAll(filepath.Dir(m.cachePath()), 0755); err != nil {
+		return Status{}, err
+	}
+	lock, err := os.OpenFile(m.cachePath()+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return Status{}, err
+	}
+	defer lock.Close()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		s, readErr := m.Status()
+		if errors.Is(err, unix.EWOULDBLOCK) && readErr == nil {
+			s.Error = "A package check is already running."
+			return s, nil
+		}
+		return s, err
+	}
+	previous, _ := m.read()
+	if !force && !previous.Stale && len(previous.Catalogs) == len(m.Env.PHP) {
+		current := true
+		for _, p := range m.Env.PHP {
+			if _, ok := previous.Catalogs[p.Ver]; !ok {
+				current = false
+			}
+		}
+		if current {
+			return previous.Status, nil
+		}
+	}
+	next, err := m.collect(ctx)
+	if err != nil {
+		previous.Error = err.Error()
+		previous.Stale = true
+		return previous.Status, m.write(previous)
+	}
+	return next.Status, m.write(next)
+}
+
+func (m Manager) collect(ctx context.Context) (snapshot, error) {
+	name, args := "apt-get", []string{"-o", "APT::Update::Error-Mode=any", "-qq", "update"}
+	if m.Env.Family == "rhel" {
+		name, args = "dnf", []string{"-q", "--refresh", "--setopt=*.skip_if_unavailable=False", "makecache"}
+	}
+	if _, err := m.run(ctx, name, args...); err != nil {
+		return snapshot{}, fmt.Errorf("could not refresh repository metadata: %w", err)
+	}
+	out := snapshot{Catalogs: make(map[string][]Package)}
+	updates, err := m.updates(ctx)
+	if err != nil {
+		return snapshot{}, fmt.Errorf("could not read package candidates: %w", err)
+	}
+	out.Updates = updates
+	for _, ver := range m.Env.PHP {
+		pkgs, err := m.available(ctx, ver.Ver)
+		if err != nil {
+			return snapshot{}, fmt.Errorf("could not read PHP %s packages: %w", ver.Ver, err)
+		}
+		out.Catalogs[ver.Ver] = pkgs
+	}
+	out.CheckedAt = time.Now().UTC()
+	return out, nil
+}
+
+func (m Manager) run(ctx context.Context, name string, args ...string) (string, error) {
+	env := slices.DeleteFunc(os.Environ(), func(s string) bool { return strings.HasPrefix(s, "LC_ALL=") })
+	res, err := m.Runner.Run(ctx, sys.Cmd{Name: name, Args: args, Env: append(env, "LC_ALL=C")})
+	return string(res.Stdout), err
+}

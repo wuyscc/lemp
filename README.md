@@ -13,7 +13,7 @@ Set up and manage a LEMP server (nginx, MariaDB/MySQL, PHP-FPM) from one command
 
 ## Install
 
-If your installed version still uses GitLab for updates, run the GitHub installer below and select your current edition to switch to GitHub releases.
+For an existing host with an older updater, follow the verified bootstrap steps before its first shared-state update. [Offline updates and state recovery](docs/STATE-RECOVERY.md#bootstrap-an-updater-that-predates---file)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo sh
@@ -51,9 +51,34 @@ Custom setup and **Edit stack settings** offer OS package upgrades before stack
 installation. The default is Skip. Pass `--upgrade-packages` to opt in from a
 script. Upgrades may restart services or leave a reboot pending.
 
-Run `meow tui` over an interactive terminal for a read-only service
-dashboard. Press `r` to refresh or `q` to quit. For scripts, use
-`meow status --json`.
+Run `meow status` for a text report or `meow status --json` for scripts.
+The compatibility command `meow tui` prints a read-only text report.
+
+Release checks appear next to the installed version in the panel header.
+If a verified release update stops during binary installation or server
+finalization, rerun `sudo meow update` to finish the pending release.
+Run `sudo meow update --check-packages` or expand **LEMP package updates** on the
+dashboard to refresh repository metadata and see candidate package versions.
+The daily check reports candidates without installing them.
+
+### Offline updates and state backups
+
+Transfer the release archive for your installed edition and architecture with
+its published `.sha256` file. Keep the release filename, then run:
+
+```sh
+sudo meow update --file /path/to/meowlemp-cli-linux-amd64.tar.gz --check
+sudo meow update --file /path/to/meowlemp-cli-linux-amd64.tar.gz
+sudo meow backup state
+```
+
+Use `--dry-run` to verify and preview the update, or `--checksum-file PATH`
+when the sidecar is elsewhere. Both editions take a state backup before
+replacing binaries and keep the last seven daily backups. See
+[offline bootstrapping and state recovery](docs/STATE-RECOVERY.md) for older
+updaters, migration, and restoring the shared SQLite database.
+
+### Optional apps and panel setup
 
 Choose optional apps in Custom setup, with `MEOW_EXTRAS`, or later with
 `sudo meow install --extras-only`.

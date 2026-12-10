@@ -1,11 +1,8 @@
 //lint:file-ignore ST1005 error texts match the bash oracle (init/lib/extras.sh)
 
-// Package extras parses, selects, and runs optional add-ons offered at the end
-// of `meow install` (port of init/lib/extras.sh).
 package stack
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -26,16 +23,6 @@ var extraPrompts = map[string]string{
 
 // AllExtras lists every supported optional extra in prompt order.
 var AllExtras = []string{"pma", "composer", "wp", "laravel", "certbot", "panel"}
-
-// ExtrasTarget executes individual optional extras during RunExtras.
-type ExtrasTarget interface {
-	InstallPMA(ctx context.Context, domain string) error
-	InstallComposer(ctx context.Context, phpVer string) error
-	InstallCertbot(ctx context.Context) error
-	InstallWP(ctx context.Context, domain, phpVer string) error
-	InstallLaravel(ctx context.Context, domain, phpVer string) error
-	InstallPanel(ctx context.Context, domain string) error
-}
 
 // ParseExtras splits raw on commas (case-insensitive) and validates every entry
 // against AllExtras.
@@ -197,63 +184,6 @@ func PrepareExtras(list []string, p *ui.Prompter) (PreparedExtras, error) {
 	return PreparedExtras{choices: choices}, nil
 }
 
-// ExtraFailure identifies the extra that failed to install.
-type ExtraFailure struct {
-	Extra  string
-	Domain string
-	Err    error
-}
-
-func (e *ExtraFailure) Error() string {
-	if e.Domain != "" {
-		return fmt.Sprintf("install extra %s for %s: %v", e.Extra, e.Domain, e.Err)
-	}
-	return fmt.Sprintf("install extra %s: %v", e.Extra, e.Err)
-}
-
-func (e *ExtraFailure) Unwrap() error {
-	return e.Err
-}
-
-// Run installs the prepared choices without prompting and stops on failure.
-func (p PreparedExtras) Run(ctx context.Context, phpVer string, u *ui.UI, target ExtrasTarget) error {
-	return p.RunWithProgress(ctx, phpVer, u, target, nil)
-}
-
-// RunWithProgress reports each optional install around the existing execution.
-func (p PreparedExtras) RunWithProgress(ctx context.Context, phpVer string, u *ui.UI, target ExtrasTarget, report func(InstallProgress)) error {
-	return RunPreparedExtras(ctx, p.choices, phpVer, u, target, report)
-}
-
-// RunPreparedExtras executes validated choices in order.
-func RunPreparedExtras(ctx context.Context, choices []PreparedExtra, phpVer string, u *ui.UI, target ExtrasTarget, report func(InstallProgress)) (err error) {
-	progress := &installProgress{ui: u, report: report}
-	defer func() { progress.finish(err) }()
-	for i, choice := range choices {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		name := "Installing " + ExtraLabel(choice.Name)
-		if choice.Domain != "" {
-			name += " for " + choice.Domain
-		}
-		var next string
-		if i+1 < len(choices) {
-			next = "Install " + ExtraLabel(choices[i+1].Name)
-		}
-		progress.enterPhase(InstallProgress{ID: "extra:" + choice.Name, Name: name, Next: next, Extra: choice, ExtraIndex: i})
-		if choice.Name == "certbot" && u != nil && u.DrySkip("install certbot") {
-			progress.complete(InstallSkipped)
-			continue
-		}
-		if err := choice.install(ctx, phpVer, target); err != nil {
-			return &ExtraFailure{Extra: choice.Name, Domain: choice.Domain, Err: err}
-		}
-		progress.finish(nil)
-	}
-	return nil
-}
-
 // ExtraLabel is the operator-facing name of an optional install.
 func ExtraLabel(name string) string {
 	switch name {
@@ -272,38 +202,4 @@ func ExtraLabel(name string) string {
 	default:
 		return name
 	}
-}
-
-func (e PreparedExtra) install(ctx context.Context, phpVer string, target ExtrasTarget) error {
-	if target == nil {
-		return fmt.Errorf("extra %s target is not configured", e.Name)
-	}
-	switch e.Name {
-	case "pma":
-		return target.InstallPMA(ctx, e.Domain)
-	case "composer":
-		return target.InstallComposer(ctx, phpVer)
-	case "certbot":
-		return target.InstallCertbot(ctx)
-	case "wp":
-		return target.InstallWP(ctx, e.Domain, phpVer)
-	case "laravel":
-		return target.InstallLaravel(ctx, e.Domain, phpVer)
-	case "panel":
-		return target.InstallPanel(ctx, e.Domain)
-	default:
-		return unknownExtra(e.Name)
-	}
-}
-
-// RunExtras gathers all necessary inputs before executing the selected extras.
-func RunExtras(ctx context.Context, list []string, phpVer string, u *ui.UI, p *ui.Prompter, target ExtrasTarget) error {
-	if len(list) > 0 && ctx.Err() != nil {
-		return ctx.Err()
-	}
-	prepared, err := PrepareExtras(list, p)
-	if err != nil {
-		return err
-	}
-	return prepared.Run(ctx, phpVer, u, target)
 }

@@ -1,9 +1,7 @@
 package stack
 
 import (
-	"bytes"
-	"context"
-	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -15,15 +13,12 @@ func envFunc(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
 }
 
-func newPrompter(in string, env map[string]string) (*ui.Prompter, *ui.UI, *bytes.Buffer) {
-	var out bytes.Buffer
-	u := ui.New(ui.Options{Out: &out, Err: &out})
-	p := &ui.Prompter{
-		UI:     u,
+func newPrompter(in string, env map[string]string) *ui.Prompter {
+	return &ui.Prompter{
+		UI:     ui.New(ui.Options{Out: io.Discard, Err: io.Discard}),
 		In:     strings.NewReader(in),
 		Getenv: envFunc(env),
 	}
-	return p, u, &out
 }
 
 func TestParse(t *testing.T) {
@@ -49,7 +44,7 @@ func TestParse(t *testing.T) {
 }
 
 func TestSelectPresetAndYes(t *testing.T) {
-	p, _, _ := newPrompter("", nil)
+	p := newPrompter("", nil)
 
 	got, err := SelectExtras(p, envFunc(map[string]string{
 		"MEOW_YES":    "1",
@@ -89,7 +84,7 @@ func TestSelectPerPromptAnswers(t *testing.T) {
 		"MEOW_EXTRA_CERTBOT":  "y",
 		"MEOW_EXTRA_PANEL":    "n",
 	}
-	p, _, _ := newPrompter("", env)
+	p := newPrompter("", env)
 	got, err := SelectExtras(p, envFunc(env))
 	if err != nil {
 		t.Fatalf("SelectExtras failed: %v", err)
@@ -100,7 +95,7 @@ func TestSelectPerPromptAnswers(t *testing.T) {
 }
 
 func TestSelectInteractive(t *testing.T) {
-	p, _, _ := newPrompter("n\ny\nn\nn\nn\ny\n", nil)
+	p := newPrompter("n\ny\nn\nn\nn\ny\n", nil)
 	got, err := SelectExtras(p, nil)
 	if err != nil {
 		t.Fatalf("SelectExtras interactive failed: %v", err)
@@ -112,7 +107,7 @@ func TestSelectInteractive(t *testing.T) {
 
 func TestSelectFullEditionSkipsPanelPrompt(t *testing.T) {
 	// Only 5 answers needed because panel is auto-selected under MEOW_EDITION=full.
-	p, _, _ := newPrompter("n\ny\nn\nn\nn\n", map[string]string{"MEOW_EDITION": "full"})
+	p := newPrompter("n\ny\nn\nn\nn\n", map[string]string{"MEOW_EDITION": "full"})
 	got, err := SelectExtras(p, envFunc(map[string]string{"MEOW_EDITION": "full"}))
 	if err != nil {
 		t.Fatalf("SelectExtras full edition failed: %v", err)
@@ -122,130 +117,62 @@ func TestSelectFullEditionSkipsPanelPrompt(t *testing.T) {
 	}
 }
 
-type fakeTarget struct {
-	called []string
-	err    error
-}
-
-func (f *fakeTarget) InstallPMA(_ context.Context, domain string) error {
-	f.called = append(f.called, "pma:"+domain)
-	return f.err
-}
-
-func (f *fakeTarget) InstallComposer(_ context.Context, phpVer string) error {
-	f.called = append(f.called, "composer:"+phpVer)
-	return f.err
-}
-
-func (f *fakeTarget) InstallCertbot(context.Context) error {
-	f.called = append(f.called, "certbot")
-	return f.err
-}
-
-func (f *fakeTarget) InstallWP(_ context.Context, domain, phpVer string) error {
-	f.called = append(f.called, "wp:"+domain+":"+phpVer)
-	return f.err
-}
-
-func (f *fakeTarget) InstallLaravel(_ context.Context, domain, phpVer string) error {
-	f.called = append(f.called, "laravel:"+domain+":"+phpVer)
-	return f.err
-}
-
-func (f *fakeTarget) InstallPanel(_ context.Context, domain string) error {
-	f.called = append(f.called, "panel:"+domain)
-	return f.err
-}
-
-func TestRunAllExtras(t *testing.T) {
-	env := map[string]string{
+func TestPrepareExtrasPreservesOrderAndDomains(t *testing.T) {
+	p := newPrompter("", map[string]string{
 		"MEOW_PMA_DOMAIN":     "pma.example.com",
 		"MEOW_WP_DOMAIN":      "blog.example.com",
 		"MEOW_LARAVEL_DOMAIN": "app.example.com",
 		"MEOW_PANEL_DOMAIN":   "panel.example.com",
+	})
+	prepared, err := PrepareExtras(AllExtras, p)
+	if err != nil {
+		t.Fatal(err)
 	}
-	p, u, out := newPrompter("", env)
-	target := &fakeTarget{}
-
-	if err := RunExtras(context.Background(), AllExtras, "8.3", u, p, target); err != nil {
-		t.Fatalf("RunExtras failed: %v", err)
+	want := []PreparedExtra{
+		{Name: "pma", Domain: "pma.example.com"},
+		{Name: "composer"},
+		{Name: "wp", Domain: "blog.example.com"},
+		{Name: "laravel", Domain: "app.example.com"},
+		{Name: "certbot"},
+		{Name: "panel", Domain: "panel.example.com"},
 	}
-	want := []string{
-		"pma:pma.example.com",
-		"composer:8.3",
-		"wp:blog.example.com:8.3",
-		"laravel:app.example.com:8.3",
-		"certbot",
-		"panel:panel.example.com",
-	}
-	if !slices.Equal(target.called, want) {
-		t.Fatalf("called %v, want %v", target.called, want)
-	}
-	for _, x := range AllExtras {
-		if !strings.Contains(out.String(), "Installing "+ExtraLabel(x)) {
-			t.Errorf("missing title for %s in output:\n%s", x, out.String())
-		}
+	if got := prepared.Choices(); !slices.Equal(got, want) {
+		t.Fatalf("choices = %v, want %v", got, want)
 	}
 }
 
-func TestRunDomainRequired(t *testing.T) {
-	p, u, _ := newPrompter("\n", nil)
-	err := RunExtras(context.Background(), []string{"wp"}, "8.3", u, p, &fakeTarget{})
+func TestPrepareExtrasDomainRequired(t *testing.T) {
+	p := newPrompter("\n", nil)
+	_, err := PrepareExtras([]string{"wp"}, p)
 	want := "A domain is required for wp (set MEOW_WP_DOMAIN)."
 	if err == nil || err.Error() != want {
 		t.Fatalf("got err %v, want %q", err, want)
 	}
 }
 
-func TestRunDryRunCertbotAndErrors(t *testing.T) {
-	var out bytes.Buffer
-	u := ui.New(ui.Options{Out: &out, Err: &out, DryRun: true})
-	target := &fakeTarget{}
-	err := RunExtras(context.Background(), []string{"certbot"}, "8.3", u, nil, target)
-	if err != nil {
-		t.Fatalf("RunExtras dry-run certbot failed: %v", err)
-	}
-	if len(target.called) != 0 {
-		t.Fatalf("expected Certbot target to be skipped in dry-run, got %v", target.called)
-	}
-	if !strings.Contains(out.String(), "[dry-run] install certbot") {
-		t.Fatalf("expected dry-run message, got %q", out.String())
-	}
-
-	hookErr := errors.New("boom")
-	if err := RunExtras(context.Background(), []string{"composer"}, "8.3", nil, nil, &fakeTarget{err: hookErr}); !errors.Is(err, hookErr) {
-		t.Fatalf("expected target error, got %v", err)
-	}
-
-	if err := RunExtras(context.Background(), []string{"bogus"}, "8.3", nil, nil, nil); err == nil || !strings.Contains(err.Error(), "Unknown extra 'bogus'") {
-		t.Fatalf("expected unknown extra error, got %v", err)
-	}
-}
-
-func TestRunExtrasValidatesAllDomainsBeforeExecuting(t *testing.T) {
-	tests := []struct {
-		name    string
-		domains map[string]string
+func TestPrepareExtrasRejectsInvalidAndConflictingDomains(t *testing.T) {
+	for _, test := range []struct {
+		name, wp, laravel, want string
 	}{
-		{"invalid", map[string]string{"MEOW_WP_DOMAIN": "bad_domain", "MEOW_LARAVEL_DOMAIN": "app.example.com"}},
-		{"duplicate", map[string]string{"MEOW_WP_DOMAIN": "APP.example.com", "MEOW_LARAVEL_DOMAIN": "app.example.com"}},
-		{"www alias conflict", map[string]string{"MEOW_WP_DOMAIN": "www.app.example.com", "MEOW_LARAVEL_DOMAIN": "app.example.com"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p, u, _ := newPrompter("", tt.domains)
-			target := &fakeTarget{}
-			err := RunExtras(context.Background(), []string{"pma", "wp", "laravel"}, "8.3", u, p, target)
-			if err == nil || len(target.called) != 0 {
-				t.Fatalf("called %v with error %v, want preflight error without any installs", target.called, err)
+		{"invalid", "bad_domain", "app.example.com", "invalid wp domain"},
+		{"duplicate", "APP.example.com", "app.example.com", "conflicts"},
+		{"www alias conflict", "www.app.example.com", "app.example.com", "conflicts"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p := newPrompter("", map[string]string{
+				"MEOW_PMA_DOMAIN": "pma.example.com", "MEOW_WP_DOMAIN": test.wp, "MEOW_LARAVEL_DOMAIN": test.laravel,
+			})
+			_, err := PrepareExtras([]string{"pma", "wp", "laravel"}, p)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("error = %v, want %q", err, test.want)
 			}
 		})
 	}
 }
 
-func TestPreparedExtrasRunsCapturedChoices(t *testing.T) {
+func TestPreparedExtrasOwnsCapturedDomains(t *testing.T) {
 	env := map[string]string{"MEOW_WP_DOMAIN": " Blog.Example.com "}
-	p, u, _ := newPrompter("", env)
+	p := newPrompter("", env)
 	list := []string{"wp"}
 	prepared, err := PrepareExtras(list, p)
 	if err != nil {
@@ -253,23 +180,14 @@ func TestPreparedExtrasRunsCapturedChoices(t *testing.T) {
 	}
 	env["MEOW_WP_DOMAIN"] = "changed.example.com"
 	list[0] = "pma"
-	choices := prepared.Choices()
-	if !slices.Equal(choices, []PreparedExtra{{Name: "wp", Domain: "blog.example.com"}}) {
-		t.Fatalf("unexpected choices %v", choices)
-	}
-	choices[0].Domain = "changed.example.com"
+	prepared.Choices()[0].Domain = "changed.example.com"
 
-	cause := errors.New("install failed")
-	target := &fakeTarget{err: cause}
-	err = prepared.Run(context.Background(), "8.3", u, target)
-	if !slices.Equal(target.called, []string{"wp:blog.example.com:8.3"}) {
-		t.Fatalf("unexpected installs %v", target.called)
-	}
-	var failure *ExtraFailure
-	if !errors.As(err, &failure) || failure.Extra != "wp" || failure.Domain != "blog.example.com" || !errors.Is(err, cause) {
-		t.Fatalf("got %v, want installation failure for wp at blog.example.com wrapping %v", err, cause)
+	want := []PreparedExtra{{Name: "wp", Domain: "blog.example.com"}}
+	if got := prepared.Choices(); !slices.Equal(got, want) {
+		t.Fatalf("choices = %v, want %v", got, want)
 	}
 }
+
 func TestPreparedExtrasWithPanelDomainKeepsOriginalAndChecksAliases(t *testing.T) {
 	choices := PreparedExtras{choices: []PreparedExtra{
 		{Name: "panel", Domain: "old.example.com"},

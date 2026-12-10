@@ -43,9 +43,10 @@ type Prompter struct {
 	In     io.Reader
 	Getenv func(string) string
 	// MenuDefaults selects the default without displaying a choice menu. Presets still win.
-	MenuDefaults bool
-	Keyboard     bool
-	Present      func(Question) ([]string, error)
+	MenuDefaults  bool
+	Keyboard      bool
+	Interruptible bool
+	Present       func(Question) ([]string, error)
 
 	br *bufio.Reader
 }
@@ -65,6 +66,17 @@ func (p *Prompter) readLine() (string, error) {
 	if p.br == nil {
 		p.br = bufio.NewReader(p.In)
 	}
+	if p.Interruptible {
+		if f, ok := p.In.(*os.File); ok {
+			if _, err := unix.IoctlGetTermios(int(f.Fd()), ioctlReadTermios); err == nil {
+				return p.readTerminalLine(f, false)
+			}
+		}
+	}
+	return p.readBufferedLine()
+}
+
+func (p *Prompter) readBufferedLine() (string, error) {
 	line, err := p.br.ReadString('\n')
 	if err != nil && line == "" {
 		return "", ErrNoInput
@@ -129,17 +141,8 @@ func (p *Prompter) askSecret(name, question string, validate func(string) error)
 	_, _, cyn, rst := p.UI.Styles()
 	fmt.Fprintf(p.UI.Stdout(), "  %s?%s %s: ", cyn, rst, question)
 	if f, ok := p.In.(*os.File); ok {
-		if old, err := unix.IoctlGetTermios(int(f.Fd()), ioctlReadTermios); err == nil {
-			noEcho := *old
-			noEcho.Lflag &^= unix.ECHO
-			noEcho.Lflag |= unix.ICANON | unix.ISIG
-			noEcho.Iflag |= unix.ICRNL
-			if err := unix.IoctlSetTermios(int(f.Fd()), ioctlWriteTermios, &noEcho); err == nil {
-				defer func() {
-					_ = unix.IoctlSetTermios(int(f.Fd()), ioctlWriteTermios, old)
-					fmt.Fprintln(p.UI.Stdout())
-				}()
-			}
+		if _, err := unix.IoctlGetTermios(int(f.Fd()), ioctlReadTermios); err == nil {
+			return p.readTerminalLine(f, true)
 		}
 	}
 	return p.readLine()

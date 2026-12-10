@@ -15,6 +15,7 @@ import (
 	"meow/internal/core/stack/panel"
 	"meow/internal/core/stack/php"
 	"meow/internal/core/stack/site"
+	"meow/internal/core/stack/wp"
 	"meow/internal/core/ui"
 	"meow/internal/core/versions"
 )
@@ -96,11 +97,7 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 		if e.dry {
 			title += " (dry run)"
 		}
-		if e.canRunInstallWizard() {
-			plan, err = e.installWizard(title, upgrade)
-		} else {
-			plan, err = e.installPlain(title, upgrade)
-		}
+		plan, err = e.installPlain(title, upgrade)
 		if err != nil {
 			return err
 		}
@@ -126,7 +123,7 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 	}
 
 	start := time.Now()
-	finished := e.runInstallExecution("Setting up this server", interactive, plan.extras, func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
+	finished := e.runInstallExecution("Setting up this server", func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
 		var run installProgressResult
 		run.result, run.err = e.stack.InstallFreshWithProgress(ctx, plan.core, func(event stack.InstallProgress) {
 			if event.ID == stack.InstallFinalizePhase && event.State == stack.InstallRunning && len(plan.extras) > 0 {
@@ -138,14 +135,12 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 			return run
 		}
 		run.coreComplete = true
-		run.panels, run.err = e.runInstallExtras(ctx, plan.extras, plan.core.PHPVersions[0], report, func(handoff func() error) {
-			run.handoffs = append(run.handoffs, handoff)
-		})
+		run.extras, run.err = e.runInstallExtras(ctx, plan.extras, plan.core.PHPVersions[0], report, true)
 		return run
 	})
-	showPanelNextSteps(e.ui, finished.panels)
+	showPanelNextSteps(e.ui, finished.extras.panels)
 	var handoffErr error
-	for _, handoff := range finished.handoffs {
+	for _, handoff := range finished.extras.handoffs {
 		handoffErr = errors.Join(handoffErr, handoff())
 	}
 	if finished.err != nil {
@@ -169,7 +164,7 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 	if res.DBEngine != "" {
 		next += " --db"
 	}
-	e.ui.Summary(title, installCompletion(res, plan, finished.panels, time.Since(start), next, e.ui.LogPath(), e.dry)...)
+	e.ui.Summary(title, installCompletion(res, plan, finished.extras.panels, time.Since(start), next, e.ui.LogPath(), e.dry)...)
 	if handoffErr != nil {
 		return fmt.Errorf("setup finished; panel credential handoff needs attention: %w", handoffErr)
 	}
@@ -179,7 +174,7 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections) (preparedInstallPlan, error) {
 	var err error
 	profile := "custom"
-	e.prompter.Keyboard = interactive
+	e.prompter.Keyboard = false
 	if interactive || e.getenv("MEOW_INSTALL_PROFILE") != "" {
 		preferred := "web"
 		if e.getenv("MEOW_EDITION") == "full" {
@@ -420,7 +415,8 @@ func (p preparedInstallPlan) review(u *ui.UI) {
 
 type preparedInstallExtra struct {
 	name, siteDomain string
-	presets          map[string]string
+	wordPressAdmin   *wp.AdminOptions
+	laravelScheduler bool
 	panel            *preparedPanel
 }
 
@@ -432,23 +428,6 @@ func (extra preparedInstallExtra) domain() string {
 }
 
 type preparedInstallExtras []preparedInstallExtra
-
-func (p preparedInstallExtras) choices() []stack.PreparedExtra {
-	choices := make([]stack.PreparedExtra, len(p))
-	for i, extra := range p {
-		choices[i] = stack.PreparedExtra{Name: extra.name, Domain: extra.domain()}
-	}
-	return choices
-}
-
-func (p preparedInstallExtras) choice(name, domain string) preparedInstallExtra {
-	for _, extra := range p {
-		if extra.name == name && extra.domain() == domain {
-			return extra
-		}
-	}
-	return preparedInstallExtra{}
-}
 
 func (p preparedInstallExtras) hasPanel() bool {
 	return slices.ContainsFunc(p, func(extra preparedInstallExtra) bool { return extra.panel != nil })
@@ -466,7 +445,6 @@ func (e *cliEnv) prepareInstallExtras(selected []string, dbEngine string, advanc
 	var plan preparedInstallExtras
 	for _, choice := range choices.Choices() {
 		extra := preparedInstallExtra{name: choice.Name}
-		var keys []string
 		switch choice.Name {
 		case "panel":
 			if checkPanelDNS.lookup == nil {
@@ -483,31 +461,26 @@ func (e *cliEnv) prepareInstallExtras(selected []string, dbEngine string, advanc
 			}
 			choices, extra.panel = validated, &opts
 		case "wp":
-			keys = []string{"MEOW_WP_CORE", "MEOW_WP_ADMIN_USER", "MEOW_WP_ADMIN_EMAIL", "MEOW_WP_TITLE", "MEOW_WP_ADMIN_PASSWORD"}
+			user := e.getenv("MEOW_WP_ADMIN_USER")
+			if user != "" || installExtraYes(e.getenv("MEOW_WP_CORE")) {
+				extra.wordPressAdmin = &wp.AdminOptions{
+					User: user, Email: e.getenv("MEOW_WP_ADMIN_EMAIL"),
+					Title: e.getenv("MEOW_WP_TITLE"), Password: e.getenv("MEOW_WP_ADMIN_PASSWORD"),
+				}
+			}
 		case "laravel":
-			keys = []string{"MEOW_LARAVEL_CRON"}
+			extra.laravelScheduler = installExtraYes(e.getenv("MEOW_LARAVEL_CRON"))
 		}
 		if extra.panel == nil {
 			extra.siteDomain = choice.Domain
-		}
-		if len(keys) > 0 {
-			extra.presets = make(map[string]string, len(keys))
-			for _, key := range keys {
-				extra.presets[key] = e.getenv(key)
-			}
 		}
 		plan = append(plan, extra)
 	}
 	return plan, nil
 }
 
-func (extra preparedInstallExtra) prompter(u *ui.UI) *ui.Prompter {
-	return &ui.Prompter{UI: u, Getenv: func(name string) string {
-		if name == "MEOW_YES" {
-			return "1"
-		}
-		return extra.presets[name]
-	}}
+func installExtraYes(value string) bool {
+	return strings.HasPrefix(value, "y") || strings.HasPrefix(value, "Y")
 }
 
 func (p preparedInstallExtras) review(u *ui.UI) {
@@ -548,9 +521,9 @@ func (e *cliEnv) installExtrasOnly() error {
 			return err
 		}
 	}
-	finished := e.runInstallExecution("Setting up optional apps", false, plan, func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
-		_, err := e.runInstallExtras(ctx, plan, phpVersion, report, nil)
-		return installProgressResult{coreComplete: true, err: err}
+	finished := e.runInstallExecution("Setting up optional apps", func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
+		extras, err := e.runInstallExtras(ctx, plan, phpVersion, report, false)
+		return installProgressResult{coreComplete: true, extras: extras, err: err}
 	})
 	if finished.err != nil {
 		return fmt.Errorf("core stack installed; optional setup stopped: %w", finished.err)
@@ -558,71 +531,124 @@ func (e *cliEnv) installExtrasOnly() error {
 	return nil
 }
 
-func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtras, phpVersion string, report func(stack.InstallProgress), deferHandoff func(func() error)) ([]panel.InstallResult, error) {
-	choices := plan.choices()
-	if len(choices) == 0 {
+type installExtrasResult struct {
+	completed []string
+	pending   []string
+	panels    []panel.InstallResult
+	handoffs  []func() error
+}
+
+type installExtraFailure struct {
+	name, domain string
+	cause        error
+}
+
+func (f *installExtraFailure) Error() string {
+	if f.domain != "" {
+		return fmt.Sprintf("install extra %s for %s: %v", f.name, f.domain, f.cause)
+	}
+	return fmt.Sprintf("install extra %s: %v", f.name, f.cause)
+}
+
+func (f *installExtraFailure) Unwrap() error { return f.cause }
+
+func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtras, phpVersion string, report func(stack.InstallProgress), deferHandoff bool) (installExtrasResult, error) {
+	var result installExtrasResult
+	if len(plan) == 0 {
 		e.ui.Info("No extras selected")
-		return nil, nil
+		return result, nil
 	}
 	if e.dry {
-		for _, extra := range choices {
-			if extra.Domain == "" {
-				e.ui.Info("Would install %s", extra.Name)
+		for _, extra := range plan {
+			if domain := extra.domain(); domain != "" {
+				e.ui.Info("Would install %s on %s", extra.name, domain)
 			} else {
-				e.ui.Info("Would install %s on %s", extra.Name, extra.Domain)
+				e.ui.Info("Would install %s", extra.name)
 			}
 		}
-		return nil, nil
+		return result, nil
 	}
-	target := &installExtrasTarget{Stack: e.stack, plan: plan, report: report, deferHandoff: deferHandoff, ui: e.ui}
-	err := stack.RunPreparedExtras(ctx, choices, phpVersion, e.ui, target, report)
-	return target.panelAccess, err
-}
-
-// Prepared optional installs use generated credentials and application defaults
-// unless the operator supplied an explicit environment override.
-type installExtrasTarget struct {
-	*stack.Stack
-	ui           *ui.UI
-	plan         preparedInstallExtras
-	panelAccess  []panel.InstallResult
-	report       func(stack.InstallProgress)
-	deferHandoff func(func() error)
-}
-
-func (t *installExtrasTarget) InstallPanel(ctx context.Context, domain string) error {
-	m := t.Panel()
-	m.DeferAdminHandoff = t.deferHandoff
-	if t.report != nil {
-		m.InstallActivity = func(detail string) {
-			t.report(stack.InstallProgress{ID: "extra:panel", Name: "Installing Control panel for " + domain, Detail: detail, State: stack.InstallRunning})
+	for _, extra := range plan {
+		result.pending = append(result.pending, stack.ExtraLabel(extra.name))
+	}
+	for _, extra := range plan {
+		if err := ctx.Err(); err != nil {
+			return result, err
 		}
+		label := result.pending[0]
+		result.pending = result.pending[1:]
+		domain := extra.domain()
+		if domain != "" {
+			label += " for " + domain
+		}
+		event := stack.InstallProgress{ID: "extra:" + extra.name, Name: "Installing " + label, State: stack.InstallRunning}
+		if len(result.pending) > 0 {
+			event.Next = "Install " + result.pending[0]
+		}
+		report(event)
+
+		var err error
+		if extra.panel != nil {
+			manager := e.stack.Panel()
+			if deferHandoff {
+				manager.DeferAdminHandoff = func(handoff func() error) {
+					result.handoffs = append(result.handoffs, handoff)
+				}
+			}
+			manager.InstallActivity = func(detail string) {
+				report(stack.InstallProgress{ID: event.ID, Name: event.Name, Detail: detail, State: stack.InstallRunning})
+			}
+			var access panel.InstallResult
+			access, err = extra.panel.install(ctx, manager, e.ui)
+			result.panels = append(result.panels, access)
+			if err == nil && access.RetryHTTPS() != "" {
+				report(stack.InstallProgress{ID: "extra:panel:https", Name: "Panel HTTPS pending", State: stack.InstallAttention})
+			}
+		} else {
+			err = extra.install(ctx, e.stack, phpVersion)
+		}
+		event.Next = ""
+		if err != nil {
+			event.State = stack.InstallFailed
+			if errors.Is(err, context.Canceled) {
+				event.State = stack.InstallStopped
+			}
+			report(event)
+			return result, &installExtraFailure{name: extra.name, domain: domain, cause: err}
+		}
+		result.completed = append(result.completed, label)
+		event.State = stack.InstallDone
+		report(event)
 	}
-	result, err := t.plan.choice("panel", domain).panel.install(ctx, m, t.ui)
-	t.panelAccess = append(t.panelAccess, result)
-	if err == nil && result.RetryHTTPS() != "" && t.report != nil {
-		t.report(stack.InstallProgress{ID: "extra:panel:https", Name: "Panel HTTPS pending", State: stack.InstallAttention})
-	}
-	return err
+	return result, nil
 }
 
-func (t installExtrasTarget) InstallWP(ctx context.Context, domain, phpVersion string) error {
-	m := t.WP()
-	m.Prompter = t.plan.choice("wp", domain).prompter(t.ui)
-	m.Getenv = m.Prompter.Getenv
-	_, err := m.Install(ctx, site.AddOptions{Domain: domain, PHP: phpVersion})
-	return err
-}
-
-func (t installExtrasTarget) InstallLaravel(ctx context.Context, domain, phpVersion string) error {
-	m := t.Laravel()
-	m.Prompter = t.plan.choice("laravel", domain).prompter(t.ui)
-	_, err := m.New(ctx, site.AddOptions{Domain: domain, PHP: phpVersion})
-	return err
+func (extra preparedInstallExtra) install(ctx context.Context, s *stack.Stack, phpVersion string) error {
+	switch extra.name {
+	case "pma":
+		return s.PMA().Install(ctx, extra.siteDomain)
+	case "composer":
+		return s.Composer().Install(ctx, phpVersion)
+	case "certbot":
+		return s.Distro.CertbotInstall(ctx)
+	case "wp":
+		m := s.WP()
+		m.Admin = extra.wordPressAdmin
+		m.SkipCoreInstall = m.Admin == nil
+		_, err := m.Install(ctx, site.AddOptions{Domain: extra.siteDomain, PHP: phpVersion})
+		return err
+	case "laravel":
+		m := s.Laravel()
+		m.Schedule = &extra.laravelScheduler
+		_, err := m.New(ctx, site.AddOptions{Domain: extra.siteDomain, PHP: phpVersion})
+		return err
+	default:
+		return fmt.Errorf("unknown optional app %q", extra.name)
+	}
 }
 
 func (e *cliEnv) resumeInstall() error {
-	finished := e.runInstallExecution("Resuming server setup", e.isTTY() && e.getenv("MEOW_YES") != "1", nil, func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
+	finished := e.runInstallExecution("Resuming server setup", func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
 		res, err := e.stack.ResumeInstallWithProgress(ctx, report)
 		return installProgressResult{result: res, err: err}
 	})

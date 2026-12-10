@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"meow/internal/core/sys"
+	"meow/internal/core/ui"
 )
 
 func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
@@ -217,6 +219,87 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 			}
 			if projectPHP != phpCLI {
 				t.Errorf("Laravel project used %q, want %s", projectPHP, phpCLI)
+			}
+		})
+	}
+}
+
+func TestInstallExtrasKeepsOrderAndReportsRemainingChoices(t *testing.T) {
+	for _, dry := range []bool{true, false} {
+		name := "install failure"
+		if dry {
+			name = "preview"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			setupInstalledRoot(t, root)
+			installCalls := 0
+			runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+				if c.Name == "apt-get" && slices.Contains(c.Args, "certbot") {
+					installCalls++
+					if installCalls == 2 {
+						return sys.Result{}, errors.New("fixture package failure")
+					}
+				}
+				return sys.Result{}, nil
+			}}
+			host := testHost(root, map[string]string{"MEOW_EXTRAS": "certbot,certbot,composer"}, false, runner)
+			args := []string{"install", "--extras-only"}
+			if dry {
+				args = append(args, "--dry-run")
+			}
+			code, out, stderr := runWith(host, args...)
+			if dry {
+				if code != 0 || installCalls != 0 || strings.Count(out, "Would install certbot") != 2 ||
+					!strings.Contains(out, "Would install composer") {
+					t.Fatalf("preview made %d install calls and exited %d\n%s\n%s", installCalls, code, out, stderr)
+				}
+				return
+			}
+			if code == 0 || installCalls != 2 || strings.Count(out, "[Running] Installing Certbot") != 2 ||
+				strings.Count(out, "[Done] Installing Certbot") != 1 || !strings.Contains(out, "[Failed] Installing Certbot") ||
+				!strings.Contains(out, "Core stack installed, Certbot") || !strings.Contains(out, "Still pending") ||
+				!strings.Contains(out, "Composer") || strings.Contains(out, "Installing Composer") ||
+				!strings.Contains(out, "sudo env MEOW_EXTRAS=certbot meow install --extras-only") {
+				t.Fatalf("install made %d install calls and exited %d\n%s\n%s", installCalls, code, out, stderr)
+			}
+		})
+	}
+}
+
+func TestPrepareInstallWordPressAdminChoice(t *testing.T) {
+	for _, test := range []struct {
+		name, core, user string
+		enable           bool
+	}{
+		{name: "default skips core setup"},
+		{name: "yes enables defaults", core: "Yes", enable: true},
+		{name: "explicit user enables setup", core: "n", user: "operator", enable: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			const password = "fixture-private-password"
+			settings := map[string]string{
+				"MEOW_WP_DOMAIN": "blog.example.com", "MEOW_WP_CORE": test.core, "MEOW_WP_ADMIN_USER": test.user,
+				"MEOW_WP_ADMIN_EMAIL": "initial@example.com", "MEOW_WP_ADMIN_PASSWORD": password,
+			}
+			var out bytes.Buffer
+			env := cliEnv{getenv: func(key string) string { return settings[key] }, ui: ui.New(ui.Options{Out: &out})}
+			env.prompter = &ui.Prompter{UI: env.ui, Getenv: env.getenv}
+			plan, err := env.prepareInstallExtras([]string{"wp"}, "mariadb", false, panelDNSReview{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings["MEOW_WP_ADMIN_EMAIL"] = "changed@example.com"
+			admin := plan[0].wordPressAdmin
+			if (admin != nil) != test.enable {
+				t.Fatalf("prepared admin presence = %t, want %t", admin != nil, test.enable)
+			}
+			if admin != nil && (admin.User != test.user || admin.Email != "initial@example.com" || admin.Password != password) {
+				t.Fatal("prepared admin did not retain the chosen settings")
+			}
+			plan.review(env.ui)
+			if strings.Contains(out.String(), password) {
+				t.Fatal("review exposed the WordPress password")
 			}
 		})
 	}

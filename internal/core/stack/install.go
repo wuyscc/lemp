@@ -42,9 +42,7 @@ type InstallProgress struct {
 	ID, Name, Detail string
 	Next             string // next milestone when the plan determines it
 	State            InstallProgressState
-	Extra            PreparedExtra // populated for optional install milestones
-	ExtraIndex       int           // position in the optional setup plan when Extra is populated
-	ReadOnly         bool          // the milestone only checks existing state
+	ReadOnly         bool // the milestone only checks existing state
 }
 
 type InstallProgressState string

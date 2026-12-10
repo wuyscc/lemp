@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
 	"meow/internal/core/paneladmin"
 	"meow/internal/core/stack/certbot"
@@ -129,7 +128,7 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 			}
 			_, err = p.AskValidatedSecret("PANEL_ADMIN_PASS_CONFIRM", "Confirm panel admin password", func(repeated string) error {
 				if repeated != password {
-					return errors.New("passwords do not match. Re-enter the confirmation or go back to change the new password")
+					return errors.New("passwords do not match. Re-enter the confirmation")
 				}
 				return nil
 			})
@@ -226,7 +225,6 @@ type panelDNSReview struct {
 // replaying the planner cannot skip answers when DNS changes halfway through.
 // A deliberate review refresh supplies the display observation separately.
 type installPanelDNS struct {
-	mu       sync.Mutex
 	observed map[string][]certbot.DNSPreflight
 	reviewed map[string]certbot.DNSPreflight
 	refresh  func(preparedPanel) preparedPanel
@@ -237,16 +235,11 @@ func (d *installPanelDNS) lookupAttempt(live panelDNSLookup) panelDNSReview {
 	lookup := func(ctx context.Context, domain string) certbot.DNSPreflight {
 		i := visits[domain]
 		visits[domain]++
-		d.mu.Lock()
 		if i < len(d.observed[domain]) {
 			result := d.observed[domain][i]
-			d.mu.Unlock()
 			return result
 		}
-		d.mu.Unlock()
 		result := live(ctx, domain)
-		d.mu.Lock()
-		defer d.mu.Unlock()
 		if ctx.Err() == nil && i == len(d.observed[domain]) {
 			if d.observed == nil {
 				d.observed = make(map[string][]certbot.DNSPreflight)
@@ -258,8 +251,6 @@ func (d *installPanelDNS) lookupAttempt(live panelDNSLookup) panelDNSReview {
 	return panelDNSReview{
 		lookup: lookup,
 		recheck: func(ctx context.Context, domain string) {
-			d.mu.Lock()
-			defer d.mu.Unlock()
 			if ctx.Err() != nil {
 				return
 			}
@@ -275,8 +266,6 @@ func (d *installPanelDNS) recordReview(p preparedPanel) {
 	if p.dns == nil {
 		return
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.reviewed == nil {
 		d.reviewed = make(map[string]certbot.DNSPreflight)
 	}
@@ -284,8 +273,6 @@ func (d *installPanelDNS) recordReview(p preparedPanel) {
 }
 
 func (d *installPanelDNS) applyReview(plan *preparedInstallPlan) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	for i, extra := range plan.extras {
 		if dns, ok := d.reviewed[extra.domain()]; ok && extra.panel != nil && extra.panel.access.NeedsCertificate() {
 			preview := *extra.panel
@@ -314,8 +301,6 @@ func (d *installPanelDNS) refreshReview(plan preparedInstallPlan) preparedInstal
 }
 
 func (d *installPanelDNS) reset() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.observed, d.reviewed = nil, nil
 }
 

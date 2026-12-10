@@ -17,7 +17,7 @@ func TestInstallRecoveryShowsOnlySafeNextSteps(t *testing.T) {
 		name         string
 		coreComplete bool
 		events       []progress
-		extras       []stack.PreparedExtra
+		extras       installExtrasResult
 		err          error
 		want         []string
 		omit         string
@@ -55,34 +55,34 @@ func TestInstallRecoveryShowsOnlySafeNextSteps(t *testing.T) {
 			name:         "optional setup failure",
 			coreComplete: true,
 			events: []progress{
-				{ID: "composer-setup", Name: "Composer milestone", State: stack.InstallDone, Extra: stack.PreparedExtra{Name: "composer"}},
+				{ID: "extra:composer", Name: "Composer milestone", State: stack.InstallDone},
 				{ID: "extra:panel", Name: "Installing Control panel for panel.example.com", State: stack.InstallFailed},
 			},
-			extras: []stack.PreparedExtra{{Name: "composer"}, {Name: "panel", Domain: "panel.example.com"}, {Name: "wp"}},
-			err:    &stack.ExtraFailure{Extra: "panel", Domain: "panel.example.com", Err: errors.New("panel setup failed")},
+			extras: installExtrasResult{completed: []string{"Composer"}, pending: []string{"WordPress"}},
+			err:    &installExtraFailure{name: "panel", domain: "panel.example.com", cause: errors.New("panel setup failed")},
 			want:   []string{"Core stack installed, Composer", "Still pending", "WordPress", "MEOW_PANEL_DOMAIN=panel.example.com meow install --extras-only"},
 			omit:   "--resume",
 		},
 		{
-			name:         "interruption after a skipped choice",
+			name:         "interruption between optional choices",
 			coreComplete: true,
 			events: []progress{
-				{ID: "certbot-setup", State: stack.InstallSkipped, Extra: stack.PreparedExtra{Name: "certbot"}},
-				{ID: "composer-setup", State: stack.InstallDone, Extra: stack.PreparedExtra{Name: "composer"}, ExtraIndex: 1},
+				{ID: "extra:composer", State: stack.InstallDone},
 			},
-			extras: []stack.PreparedExtra{{Name: "certbot"}, {Name: "composer"}, {Name: "wp"}},
+			extras: installExtrasResult{completed: []string{"Composer"}, pending: []string{"WordPress"}},
 			err:    context.Canceled,
 			want:   []string{"Core stack installed, Composer", "Between optional installs", "WordPress"},
 			omit:   "Composer, WordPress",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status := installRunStatus{coreComplete: tc.coreComplete}
+			var status installRunStatus
 			for _, event := range tc.events {
 				status.observe(event)
 			}
 			var out bytes.Buffer
-			status.show(ui.New(ui.Options{Out: &out, LogPath: "/dev/null"}), tc.extras, tc.err, false)
+			status.show(ui.New(ui.Options{Out: &out, LogPath: "/dev/null"}),
+				installProgressResult{coreComplete: tc.coreComplete, extras: tc.extras, err: tc.err}, false)
 			for _, fragment := range append(tc.want, "Install log") {
 				if !strings.Contains(out.String(), fragment) {
 					t.Errorf("missing %q in:\n%s", fragment, out.String())

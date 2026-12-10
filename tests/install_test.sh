@@ -35,7 +35,8 @@ chmod +x "$T/stub/uname"
 run() {
   rm -rf "${T:?}/bin" "${T:?}/tmp"; mkdir "$T/bin" "$T/tmp"
   [ -z "${SEED:-}" ] || echo sentinel >"$T/bin/meow"
-  SEED=
+  [ -z "${SEED_FULL:-}" ] || cp "$T/meow-panel" "$T/bin/meow-panel"
+  SEED= SEED_FULL=
   OUT=$(env PATH="$T/stub:$PATH" FAKE_ARCH=x86_64 MEOW_BASE_URL="file://$T/rel" \
     TMPDIR="$T/tmp" MEOW_BIN_DIR="$T/bin" MEOW_TTY=/nonexistent "$@" 2>&1); RC=$?
 }
@@ -62,16 +63,11 @@ check "c no tty defaults to cli" '[ $RC = 0 ] && has meow && ! has meow-panel'
 
 echo 2 >"$T/tty"
 run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
-check "d tty 2 picks full" '[ $RC = 0 ] && has meow-panel'
-echo 1 >"$T/tty"
-run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
-check "d tty 1 picks cli" '[ $RC = 0 ] && has meow && ! has meow-panel'
-echo full >"$T/tty"
-run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
-check "d tty full picks full" '[ $RC = 0 ] && has meow-panel'
-echo bogus >"$T/tty"
-run MEOW_TTY="$T/tty" "$SH" "$ROOT/install.sh" v
-check "d tty bogus fails" '[ $RC != 0 ] && contains "unknown choice" && [ -z "$(ls -A "$T/bin")" ]'
+check "d fresh install with a tty still downloads CLI" '[ $RC = 0 ] && has meow && ! has meow-panel && contains "Installed cli edition"'
+SEED_FULL=1; run "$SH" "$ROOT/install.sh" v
+check "d rerun preserves full edition" '[ $RC = 0 ] && has meow-panel && contains "Installed full edition"'
+SEED_FULL=1; run MEOW_EDITION=cli "$SH" "$ROOT/install.sh" v
+check "d override downloads CLI on a full install" '[ $RC = 0 ] && has meow-panel && contains "Installed cli edition"'
 
 cp "$T/rel/meowlemp-cli-linux-amd64.tar.gz.sha256" "$T/sha.bak"
 echo "0000000000000000000000000000000000000000000000000000000000000000  meowlemp-cli-linux-amd64.tar.gz" >"$T/rel/meowlemp-cli-linux-amd64.tar.gz.sha256"

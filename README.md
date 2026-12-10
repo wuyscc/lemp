@@ -19,17 +19,9 @@ If your installed version still uses GitLab for updates, run the GitHub installe
 curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo sh
 ```
 
-On a terminal, use Up or Down and Enter to choose an edition. With plain-text input, the script shows this numbered menu:
-
-```
-Choose what to download
-Server setup comes after this download.
-You can add the panel during server setup.
-  1) Command line only (cli)
-  2) Command line + control panel (full)
-```
-
-Press Enter or type `1` for the CLI, or type `2` for the full edition. Without a terminal (CI, cloud-init) and without `MEOW_EDITION`, it installs the CLI edition.
+Fresh installs download the CLI edition. Reruns detect an existing panel binary
+and download the full edition. Set `MEOW_EDITION=cli` or `MEOW_EDITION=full` to
+override detection. You can choose to add the panel during server setup.
 
 The installer downloads the release tarball for your architecture, verifies its `.sha256`, installs the binaries into `/usr/local/bin`, then runs `meow` with any arguments you pass:
 
@@ -50,15 +42,10 @@ legacy versions where available and requires explicit acknowledgement.
 Unattended PHP presets and `meow php install VERSION` use `MEOW_ALLOW_EOL=1`
 for this opt-in.
 
-The review starts on Cancel. Open **Change settings** to edit the plan, or use
-the shortcuts shown in the wizard. The review keeps Install and Cancel visible
-as you page through details. Ctrl+B returns to the previous question and Esc
-cancels. Use `sudo meow install --dry-run` to preview changes.
-
-The wizard restores terminal scrollback before setup runs. The live view shows
-the current operation, elapsed time, last completed milestone, and next planned
-step when known. Press Ctrl+C to stop and wait for setup to finish stopping.
-Limited terminals use numbered and text prompts with plain progress output.
+Setup uses numbered choices and leaves the transcript in scrollback. At review,
+choose **Install**, **Cancel**, or a section to edit. Enter selects **Cancel**
+by default. Press Ctrl+C to stop setup or run `sudo meow install --dry-run`
+to preview changes.
 
 Custom setup and **Edit stack settings** offer OS package upgrades before stack
 installation. The default is Skip. Pass `--upgrade-packages` to opt in from a
@@ -100,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo 
 
 | Variable | Meaning |
 |---|---|
-| `MEOW_EDITION` | `cli` or `full`. Skips the prompt. Any other value is an error. |
+| `MEOW_EDITION` | `cli` or `full`. Overrides automatic edition selection. Any other value is an error. |
 | `MEOW_REF` | Release tag to install. Default: latest. |
 | `MEOW_BASE_URL` | Download base URL. Default: the GitHub release assets. |
 

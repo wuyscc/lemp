@@ -14,9 +14,9 @@ import (
 )
 
 // TestInstallTerminalDriver runs only from the Unix PTY harness. Host commands
-// and repository discovery use local fixtures, even when the wizard applies.
+// and repository discovery use local fixtures, even when the plan applies.
 func TestInstallTerminalDriver(t *testing.T) {
-	mode := os.Getenv("MEOW_TEST_INSTALL_SCREEN")
+	mode := os.Getenv("MEOW_TEST_INSTALL_TRANSCRIPT")
 	if mode == "" {
 		t.Skip("run with tests/installer_pty.py")
 	}
@@ -52,17 +52,27 @@ func TestInstallTerminalDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	switch mode {
-	case "wizard":
+	case "setup":
 		if _, err := env.stack.EnsureDistro(); err != nil {
 			t.Fatal(err)
 		}
-		_, err := env.installWizard("Set up this server", false)
+		_, err := env.installPlain("Set up this server", false)
 		if !errors.Is(err, ui.ErrPromptCancelled) {
 			t.Fatalf("expected cancellation before applying, got %v", err)
 		}
 		fmt.Fprintln(os.Stdout, "Installation cancelled")
+	case "secret":
+		password, err := env.prompter.AskSecret("TEST_PASSWORD", "Panel password")
+		if err != nil || password == "" {
+			t.Fatal("password was not read")
+		}
+		_, err = env.prompter.AskSecret("TEST_CONFIRM_PASSWORD", "Confirm password")
+		if !errors.Is(err, ui.ErrPromptCancelled) {
+			t.Fatalf("expected cancellation while confirming the password, got %v", err)
+		}
+		fmt.Fprintln(os.Stdout, "Password entry cancelled")
 	case "progress":
-		finished := env.runInstallProgress("Setting up this server", true, func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
+		finished := env.runInstallProgress("Setting up this server", func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
 			report(stack.InstallProgress{ID: "core", Name: "Finalizing the core stack", State: stack.InstallDone})
 			report(stack.InstallProgress{ID: "extra:panel", Name: "Installing the control panel", Next: "Install Certbot", State: stack.InstallRunning})
 			env.ui.Info("Starting panel services")

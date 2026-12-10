@@ -140,7 +140,7 @@ class GoPrompts(unittest.TestCase):
         tty.wait()
 
 
-class SetupScreens(unittest.TestCase):
+class SetupTranscript(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         work = tempfile.TemporaryDirectory()
@@ -157,50 +157,54 @@ class SetupScreens(unittest.TestCase):
         tty.resize(columns, rows)
         tty.start(
             [self.driver, "-test.run", "^TestInstallTerminalDriver$"],
-            {"MEOW_TEST_INSTALL_SCREEN": mode, "NO_COLOR": "1"},
+            {"MEOW_TEST_INSTALL_TRANSCRIPT": mode, "NO_COLOR": "1"},
         )
         return tty
 
-    def test_guided_review_opens_php_editor_and_cancels_after_resize(self):
-        tty = self.start("wizard")
-        tty.wait_for(b"What would you like to set up?")
-        tty.send(b"\r")
-        tty.wait_for(b"Default PHP for new sites: 8.4")
-        tty.send(b"p")
+    def test_guided_review_opens_php_editor_and_cancels(self):
+        tty = self.start("setup", columns=40, rows=10)
+        tty.wait_for(b"Choose [1]")
+        tty.send(b"\n")
+        tty.wait_for(b"3) Edit PHP")
+        self.assertIn(b"1) Install", tty.output)
+        self.assertIn(b"2) Cancel", tty.output)
+        tty.send(b"3\n")
         tty.wait_for(b"Which PHP versions should be shown?")
-        tty.send(b"\r")
-        tty.wait_for(b"PHP versions")
-        tty.send(b"\r")
-        tty.resize(40, 10)
-        tty.process.send_signal(signal.SIGWINCH)
-        tty.send(b"\x1b")
+        tty.process.send_signal(signal.SIGINT)
         tty.wait_for(b"Installation cancelled")
-        self.assertNotIn(b"Nginx release track", tty.output)
-        self.assertNotIn(b"\x1b[36m", tty.output)
+        self.assertNotIn(b"\x1b[?1049h", tty.output)
         tty.wait()
 
-    def test_compact_review_groups_settings_and_returns_to_cancel(self):
-        tty = self.start("wizard", columns=40, rows=10)
-        tty.wait_for(b"What would you like to set up?")
-        tty.send(b"\r")
-        tty.wait_for(b"Change settings")
-        self.assertIn(b"PHP 8.4 (default)", tty.output)
-        self.assertIn(b"Install  > Cancel", tty.output)
-        self.assertNotIn(b"Edit PHP", tty.output)
-        tty.send(b"\x1b[B\r")
-        tty.wait_for(b"Back to review")
-        tty.wait_for(b"P  Edit PHP")
-        tty.send(b"\r\r")
+    def test_review_defaults_to_cancel_and_keeps_profile_in_scrollback(self):
+        tty = self.start("setup")
+        tty.wait_for(b"Choose [1]")
+        tty.send(b"\n")
+        tty.wait_for(b"Choose [2]")
+        tty.send(b"\n")
         tty.wait_for(b"Installation cancelled")
+        self.assertIn(b"What would you like to set up?", tty.output)
+        self.assertIn(b"Default PHP for new sites: 8.4", tty.output)
+        tty.wait()
+
+    def test_password_input_is_hidden_and_interrupt_restores_echo(self):
+        tty = self.start("secret")
+        tty.wait_for(b"Panel password")
+        deadline = time.monotonic() + 2
+        while tty.settings()[3] & termios.ECHO:
+            self.assertLess(time.monotonic(), deadline, "password prompt left echo enabled")
+            time.sleep(0.01)
+        tty.send(b"private-pty-password\n")
+        tty.wait_for(b"Confirm password")
+        tty.process.send_signal(signal.SIGINT)
+        tty.wait_for(b"Password entry cancelled")
+        self.assertNotIn(b"private-pty-password", tty.output)
         tty.wait()
 
     def test_inline_progress_reaches_optional_work_and_waits_for_cancel(self):
         tty = self.start("progress")
         tty.wait_for(b"Waiting for the certificate")
-        tty.wait_for(b"Completed  Finalizing the core stack")
-        tty.wait_for(b"Up next  Install Certbot")
-        tty.wait_for(b"Ctrl+C to stop")
-        tty.send(b"\x03")
+        tty.wait_for(b"[Done] Finalizing the core stack")
+        tty.process.send_signal(signal.SIGINT)
         tty.wait_for(b"Worker stopped")
         self.assertIn(b"Finalizing the core stack", tty.output)
         self.assertIn(b"Starting panel services", tty.output)
@@ -227,16 +231,20 @@ class ShellBootstrap(unittest.TestCase):
                 checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
                 archive.with_suffix(".gz.sha256").write_text(f"{checksum}  {archive.name}\n")
 
-    def start(self, term="xterm"):
+    def start(self, term="xterm", existing=False, edition=""):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         tty = Terminal(self)
         binary_dir = Path(work.name) / "bin"
+        if existing:
+            binary_dir.mkdir()
+            (binary_dir / "meow-panel").touch()
         tty.start(
             ["sh", ROOT / "install.sh"],
             {
                 "TERM": term,
                 "MEOW_TTY": os.ttyname(tty.slave),
+                "MEOW_EDITION": edition,
                 "MEOW_BIN_DIR": str(binary_dir),
                 "MEOW_BASE_URL": self.releases.as_uri(),
                 "MEOW_NO_EXEC": "1",
@@ -245,40 +253,22 @@ class ShellBootstrap(unittest.TestCase):
         )
         return tty, binary_dir
 
-    def test_keyboard_selects_edition(self):
-        for keys, full in ((b"\r", False), (b"\x1b[B\r", True), (b"\x1bOB\x1b[A\r", False)):
-            with self.subTest(keys=keys):
-                tty, binary_dir = self.start()
-                tty.wait_for(b"Esc to cancel")
-                tty.send(keys)
+    def test_tty_fresh_install_downloads_cli_without_a_prompt(self):
+        for term in ("xterm", "dumb"):
+            with self.subTest(term=term):
+                tty, binary_dir = self.start(term)
+                tty.wait_for(b"Installed")
                 tty.wait()
                 self.assertTrue((binary_dir / "meow").is_file())
-                self.assertEqual((binary_dir / "meow-panel").is_file(), full)
+                self.assertFalse((binary_dir / "meow-panel").exists())
 
-    def test_escape_and_control_keys_restore_terminal(self):
-        for keys in (b"\x1b", b"\x03", b"\x04"):
-            with self.subTest(keys=keys):
-                tty, binary_dir = self.start()
-                tty.wait_for(b"Esc to cancel")
-                tty.send(keys)
-                tty.wait(130)
-                self.assertFalse(binary_dir.exists())
-
-    def test_signals_restore_terminal(self):
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            with self.subTest(signal=sig):
-                tty, binary_dir = self.start()
-                tty.wait_for(b"Esc to cancel")
-                tty.process.send_signal(sig)
-                tty.wait(128 + sig)
-                self.assertFalse(binary_dir.exists())
-
-    def test_dumb_terminal_uses_numbered_prompt(self):
-        tty, binary_dir = self.start("dumb")
-        tty.wait_for(b"Edition [1]")
-        tty.send(b"2\n")
-        tty.wait()
-        self.assertTrue((binary_dir / "meow-panel").is_file())
+    def test_tty_rerun_detects_full_and_accepts_an_override(self):
+        for edition, expected in (("", b"full"), ("cli", b"cli")):
+            with self.subTest(edition=edition):
+                tty, binary_dir = self.start(existing=True, edition=edition)
+                tty.wait_for(b"Downloading meow " + expected)
+                tty.wait()
+                self.assertTrue((binary_dir / "meow-panel").exists())
 
 
 if __name__ == "__main__":

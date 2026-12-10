@@ -3,6 +3,7 @@ package ui
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -117,4 +118,58 @@ func (t terminalMenuInput) readKey() (menuKey, error) {
 		return menuAccept, nil
 	}
 	return menuUnknown, nil
+}
+
+// readTerminalLine keeps canonical editing and restores echo after cancellation.
+func (p *Prompter) readTerminalLine(file *os.File, secret bool) (string, error) {
+	fd := int(file.Fd())
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
+	if secret {
+		original, err := unix.IoctlGetTermios(fd, ioctlReadTermios)
+		if err != nil {
+			return "", err
+		}
+		mode := *original
+		mode.Lflag &^= unix.ECHO
+		mode.Lflag |= unix.ICANON | unix.ISIG
+		mode.Iflag |= unix.ICRNL
+		if err := unix.IoctlSetTermios(fd, ioctlWriteTermios, &mode); err != nil {
+			return "", err
+		}
+		defer func() {
+			_ = unix.IoctlSetTermios(fd, ioctlWriteTermios, original)
+			fmt.Fprintln(p.UI.Stdout())
+		}()
+	}
+	if p.br == nil {
+		p.br = bufio.NewReader(file)
+	}
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	for {
+		select {
+		case <-signals:
+			return "", ErrPromptCancelled
+		default:
+		}
+		if p.br.Buffered() > 0 {
+			return p.readBufferedLine()
+		}
+		n, err := unix.Poll(fds, promptPollMillis)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if n > 0 {
+			select {
+			case <-signals:
+				return "", ErrPromptCancelled
+			default:
+				return p.readBufferedLine()
+			}
+		}
+	}
 }

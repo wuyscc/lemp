@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
-
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/panel"
@@ -50,14 +48,6 @@ func TestPanelDNSReviewKeepsEditedDomainWhenPlannerReplays(t *testing.T) {
 			case 1:
 				if !strings.Contains(q.Text, "Panel DNS needs changes") || !strings.Contains(q.Text, "A record is 192.0.2.1 but this server is 192.0.2.2") {
 					t.Fatalf("mismatch does not explain the record: %q", q.Text)
-				}
-				wizard := &installWizard{session: &installSession{}, title: "Set up this server"}
-				wizard.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
-				wizard.Update(installPage{question: q})
-				view := wizard.View()
-				assertWizardFrameFits(t, view, 40, 10)
-				if !strings.Contains(view.Content, "192.0.2.2") || !strings.Contains(view.Content, "> Recheck DNS") {
-					t.Fatalf("narrow terminal hid the expected address or action: %q", view.Content)
 				}
 				return []string{"edit"}, nil
 			case 2:

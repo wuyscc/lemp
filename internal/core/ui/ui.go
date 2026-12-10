@@ -51,7 +51,6 @@ type UI struct {
 	stepN     int
 	stepTotal int
 	debugDone bool
-	activity  func(string)
 	mu        sync.Mutex
 }
 
@@ -148,19 +147,6 @@ func (u *UI) Title(s string) {
 
 // StepsTotal sets the step count and resets the counter.
 func (u *UI) StepsTotal(n int) { u.stepTotal, u.stepN = n, 0 }
-
-// RedirectOutput routes console output and command descriptions to a renderer
-// and disables terminal spinners. The caller must have exclusive use of the
-// UI until the returned function restores its output.
-func (u *UI) RedirectOutput(output io.Writer, activity func(string)) func() {
-	out, err, tty, previousActivity := u.o.Out, u.o.Err, u.o.TTY, u.activity
-	u.o.Out, u.o.Err, u.o.TTY = output, output, false
-	u.activity = activity
-	return func() {
-		u.o.Out, u.o.Err, u.o.TTY = out, err, tty
-		u.activity = previousActivity
-	}
-}
 
 // Step prints "[n/N] text".
 func (u *UI) Step(s string) {
@@ -272,9 +258,6 @@ func (u *UI) RunWithDiagnostics(ctx context.Context, desc string, c sys.Cmd) err
 func (u *UI) run(ctx context.Context, desc string, c sys.Cmd, diagnostics bool) error {
 	if u.DrySkip(fmt.Sprintf("%s: %s", desc, c)) {
 		return nil
-	}
-	if u.activity != nil {
-		u.activity(desc)
 	}
 	u.log("INFO %s", desc)
 	u.log("RUN %s", c)

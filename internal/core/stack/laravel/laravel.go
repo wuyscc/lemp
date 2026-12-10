@@ -32,6 +32,7 @@ type Manager struct {
 	Runner   sys.Runner
 	UI       *ui.UI
 	Prompter *ui.Prompter
+	Schedule *bool // set when the scheduler choice was collected before installation
 	Distro   Distro
 	Composer *composer.Manager
 	Sites    *site.Manager
@@ -182,22 +183,24 @@ func (m *Manager) appHook(ctx context.Context, s site.Site) error {
 		u.OK("Wrote the database settings to %s (run php artisan migrate when ready)", envPath)
 	}
 
-	if m.Prompter != nil {
+	schedule := m.Schedule != nil && *m.Schedule
+	if m.Schedule == nil && m.Prompter != nil {
 		ok, err := m.Prompter.AskYN("LARAVEL_CRON", "Add the Laravel scheduler to cron?", false)
 		if err != nil {
 			return err
 		}
-		if ok {
-			runAs := s.User
-			if runAs == "" {
-				runAs = m.webUser()
-			}
-			cronPath, err := siteschedule.At(m.Root).WriteLaravel(s.Domain, runAs, s.Base, m.Distro.PHPCLI(s.PHP))
-			if err != nil {
-				return err
-			}
-			u.OK("Scheduler cron: %s", cronPath)
+		schedule = ok
+	}
+	if schedule {
+		runAs := s.User
+		if runAs == "" {
+			runAs = m.webUser()
 		}
+		cronPath, err := siteschedule.At(m.Root).WriteLaravel(s.Domain, runAs, s.Base, m.Distro.PHPCLI(s.PHP))
+		if err != nil {
+			return err
+		}
+		u.OK("Scheduler cron: %s", cronPath)
 	}
 	return nil
 }

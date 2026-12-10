@@ -61,31 +61,37 @@
 	);
 </script>
 
-<form method="POST" use:enhance novalidate class="grid gap-4 max-w-2xl">
-	<Field id="p-version" label="PHP version" error={$errors.php_version} hint={versionHint}>
-		<NativeSelect id="p-version" class="w-full" bind:value={$form.php_version} aria-invalid={$errors.php_version ? 'true' : undefined} aria-describedby={versionDescribedBy}>
-			<option value="">None (static site)</option>
-			{#each php.versions as v}<option value={v.version}>{v.version}</option>{/each}
-			{#if missing}<option value={site.php_version}>{site.php_version} (not installed)</option>{/if}
-		</NativeSelect>
-	</Field>
-	<div class="grid gap-4 sm:grid-cols-2">
-		<Field id="p-pm" label="Process manager" error={$errors.pm}>
-			<NativeSelect id="p-pm" class="w-full" bind:value={$form.pm}>
-				{#each rules.pms as pm}<option value={pm}>{pm}</option>{/each}
-			</NativeSelect>
-		</Field>
-		<Field id="p-children" label="Max children" error={$errors.max_children} hint="{rules.children.min} to {rules.children.max}.">
-			<Input id="p-children" type="number" inputmode="numeric" bind:value={$form.max_children} aria-invalid={$errors.max_children ? 'true' : undefined} aria-describedby="p-children-hint{$errors.max_children ? ' p-children-err' : ''}" />
-		</Field>
+<form method="POST" use:enhance novalidate class="grid gap-5">
+	<div class="grid gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+		<FieldSet class="gap-4">
+			<FieldLegend variant="label" class="mb-2 font-semibold data-[variant=label]:text-sm">PHP runtime</FieldLegend>
+			<Field id="p-version" label="PHP version" error={$errors.php_version} hint={versionHint}>
+				<NativeSelect id="p-version" class="w-full max-w-xs" bind:value={$form.php_version} aria-invalid={$errors.php_version ? 'true' : undefined} aria-describedby={versionDescribedBy}>
+					<option value="">None (static site)</option>
+					{#each php.versions as v}<option value={v.version}>{v.version}</option>{/each}
+					{#if missing}<option value={site.php_version}>{site.php_version} (not installed)</option>{/if}
+				</NativeSelect>
+			</Field>
+			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+				<Field id="p-pm" label="Process manager" error={$errors.pm}>
+					<NativeSelect id="p-pm" class="w-full" bind:value={$form.pm}>
+						{#each rules.pms as pm}<option value={pm}>{pm}</option>{/each}
+					</NativeSelect>
+				</Field>
+				<Field id="p-children" label="Max children" error={$errors.max_children} hint="{rules.children.min} to {rules.children.max}.">
+					<Input id="p-children" type="number" class="w-full max-w-36 tabular-nums" inputmode="numeric" bind:value={$form.max_children} aria-invalid={$errors.max_children ? 'true' : undefined} aria-describedby="p-children-hint{$errors.max_children ? ' p-children-err' : ''}" />
+				</Field>
+			</div>
+		</FieldSet>
+		<FieldSet class="gap-3">
+			<FieldLegend variant="label" class="mb-2 font-semibold data-[variant=label]:text-sm">Per-site overrides</FieldLegend>
+			<p class="text-xs text-muted-foreground">Leave a field blank to inherit the PHP version setting.</p>
+			<IniFields current={{
+				...php.versions.find((v) => v.version === site.php_version)?.current_ini,
+				...Object.fromEntries(Object.entries(site.ini).map(([k, v]) => [k, `${v}${php.ini_limits[k]?.unit ?? ''}`]))
+			}} bind:ini={$form.ini} errors={$errors.ini as never} limits={php.ini_limits} prefix="p-ini" />
+		</FieldSet>
 	</div>
-	<FieldSet class="gap-3">
-		<FieldLegend variant="label" class="mb-1.5 text-muted-foreground uppercase tracking-[0.14em] data-[variant=label]:text-[10px]">PHP settings for this site</FieldLegend>
-		<IniFields current={{
-            ...php.versions.find((v) => v.version === site.php_version)?.current_ini,
-            ...Object.fromEntries(Object.entries(site.ini).map(([k, v]) => [k, `${v}${php.ini_limits[k]?.unit ?? ''}`]))
-        }} bind:ini={$form.ini} errors={$errors.ini as never} limits={php.ini_limits} prefix="p-ini" />
-	</FieldSet>
 	{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
-	<div><Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Save />Save</Button></div>
+	<div class="border-t pt-4"><Button type="submit" disabled={$submitting} class="text-xs"><Save />Save changes</Button></div>
 </form>

@@ -1,10 +1,12 @@
 import { getMonitoringSettings, getMonitoringStatus, listChannels } from '#lib/api/monitoring.js';
+import { pageRequest } from '#lib/page-request.js';
+import type { PageLoadEvent } from './$types';
 
-export async function load({ fetch }) {
-	const [status, channels, settings] = await Promise.all([
-		getMonitoringStatus(fetch),
-		listChannels(fetch),
-		getMonitoringSettings(fetch)
-	]);
-	return { status, channels, settings };
+export function load({ fetch }: PageLoadEvent) {
+	const settings = pageRequest(getMonitoringSettings(fetch).then((settings) => ({ settings })));
+	return {
+		settings,
+		status: pageRequest(getMonitoringStatus(fetch).then((status) => ({ status }))),
+		channels: pageRequest(listChannels(fetch).then((channels) => ({ channels })))
+	};
 }

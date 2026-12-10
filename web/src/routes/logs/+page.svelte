@@ -5,7 +5,7 @@
 	let { data } = $props();
 </script>
 
-<PageRequest request={data.request} label="Loading log sources" kind="table">
+<PageRequest title="Logs" subtitle="Nginx, site, PHP-FPM, and database logs." request={data.request} label="Loading log sources" kind="log">
 	{#snippet children(result)}
 		<LogViewer data={{ ...data, ...result }} />
 	{/snippet}

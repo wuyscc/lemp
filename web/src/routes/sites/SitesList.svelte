@@ -9,8 +9,10 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { LayoutGrid, List, Plus, Power, Search, Trash2 } from '@lucide/svelte';
+	import { LayoutGrid, List, MoreHorizontal, Plus, Power, Search, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import { readPreference, writePreference } from '#lib/preferences.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -85,7 +87,13 @@
 		return () => { current = false; };
 	});
 
-	let view = $state<'cards' | 'table'>('cards');
+	const viewKey = 'meow-sites-view';
+	let view = $state<'cards' | 'table'>(readPreference(viewKey) === 'table' ? 'table' : 'cards');
+	function setView(value: string) {
+		if (value !== 'cards' && value !== 'table') return;
+		view = value;
+		writePreference(viewKey, value);
+	}
 	let createOpen = $state(false);
 	let toDelete = $state<Site | null>(null);
 	let formError = $state('');
@@ -242,8 +250,8 @@
 
 <svelte:head><title>Sites · meow</title></svelte:head>
 
-<PageHeader title="Sites" subtitle="Nginx virtual hosts with their PHP version and TLS">
-	<Button onclick={openCreate} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Plus />Add site</Button>
+<PageHeader title="Sites" subtitle="Manage sites, PHP versions, and certificates.">
+	<Button onclick={openCreate} class="text-xs"><Plus />Add site</Button>
 </PageHeader>
 
 {#if importable}<ImportSites candidates={importable} />{/if}
@@ -266,6 +274,24 @@
 	{/if}
 {/snippet}
 
+{#snippet siteActions(site: Site)}
+	<DropdownMenu.Root>
+		<DropdownMenu.Trigger aria-label="Actions for {site.domain}"
+			class="inline-flex size-8 shrink-0 items-center justify-center border bg-card hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+			<MoreHorizontal class="size-4" aria-hidden="true" />
+		</DropdownMenu.Trigger>
+		<DropdownMenu.Content align="end">
+			<DropdownMenu.Item disabled={!!toggling[site.id]} onSelect={() => toggleStatus(site)}>
+				<Power class="size-4" />{toggling[site.id] ? 'Saving…' : site.status === 'active' ? 'Disable site' : 'Enable site'}
+			</DropdownMenu.Item>
+			<DropdownMenu.Separator />
+			<DropdownMenu.Item variant="destructive" onSelect={() => (toDelete = site)}>
+				<Trash2 class="size-4" />Delete site
+			</DropdownMenu.Item>
+		</DropdownMenu.Content>
+	</DropdownMenu.Root>
+{/snippet}
+
 <form
 	role="search"
 	class="flex flex-wrap items-end gap-3 pb-4"
@@ -274,30 +300,33 @@
 		go({ q: q.trim() || null });
 	}}
 >
-	<div class="grid min-w-48 flex-1 gap-1.5 sm:max-w-sm">
-		<label for="q" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Search domains</label>
+	<div class="grid min-w-0 basis-full gap-1.5 sm:min-w-48 sm:max-w-sm sm:flex-1">
+		<label for="q" class="text-xs font-medium text-muted-foreground">Search domains</label>
 		<Input id="q" type="search" bind:value={q} placeholder="example.com" autocomplete="off" />
 	</div>
 	<div class="grid gap-1.5">
-		<label for="status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<NativeSelect id="status" class="w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
+		<label for="status" class="text-xs font-medium text-muted-foreground">Status</label>
+		<NativeSelect id="status" class="w-28 sm:w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="active">Active</option>
 			<option value="disabled">Disabled</option>
 		</NativeSelect>
 	</div>
-	<Button type="submit" variant="outline" class="h-9 text-[11px] tracking-[0.14em] uppercase"><Search />Search</Button>
-	<ToggleGroup.Root type="single" aria-label="View mode" bind:value={() => view, (v) => { if (v) view = v as typeof view; }} class="h-9 rounded-none border border-input">
-		<ToggleGroup.Item value="cards" class="h-full gap-1.5 rounded-none px-3 text-[11px] tracking-[0.14em] text-muted-foreground uppercase data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:hover:bg-foreground data-[state=on]:hover:text-background"><LayoutGrid class="size-3.5" />Cards</ToggleGroup.Item>
-		<ToggleGroup.Item value="table" class="h-full gap-1.5 rounded-none px-3 text-[11px] tracking-[0.14em] text-muted-foreground uppercase data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:hover:bg-foreground data-[state=on]:hover:text-background"><List class="size-3.5" />Table</ToggleGroup.Item>
+	<Button type="submit" variant="outline" class="text-xs"><Search />Search</Button>
+	<ToggleGroup.Root type="single" aria-label="View mode" bind:value={() => view, setView} class="h-9 rounded-none border border-input">
+		<ToggleGroup.Item value="cards" class="h-full gap-1.5 rounded-none px-3 text-xs text-muted-foreground data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:hover:bg-foreground data-[state=on]:hover:text-background"><LayoutGrid class="size-3.5" />Cards</ToggleGroup.Item>
+		<ToggleGroup.Item value="table" class="h-full gap-1.5 rounded-none px-3 text-xs text-muted-foreground data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:hover:bg-foreground data-[state=on]:hover:text-background"><List class="size-3.5" />Table</ToggleGroup.Item>
 	</ToggleGroup.Root>
 </form>
 
 {#if data.sites.length === 0}
-	<div class="border bg-card p-8 text-center">
-		{#if data.meta.total > 0 || params.get('q') || params.get('status')}
-			<p class="text-sm">{data.meta.total > 0 ? 'No sites on this page.' : 'No sites match.'}</p>
-			{#if data.meta.total > 0}<Button variant="outline" class="mt-4" onclick={() => go({ page: null })}>First page</Button>{/if}
+	<div class="max-w-xl border bg-card p-5">
+		{#if data.meta.total > 0}
+			<p class="text-sm">No sites on this page.</p>
+			<Button variant="outline" class="mt-3" onclick={() => go({ page: null })}>First page</Button>
+		{:else if params.get('q') || params.get('status')}
+			<p class="text-sm">No sites match your filters.</p>
+			<Button variant="outline" class="mt-3" onclick={() => { q = ''; go({ q: null, status: null }); }}>Clear filters</Button>
 		{:else}
 			<p class="text-sm">No sites yet.</p>
 			<Button onclick={openCreate} class="mt-4 h-9 text-[11px] tracking-[0.14em] uppercase"><Plus />Add site</Button>
@@ -305,47 +334,38 @@
 	</div>
 {:else}
 	{#if view === 'cards'}
-		<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+		<div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),22rem))] gap-3">
 			{#each data.sites as s (s.id)}
-				<div class="flex flex-col border bg-card">
-					<div class="flex items-start justify-between gap-2 border-b p-4">
+				<article class="min-w-0 border bg-card">
+					<div class="flex items-start justify-between gap-2 border-b px-3.5 py-3">
 						<div class="min-w-0">
-							<a href="/sites/{s.id}" class="block truncate font-medium text-primary underline-offset-4 hover:underline">{s.domain}</a>
-							<p class="truncate text-xs text-muted-foreground">{s.root || '/'}</p>
+							<h2 class="text-sm font-semibold">
+								<a href="/sites/{s.id}" class="wrap-anywhere text-primary underline-offset-4 hover:underline">{s.domain}</a>
+							</h2>
+							<div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+								<StatusBadge status={s.status} />
+								{#if s.root && s.root !== '/'}
+									<span class="wrap-anywhere text-xs text-muted-foreground" title="Document root">{s.root}</span>
+								{/if}
+							</div>
 						</div>
-						<StatusBadge status={s.status} />
+						{@render siteActions(s)}
 					</div>
-					<dl class="grid flex-1 gap-2 p-4 text-xs">
+					<dl class="grid gap-2 px-3.5 py-3 text-xs">
 						<div class="flex items-center justify-between gap-2">
-							<dt class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">PHP</dt>
-							<dd>{s.php_version ? `PHP ${s.php_version}` : 'Static'}</dd>
+							<dt class="text-muted-foreground">PHP</dt>
+							<dd>{s.php_version || 'Static'}</dd>
 						</div>
 						<div class="flex items-center justify-between gap-2">
-							<dt class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">SSL</dt>
-							<dd class="flex items-center gap-1.5">
-								{@render certificate(s.domain)}
-							</dd>
+							<dt class="text-muted-foreground">Certificate</dt>
+							<dd class="text-right">{@render certificate(s.domain)}</dd>
 						</div>
 						<div class="flex items-center justify-between gap-2">
-							<dt class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Created</dt>
-							<dd class="text-muted-foreground"><time datetime={s.created_at}>{s.created_at.slice(0, 10)}</time></dd>
+							<dt class="text-muted-foreground">Created</dt>
+							<dd><time datetime={s.created_at}>{s.created_at.slice(0, 10)}</time></dd>
 						</div>
 					</dl>
-					<div class="flex items-center justify-between gap-2 border-t px-4 py-2.5">
-						<Button
-							variant="outline"
-							size="sm"
-							disabled={!!toggling[s.id]}
-							onclick={() => toggleStatus(s)}
-							class="h-8 text-[10px] tracking-[0.12em] uppercase"
-						>
-							<Power class="size-3" />{toggling[s.id] ? 'Saving…' : s.status === 'active' ? 'Disable' : 'Enable'}
-						</Button>
-						<Button variant="outline" size="icon-sm" aria-label="Delete {s.domain}" onclick={() => (toDelete = s)}>
-							<Trash2 />
-						</Button>
-					</div>
-				</div>
+				</article>
 			{/each}
 		</div>
 	{:else}
@@ -364,7 +384,7 @@
 					{#each data.sites as s (s.id)}
 						<Table.Row class="max-md:block max-md:p-3">
 							<Table.Cell class={td}>
-								<a href="/sites/{s.id}" class="font-medium text-primary underline-offset-4 hover:underline">{s.domain}</a>
+								<a href="/sites/{s.id}" class="wrap-anywhere font-medium text-primary underline-offset-4 hover:underline">{s.domain}</a>
 							</Table.Cell>
 							<Table.Cell class={td}>
 								<span class="text-muted-foreground md:hidden">PHP </span>{s.php_version || 'none'}
@@ -375,20 +395,7 @@
 							</Table.Cell>
 							<Table.Cell class={td}>{@render certificate(s.domain)}</Table.Cell>
 							<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-								<span class="inline-flex items-center gap-1">
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={!!toggling[s.id]}
-										onclick={() => toggleStatus(s)}
-										class="h-8 text-[10px] tracking-[0.12em] uppercase"
-									>
-										<Power class="size-3" />{toggling[s.id] ? 'Saving…' : s.status === 'active' ? 'Disable' : 'Enable'}
-									</Button>
-									<Button variant="outline" size="icon-sm" aria-label="Delete {s.domain}" onclick={() => (toDelete = s)}>
-										<Trash2 />
-									</Button>
-								</span>
+								{@render siteActions(s)}
 							</Table.Cell>
 						</Table.Row>
 					{/each}
@@ -396,7 +403,11 @@
 			</Table.Root>
 		</div>
 	{/if}
-	<Pager meta={data.meta} noun="site" ongo={go} />
+	{#if data.meta.total_pages > 1}
+		<Pager meta={data.meta} noun="site" ongo={go} />
+	{:else}
+		<p class="pt-3 text-xs text-muted-foreground">{data.meta.total} {data.meta.total === 1 ? 'site' : 'sites'}</p>
+	{/if}
 {/if}
 
 <DeleteSiteDialog bind:site={toDelete} ondone={() => invalidateAll()} />

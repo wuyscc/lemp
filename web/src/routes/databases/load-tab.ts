@@ -1,15 +1,14 @@
-import { pageRequest } from '#lib/page-request.js';
-import type { PageLoadEvent } from './$types';
+import type { LayoutData } from './$types';
 import { listDatabases, listDbUsers, PER_PAGE, type Database, type DBUser } from '#lib/api/databases.js';
 
-async function getPage({ fetch, url, parent }: PageLoadEvent) {
-	const p = url.searchParams;
-	const tab = p.get('tab') === 'users' ? 'users' : 'databases';
+export async function loadDatabaseTab(
+	pendingRegistry: LayoutData['registry'], tab: 'databases' | 'users', p: URLSearchParams, fetch = globalThis.fetch
+) {
 	const qs = new URLSearchParams({ page: p.get('page') ?? '1', per_page: String(PER_PAGE), sort: p.get('sort') ?? 'name' });
 	if (p.get('q')) qs.set('q', p.get('q')!);
 
 	// Wait for entry/refresh sync before reading the registry. Search and sort reuse the layout data.
-	const registry = await (await parent()).registry;
+	const registry = await pendingRegistry;
 	if (registry.value === null) throw registry.cause;
 	const { info } = registry.value;
 	const empty = {
@@ -27,8 +26,3 @@ async function getPage({ fetch, url, parent }: PageLoadEvent) {
 	]);
 	return { ...empty, users: list.data, options: opts.data, meta: list.meta };
 }
-
-export const load = (event: PageLoadEvent) => ({
-	tab: event.url.searchParams.get('tab') === 'users' ? 'users' : 'databases',
-	request: pageRequest(getPage(event))
-});

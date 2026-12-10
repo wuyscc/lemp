@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { invalidate } from '$app/navigation';
 	import { Plus } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import BackupTargets from '#lib/components/BackupTargets.svelte';
@@ -7,11 +6,15 @@
 	import RunsTab from './RunsTab.svelte';
 	import type { BackupRun } from '#lib/api/backups.js';
 	import type { SystemRules } from '#lib/api/rules.js';
-	import type { PageData } from './$types';
+	import type { TabRequest } from '#lib/tab-request.svelte.js';
+	import type { loadBackupTab } from './load-tab.js';
 
-	let { backup, request, rules, ongo }: {
-		backup: NonNullable<Awaited<PageData['request']>['value']>;
-		request: PageData['request'];
+	type Backup = Awaited<ReturnType<typeof loadBackupTab>>;
+
+	let { backup, source, rules, ongo, params }: {
+		backup: Backup;
+		source: TabRequest<Backup>;
+		params: URLSearchParams;
 		rules: SystemRules;
 		ongo: (changes: Record<string, string | null>) => void;
 	} = $props();
@@ -24,12 +27,13 @@
 	let visible = $state(true);
 	$effect(() => {
 		if (!active || !visible || document.hidden) return;
+		const pending = source;
 		let stopped = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		void request.then((result) => {
+		void pending.request.then((result) => {
 			if (stopped || result.error !== null) return;
 			timer = setTimeout(() => {
-				if (!document.hidden) void invalidate('app:backups');
+				if (!document.hidden && pending === source) void pending.retry();
 			}, 3000);
 		});
 		return () => {
@@ -45,7 +49,7 @@
 	<Button onclick={() => (createOpen = true)} disabled={backup.sites.length === 0} class="mb-3"><Plus />Add job</Button>
 	<JobsTab jobs={backup.jobs} sites={backup.sites} databases={backup.databases} targets={backup.targets} {rules} bind:createOpen />
 {:else if backup.tab === 'runs'}
-	<RunsTab runs={backup.runs} sites={backup.sites} meta={backup.meta} backupRules={rules.backup} {ongo} />
+	<RunsTab runs={backup.runs} sites={backup.sites} meta={backup.meta} backupRules={rules.backup} {ongo} {params} />
 {:else}
 	<BackupTargets targets={backup.targets} rules={rules.backup} />
 {/if}

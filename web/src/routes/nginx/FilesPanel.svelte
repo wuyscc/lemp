@@ -25,7 +25,7 @@
 		oncreate: (name: string) => boolean;
 	} = $props();
 
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
+	const btn = 'text-xs';
 
 	let newName = $state('');
 	let newError = $state('');
@@ -52,19 +52,21 @@
 		{#if files.length === 0}
 			<p class="text-xs text-muted-foreground">No editable nginx files yet.</p>
 		{:else}
-			<ul class="grid gap-px border bg-border" aria-label="nginx files">
+			<ul class="grid max-h-72 gap-px overflow-y-auto border bg-border lg:max-h-[44dvh]" aria-label="nginx files">
 				{#each files as f (f.name)}
 					<li class="bg-card">
 						<button
 							type="button"
 							onclick={() => onopen(f.name)}
 							aria-current={currentName === f.name ? 'true' : undefined}
-							class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-accent aria-[current=true]:bg-accent"
+							class="grid w-full gap-1 border-l-2 border-transparent py-2 pl-2.5 pr-2 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring aria-[current=true]:border-primary aria-[current=true]:bg-accent"
 						>
-							<span class="flex min-w-0 items-center gap-2"><FileText class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /><span class="truncate font-mono">{f.name}</span></span>
-							<span class="shrink-0 text-muted-foreground">{fmtSize(f.size)}</span>
+							<span class="flex min-w-0 items-center gap-2"><FileText class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /><span class="wrap-anywhere font-mono">{f.name}</span></span>
+							<span class="flex flex-wrap gap-x-2 pl-[1.375rem] text-[11px] text-muted-foreground">
+								<span>{fmtSize(f.size)}</span>
+								{#if f.state}<span>{STATE_LABEL[f.state] ?? f.state}</span>{/if}
+							</span>
 						</button>
-						{#if f.state}<p class="px-3 pb-2 text-[10px] tracking-[0.14em] text-muted-foreground uppercase">{STATE_LABEL[f.state] ?? f.state}</p>{/if}
 					</li>
 				{/each}
 			</ul>

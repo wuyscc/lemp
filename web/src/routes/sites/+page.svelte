@@ -5,7 +5,7 @@
 	let { data } = $props();
 </script>
 
-<PageRequest request={data.request} label="Loading sites" kind="cards">
+<PageRequest title="Sites" subtitle="Manage sites, PHP versions, and certificates." request={data.request} label="Loading sites" kind="cards">
 	{#snippet children(result)}
 		<SitesList data={{ ...data, ...result }} />
 	{/snippet}

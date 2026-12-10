@@ -4,12 +4,11 @@ import { createServer } from 'vite';
 
 let server;
 let loadLayout;
-let loadPage;
+let loadDatabaseTab;
 const load = async ({ fetch, url }) => {
 	const layout = loadLayout({ fetch, depends: () => {} });
-	const result = await loadPage({ fetch, url, parent: async () => layout }).request;
-	assert.equal(result.error, null);
-	return result.value;
+	const params = url.searchParams;
+	return loadDatabaseTab(layout.registry, params.get('tab') === 'users' ? 'users' : 'databases', params, fetch);
 };
 
 before(async () => {
@@ -18,7 +17,7 @@ before(async () => {
 		appType: 'custom'
 	});
 	({ load: loadLayout } = await server.ssrLoadModule('/src/routes/databases/+layout.ts'));
-	({ load: loadPage } = await server.ssrLoadModule('/src/routes/databases/+page.ts'));
+	({ loadDatabaseTab } = await server.ssrLoadModule('/src/routes/databases/load-tab.ts'));
 });
 
 after(async () => {
@@ -94,8 +93,8 @@ test('filters and tabs reuse the entry sync result', async () => {
 	};
 	const layout = loadLayout({ fetch, depends: () => {} });
 	for (const query of ['', '?q=existing', '?tab=users', '?tab=users&sort=-name&page=2']) {
-		const result = await loadPage({ fetch, url: new URL('http://localhost/databases' + query), parent: async () => layout }).request;
-		assert.equal(result.error, null);
+		const params = new URLSearchParams(query);
+		await loadDatabaseTab(layout.registry, params.get('tab') === 'users' ? 'users' : 'databases', params, fetch);
 	}
 	assert.equal(syncs, 1);
 });

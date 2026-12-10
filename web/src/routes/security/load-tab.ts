@@ -1,0 +1,53 @@
+import { totpStatus } from '#lib/api/auth.js';
+import type { Meta } from '#lib/api/client.js';
+import {
+	getFail2ban,
+	getFirewall,
+	listAudit,
+	listPasskeys,
+	listSessions,
+	listTokens,
+	PER_PAGE,
+	type ApiToken,
+	type AuditEntry,
+	type Fail2ban,
+	type Firewall,
+	type Passkey,
+	type SessionInfo,
+	type TotpStatus
+} from '#lib/api/security.js';
+
+const orNull = <T>(p: Promise<T>) => p.catch(() => null);
+
+// Every tab's fields are always present (empty for the tabs not shown) so the page needs no narrowing.
+const none = {
+	audit: [] as AuditEntry[],
+	meta: { page: 1, per_page: PER_PAGE, total: 0, total_pages: 0 } as Meta,
+	tokens: [] as ApiToken[],
+	totp: { enabled: false, recovery_remaining: 0 } as TotpStatus,
+	passkeys: [] as Passkey[],
+	sessions: [] as SessionInfo[],
+	fail2ban: null as Fail2ban | null,
+	firewall: null as Firewall | null
+};
+
+export async function loadSecurityTab(tab: 'overview' | 'audit' | 'tokens', p: URLSearchParams, fetch = globalThis.fetch) {
+	if (tab === 'audit') {
+		const qs = new URLSearchParams({ page: p.get('page') ?? '1', per_page: String(PER_PAGE), sort: '-ts' });
+		if (p.get('q')) qs.set('q', p.get('q')!);
+		for (const k of ['user', 'method', 'status', 'from', 'to']) if (p.get(k)) qs.set(`filter[${k}]`, p.get(k)!);
+		const audit = await listAudit(qs.toString(), fetch);
+		return { ...none, tab, audit: audit.data, meta: audit.meta };
+	}
+	if (tab === 'tokens') {
+		return { ...none, tab, tokens: await listTokens(fetch) };
+	}
+	const [totp, passkeys, sessions, fail2ban, firewall] = await Promise.all([
+		totpStatus(fetch),
+		listPasskeys(fetch).catch(() => [] as Passkey[]),
+		listSessions(fetch),
+		orNull(getFail2ban(fetch)),
+		orNull(getFirewall(fetch))
+	]);
+	return { ...none, tab, totp, passkeys, sessions, fail2ban, firewall };
+}

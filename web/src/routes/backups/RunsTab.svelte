@@ -9,7 +9,6 @@
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { invalidate } from '$app/navigation';
-	import { page } from '$app/state';
 	import { RotateCcw, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -40,16 +39,16 @@
 		sites,
 		meta,
 		backupRules,
-		ongo
+		ongo, params
 	}: {
 		runs: BackupRun[];
 		sites: Site[];
 		meta: Meta;
 		backupRules: BackupRules;
+		params: URLSearchParams;
 		ongo: (changes: Record<string, string | null>) => void;
 	} = $props();
 
-	const params = $derived(page.url.searchParams);
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 

@@ -4,14 +4,15 @@
 	import { ModeWatcher, userPrefersMode, setMode } from 'mode-watcher';
 	import { navigating, page } from '$app/state';
 	import { goto, invalidateAll } from '$app/navigation';
-	import { Menu, Sun, Moon, Monitor, LogOut, Palette, Search, Settings, Plus } from '@lucide/svelte';
+	import { Menu, Sun, Moon, Monitor, LogOut, Palette, Search, Settings, Plus, PanelLeftClose, PanelLeftOpen } from '@lucide/svelte';
+	import { Tooltip } from 'bits-ui';
+	import { readPreference, writePreference } from '#lib/preferences.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
-	import LoadingPlaceholder from '#lib/components/LoadingPlaceholder.svelte';
 	import MeowLogo from '#lib/components/MeowLogo.svelte';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { logout as apiLogout } from '#lib/api/auth.js';
-	import { nav, navGroups } from '#lib/nav.js';
+	import { navGroups } from '#lib/nav.js';
 	import { schemes, setScheme, theme } from '#lib/theme.svelte.js';
 	import type { LayoutProps } from './$types';
 	import favicon from '#lib/assets/favicon.svg';
@@ -19,18 +20,21 @@
 	let { data, children }: LayoutProps = $props();
 	let open = $state(false);
 	let searchOpen = $state(false);
+	const sidebarKey = 'meow-sidebar';
+	let collapsed = $state(readPreference(sidebarKey) === 'collapsed');
+	const wideRoutes = new Set(['/nginx', '/logs', '/databases', '/monitoring', '/files', '/services']);
+	const wide = $derived(wideRoutes.has(page.url.pathname));
+
+	function toggleSidebar() {
+		collapsed = !collapsed;
+		writePreference(sidebarKey, collapsed ? 'collapsed' : 'expanded');
+	}
 	$effect(() => {
 		const desktop = matchMedia('(min-width: 64rem)');
 		const closeDrawer = () => { if (desktop.matches) open = false; };
 		desktop.addEventListener('change', closeDrawer);
 		return () => desktop.removeEventListener('change', closeDrawer);
 	});
-	// These pages render their own loading placeholders as soon as their shell mounts.
-	const deferredRoutes = new Set(['/backups', '/certificates', '/databases', '/files', '/logs', '/nginx', '/sites']);
-	const target = $derived(navigating.to?.url.pathname);
-	const pendingRoute = $derived(target && target !== page.url.pathname
-		? nav.find((item) => !deferredRoutes.has(item.href) && activePath(item.href, target))
-		: undefined);
 
 	function activePath(href: string, path: string) {
 		return path === href || (href !== '/' && path.startsWith(href + '/'));
@@ -57,23 +61,52 @@
 </svelte:head>
 <ModeWatcher />
 {#snippet navigation(mobile: boolean)}
-	<nav aria-label="Main" class="grid gap-4 px-3 py-4">
-		{#each navGroups as group}
-			<div class="grid gap-0.5">
-				{#if group.label}
-					<p class="px-3 pb-1 text-xs font-medium text-muted-foreground">{group.label}</p>
-				{/if}
-				{#each group.items as item (item.href)}
-					<a href={item.href}
-						data-sveltekit-preload-data={item.href === '/databases' ? 'off' : undefined}
-						onclick={() => { if (mobile) open = false; }}
-						aria-current={active(item.href) ? 'page' : undefined}
-						class="flex min-h-9 items-center border-l-2 border-transparent px-3 py-1.5 text-sm hover:bg-accent aria-[current=page]:border-primary aria-[current=page]:bg-accent aria-[current=page]:font-semibold">
-						{item.label}
-					</a>
-				{/each}
-			</div>
-		{/each}
+	{@const rail = !mobile && collapsed}
+	{@const linkClass = 'flex min-h-9 items-center gap-2.5 border-l-2 border-transparent py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring aria-[current=page]:border-primary aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-foreground'}
+	<nav aria-label="Main" class="grid gap-4 py-4 {rail ? 'px-1.5' : 'px-3'}">
+		<Tooltip.Provider delayDuration={200}>
+			{#each navGroups as group}
+				<div class="grid gap-0.5">
+					{#if group.label && !rail}
+						<p class="px-3 pb-1 text-xs font-medium text-muted-foreground">{group.label}</p>
+					{:else if rail && group.label}
+						<hr class="mx-2 mb-2 border-border" />
+					{/if}
+					{#each group.items as item (item.href)}
+						{@const Icon = item.icon}
+						{#if rail}
+							<Tooltip.Root>
+								<Tooltip.Trigger>
+									{#snippet child({ props })}
+										<a {...props} type={undefined} href={item.href}
+											aria-label={item.label}
+											aria-current={active(item.href) ? 'page' : undefined}
+											data-sveltekit-preload-data={item.href === '/databases' ? 'off' : undefined}
+											class="{linkClass} justify-center">
+											<Icon class="size-4 shrink-0" aria-hidden="true" />
+										</a>
+									{/snippet}
+								</Tooltip.Trigger>
+								<Tooltip.Portal>
+									<Tooltip.Content role="tooltip" side="right" sideOffset={8} class="z-50 border bg-popover px-2 py-1 text-xs text-popover-foreground">
+										{item.label}
+									</Tooltip.Content>
+								</Tooltip.Portal>
+							</Tooltip.Root>
+						{:else}
+							<a href={item.href}
+								data-sveltekit-preload-data={item.href === '/databases' ? 'off' : undefined}
+								onclick={() => { if (mobile) open = false; }}
+								aria-current={active(item.href) ? 'page' : undefined}
+								class="{linkClass} px-3">
+								<Icon class="size-4 shrink-0" aria-hidden="true" />
+								{item.label}
+							</a>
+						{/if}
+					{/each}
+				</div>
+			{/each}
+		</Tooltip.Provider>
 	</nav>
 {/snippet}
 
@@ -87,6 +120,11 @@
 				{@render navigation(true)}
 			</Dialog.Content>
 		</Dialog.Root>
+		<button type="button" class="{cell} max-lg:hidden focus-visible:outline-2 focus-visible:outline-ring"
+			aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+			aria-controls="desktop-sidebar" aria-expanded={!collapsed} onclick={toggleSidebar}>
+			{#if collapsed}<PanelLeftOpen class="size-4" />{:else}<PanelLeftClose class="size-4" />{/if}
+		</button>
 		<a href="/" class="flex shrink-0 items-center gap-2 pr-2 text-base font-semibold">
 			<MeowLogo class="size-4 text-primary" />meow
 		</a>
@@ -137,20 +175,12 @@
 		{/if}
 	</header>
 	<CommandPalette bind:open={searchOpen} />
-	<div class="mx-auto grid max-w-[1920px] lg:grid-cols-[12rem_minmax(0,1fr)]">
-		<aside class="sticky top-14 hidden h-[calc(100dvh-3.5rem)] overflow-y-auto border-r bg-card lg:block">
+	<div class="grid {collapsed ? 'lg:grid-cols-[56px_minmax(0,1fr)]' : 'lg:grid-cols-[208px_minmax(0,1fr)]'}">
+		<aside id="desktop-sidebar" class="sticky top-14 hidden h-[calc(100dvh-3.5rem)] overflow-y-auto border-r bg-card lg:block">
 			{@render navigation(false)}
 		</aside>
 		<main class="relative min-w-0 px-3 py-5 sm:px-5 lg:px-7 2xl:px-8">
-			{#if pendingRoute}
-				{#key target}
-					<LoadingPlaceholder
-						label={'Loading ' + pendingRoute.label.toLowerCase()}
-						class="absolute inset-x-0 top-0 z-10 min-h-full bg-background px-3 py-5 sm:px-5 lg:px-7 2xl:px-8"
-					/>
-				{/key}
-			{/if}
-			<div inert={!!pendingRoute}>
+			<div class={wide ? undefined : 'max-w-[100rem]'}>
 				{@render children()}
 			</div>
 		</main>

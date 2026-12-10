@@ -4,7 +4,7 @@ import { getPhpInfo } from '#lib/api/php.js';
 import { getSite } from '#lib/api/sites.js';
 
 async function getPage({ fetch, params }: PageLoadEvent) {
-	const php = getPhpInfo(fetch).catch(() => null);
+	const php = pageRequest(getPhpInfo(fetch));
 	return { site: await getSite(params.id, fetch), php };
 }
 

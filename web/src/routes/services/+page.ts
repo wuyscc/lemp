@@ -1,5 +1,9 @@
+import { pageRequest } from '#lib/page-request.js';
+import type { PageLoadEvent } from './$types';
 import { orHelperError } from '#lib/api/client.js';
 import { listServices, type Service } from '#lib/api/system.js';
 
-export const load = ({ fetch }) =>
+const getPage = ({ fetch }: PageLoadEvent) =>
 	orHelperError(async () => ({ services: await listServices(fetch) }), { services: [] as Service[] });
+
+export const load = (event: PageLoadEvent) => ({ request: pageRequest(getPage(event)) });

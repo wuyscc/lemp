@@ -1,24 +1,29 @@
+import {
+	Activity, Archive, Clock, CodeXml, Database, FolderOpen, Globe, LayoutDashboard,
+	Network, ScrollText, Server, Shield, ShieldCheck, Wrench
+} from '@lucide/svelte';
+
 export const navGroups = [
-	{ items: [{ href: '/', label: 'Dashboard' }] },
+	{ items: [{ href: '/', label: 'Dashboard', icon: LayoutDashboard }] },
 	{ label: 'Hosting', items: [
-		{ href: '/sites', label: 'Sites' },
-		{ href: '/certificates', label: 'Certificates' },
-		{ href: '/databases', label: 'Databases' },
-		{ href: '/files', label: 'Files' }
+		{ href: '/sites', label: 'Sites', icon: Globe },
+		{ href: '/certificates', label: 'Certificates', icon: ShieldCheck },
+		{ href: '/databases', label: 'Databases', icon: Database },
+		{ href: '/files', label: 'Files', icon: FolderOpen }
 	] },
 	{ label: 'Server', items: [
-		{ href: '/php', label: 'PHP' },
-		{ href: '/nginx', label: 'Nginx' },
-		{ href: '/services', label: 'Services' },
-		{ href: '/logs', label: 'Logs' }
+		{ href: '/php', label: 'PHP', icon: CodeXml },
+		{ href: '/nginx', label: 'Nginx', icon: Network },
+		{ href: '/services', label: 'Services', icon: Server },
+		{ href: '/logs', label: 'Logs', icon: ScrollText }
 	] },
 	{ label: 'Operations', items: [
-		{ href: '/backups', label: 'Backups' },
-		{ href: '/cron', label: 'Cron' },
-		{ href: '/monitoring', label: 'Monitoring' },
-		{ href: '/tools', label: 'Tools' }
+		{ href: '/backups', label: 'Backups', icon: Archive },
+		{ href: '/cron', label: 'Cron', icon: Clock },
+		{ href: '/monitoring', label: 'Monitoring', icon: Activity },
+		{ href: '/tools', label: 'Tools', icon: Wrench }
 	] },
-	{ items: [{ href: '/security', label: 'Security' }] }
+	{ items: [{ href: '/security', label: 'Security', icon: Shield }] }
 ];
 
 export const nav = navGroups.flatMap((group) => group.items);

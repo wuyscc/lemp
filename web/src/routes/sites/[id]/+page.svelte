@@ -5,8 +5,8 @@
 	let { data, params } = $props();
 </script>
 
-<PageRequest request={data.request} label="Loading site settings" identity={params.id} kind="form">
+<PageRequest title="Site settings" request={data.request} label="Loading site settings" identity={params.id} kind="form">
 	{#snippet children(result)}
-		<SiteSettings data={{ ...data, ...result }} />
+		{#key result.site.id}<SiteSettings data={{ ...data, ...result }} />{/key}
 	{/snippet}
 </PageRequest>

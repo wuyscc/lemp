@@ -27,6 +27,7 @@
 	let setup = $state<TotpSetup | null>(null);
 	let setupError = $state('');
 	const sf = superForm(defaults({ code: '' }, zod4(enableSchema)), {
+		id: 'enable-two-factor',
 		SPA: true,
 		validators: zod4Client(enableSchema),
 		resetForm: false,
@@ -84,6 +85,7 @@
 	let regenOpen = $state(false);
 	let regenError = $state('');
 	const rf = superForm(defaults({ code: '' }, zod4(regenSchema)), {
+		id: 'regenerate-recovery-codes',
 		SPA: true,
 		validators: zod4Client(regenSchema),
 		resetForm: false,

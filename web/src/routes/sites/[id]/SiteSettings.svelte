@@ -1,12 +1,11 @@
 <script lang="ts">
- import * as Alert from '#lib/components/ui/alert/index.js';
- import SegTabs from '#lib/components/SegTabs.svelte';
-	import { page } from '$app/state';
- import LoadingPlaceholder from '#lib/components/LoadingPlaceholder.svelte';
- import NetworkTab from './NetworkTab.svelte';
- import { goto, invalidateAll } from '$app/navigation';
-	import { ChevronLeft } from '@lucide/svelte';
-	import PageHeader from '#lib/components/PageHeader.svelte';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import SegTabs from '#lib/components/SegTabs.svelte';
+	import { localTabs } from '#lib/local-tabs.svelte.js';
+	import PageRequest from '#lib/components/PageRequest.svelte';
+	import NetworkTab from './NetworkTab.svelte';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { ChevronLeft, TriangleAlert } from '@lucide/svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
 	import GeneralTab from './GeneralTab.svelte';
@@ -27,7 +26,8 @@
 		['snippets', 'Snippets'],
 		['files', 'Files']
 	] as const;
-	const tab = $derived(tabs.find(([value]) => value === page.url.searchParams.get('tab'))?.[0] ?? 'general');
+	const selection = localTabs(tabs.map(([value]) => value));
+	const tab = $derived(selection.tab);
 	let status = $state('');
 	let toDelete = $state<Site | null>(null);
 
@@ -35,58 +35,55 @@
 		await invalidateAll();
 		status = 'Saved';
 	}
-	function pick(t: typeof tab) {
-		const url = new URL(page.url.href);
-		if (t === 'general') url.searchParams.delete('tab');
-		else url.searchParams.set('tab', t);
-		status = '';
-		void goto(url, { reset: false });
-	}
 </script>
 
 <svelte:head><title>{data.site.domain} · meow</title></svelte:head>
 
 <a href="/sites" class="mb-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ChevronLeft class="size-3.5" />Sites</a>
-<PageHeader title={data.site.domain} subtitle="PHP {data.site.php_version || 'none'}">
-	<StatusBadge status={data.site.status} />
-</PageHeader>
+<div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+	<h1 class="min-w-0 wrap-anywhere text-2xl font-semibold tracking-tight sm:text-3xl">{data.site.domain}</h1>
+	<div class="flex flex-wrap items-center gap-3 text-xs">
+		<StatusBadge status={data.site.status} />
+		<span class="text-muted-foreground">{data.site.php_version ? 'PHP ' + data.site.php_version : 'Static site'}</span>
+	</div>
+</div>
 
 {#if data.site.imported}
-	<Alert.Root role="status" variant="notice" class="mb-4">
-		Imported from the installer. Its nginx config is unchanged. The first save here re-renders it in the panel's format and replaces any custom
-		nginx directives, redirects or basic auth that config had; check the Redirects & access tab first.
+	<Alert.Root role="status" variant="notice" class="mb-4 max-w-4xl bg-card">
+		<TriangleAlert class="size-4 text-primary" />
+		<div>
+			<p class="font-medium">Imported from the installer</p>
+			<p class="mt-1 max-w-[76ch] text-muted-foreground">
+				The first save replaces any custom Nginx directives, redirects, and basic auth in the imported configuration.
+				<button type="button" onclick={() => selection.select('access')} class="text-primary underline underline-offset-4">Review Redirects &amp; access</button>
+			</p>
+		</div>
 	</Alert.Root>
 {/if}
 
-<div class="border bg-card p-4">
-	<SegTabs tabs={tabs.map(([value, label]) => ({ value, label }))} label="Site settings" bind:value={() => tab, (v) => pick(v as typeof tab)}>
- <div>
-		{#key [data.site.updated_at, data.site.ssl, data.site.http_port, data.site.https_port, tab].join('/')}
-			{#if tab === 'general'}
+<div class="min-w-0 border bg-card p-3 sm:p-4 {tab === 'files' || tab === 'snippets' ? '' : 'max-w-5xl'}">
+	<SegTabs manual tabs={tabs.map(([value, label]) => ({ value, label }))} label="Site settings" bind:value={() => tab, selection.select}>
+		{#snippet panel(section)}
+			{#if section === 'general'}
 				<GeneralTab site={data.site} rules={data.rules!.site} {saved} ondelete={() => (toDelete = data.site)} />
-			{:else if tab === 'network'}
+			{:else if section === 'network'}
 				<NetworkTab site={data.site} {saved} />
-			{:else if tab === 'php'}
-				{#await data.php}
-					<LoadingPlaceholder label="Loading PHP settings" kind="form" />
-				{:then php}
-					{#if php}
+			{:else if section === 'php'}
+				<PageRequest request={data.php} label="Loading PHP settings" kind="form">
+					{#snippet children(php)}
 						<PhpTab site={data.site} {php} rules={data.rules!.php} {saved} />
-					{:else}
-						<Alert.Root variant="destructive">Could not load PHP settings. <button type="button" class="underline" onclick={() => invalidateAll()}>Retry</button></Alert.Root>
-					{/if}
-				{/await}
-			{:else if tab === 'snippets'}
+					{/snippet}
+				</PageRequest>
+			{:else if section === 'snippets' && tab === 'snippets'}
 				<SnippetsTab site={data.site} />
-			{:else if tab === 'files'}
+			{:else if section === 'files' && tab === 'files'}
 				<FileBrowser siteId={data.site.id} domain={data.site.domain} />
-			{:else}
+			{:else if section === 'access'}
 				<AccessTab site={data.site} rules={data.rules!.site} {saved} />
 			{/if}
-		{/key}
-		<p role="status" class="text-xs text-ok not-empty:pt-3">{status}</p>
-	</div>
- </SegTabs>
+		{/snippet}
+	</SegTabs>
+	<p role="status" class="text-xs text-ok not-empty:pt-3">{status}</p>
 </div>
 
 <DeleteSiteDialog bind:site={toDelete} ondone={() => goto('/sites', { invalidateAll: true })} />

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/fail2ban"
 	"meow/internal/core/secrets"
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
@@ -246,6 +247,39 @@ func (s *security) revokeSession(c fiber.Ctx) error {
 
 func (s *security) fail2ban(c fiber.Ctx) error {
 	return callSecurityStatus(c, "fail2ban", s.h.SecurityFail2ban)
+}
+
+func (s *security) changeFail2ban(ban bool) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		args, err := api.Bind[struct {
+			Jail string `json:"jail" validate:"required"`
+			IP   string `json:"ip" validate:"required"`
+		}](c)
+		if err != nil {
+			return err
+		}
+		addr, err := fail2ban.Validate(args.Jail, args.IP)
+		if err != nil {
+			return api.Err(fiber.StatusUnprocessableEntity, "invalid_args", err.Error())
+		}
+		// Only a validated jail and canonical IP enter the audit record.
+		auditActor(c, nil, args.Jail+" "+addr.String())
+		ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
+		defer cancel()
+		if err := s.h.ChangeFail2ban(ctx, rpc.Fail2banChangeArgs{Jail: args.Jail, IP: addr.String(), Ban: ban}); err != nil {
+			var helper *rpc.Error
+			if errors.As(err, &helper) {
+				switch helper.Code {
+				case rpc.CodeInvalidArgs:
+					return api.Err(fiber.StatusUnprocessableEntity, helper.Code, helper.Message)
+				case rpc.CodeExecFailed:
+					return api.Err(fiber.StatusBadGateway, helper.Code, "Fail2ban could not apply the change. Check the service and jail.")
+				}
+			}
+			return helperErr(err)
+		}
+		return api.OK(c, fiber.Map{})
+	}
 }
 
 func (s *security) firewall(c fiber.Ctx) error {

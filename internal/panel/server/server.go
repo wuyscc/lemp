@@ -110,6 +110,8 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/auth/passkeys/:id", sessionOnly, sec.deletePasskey)
 	v1.Get("/security/audit", listAudit(db))
 	v1.Get("/security/fail2ban", sec.fail2ban)
+	v1.Post("/security/fail2ban/ban", sessionOnly, sec.changeFail2ban(true))
+	v1.Post("/security/fail2ban/unban", sessionOnly, sec.changeFail2ban(false))
 	v1.Get("/security/firewall", sec.firewall)
 	v1.Get("/security/tokens", sessionOnly, sec.listTokens)
 	v1.Post("/security/tokens", sessionOnly, sec.createToken)

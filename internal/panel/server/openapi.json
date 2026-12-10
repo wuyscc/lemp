@@ -1252,6 +1252,124 @@
     }
    }
   },
+  "/security/fail2ban/ban": {
+   "post": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Ban an IP in a Fail2ban jail",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "jail",
+         "ip"
+        ],
+        "properties": {
+         "jail": {
+          "type": "string",
+          "maxLength": 64
+         },
+         "ip": {
+          "type": "string",
+          "description": "A single IPv4 or IPv6 address."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/security/fail2ban/unban": {
+   "post": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Unban an IP in a Fail2ban jail",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "jail",
+         "ip"
+        ],
+        "properties": {
+         "jail": {
+          "type": "string",
+          "maxLength": 64
+         },
+         "ip": {
+          "type": "string",
+          "description": "A single IPv4 or IPv6 address."
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
   "/security/firewall": {
    "get": {
     "tags": [

@@ -238,6 +238,7 @@ func TestTokensCannotManageSecurity(t *testing.T) {
 	se := newSiteEnv(t)
 	tok, _ := se.newToken(t, "write", 0)
 	for _, c := range [][2]string{
+		{"POST", "/api/v1/security/fail2ban/ban"}, {"POST", "/api/v1/security/fail2ban/unban"},
 		{"POST", "/api/v1/security/tokens"}, {"GET", "/api/v1/security/tokens"}, {"DELETE", "/api/v1/security/tokens/1"},
 		{"GET", "/api/v1/security/sessions"}, {"DELETE", "/api/v1/security/sessions/1"},
 		{"POST", "/api/v1/auth/password"}, {"POST", "/api/v1/auth/logout"}, {"GET", "/api/v1/auth/2fa"},

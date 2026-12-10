@@ -5,16 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"meow/internal/panel/helper/rpc"
-	"net/netip"
 	"os/exec"
 	"regexp"
-	"strconv"
 	"strings"
-)
 
-// JailRe is the shape of a fail2ban jail name (checked before it reaches argv).
-var JailRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+	"meow/internal/core/fail2ban"
+	"meow/internal/panel/helper/rpc"
+)
 
 func notInstalled(err error) bool {
 	return errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
@@ -24,80 +21,30 @@ func (s *Server) fail2ban(ctx context.Context, raw json.RawMessage) (any, error)
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	res := rpc.Fail2banResult{Jails: []rpc.Jail{}}
-	r, err := s.cfg.Runner.Run(ctx, s.cmd("fail2ban-client", "status"))
+	client := fail2ban.Client{Runner: s.cfg.Runner, Env: helperEnv}
+	status, err := client.Status(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, errf(rpc.CodeTimeout, "fail2ban-client: "+ctx.Err().Error())
-		}
-		res.Installed = !notInstalled(err)
-		return res, nil
+		return nil, errf(rpc.CodeTimeout, err.Error())
 	}
-	res.Installed, res.Running = true, true
-	names := parseJailList(string(r.Stdout))
-	if len(names) > rpc.MaxJails {
-		names, res.Truncated = names[:rpc.MaxJails], true
-	}
-	for _, n := range names {
-		jres, err := s.cfg.Runner.Run(ctx, s.cmd("fail2ban-client", "status", n))
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, errf(rpc.CodeTimeout, "fail2ban-client: "+ctx.Err().Error())
-			}
-			res.Jails = append(res.Jails, rpc.Jail{Name: n, BannedIPs: []string{}})
-			continue
-		}
-		res.Jails = append(res.Jails, parseJail(n, string(jres.Stdout)))
-	}
-	return res, nil
+	return status, nil
 }
 
-// parseJailList reads the "Jail list:" line of `fail2ban-client status`, keeping only valid names.
-func parseJailList(out string) []string {
-	names := []string{}
-	for _, l := range strings.Split(out, "\n") {
-		if _, v, ok := strings.Cut(l, "Jail list:"); ok {
-			for _, n := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
-				if JailRe.MatchString(n) {
-					names = append(names, n)
-				}
-			}
-		}
+func (s *Server) fail2banChange(ctx context.Context, raw json.RawMessage) (any, error) {
+	args, err := decodeArgs[rpc.Fail2banChangeArgs](raw)
+	if err != nil {
+		return nil, err
 	}
-	return names
-}
-
-func parseJail(name, out string) rpc.Jail {
-	j := rpc.Jail{Name: name, BannedIPs: []string{}}
-	for _, l := range strings.Split(out, "\n") {
-		k, v, ok := strings.Cut(l, ":")
-		if !ok {
-			continue
+	client := fail2ban.Client{Runner: s.cfg.Runner, Env: helperEnv}
+	if err := client.Change(ctx, args.Jail, args.IP, args.Ban); err != nil {
+		code := rpc.CodeExecFailed
+		if errors.Is(err, fail2ban.ErrInvalid) {
+			code = rpc.CodeInvalidArgs
+		} else if ctx.Err() != nil {
+			code = rpc.CodeTimeout
 		}
-		k, v = strings.TrimLeft(k, "|`- \t"), strings.TrimSpace(v)
-		switch k {
-		case "Currently failed":
-			j.CurrentlyFailed, _ = strconv.Atoi(v)
-		case "Total failed":
-			j.TotalFailed, _ = strconv.Atoi(v)
-		case "Currently banned":
-			j.CurrentlyBanned, _ = strconv.Atoi(v)
-		case "Total banned":
-			j.TotalBanned, _ = strconv.Atoi(v)
-		case "Banned IP list":
-			for _, f := range strings.Fields(v) {
-				if _, err := netip.ParseAddr(f); err != nil {
-					continue
-				}
-				if len(j.BannedIPs) == rpc.MaxBannedIPs {
-					j.IPsTruncated = true
-					break
-				}
-				j.BannedIPs = append(j.BannedIPs, f)
-			}
-		}
+		return nil, errf(code, err.Error())
 	}
-	return j
+	return struct{}{}, nil
 }
 
 func (s *Server) firewall(ctx context.Context, raw json.RawMessage) (any, error) {

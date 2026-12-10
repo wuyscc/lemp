@@ -284,6 +284,7 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionSecurityFail2ban: s.fail2ban,
 		rpc.ActionSecurityFirewall: s.firewall,
 
+		rpc.ActionFail2banChange:   s.fail2banChange,
 		rpc.ActionToolsRun:    s.toolsRun,
 		rpc.ActionToolsStatus: s.toolsStatus,
 		rpc.ActionToolsList:   s.toolsList,

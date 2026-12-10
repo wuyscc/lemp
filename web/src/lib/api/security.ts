@@ -100,3 +100,6 @@ export const finishPasskeyRegister = (
 	f: typeof fetch = fetch
 ) => api<Passkey>('POST', 'auth/passkeys/register/finish', body, f);
 export const deletePasskey = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `auth/passkeys/${id}`, undefined, f);
+
+export const changeFail2ban = (action: 'ban' | 'unban', jail: string, ip: string) =>
+	api<void>('POST', `security/fail2ban/${action}`, { jail, ip });

@@ -322,6 +322,10 @@ func (c *Client) SecurityFirewall(ctx context.Context) (FirewallResult, error) {
 
 func (c *Client) ToolsList(ctx context.Context) (ToolListResult, error) {
 	return callResult[ToolListResult](ctx, c, ActionToolsList, struct{}{})
+func (c *Client) ChangeFail2ban(ctx context.Context, args Fail2banChangeArgs) error {
+	return c.Call(ctx, ActionFail2banChange, args, nil)
+}
+
 }
 
 func (c *Client) ToolsRun(ctx context.Context, args ToolRunArgs) (ToolRunResult, error) {

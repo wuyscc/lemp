@@ -1,6 +1,8 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { invalidateAll } from '$app/navigation';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Panel from '#lib/components/Panel.svelte';
@@ -8,7 +10,7 @@
 	import TwoFactorCard from '#lib/components/TwoFactorCard.svelte';
 	import { requestError } from '#lib/errors.js';
 	import { stamp } from '#lib/api/backups.js';
-	import { revokeSession as apiRevokeSession, type Fail2ban, type Firewall, type SessionInfo, type TotpStatus } from '#lib/api/security.js';
+	import { changeFail2ban, revokeSession as apiRevokeSession, type Fail2ban, type Firewall, type SessionInfo, type TotpStatus } from '#lib/api/security.js';
 
 	let {
 		totp,
@@ -23,6 +25,24 @@
 	} = $props();
 
 	let actionError = $state('');
+	let banError = $state('');
+	let banBusy = $state(false);
+	let jail = $state('');
+	let ip = $state('');
+
+	async function change(action: 'ban' | 'unban', name: string, address: string) {
+		if (banBusy) return;
+		banBusy = true;
+		banError = '';
+		try {
+			await changeFail2ban(action, name, address.trim());
+			await invalidateAll();
+		} catch (e) {
+			banError = requestError(e);
+		} finally {
+			banBusy = false;
+		}
+	}
 
 	async function revokeSession(s: SessionInfo) {
 		actionError = '';
@@ -65,6 +85,20 @@
 		{:else if fail2ban.jails.length === 0}
 			<p class="text-xs text-muted-foreground">No jails configured.</p>
 		{:else}
+			{#if banError}<Alert.Root variant="destructive" class="mb-3">{banError}</Alert.Root>{/if}
+			<div class="mb-4 grid gap-2">
+				<label for="fail2ban-jail" class="text-sm">Jail</label>
+				<NativeSelect id="fail2ban-jail" bind:value={jail}>
+					<option value="">Select a jail</option>
+					{#each fail2ban.jails as j (j.name)}<option value={j.name}>{j.name}</option>{/each}
+				</NativeSelect>
+				<label for="fail2ban-ip" class="text-sm">IP address</label>
+				<Input id="fail2ban-ip" bind:value={ip} spellcheck="false" />
+				<div class="flex gap-2">
+					<Button type="button" size="sm" variant="outline" disabled={banBusy || !jail || !ip.trim()} onclick={() => change('ban', jail, ip)}>Ban IP</Button>
+					<Button type="button" size="sm" variant="outline" disabled={banBusy || !jail || !ip.trim()} onclick={() => change('unban', jail, ip)}>Unban IP</Button>
+				</div>
+			</div>
 			<ul class="grid gap-3 text-sm">
 				{#each fail2ban.jails as j (j.name)}
 					<li>
@@ -74,7 +108,12 @@
 						</div>
 						{#if j.banned_ips.length > 0}
 							<p class="mt-1 flex flex-wrap gap-1">
-								{#each j.banned_ips as ip}<Chip>{ip}</Chip>{/each}
+								{#each j.banned_ips as address}
+									<Button type="button" size="sm" variant="outline" disabled={banBusy}
+										aria-label={`Unban ${address} from ${j.name}`} onclick={() => change('unban', j.name, address)}>
+										{address}<span aria-hidden="true">×</span>
+									</Button>
+								{/each}
 								{#if j.ips_truncated}<span class="text-xs text-muted-foreground">and more</span>{/if}
 							</p>
 						{/if}

@@ -1,29 +1,20 @@
 package rpc
 
-// Caps keep a response small however large the host's ban list or ruleset is.
+import "meow/internal/core/fail2ban"
+
 const (
-	MaxJails        = 50
-	MaxBannedIPs    = 100
+	MaxJails        = fail2ban.MaxJails
+	MaxBannedIPs    = fail2ban.MaxBannedIPs
 	MaxFirewallList = 100
 )
 
-type Jail struct {
-	Name            string   `json:"name"`
-	CurrentlyFailed int      `json:"currently_failed"`
-	TotalFailed     int      `json:"total_failed"`
-	CurrentlyBanned int      `json:"currently_banned"`
-	TotalBanned     int      `json:"total_banned"`
-	BannedIPs       []string `json:"banned_ips"`
-	IPsTruncated    bool     `json:"ips_truncated"` // BannedIPs holds only the first MaxBannedIPs
-}
+type Jail = fail2ban.Jail
+type Fail2banResult = fail2ban.Status
 
-// Fail2banResult: Installed false = no fail2ban-client; Running false = installed
-// but the server did not answer.
-type Fail2banResult struct {
-	Installed bool   `json:"installed"`
-	Running   bool   `json:"running"`
-	Jails     []Jail `json:"jails"`
-	Truncated bool   `json:"truncated"` // more than MaxJails jails exist
+type Fail2banChangeArgs struct {
+	Jail string `json:"jail"`
+	IP   string `json:"ip"`
+	Ban  bool   `json:"ban"`
 }
 
 // FirewallBackend is one firewall implementation. Ports and Services are

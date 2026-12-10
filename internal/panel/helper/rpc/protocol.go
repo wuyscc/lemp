@@ -95,6 +95,7 @@ const (
 	ActionSecurityFail2ban = "security.fail2ban"
 	ActionSecurityFirewall = "security.firewall"
 )
+	ActionFail2banChange   = "security.fail2ban.change"
 
 // Error codes returned in Response.Error.Code.
 const (

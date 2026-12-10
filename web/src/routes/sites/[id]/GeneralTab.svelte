@@ -38,7 +38,7 @@
 	});
 </script>
 
-<form method="POST" use:enhance novalidate class="grid gap-4 max-w-2xl">
+<form method="POST" use:enhance novalidate class="grid gap-4 xl:grid-cols-2">
 	<Field id="g-domain" label="Domain" hint="The domain cannot be changed.">
 		<Input id="g-domain" value={site.domain} readonly aria-describedby="g-domain-hint" />
 	</Field>
@@ -71,8 +71,8 @@
 			<Input id="g-mpath" bind:value={$form.monitor_path} autocomplete="off" spellcheck="false" aria-invalid={$errors.monitor_path ? 'true' : undefined} aria-describedby="g-mpath-hint{$errors.monitor_path ? ' g-mpath-err' : ''}" />
 		</Field>
 	{/if}
-	{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
-	<div class="flex flex-wrap items-center justify-between gap-3">
+	{#if formError}<Alert.Root variant="destructive" class="xl:col-span-2">{formError}</Alert.Root>{/if}
+	<div class="flex flex-wrap items-center justify-between gap-3 xl:col-span-2">
 		<Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Save />Save</Button>
 		<Button variant="outline" onclick={ondelete} class="h-9 text-[11px] tracking-[0.14em] text-destructive uppercase"><Trash2 />Delete site</Button>
 	</div>

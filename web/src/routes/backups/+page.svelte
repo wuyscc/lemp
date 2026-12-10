@@ -18,8 +18,8 @@
 
 <SegTabs manual label="Backups" tabs={[{ value: 'jobs', label: 'Jobs' }, { value: 'runs', label: 'Runs' }, { value: 'targets', label: 'Targets' }]} bind:value={() => tabs.tab, tabs.select}>
 	<PageRequest {...backupData.source} label={'Loading backup ' + tabs.tab}>
-		{#snippet children(backup)}
-			<BackupTab {backup} source={backupData.source} rules={data.rules!} params={tabs.params} ongo={tabs.update} />
+		{#snippet children(backup, request)}
+			<BackupTab {backup} {request} refresh={backupData.retry} rules={data.rules!} params={tabs.params} ongo={tabs.update} />
 		{/snippet}
 	</PageRequest>
 </SegTabs>

@@ -61,7 +61,7 @@
 	</Alert.Root>
 {/if}
 
-<div class="min-w-0 border bg-card p-3 sm:p-4 {tab === 'files' || tab === 'snippets' ? '' : 'max-w-5xl'}">
+<div class="min-w-0 border bg-card p-3 sm:p-4">
 	<SegTabs manual tabs={tabs.map(([value, label]) => ({ value, label }))} label="Site settings" bind:value={() => tab, selection.select}>
 		{#snippet panel(section)}
 			{#if section === 'general'}

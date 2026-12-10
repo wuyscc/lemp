@@ -42,7 +42,7 @@
 	});
 </script>
 
-<form method="POST" use:enhance novalidate class="grid gap-6 max-w-2xl">
+<form method="POST" use:enhance novalidate class="grid gap-6">
 	<RedirectsEditor bind:redirects={$form.redirects} maxRedirects={rules.max_redirects} errors={$errors.redirects as never} prefix="r" />
 	<AuthFields bind:enabled={$form.auth_enabled} bind:user={$form.auth_user} bind:password={$form.auth_password} errors={$errors} hadAuth={site.basic_auth !== null} prefix="a" />
 	{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}

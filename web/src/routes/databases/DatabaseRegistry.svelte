@@ -11,6 +11,8 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PageRequest from '#lib/components/PageRequest.svelte';
 	import { localTabs } from '#lib/local-tabs.svelte.js';
+	import { pageRequest } from '#lib/page-request.js';
+	import { requestState } from '#lib/request-state.svelte.js';
 	import { tabRequest } from '#lib/tab-request.svelte.js';
 	import DatabasesTab from './DatabasesTab.svelte';
 	import UsersTab from './UsersTab.svelte';
@@ -34,21 +36,16 @@
 	const toggleSort = (f: string) => tabs.update({ sort: sort === f ? `-${f}` : f === 'name' && sort === `-${f}` ? null : f });
 	const list = tabRequest(tabs, 'app:database-registry', () => registry,
 		(tab, params, inventory) => loadDatabaseTab(inventory, tab, params));
-	let engine = $state<string>();
-	let syncing = $state(true);
+	const inventory = requestState(() => ({
+		request: pageRequest(registry.then(({ value, cause }) => {
+			if (value === null) throw cause;
+			return value;
+		}))
+	}));
+	const engine = $derived(inventory.value?.info.engine);
+	const syncing = $derived(!inventory.result);
 	$effect(() => {
-		const pending = registry;
-		let active = true;
-		syncing = true;
-		void pending.then(({ value }) => {
-			if (!active || pending !== registry) return;
-			if (value) engine = value.info.engine;
-			syncing = false;
-		});
-		return () => { active = false; };
-	});
-	$effect(() => {
-		if (!engine || !page.url.searchParams.has('add')) return;
+		if (!engine || syncing || !page.url.searchParams.has('add')) return;
 		untrack(() => {
 			const url = new URL(page.url.href);
 			url.searchParams.delete('add');

@@ -2,6 +2,7 @@
 	import { invalidateAll } from '$app/navigation';
 	import type { Snippet } from 'svelte';
 	import type { PageRequest } from '#lib/page-request.js';
+	import { requestState, type RequestState } from '#lib/request-state.svelte.js';
 	import LoadingPlaceholder, { type LoadingKind } from './LoadingPlaceholder.svelte';
 	import PageHeader from './PageHeader.svelte';
 	import RetryMessage from './RetryMessage.svelte';
@@ -16,40 +17,18 @@
 		retry?: () => void;
 		title?: string;
 		subtitle?: string;
-		children: Snippet<[T]>;
+		children: Snippet<[T, RequestState<T>]>;
 	} = $props();
 
-	let loaded = $state.raw<{ identity: string; value: T }>();
-	let settled = $state.raw<{ request: PageRequest<T>; identity: string; error: string | null }>();
-	let slow = $state(false);
-	const shown = $derived(loaded?.identity === identity ? loaded : undefined);
-	const complete = $derived(settled?.request === request && settled.identity === identity);
-	const error = $derived(complete ? settled?.error : undefined);
-
-	$effect(() => {
-		const pending = request;
-		const selection = identity;
-		let current = true;
-		const isCurrent = () => current && pending === request && selection === identity;
-		slow = false;
-		const timer = setTimeout(() => {
-			if (isCurrent()) slow = true;
-		}, 150);
-		void pending.then((result) => {
-			clearTimeout(timer);
-			if (!isCurrent()) return;
-			if (result.ok) loaded = { identity: selection, value: result.value };
-			settled = { request: pending, identity: selection, error: result.error };
-		});
-		return () => { current = false; clearTimeout(timer); };
-	});
+	const state = requestState(() => ({ request, identity }));
+	const error = $derived(state.result?.error);
 </script>
 
-{#if !shown && title}<PageHeader {title} {subtitle} />{/if}
+{#if !state.value && title}<PageHeader {title} {subtitle} />{/if}
 {#if error}<RetryMessage message={error} {retry} />{/if}
-{#if shown}
-	{#if !complete && slow}<p role="status" class="mb-2 text-xs text-muted-foreground">Updating…</p>{/if}
-	<div aria-busy={!complete}>{@render children(shown.value)}</div>
+{#if state.value}
+	{#if state.refreshing}<p role="status" class="mb-2 text-xs text-muted-foreground">Updating…</p>{/if}
+	<div aria-busy={!state.result}>{@render children(state.value, state)}</div>
 {:else if !error}
 	{#key identity}<LoadingPlaceholder {label} {kind} />{/key}
 {/if}

@@ -40,9 +40,9 @@
 </script>
 
 <Panel title="Thresholds and timing">
-	<form method="POST" use:enhance novalidate class="grid max-w-xl gap-4">
+	<form method="POST" use:enhance novalidate class="grid gap-4">
 		<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.enabled} />Run checks</label>
-		<div class="grid items-start gap-4 sm:grid-cols-2">
+		<div class="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
 			<Field id="s-interval" label="Check interval (seconds)" error={$errors.interval_seconds} hint="30 to 3600.">
 				<Input id="s-interval" type="number" bind:value={$form.interval_seconds} aria-invalid={$errors.interval_seconds ? 'true' : undefined} />
 			</Field>

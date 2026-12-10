@@ -6,14 +6,15 @@
 	import RunsTab from './RunsTab.svelte';
 	import type { BackupRun } from '#lib/api/backups.js';
 	import type { SystemRules } from '#lib/api/rules.js';
-	import type { TabRequest } from '#lib/tab-request.svelte.js';
+	import type { RequestState } from '#lib/request-state.svelte.js';
 	import type { loadBackupTab } from './load-tab.js';
 
 	type Backup = Awaited<ReturnType<typeof loadBackupTab>>;
 
-	let { backup, source, rules, ongo, params }: {
+	let { backup, request, refresh, rules, ongo, params }: {
 		backup: Backup;
-		source: TabRequest<Backup>;
+		request: RequestState<Backup>;
+		refresh: () => Promise<void>;
 		params: URLSearchParams;
 		rules: SystemRules;
 		ongo: (changes: Record<string, string | null>) => void;
@@ -22,24 +23,18 @@
 
 	const inProgress = (run: BackupRun | undefined | null) =>
 		run?.status === 'running' || run?.restore_status === 'running' || run?.remote_status === 'running';
-	const active = $derived(backup.tab === 'runs' ? backup.runs.some(inProgress)
-		: backup.tab === 'jobs' && backup.jobs.some((job) => inProgress(job.last_run)));
 	let visible = $state(true);
 	$effect(() => {
-		if (!active || !visible || document.hidden) return;
-		const pending = source;
-		let stopped = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		void pending.request.then((result) => {
-			if (stopped || result.error !== null) return;
-			timer = setTimeout(() => {
-				if (!document.hidden && pending === source) void pending.retry();
-			}, 3000);
-		});
-		return () => {
-			stopped = true;
-			clearTimeout(timer);
-		};
+		const result = request.result;
+		if (!result?.ok || !visible || document.hidden) return;
+		const current = result.value;
+		const active = current.tab === 'runs' ? current.runs.some(inProgress)
+			: current.tab === 'jobs' && current.jobs.some((job) => inProgress(job.last_run));
+		if (!active) return;
+		const timer = setTimeout(() => {
+			if (!document.hidden && request.result === result) void refresh();
+		}, 3000);
+		return () => clearTimeout(timer);
 	});
 </script>
 

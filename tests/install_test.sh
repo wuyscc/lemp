@@ -36,7 +36,8 @@ run() {
   rm -rf "${T:?}/bin" "${T:?}/tmp"; mkdir "$T/bin" "$T/tmp"
   [ -z "${SEED:-}" ] || echo sentinel >"$T/bin/meow"
   [ -z "${SEED_FULL:-}" ] || cp "$T/meow-panel" "$T/bin/meow-panel"
-  SEED= SEED_FULL=
+  SEED=''
+  SEED_FULL=''
   OUT=$(env PATH="$T/stub:$PATH" FAKE_ARCH=x86_64 MEOW_BASE_URL="file://$T/rel" \
     TMPDIR="$T/tmp" MEOW_BIN_DIR="$T/bin" MEOW_TTY=/nonexistent "$@" 2>&1); RC=$?
 }

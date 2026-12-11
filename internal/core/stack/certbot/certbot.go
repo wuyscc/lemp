@@ -246,10 +246,8 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 		return nil
 	}
 
-	if m.State.Get("acme_email") == "" {
-		if err := m.State.Set("acme_email", email); err != nil {
-			return &PostIssuanceError{Err: fmt.Errorf("saving ACME contact: %w", err)}
-		}
+	if _, err := m.State.SetIfUnset("acme_email", email); err != nil {
+		return &PostIssuanceError{Err: fmt.Errorf("saving ACME contact: %w", err)}
 	}
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
 		return &PostIssuanceError{Err: fmt.Errorf("creating renewal hook directory: %w", err)}

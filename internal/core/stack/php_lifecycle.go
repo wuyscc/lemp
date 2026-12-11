@@ -60,16 +60,53 @@ func (s *Stack) ListPHP(ctx context.Context) ([]PHPStatus, error) {
 	return out, nil
 }
 
-func (s *Stack) savePHPList(phps []state.PHP) error {
-	if err := s.opts.State.UpdatePHP(s.Env, phps); err != nil {
-		return err
-	}
-	loaded, err := s.opts.State.LoadEnv()
+// updatePHPList applies edit to the PHP list freshly read from env.json under
+// the state lock and refreshes s.Env, so a stale s.Env never overwrites a
+// change made by another process.
+func (s *Stack) updatePHPList(edit func([]state.PHP) ([]state.PHP, error)) error {
+	env, err := s.opts.State.UpdatePHPList(edit)
 	if err != nil {
 		return err
 	}
-	s.Env = loaded
+	s.Env = env
 	return nil
+}
+
+// recordPHPInstalled appends ver to env.json unless it is already listed.
+func (s *Stack) recordPHPInstalled(ver string) error {
+	entry := s.phpEntry(ver)
+	return s.updatePHPList(func(phps []state.PHP) ([]state.PHP, error) {
+		for _, p := range phps {
+			if p.Ver == ver {
+				return phps, nil
+			}
+		}
+		return append(phps, entry), nil
+	})
+}
+
+// recordPHPRemoved drops ver from env.json, refusing when the fresh list
+// would be left empty.
+func (s *Stack) recordPHPRemoved(ver string) error {
+	return s.updatePHPList(func(phps []state.PHP) ([]state.PHP, error) {
+		remaining := make([]state.PHP, 0, len(phps))
+		for _, p := range phps {
+			if p.Ver != ver {
+				remaining = append(remaining, p)
+			}
+		}
+		if len(remaining) == len(phps) {
+			return phps, nil
+		}
+		if len(remaining) == 0 {
+			return nil, onlyPHPError(ver)
+		}
+		return remaining, nil
+	})
+}
+
+func onlyPHPError(ver string) error {
+	return fmt.Errorf("cannot remove PHP %s: it is the only installed PHP version", ver)
 }
 
 // PHPInstallOptions configures installation of an additional PHP version.
@@ -102,8 +139,7 @@ func (s *Stack) InstallPHP(ctx context.Context, ver string, opts PHPInstallOptio
 	if opts.DryRun {
 		return nil
 	}
-	phps := append(append([]state.PHP{}, s.Env.PHP...), s.phpEntry(ver))
-	if err := s.savePHPList(phps); err != nil {
+	if err := s.recordPHPInstalled(ver); err != nil {
 		return err
 	}
 	if opts.TuneRole == "" {
@@ -135,7 +171,7 @@ func (s *Stack) RemovePHP(ctx context.Context, ver string, force, dry bool) erro
 		return fmt.Errorf("PHP %s is not installed", ver)
 	}
 	if len(s.Env.PHP) <= 1 {
-		return fmt.Errorf("cannot remove PHP %s: it is the only installed PHP version", ver)
+		return onlyPHPError(ver)
 	}
 	if !force {
 		sites, err := s.Site().List()
@@ -158,28 +194,32 @@ func (s *Stack) RemovePHP(ctx context.Context, ver string, force, dry bool) erro
 	if dry {
 		return nil
 	}
-	remaining := make([]state.PHP, 0, len(s.Env.PHP)-1)
-	for _, p := range s.Env.PHP {
-		if p.Ver != ver {
-			remaining = append(remaining, p)
-		}
-	}
-	return s.savePHPList(remaining)
+	return s.recordPHPRemoved(ver)
 }
 
-// SetDefaultPHP promotes ver to index 0 in env.json.
+// SetDefaultPHP promotes ver to index 0 in env.json. It fails when ver is no
+// longer in the fresh list, even if a stale s.Env still has it.
 func (s *Stack) SetDefaultPHP(ver string) error {
 	if !s.HasPHP(ver) {
 		return fmt.Errorf("PHP %s is not installed", ver)
 	}
-	reordered := make([]state.PHP, 0, len(s.Env.PHP))
-	reordered = append(reordered, s.PHPInfo(ver))
-	for _, p := range s.Env.PHP {
-		if p.Ver != ver {
-			reordered = append(reordered, p)
+	return s.updatePHPList(func(phps []state.PHP) ([]state.PHP, error) {
+		reordered := make([]state.PHP, 0, len(phps))
+		for _, p := range phps {
+			if p.Ver == ver {
+				reordered = append(reordered, p)
+			}
 		}
-	}
-	return s.savePHPList(reordered)
+		if len(reordered) == 0 {
+			return nil, fmt.Errorf("PHP %s is not installed", ver)
+		}
+		for _, p := range phps {
+			if p.Ver != ver {
+				reordered = append(reordered, p)
+			}
+		}
+		return reordered, nil
+	})
 }
 
 // SetPHPConfig updates PHP settings for ver (or the default PHP version if ver is empty).

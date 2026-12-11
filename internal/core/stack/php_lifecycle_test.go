@@ -290,3 +290,90 @@ func TestInstallPHPLegacyRequiresOptInAndVerifiedRecipe(t *testing.T) {
 		t.Fatalf("legacy admission ran after host commands: %q", commands)
 	}
 }
+
+// staleTwin returns a second Stack over the same root whose Env is loaded now,
+// so it goes stale once stk changes env.json.
+func staleTwin(t *testing.T, stk *Stack) *Stack {
+	t.Helper()
+	twin := New(stk.opts)
+	twin.Info = stk.Info
+	twin.Distro = stk.Distro
+	if _, err := twin.LoadEnv(); err != nil {
+		t.Fatal(err)
+	}
+	return twin
+}
+
+func envVersions(t *testing.T, stk *Stack) string {
+	t.Helper()
+	env, err := stk.opts.State.LoadEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var vers []string
+	for _, p := range env.PHP {
+		vers = append(vers, p.Ver)
+	}
+	return strings.Join(vers, ",")
+}
+
+func TestPHPListAddsFromStaleStacksBothSurvive(t *testing.T) {
+	a := setupInstalledStack(t, t.TempDir(), sys.NewFake())
+	b := staleTwin(t, a)
+	if err := a.recordPHPInstalled("8.4"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.recordPHPInstalled("8.2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := envVersions(t, a); got != "8.3,8.4,8.2" {
+		t.Fatalf("env.json PHP = %s, want 8.3,8.4,8.2", got)
+	}
+	if got := strings.Join(b.PHPVersions(), ","); got != "8.3,8.4,8.2" {
+		t.Fatalf("b.Env not refreshed: %s", got)
+	}
+	// Recording an already listed version is a no-op.
+	if err := a.recordPHPInstalled("8.2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := envVersions(t, a); got != "8.3,8.4,8.2" {
+		t.Fatalf("re-adding duplicated: %s", got)
+	}
+}
+
+func TestSetDefaultPHPOnStaleStackFailsWhenVersionRemoved(t *testing.T) {
+	a := setupInstalledStack(t, t.TempDir(), sys.NewFake())
+	if err := a.recordPHPInstalled("8.2"); err != nil {
+		t.Fatal(err)
+	}
+	b := staleTwin(t, a)
+	if err := a.RemovePHP(context.Background(), "8.2", true, false); err != nil {
+		t.Fatal(err)
+	}
+	err := b.SetDefaultPHP("8.2")
+	if err == nil || !strings.Contains(err.Error(), "PHP 8.2 is not installed") {
+		t.Fatalf("SetDefaultPHP on stale stack = %v, want not installed", err)
+	}
+	if got := envVersions(t, a); got != "8.3" {
+		t.Fatalf("env.json PHP = %s, want 8.3", got)
+	}
+}
+
+func TestRemovePHPRefusedWhenFreshListHasOneEntry(t *testing.T) {
+	a := setupInstalledStack(t, t.TempDir(), sys.NewFake())
+	if err := a.recordPHPInstalled("8.2"); err != nil {
+		t.Fatal(err)
+	}
+	b := staleTwin(t, a)
+	if err := a.RemovePHP(context.Background(), "8.2", true, false); err != nil {
+		t.Fatal(err)
+	}
+	// b still sees 8.3 and 8.2, but the fresh list holds only 8.3.
+	err := b.RemovePHP(context.Background(), "8.3", true, false)
+	if err == nil || !strings.Contains(err.Error(), "only installed PHP version") {
+		t.Fatalf("RemovePHP on stale stack = %v, want only-version refusal", err)
+	}
+	if got := envVersions(t, a); got != "8.3" {
+		t.Fatalf("env.json PHP = %s, want 8.3", got)
+	}
+}

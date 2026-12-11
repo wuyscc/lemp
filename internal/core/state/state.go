@@ -2,6 +2,7 @@ package state
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/sys"
 )
+
+// stateLockWait bounds the wait for the state lock in every caller (CLI,
+// helper RPC and helper job alike).
+const stateLockWait = 30 * time.Second
 
 // Store is meow's installed state: the key=value state file and the env.json
 // contract the panel reads. Port of init/lib/state.sh.
@@ -46,8 +52,48 @@ func (s Store) Get(key string) string {
 	return val
 }
 
-// Set replaces or appends key in the state file.
+// lockState takes the state lock, which guards read-modify-writes of the
+// state file and env.json. It uses a fresh context.Background() on purpose:
+// the state lock ranks innermost, so its order check fails only when a lock
+// is taken under it, and these critical sections call nothing that locks.
+// That keeps callers of Set and friends free of a ctx parameter.
+func (s Store) lockState() (func(), error) {
+	_, release, err := hostlock.Acquire(context.Background(), hostlock.State(s.Root), hostlock.Options{Wait: stateLockWait})
+	if err != nil {
+		return nil, err
+	}
+	return release, nil
+}
+
+// Set replaces or appends key in the state file under the state lock.
 func (s Store) Set(key, value string) error {
+	release, err := s.lockState()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return s.setLocked(key, value)
+}
+
+// SetIfUnset records key only when it has no value yet (missing or empty, as
+// Get reports it). It returns whether it wrote, so of several concurrent
+// callers exactly one wins.
+func (s Store) SetIfUnset(key, value string) (bool, error) {
+	release, err := s.lockState()
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	if s.Get(key) != "" {
+		return false, nil
+	}
+	if err := s.setLocked(key, value); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s Store) setLocked(key, value string) error {
 	var keep []string
 	if b, err := os.ReadFile(s.File()); err == nil {
 		for _, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
@@ -60,7 +106,8 @@ func (s Store) Set(key, value string) error {
 	return writeAtomic(s.File(), []byte(strings.Join(keep, "\n")+"\n"))
 }
 
-// WriteInstalled starts the state file at the end of an install; no-op when dry.
+// WriteInstalled starts the state file at the end of an install; no-op when
+// dry. It takes the state lock so it never interleaves with a Set.
 func (s Store) WriteInstalled(dry bool) error {
 	if dry {
 		return nil
@@ -70,6 +117,11 @@ func (s Store) WriteInstalled(dry bool) error {
 		now = s.Now
 	}
 	out := fmt.Sprintf("installed=%s\nversion=%s\n", now().Format("2006-01-02"), s.Version)
+	release, err := s.lockState()
+	if err != nil {
+		return err
+	}
+	defer release()
 	return writeAtomic(s.File(), []byte(out))
 }
 
@@ -171,14 +223,40 @@ func (e *Env) ToInput() EnvInput {
 	}
 }
 
-// UpdatePHP atomically updates the PHP list in env.json and updates env.PHP on success.
+// UpdatePHPList re-reads env.json under the state lock, replaces its PHP list
+// with edit(fresh list), writes it atomically and returns the updated Env.
+// edit gets a copy it may modify; an edit error aborts without writing. Use
+// it to apply a change as a delta on the current file rather than writing a
+// list built from a possibly stale Env.
+func (s Store) UpdatePHPList(edit func([]PHP) ([]PHP, error)) (*Env, error) {
+	release, err := s.lockState()
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	fresh, err := s.LoadEnv()
+	if err != nil {
+		return nil, err
+	}
+	in := fresh.ToInput()
+	phps, err := edit(in.PHP)
+	if err != nil {
+		return nil, err
+	}
+	in.PHP = phps
+	if err := s.WriteEnv(in); err != nil {
+		return nil, err
+	}
+	return s.LoadEnv()
+}
+
+// UpdatePHP replaces the PHP list in env.json with phps and updates env.PHP on
+// success. Prefer UpdatePHPList, which edits the fresh list.
 func (s Store) UpdatePHP(env *Env, phps []PHP) error {
 	if env == nil {
 		return errors.New("env is nil")
 	}
-	in := env.ToInput()
-	in.PHP = phps
-	if err := s.WriteEnv(in); err != nil {
+	if _, err := s.UpdatePHPList(func([]PHP) ([]PHP, error) { return phps, nil }); err != nil {
 		return err
 	}
 	cp := make([]PHP, len(phps))

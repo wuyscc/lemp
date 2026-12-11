@@ -1,11 +1,17 @@
 package state
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"meow/internal/core/hostlock"
 )
 
 func newStore(t *testing.T) Store {
@@ -155,5 +161,116 @@ func TestUpdatePHP(t *testing.T) {
 	}
 	if len(reloaded.PHP) != 1 || reloaded.PHP[0].Ver != "8.3" {
 		t.Fatalf("reloaded = %+v", reloaded)
+	}
+}
+
+func TestConcurrentSetsOnDistinctKeysAllSurvive(t *testing.T) {
+	s := newStore(t)
+	if err := s.WriteInstalled(false); err != nil {
+		t.Fatal(err)
+	}
+	const n = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := range n {
+		wg.Go(func() {
+			errs <- s.Set(fmt.Sprintf("key%d", i), fmt.Sprintf("v%d", i))
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range n {
+		if got, want := s.Get(fmt.Sprintf("key%d", i)), fmt.Sprintf("v%d", i); got != want {
+			t.Fatalf("key%d = %q, want %q (lost update)", i, got, want)
+		}
+	}
+	if s.Get("version") != "test" {
+		t.Fatal("version lost")
+	}
+}
+
+func TestConcurrentSetIfUnsetExactlyOneWins(t *testing.T) {
+	s := newStore(t)
+	const n = 10
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var winners []string
+	for i := range n {
+		wg.Go(func() {
+			v := fmt.Sprintf("u%d@example.com", i)
+			won, err := s.SetIfUnset("acme_email", v)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if won {
+				mu.Lock()
+				winners = append(winners, v)
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if len(winners) != 1 {
+		t.Fatalf("winners = %v, want exactly one", winners)
+	}
+	if got := s.Get("acme_email"); got != winners[0] {
+		t.Fatalf("acme_email = %q, want winner %q", got, winners[0])
+	}
+	if won, err := s.SetIfUnset("acme_email", "late@example.com"); err != nil || won {
+		t.Fatalf("SetIfUnset on a set key = (%v, %v), want (false, nil)", won, err)
+	}
+}
+
+func TestSetWaitsForStateLock(t *testing.T) {
+	s := newStore(t)
+	_, release, err := hostlock.Acquire(context.Background(), hostlock.State(s.Root), hostlock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Set("k", "v") }()
+	select {
+	case err := <-done:
+		t.Fatalf("Set returned %v while the state lock was held", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if s.Get("k") != "v" {
+		t.Fatal("Set after release")
+	}
+}
+
+func TestUpdatePHPListEditsFreshFile(t *testing.T) {
+	s := newStore(t)
+	in := EnvInput{Family: "debian", OSID: "debian", OSVersion: "12", NginxDir: "/etc/nginx",
+		WebUser: "nginx", DBEngine: "mariadb", PHP: []PHP{testPHP()}}
+	if err := s.WriteEnv(in); err != nil {
+		t.Fatal(err)
+	}
+	env, err := s.UpdatePHPList(func(phps []PHP) ([]PHP, error) {
+		return append(phps, PHP{Ver: "8.4", FPMService: "php8.4-fpm"}), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(env.PHP) != 2 || env.PHP[1].Ver != "8.4" || env.DB.Engine != "mariadb" {
+		t.Fatalf("env = %+v", env)
+	}
+	boom := errors.New("boom")
+	if _, err := s.UpdatePHPList(func([]PHP) ([]PHP, error) { return nil, boom }); !errors.Is(err, boom) {
+		t.Fatalf("edit error = %v, want boom", err)
+	}
+	reloaded, err := s.LoadEnv()
+	if err != nil || len(reloaded.PHP) != 2 {
+		t.Fatalf("a failed edit changed env.json: %+v, %v", reloaded, err)
 	}
 }

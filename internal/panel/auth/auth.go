@@ -166,9 +166,13 @@ func (s *Service) InitializeAdmin(username, password string, mustChange bool) (p
 
 // HasUsers reports whether the local panel database has any accounts.
 func (s *Service) HasUsers() (bool, error) {
-	var exists bool
-	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM users)`).Scan(&exists)
-	return exists, err
+	// A constant or rowid-only query can trigger a table read without a schema name in SQLite's authorizer.
+	var username string
+	err := s.db.QueryRow(`SELECT username FROM users LIMIT 1`).Scan(&username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // locked reports whether key is locked out.

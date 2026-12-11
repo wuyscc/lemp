@@ -10,6 +10,7 @@ import (
 
 	"meow/internal/core/hostdb"
 	"meow/internal/core/secrets"
+	"meow/internal/panel/auth"
 )
 
 func TestSocketPanelTransactionsAndPermissions(t *testing.T) {
@@ -42,6 +43,10 @@ func TestSocketPanelTransactionsAndPermissions(t *testing.T) {
 	go func() { _ = Serve(l, path) }()
 	panel := Open(socket)
 	defer panel.Close()
+	accounts := auth.New(panel)
+	if exists, err := accounts.HasUsers(); err != nil || exists {
+		t.Fatalf("check for users in an empty panel: exists=%t, err=%v", exists, err)
+	}
 
 	transaction, err := panel.Begin()
 	if err != nil {
@@ -61,6 +66,9 @@ func TestSocketPanelTransactionsAndPermissions(t *testing.T) {
 	}
 	if err := transaction.Commit(); err != nil {
 		t.Fatal(err)
+	}
+	if exists, err := accounts.HasUsers(); err != nil || !exists {
+		t.Fatalf("panel startup user check: exists=%t, err=%v", exists, err)
 	}
 	tx, err := panel.Begin()
 	if err != nil {

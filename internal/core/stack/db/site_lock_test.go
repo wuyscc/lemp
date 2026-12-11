@@ -2,8 +2,12 @@ package db
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"meow/internal/core/hostlock"
 )
 
 // Provision waits for a site credentials lock held elsewhere, then runs.
@@ -45,5 +49,55 @@ func TestProvisionReentersAHeldSiteCredentialsLock(t *testing.T) {
 	defer release()
 	if _, err := x.server("mariadb").Provision(ctx, "a.com"); err != nil {
 		t.Fatalf("Provision with the lock in ctx = %v", err)
+	}
+}
+
+// RotatePassword gives up on a held site credentials lock, names the holder
+// and never changes the password.
+func TestRotatePasswordTimesOutWhileTheSiteCredentialsLockIsHeld(t *testing.T) {
+	x := newFix(t, false)
+	s, _ := mgmt(t, x, "mariadb")
+	held := hostlock.WithOp(context.Background(), "meow site add a.com")
+	_, release, err := LockSiteCredentials(held, x.creds.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	old := siteCredentialsWait
+	siteCredentialsWait = 200 * time.Millisecond
+	t.Cleanup(func() { siteCredentialsWait = old })
+
+	_, err = s.RotatePassword(context.Background(), "app", "localhost", x.creds)
+	var busy *hostlock.BusyError
+	if !errors.As(err, &busy) {
+		t.Fatalf("RotatePassword with the lock held = %v, want a BusyError", err)
+	}
+	if !strings.Contains(busy.HeldBy(), "meow site add a.com") {
+		t.Errorf("holder = %q, want it to name the holding operation", busy.HeldBy())
+	}
+	for _, in := range x.f.Stdins() {
+		if strings.Contains(string(in), "ALTER USER") {
+			t.Fatalf("ALTER USER ran while the lock was held: %q", in)
+		}
+	}
+	if _, ok, _ := x.creds.Get("app_db_password"); ok {
+		t.Error("the store was updated while the lock was held")
+	}
+}
+
+// RotatePassword changes the account password and stores the same value.
+func TestRotatePasswordChangesAndStoresThePassword(t *testing.T) {
+	x := newFix(t, false)
+	s, _ := mgmt(t, x, "mariadb")
+	pw, err := s.RotatePassword(context.Background(), "app", "localhost", x.creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdins := x.f.Stdins()
+	if len(stdins) != 1 || string(stdins[0]) != "ALTER USER 'app'@'localhost' IDENTIFIED BY '"+pw+"';\n" {
+		t.Fatalf("stdin = %q", stdins)
+	}
+	if got, ok, err := x.creds.Get("app_db_password"); err != nil || !ok || got != pw {
+		t.Fatalf("stored = %q %v %v, want the new password", got, ok, err)
 	}
 }

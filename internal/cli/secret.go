@@ -6,8 +6,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-
-	"meow/internal/core/secrets"
 )
 
 func newSecretCmd(h Host) *cobra.Command {
@@ -136,14 +134,8 @@ func (e *cliEnv) rotateDBUser(user string) error {
 	if e.stack.DB == nil {
 		return errors.New("no database engine is installed")
 	}
-	pw, err := secrets.RandPass(24)
+	pw, err := e.stack.DB.RotatePassword(e.ctx, user, "localhost", e.creds)
 	if err != nil {
-		return err
-	}
-	if err := e.stack.DB.SetPassword(e.ctx, user, "localhost", pw); err != nil {
-		return err
-	}
-	if err := e.creds.Set(user+"_db_password", pw); err != nil {
 		return err
 	}
 	fmt.Fprintf(e.out, "rotated %s_db_password\n  password: %s\n", user, pw)

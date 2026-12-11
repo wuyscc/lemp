@@ -244,6 +244,32 @@ func LockSiteCredentials(ctx context.Context, credsPath string) (context.Context
 	}, hostlock.Options{Wait: siteCredentialsWait})
 }
 
+// RotatePassword gives a managed account a new random password and saves it
+// in store as <user>_db_password. It holds the site credentials lock that
+// Provision takes, so a rotation cannot interleave with provisioning or
+// another rotation. It returns the new password.
+func (s Server) RotatePassword(ctx context.Context, user, host string, store *secrets.Store) (string, error) {
+	if store == nil {
+		return "", errors.New("rotating a password needs a credentials store")
+	}
+	lockCtx, unlock, err := LockSiteCredentials(ctx, store.Path)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	pw, err := secrets.RandPass(24)
+	if err != nil {
+		return "", err
+	}
+	if err := s.SetPassword(lockCtx, user, host, pw); err != nil {
+		return "", err
+	}
+	if err := store.Set(user+"_db_password", pw); err != nil {
+		return "", err
+	}
+	return pw, nil
+}
+
 func (s Server) checkpointSiteDB(key string, record *siteDBRecord, phase siteDBPhase) error {
 	record.Phase = phase
 	if s.dry() {

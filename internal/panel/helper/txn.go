@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"meow/internal/core/hostlock"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
@@ -81,46 +80,12 @@ func (h helperTxn) Restart(ctx context.Context, svc string) error {
 	return err
 }
 
-// rpcConfigWait is how long a panel request, which holds s.mu, waits for the
-// nginx/PHP configuration lock: at most 20s, and never into the last 5s
-// before its deadline, so the busy error still reaches the panel.
-func rpcConfigWait(ctx context.Context) time.Duration {
-	wait := 20 * time.Second
-	if deadline, ok := ctx.Deadline(); ok {
-		wait = min(wait, time.Until(deadline)-5*time.Second)
-	}
-	return max(wait, 0)
-}
-
 // newTxn returns a transaction that holds the configuration lock with the
 // panel request wait.
 func (a helperTxn) newTxn() *txn.Txn {
-	return txn.New(a, nil, a, &a).WithLock(a.s.cfg.Root).WithLockWait(rpcConfigWait)
-}
-
-// lockConfig takes the nginx/PHP configuration lock for a panel request that
-// tests or reloads services outside a transaction.
-func (s *Server) lockConfig(ctx context.Context) (context.Context, func(), error) {
-	lockCtx, release, err := hostlock.Acquire(ctx, hostlock.Config(s.cfg.Root), hostlock.Options{Wait: rpcConfigWait(ctx)})
-	if err != nil {
-		if he, ok := busyError(err); ok {
-			return nil, nil, he
-		}
-		if ctx.Err() != nil {
-			return nil, nil, errf(rpc.CodeTimeout, "configuration lock: "+ctx.Err().Error())
-		}
-		return nil, nil, errf(rpc.CodeInternal, err.Error())
-	}
-	return lockCtx, release, nil
-}
-
-// busyError maps a lock another holder kept to rpc.CodeBusy, naming the holder.
-func busyError(err error) (*rpc.Error, bool) {
-	busy, ok := errors.AsType[*hostlock.BusyError](err)
-	if !ok {
-		return nil, false
-	}
-	return errf(rpc.CodeBusy, busy.Error()), true
+	return txn.New(a, nil, a, &a).WithLock(a.s.cfg.Root).WithLockWait(func(ctx context.Context) time.Duration {
+		return a.s.lockWait(ctx, configLock)
+	})
 }
 
 // transact runs steps via core/txn and maps validation/reload failures to

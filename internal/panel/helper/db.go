@@ -126,7 +126,7 @@ func (s *Server) dbUserSetPassword(ctx context.Context, raw json.RawMessage) (an
 	// The db module takes the site database lock around the account change;
 	// the request holds s.mu, so wait only within the panel budget.
 	srv.Creds = s.cfg.CredsStore
-	srv.CredsWait = rpcConfigWait(ctx)
+	srv.CredsWait = s.lockWait(ctx, siteDBLock)
 	err = srv.SetPassword(ctx, a.User, a.Host, a.Password)
 	if he, ok := busyError(err); ok {
 		return nil, he

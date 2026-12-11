@@ -603,7 +603,7 @@ func (s *Server) backupRestore(ctx context.Context, raw json.RawMessage) (any, e
 			return nil, errf(rpc.CodeInternal, err.Error())
 		}
 	}
-	lockCtx, unlock, he := s.lockDomain(ctx, domain)
+	lockCtx, unlock, he := s.lock(ctx, siteLock, domain)
 	if he != nil {
 		return nil, he
 	}

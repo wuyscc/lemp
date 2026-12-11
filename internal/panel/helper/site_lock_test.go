@@ -53,23 +53,6 @@ func doFor(s *Server, d time.Duration, action string, args any) rpc.Response {
 	return s.Handle(ctx, rpc.Request{Action: action, Args: raw})
 }
 
-func TestSiteLockedActionsCoverTheirDomainActions(t *testing.T) {
-	s, _ := newTestServer(t)
-	for action := range domainLocked {
-		if s.actions[action] == nil {
-			t.Errorf("domainLocked names unknown action %q", action)
-		}
-	}
-	for _, action := range []string{rpc.ActionNginxSnippetApply, rpc.ActionNginxSnippetRemove, rpc.ActionCronWrite, rpc.ActionSiteServing} {
-		if !domainLocked[action] {
-			t.Errorf("%s does not take the site lock", action)
-		}
-	}
-	if domainLocked[rpc.ActionFSList] || domainLocked[rpc.ActionBackupRestore] {
-		t.Fatal("fs.list and backup.restore must not be in domainLocked")
-	}
-}
-
 func TestSiteLockWaitsBeforeTheMutex(t *testing.T) {
 	f := newFileFix(t)
 	root := f.s.cfg.Root
@@ -215,35 +198,6 @@ func TestBackupRestoreTakesTheSiteLock(t *testing.T) {
 	wantCode(t, <-done, rpc.CodeSiteIdentityChanged)
 	if h := siteHolder(t, root, "example.com"); h != "" {
 		t.Fatalf("site lock still held by %q", h)
-	}
-}
-
-func TestSiteWaitStaysWithinTheRequestBudget(t *testing.T) {
-	s, _ := newTestServer(t) // default Timeout: 60s
-	within := func(d time.Duration) time.Duration {
-		ctx, cancel := context.WithTimeout(context.Background(), d)
-		defer cancel()
-		return s.siteWait(ctx)
-	}
-	if got := s.siteWait(context.Background()); got != 55*time.Second {
-		t.Fatalf("no deadline: %v, want 55s", got)
-	}
-	if got := within(time.Minute); got <= 54*time.Second || got > 55*time.Second {
-		t.Fatalf("60s deadline: %v, want just under 55s", got)
-	}
-	if got := within(10 * time.Second); got <= 4*time.Second || got > 5*time.Second {
-		t.Fatalf("10s deadline: %v, want just under 5s", got)
-	}
-	if got := within(2 * time.Second); got != 0 {
-		t.Fatalf("2s deadline: %v, want 0", got)
-	}
-	// cert.issue/renew and backup.restore get long deadlines for their work;
-	// the site wait stays within the default budget.
-	if got := within(s.timeout(rpc.ActionCertIssue)); got != 55*time.Second {
-		t.Fatalf("ACME deadline %v: %v, want 55s", s.timeout(rpc.ActionCertIssue), got)
-	}
-	if got := within(s.timeout(rpc.ActionBackupRestore)); got != 55*time.Second {
-		t.Fatalf("backup deadline %v: %v, want 55s", s.timeout(rpc.ActionBackupRestore), got)
 	}
 }
 

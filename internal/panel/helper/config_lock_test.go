@@ -118,23 +118,3 @@ func TestPanelTransactionsTakeTheConfigLock(t *testing.T) {
 		t.Fatalf("nginx -t ran with the config lock held by %q, want %q", holder, want)
 	}
 }
-
-func TestRPCConfigWait(t *testing.T) {
-	within := func(d time.Duration) time.Duration {
-		ctx, cancel := context.WithTimeout(context.Background(), d)
-		defer cancel()
-		return rpcConfigWait(ctx)
-	}
-	if got := rpcConfigWait(context.Background()); got != 20*time.Second {
-		t.Fatalf("no deadline: %v, want 20s", got)
-	}
-	if got := within(time.Minute); got != 20*time.Second {
-		t.Fatalf("60s deadline: %v, want 20s", got)
-	}
-	if got := within(10 * time.Second); got <= 4*time.Second || got > 5*time.Second {
-		t.Fatalf("10s deadline: %v, want just under 5s", got)
-	}
-	if got := within(2 * time.Second); got != 0 {
-		t.Fatalf("2s deadline: %v, want 0", got)
-	}
-}

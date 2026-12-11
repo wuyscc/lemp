@@ -48,9 +48,9 @@ func (s *Server) svcControl(ctx context.Context, raw json.RawMessage) (any, erro
 	}
 	if (a.Op == "reload" || a.Op == "restart") && configUnit(a.Unit, p) {
 		// Never load a change another process is still writing.
-		lockCtx, unlock, err := s.lockConfig(ctx)
-		if err != nil {
-			return nil, err
+		lockCtx, unlock, he := s.lock(ctx, configLock, "")
+		if he != nil {
+			return nil, he
 		}
 		defer unlock()
 		ctx = lockCtx
@@ -93,9 +93,9 @@ func (s *Server) svcTest(ctx context.Context, raw json.RawMessage) (any, error) 
 	if bin == "" {
 		return nil, errf(rpc.CodeInvalidArgs, "config test is only supported for nginx and php-fpm")
 	}
-	lockCtx, unlock, err := s.lockConfig(ctx)
-	if err != nil {
-		return nil, err
+	lockCtx, unlock, he := s.lock(ctx, configLock, "")
+	if he != nil {
+		return nil, he
 	}
 	defer unlock()
 	ctx = lockCtx
@@ -113,9 +113,9 @@ func (s *Server) nginxTestReload(ctx context.Context, raw json.RawMessage) (any,
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	lockCtx, unlock, err := s.lockConfig(ctx)
-	if err != nil {
-		return nil, err
+	lockCtx, unlock, he := s.lock(ctx, configLock, "")
+	if he != nil {
+		return nil, he
 	}
 	defer unlock()
 	ctx = lockCtx

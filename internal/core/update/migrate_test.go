@@ -3,12 +3,17 @@ package update
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/secrets"
+	"meow/internal/core/stack/nginx"
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -398,4 +403,72 @@ func TestMigrateCredentialsConditional(t *testing.T) {
 			t.Fatalf("plaintext must be preserved on failure: %q (%v)", b, rerr)
 		}
 	})
+}
+
+// lockProbeRunner records, at each nginx reload, whether a fresh ctx finds
+// root's configuration lock busy.
+type lockProbeRunner struct {
+	root       string
+	reloads    int
+	heldReload bool
+}
+
+func (r *lockProbeRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
+	if c.String() == "systemctl reload nginx" {
+		r.reloads++
+		_, release, err := hostlock.Acquire(context.Background(), hostlock.Config(r.root), hostlock.Options{})
+		if err == nil {
+			release()
+		}
+		r.heldReload = errors.Is(err, hostlock.ErrBusy)
+	}
+	return sys.Result{}, nil
+}
+
+func TestMigrateServerWritesDefaultVhostUnderConfigLock(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"etc/meow-lemp", "etc/nginx/conf.d"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc/meow-lemp/state"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	vhost := nginx.At(root).DefaultVhost()
+	runner := &lockProbeRunner{root: root}
+	u, _, _ := newMigrateTestUI()
+
+	_, release, err := hostlock.Acquire(hostlock.WithOp(context.Background(), "meow site add other.com"), hostlock.Config(root), hostlock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := MigrateServer(ctx, MigrateOptions{Root: root, Runner: runner, UI: u}); !errors.Is(err, hostlock.ErrBusy) {
+		t.Fatalf("MigrateServer while the config lock is held = %v, want busy", err)
+	}
+	if _, err := os.Stat(vhost); !os.IsNotExist(err) {
+		t.Fatalf("default vhost written while another holder had the config lock (stat: %v)", err)
+	}
+	if runner.reloads != 0 {
+		t.Fatalf("nginx reloaded %d times while another holder had the config lock", runner.reloads)
+	}
+	release()
+
+	// meow update finalizes holding the install lock, which ranks below.
+	installCtx, releaseInstall, err := state.Store{Root: root}.LockInstallResume(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseInstall()
+	if _, err := MigrateServer(installCtx, MigrateOptions{Root: root, Runner: runner, UI: u}); err != nil {
+		t.Fatalf("MigrateServer: %v", err)
+	}
+	if _, err := os.Stat(vhost); err != nil {
+		t.Fatalf("default vhost not written: %v", err)
+	}
+	if runner.reloads != 1 || !runner.heldReload {
+		t.Fatalf("reloads = %d, held at reload = %v; want one reload under the config lock", runner.reloads, runner.heldReload)
+	}
 }

@@ -10,12 +10,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"meow/internal/core/applog"
+	"meow/internal/core/hostlock"
 	"meow/internal/core/panelruntime"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
+	"meow/internal/core/txn"
 	"meow/internal/core/ui"
 )
 
@@ -170,6 +173,23 @@ func ensureDefaultNginxVhost(ctx context.Context, root string, u *ui.UI, runner 
 	if dry {
 		u.Info("[dry-run] remove stock default.conf and write %s", l.DefaultVhost())
 		return nil
+	}
+	// Write and reload under the configuration lock, like any nginx change.
+	// The update ctx carries the install lock, which ranks below it.
+	spec := hostlock.Config(root)
+	lockCtx, unlock, err := hostlock.Acquire(ctx, spec, hostlock.Options{
+		Wait: txn.DefaultLockWait,
+		OnWait: func(h hostlock.Holder, _ time.Duration) {
+			u.Info("%s", hostlock.WaitingMessage(spec.Label, h))
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("write %s: %w", l.DefaultVhost(), err)
+	}
+	defer unlock()
+	ctx = lockCtx
+	if _, err := os.Stat(l.DefaultVhost()); err == nil {
+		return nil // written while this waited for the lock
 	}
 	if err := os.Remove(l.Vhost("default")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove stock default.conf: %w", err)

@@ -517,3 +517,32 @@ func TestInstallYesFlagReachesStack(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallResumeKeepsExplicitDomains(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		args []string
+		want string
+	}{
+		{name: "recorded domain", want: "old.example.com"},
+		{name: "env domain", env: map[string]string{"MEOW_PMA_DOMAIN": "new.example.com"}, want: "new.example.com"},
+		{name: "panel domain flag", args: []string{"--panel-domain", "panel-new.example.com"}, want: "panel-new.example.com"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			setupInstalledRoot(t, root)
+			apps := []state.PendingApp{{Name: "pma", Domain: "old.example.com"}}
+			if tc.name == "panel domain flag" {
+				apps = []state.PendingApp{{Name: "panel", Domain: "panel-old.example.com"}}
+			}
+			if err := (state.Store{Root: root}).WritePendingApps(apps); err != nil {
+				t.Fatal(err)
+			}
+			code, out, stderr := runWith(testHost(root, tc.env, false, &fakeRunner{}), append([]string{"install", "--resume", "--dry-run"}, tc.args...)...)
+			if code != 0 || !strings.Contains(out, " on "+tc.want) || strings.Contains(out, "old.example.com") && tc.want != "old.example.com" {
+				t.Fatalf("resume exited %d, want the plan on %s\n%s\n%s", code, tc.want, out, stderr)
+			}
+		})
+	}
+}

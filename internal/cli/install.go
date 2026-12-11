@@ -816,7 +816,8 @@ func installFlagPresets(cmd *cobra.Command) (map[string]string, error) {
 }
 
 // resumePendingApps installs the recorded apps by answering the app and domain
-// questions from the record. Other answers, such as passwords, are asked again.
+// questions from the record, unless a flag or variable already sets the
+// domain. Other answers, such as passwords, are asked again.
 func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
 	presets := map[string]string{}
 	names := make([]string, 0, len(apps))
@@ -825,8 +826,9 @@ func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
 			return fmt.Errorf("the pending optional apps record names an unknown app %q", app.Name)
 		}
 		names = append(names, app.Name)
-		if app.Domain != "" {
-			presets["MEOW_"+strings.ToUpper(app.Name)+"_DOMAIN"] = app.Domain
+		// A domain given by flag or environment wins over the recorded one.
+		if key := "MEOW_" + strings.ToUpper(app.Name) + "_DOMAIN"; app.Domain != "" && e.getenv(key) == "" {
+			presets[key] = app.Domain
 		}
 	}
 	presets["MEOW_EXTRAS"] = strings.Join(names, ",")

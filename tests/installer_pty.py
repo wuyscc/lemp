@@ -62,9 +62,9 @@ class Terminal:
             self.process.kill()
             self.process.wait(timeout=5)
 
-    def wait_for(self, marker):
+    def wait_for(self, marker, start=0):
         deadline = time.monotonic() + 5
-        while marker not in self.output:
+        while marker not in self.output[start:]:
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([self.master], [], [], remaining)[0]:
                 self.test.fail(f"terminal did not print {marker!r}. Output: {self.output!r}")
@@ -166,7 +166,7 @@ class SetupTranscript(unittest.TestCase):
         tty.wait_for(b"Choose [1]")
         tty.send(b"\n")
         tty.wait_for(b"3) Edit PHP")
-        self.assertIn(b"1) Install", tty.output)
+        self.assertIn(b"1) Install now", tty.output)
         self.assertIn(b"2) Cancel", tty.output)
         tty.send(b"3\n")
         tty.wait_for(b"Which PHP versions should be shown?")
@@ -184,6 +184,64 @@ class SetupTranscript(unittest.TestCase):
         tty.wait_for(b"Installation cancelled")
         self.assertIn(b"What would you like to set up?", tty.output)
         self.assertIn(b"Default PHP for new sites: 8.4", tty.output)
+        tty.wait()
+
+    def open_php_checkboxes(self):
+        tty = self.start("setup")
+        tty.wait_for(b"Choose [1]")
+        tty.send(b"\n")
+        tty.wait_for(b"3) Edit PHP")
+        tty.send(b"3\n")
+        tty.wait_for(b"Which PHP versions should be shown?")
+        tty.send(b"\n")
+        tty.wait_for(b"Space toggle")
+        self.assertIn(b"[x] 8.4", tty.output)
+        self.assertIn(b"[ ] 8.3", tty.output)
+        return tty
+
+    def test_php_checkboxes_update_the_stack_review(self):
+        tty = self.open_php_checkboxes()
+        tty.send(b" \r")
+        tty.wait_for(b"Select at least one option")
+        tty.send(b" \x1b[B \r")
+        tty.wait_for(b"2) 8.3")
+        tty.send(b"2\n")
+        tty.wait_for(b"PHP versions: 8.3, 8.4")
+        start = len(tty.output)
+        tty.send(b"3\n")
+        tty.wait_for(b"Which PHP versions should be shown?", start)
+        tty.send(b"\n")
+        tty.wait_for(b"Space toggle", start)
+        self.assertIn(b"[x] 8.4", tty.output[start:])
+        self.assertIn(b"[x] 8.3", tty.output[start:])
+        tty.send(b"\r")
+        tty.wait_for(b"Default PHP for new sites", start)
+        tty.send(b"\n")
+        tty.wait_for(b"PHP versions: 8.3, 8.4", start)
+        tty.send(b"\n")
+        tty.wait_for(b"Installation cancelled")
+        self.assertIn(b"Default PHP for new sites: 8.3", tty.output)
+        self.assertEqual(tty.output.count(b"Review installation"), 3)
+        tty.wait()
+
+    def test_escape_from_php_checkboxes_restores_terminal(self):
+        tty = self.open_php_checkboxes()
+        tty.send(b"\x1b")
+        tty.wait_for(b"Installation cancelled")
+        tty.wait()
+
+    def test_panel_password_can_be_left_empty_in_the_installer(self):
+        tty = self.start("setup")
+        tty.wait_for(b"Choose [1]")
+        tty.send(b"2\n")
+        tty.wait_for(b"Control panel domain")
+        tty.send(b"panel.example.com\n2\noperator\n")
+        tty.wait_for(b"press Enter to generate")
+        tty.send(b"\n")
+        tty.wait_for(b"Panel admin: operator (generate and show after setup)")
+        tty.send(b"\n")
+        tty.wait_for(b"Installation cancelled")
+        self.assertNotIn(b"Confirm panel admin password", tty.output)
         tty.wait()
 
     def test_password_input_is_hidden_and_interrupt_restores_echo(self):

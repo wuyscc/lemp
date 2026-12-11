@@ -19,17 +19,17 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 		env               map[string]string
 		dry               bool
 	}{
-		{name: "decline", input: "2\npanel.example.com\n2\n\n1\ngate\nprivate-gate-password\n2\n", env: map[string]string{"MEOW_PANEL_HTPASSWD": "y"}, want: "Installation cancelled"},
+		{name: "decline", input: "2\npanel.example.com\n2\n\n\ngate\nprivate-gate-password\n2\n", env: map[string]string{"MEOW_PANEL_HTPASSWD": "y"}, want: "Installation cancelled"},
 		{name: "multiple PHP preview", input: "3\n1\n1\n1,2\n2\n1\n1\n", want: "Default PHP for new sites: 8.3", dry: true, env: map[string]string{"MEOW_NGINX_TRACK": "stable"}},
 		{name: "custom skips optional apps", input: "3\n1\n1\n2\n", want: "Installation cancelled", env: map[string]string{
 			"MEOW_NGINX_TRACK": "stable", "MEOW_PHP_VERSION": "8.3", "MEOW_PHP_ADD_MORE": "n",
 		}},
-		{name: "custom chooses apps", input: "3\n1\n2\n2,4\n2\n", want: "Optional setup: Composer", env: map[string]string{
+		{name: "custom chooses apps", input: "3\n1\n2\n2,4\n2\n", want: "Composer", env: map[string]string{
 			"MEOW_NGINX_TRACK": "stable", "MEOW_PHP_VERSION": "8.3", "MEOW_PHP_ADD_MORE": "n",
 		}},
-		{name: "correct invalid domain", input: "2\ninvalid domain\npanel.example.com\n2\n\n1\n2\n", want: "enter a valid domain"},
+		{name: "correct invalid domain", input: "2\ninvalid domain\npanel.example.com\n2\n\n\n2\n", want: "enter a valid domain"},
 		{name: "wordpress requires database", input: "1\n", want: "wordpress requires", env: map[string]string{"MEOW_EXTRAS": "wp"}},
-		{name: "preview panel", input: "2\npanel.example.com\n1\nadmin@example.com\n\n1\n1\n", want: "Would install panel on panel.example.com", dry: true},
+		{name: "preview panel", input: "2\npanel.example.com\n1\nadmin@example.com\n\n\n1\n", want: "Would install panel on panel.example.com", dry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -74,8 +74,8 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 			} else if tc.name == "custom skips optional apps" || tc.name == "custom chooses apps" || tc.name == "correct invalid domain" {
 				got := out.String() + stderr.String()
 				if err != nil || !strings.Contains(got, tc.want) ||
-					tc.name == "custom skips optional apps" && !strings.Contains(got, "Optional setup: none") ||
-					tc.name == "custom chooses apps" && (!strings.Contains(got, "Optional setup: Certbot") || strings.Contains(got, "Optional setup: WordPress")) {
+					tc.name == "custom skips optional apps" && !strings.Contains(got, "Optional apps\n  * None") ||
+					tc.name == "custom chooses apps" && !strings.Contains(got, "Optional apps\n  * Composer\n  * Certbot") {
 					t.Fatalf("expected the review after the guided choices, err=%v\n%s", err, got)
 				}
 			} else if tc.dry {
@@ -84,9 +84,10 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 				}
 			} else {
 				got := out.String()
-				domain := strings.Index(got, "Optional setup: Control panel on panel.example.com")
+				review := strings.Index(got, "Review installation")
+				domain := strings.Index(got, "Control panel on panel.example.com")
 				confirm := strings.Index(got, "Apply this install plan")
-				if err != nil || domain < 0 || confirm <= domain || !strings.Contains(got, tc.want) {
+				if err != nil || review < 0 || domain <= review || confirm <= domain || !strings.Contains(got, tc.want) {
 					t.Fatalf("expected complete plan before confirmation, err=%v\n%s", err, got)
 				}
 				basic := strings.Index(got, "Panel Basic Auth: gate (use supplied password)")
@@ -195,7 +196,7 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 			getenv := h.Getenv
 			h.Getenv = func(name string) string {
 				if name == "MEOW_LARAVEL_CRON" {
-					if strings.Contains(out.String(), "Optional setup: Laravel on "+domain) {
+					if strings.Contains(out.String(), "Laravel on "+domain) {
 						return "n"
 					}
 					return "y"

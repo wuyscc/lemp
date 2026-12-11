@@ -600,3 +600,36 @@ func TestLoadCancelledDoesNotFallBack(t *testing.T) {
 		t.Errorf("rows returned: %v", res.Rows)
 	}
 }
+
+func TestCatalogLookupDeadlineStopsRepositoryProbes(t *testing.T) {
+	for _, product := range []string{"mariadb", "php"} {
+		t.Run(product, func(t *testing.T) {
+			requests := &timeoutDoer{}
+			finder := Finder{
+				HTTP:          requests,
+				Distro:        fakeDistro{base: "https://repo.example.com"},
+				CacheDir:      t.TempDir(),
+				EOLURL:        "file://" + fixtures,
+				Timeout:       time.Second,
+				LookupTimeout: 25 * time.Millisecond,
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			var err error
+			if product == "php" {
+				_, err = finder.PHPCatalog(ctx, PHPSupported)
+			} else {
+				_, err = finder.Load(ctx, product)
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "repository discovery exceeded 25ms") {
+				t.Fatalf("expected the catalog's deadline, got %v", err)
+			}
+			if calls := requests.calls.Load(); calls != 1 {
+				t.Fatalf("expected one blocking repository request, got %d", calls)
+			}
+			if entries, err := os.ReadDir(finder.CacheDir); err != nil || len(entries) != 0 {
+				t.Fatalf("timed out catalog populated the cache: %v, %v", entries, err)
+			}
+		})
+	}
+}

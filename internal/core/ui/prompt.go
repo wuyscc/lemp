@@ -27,8 +27,12 @@ type Question struct {
 	Text, Default string
 	Options       []Option
 	Multiple      bool
-	Secret        bool
-	Validate      func(string) error
+	// Checkboxes requests keyboard controls for a multiple-choice question.
+	Checkboxes bool
+	// Selected overrides the single default with checked choices.
+	Selected []string
+	Secret   bool
+	Validate func(string) error
 	// OnSubmit is called by replaying presenters only for newly submitted answers.
 	OnSubmit func([]string)
 }
@@ -235,7 +239,7 @@ func (p *Prompter) Choose(name, question, def string, opts []Option) (string, er
 		}
 		return answer[0], nil
 	}
-	if selected, used, err := p.selectTerminal(question, opts, defaultIndex(opts, def), false, false); used {
+	if selected, used, err := p.selectTerminal(question, NewSelection(opts, []string{def}, false), false, p.Keyboard); used {
 		if err != nil {
 			return "", err
 		}

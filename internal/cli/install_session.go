@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"meow/internal/core/stack/certbot"
 	"meow/internal/core/ui"
 )
 
@@ -26,6 +27,8 @@ const (
 	installSectionSystem = "system"
 	installSectionExtras = "extras"
 )
+
+const installApprovalQuestion = "Apply this install plan?"
 
 type installSections struct {
 	php, system, extras, panel bool
@@ -44,11 +47,11 @@ type installReview struct {
 	prepare func(func(ui.Question) ([]string, error), installSections) (preparedInstallPlan, error)
 	ask     func(ui.Question) ([]string, error)
 	show    func(preparedInstallPlan)
-	dns     *installPanelDNS
+	dns     installPanelDNS
 	dry     bool
 }
 
-func (r installReview) run(ctx context.Context) (preparedInstallPlan, error) {
+func (r *installReview) run(ctx context.Context) (preparedInstallPlan, error) {
 	var edits installSections
 	answers := map[installQuestionKey]installAnswer{}
 	drafts := map[installQuestionKey][]string{}
@@ -103,9 +106,12 @@ func (r installReview) run(ctx context.Context) (preparedInstallPlan, error) {
 
 // Only answers that still fit the same question and scope are replayed.
 // A section edit can still offer its previously confirmed non-secret answers as defaults.
-func (r installReview) prepareWithAnswers(ctx context.Context, edits installSections, previous map[installQuestionKey]installAnswer, drafts map[installQuestionKey][]string) (preparedInstallPlan, map[installQuestionKey]installAnswer, error) {
+func (r *installReview) prepareWithAnswers(ctx context.Context, edits installSections, previous map[installQuestionKey]installAnswer, drafts map[installQuestionKey][]string) (preparedInstallPlan, map[installQuestionKey]installAnswer, error) {
 	confirmed := map[installQuestionKey]installAnswer{}
 	occurrences := map[installQuestionKey]int{}
+	if r.dns.lookup != nil {
+		edits.checkPanelDNS = r.dns.lookupAttempt()
+	}
 	plan, err := r.prepare(func(q ui.Question) ([]string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -118,8 +124,14 @@ func (r installReview) prepareWithAnswers(ctx context.Context, edits installSect
 		key.occurrence = occurrences[key]
 		answer := previous[key].values
 		if validateInstallAnswer(q, answer) != nil {
-			if draft := drafts[key]; !q.Multiple && !q.Secret && validateInstallAnswer(q, draft) == nil {
-				q.Default = draft[0]
+			if draft := drafts[key]; !q.Secret && len(draft) > 0 {
+				if q.Multiple {
+					q.Selected = slices.DeleteFunc(slices.Clone(draft), func(value string) bool {
+						return validateInstallAnswer(q, []string{value}) != nil
+					})
+				} else if validateInstallAnswer(q, draft) == nil {
+					q.Default = draft[0]
+				}
 			}
 			var err error
 			answer, err = r.ask(q)
@@ -139,11 +151,14 @@ func (r installReview) prepareWithAnswers(ctx context.Context, edits installSect
 		confirmed[key] = installAnswer{section: q.Section, values: slices.Clone(answer)}
 		return slices.Clone(answer), nil
 	}, edits)
+	if err == nil {
+		r.dns.applyReview(&plan)
+	}
 	return plan, confirmed, err
 }
 
-func (r installReview) reviewQuestion(plan preparedInstallPlan, answers map[installQuestionKey]installAnswer) ui.Question {
-	action := "Install"
+func (r *installReview) reviewQuestion(plan preparedInstallPlan, answers map[installQuestionKey]installAnswer) ui.Question {
+	action := "Install now"
 	if r.dry {
 		action = "Preview changes"
 	}
@@ -168,7 +183,125 @@ func (r installReview) reviewQuestion(plan preparedInstallPlan, answers map[inst
 	if r.dns.canRefresh(plan) {
 		options = append(options, ui.Option{Value: "dns", Label: "Recheck DNS"})
 	}
-	return ui.Question{Text: "Apply this install plan?", Default: "cancel", Options: options}
+	return ui.Question{Text: installApprovalQuestion, Default: "cancel", Options: options}
+}
+
+// installPanelDNS holds read-only observations for one installer session, so
+// replaying the planner cannot skip answers when DNS changes halfway through.
+// A deliberate review refresh supplies the display observation separately.
+type installPanelDNS struct {
+	lookup   panelDNSLookup
+	observed map[string][]certbot.DNSPreflight
+	reviewed map[string]certbot.DNSPreflight
+	refresh  func(preparedPanel) preparedPanel
+}
+
+func (d *installPanelDNS) lookupAttempt() panelDNSReview {
+	visits := map[string]int{}
+	lookup := func(ctx context.Context, domain string) certbot.DNSPreflight {
+		i := visits[domain]
+		visits[domain]++
+		if i < len(d.observed[domain]) {
+			result := d.observed[domain][i]
+			return result
+		}
+		result := d.lookup(ctx, domain)
+		if ctx.Err() == nil && i == len(d.observed[domain]) {
+			if d.observed == nil {
+				d.observed = make(map[string][]certbot.DNSPreflight)
+			}
+			d.observed[domain] = append(d.observed[domain], result)
+		}
+		return result
+	}
+	return panelDNSReview{
+		lookup: lookup,
+		recheck: func(ctx context.Context, domain string) {
+			if ctx.Err() != nil {
+				return
+			}
+			if observations := d.observed[domain]; visits[domain] < len(observations) {
+				d.observed[domain] = observations[:visits[domain]]
+			}
+			delete(d.reviewed, domain)
+		},
+	}
+}
+
+func (d *installPanelDNS) recordReview(p preparedPanel) {
+	if p.dns == nil {
+		return
+	}
+	if d.reviewed == nil {
+		d.reviewed = make(map[string]certbot.DNSPreflight)
+	}
+	d.reviewed[p.Domain] = *p.dns
+}
+
+func (d *installPanelDNS) applyReview(plan *preparedInstallPlan) {
+	for i, extra := range plan.extras {
+		if dns, ok := d.reviewed[extra.domain()]; ok && extra.panel != nil && extra.panel.access.NeedsCertificate() {
+			preview := *extra.panel
+			preview.dns = &dns
+			plan.extras[i].panel = &preview
+		}
+	}
+}
+
+func (d *installPanelDNS) canRefresh(plan preparedInstallPlan) bool {
+	return d.refresh != nil && slices.ContainsFunc(plan.extras, func(extra preparedInstallExtra) bool {
+		return extra.panel != nil && extra.panel.access.NeedsCertificate()
+	})
+}
+
+func (d *installPanelDNS) refreshReview(plan preparedInstallPlan) preparedInstallPlan {
+	plan.extras = slices.Clone(plan.extras)
+	for i, extra := range plan.extras {
+		if extra.panel != nil && extra.panel.access.NeedsCertificate() {
+			preview := d.refresh(*extra.panel)
+			d.recordReview(preview)
+			plan.extras[i].panel = &preview
+		}
+	}
+	return plan
+}
+
+func (d *installPanelDNS) reset() {
+	d.observed, d.reviewed = nil, nil
+}
+
+func (e *cliEnv) reviewInstallPlan(upgrade bool) (preparedInstallPlan, error) {
+	interactive := e.isTTY() && e.getenv("MEOW_YES") != "1"
+	title := fmt.Sprintf("Set up this server on %s %s", e.stack.Info.ID, e.stack.Info.Version)
+	keyboard := e.prompter.Keyboard
+	e.prompter.Keyboard = false
+	defer func() { e.prompter.Keyboard = keyboard }()
+	if interactive && e.getenv("MEOW_INSTALL_CONFIRM") == "" {
+		if e.dry {
+			title += " (dry run)"
+		}
+		return e.installPlain(title, upgrade)
+	}
+
+	e.ui.Title(title)
+	if e.dry {
+		e.ui.Info("Dry-run mode: no changes will be made to the system")
+	}
+	plan, err := e.prepareInstall(interactive, upgrade, installSections{})
+	if err != nil {
+		return preparedInstallPlan{}, err
+	}
+	plan.review(e.ui)
+	if interactive && !e.dry {
+		proceed, err := e.prompter.Confirm("INSTALL_CONFIRM", installApprovalQuestion)
+		if err != nil {
+			return preparedInstallPlan{}, err
+		}
+		if !proceed {
+			return preparedInstallPlan{}, ui.ErrPromptCancelled
+		}
+	}
+	return plan, nil
 }
 
 func (e *cliEnv) installPlain(title string, upgrade bool) (preparedInstallPlan, error) {
@@ -178,29 +311,26 @@ func (e *cliEnv) installPlain(title string, upgrade bool) (preparedInstallPlan, 
 	env := *e
 	env.ctx = ctx
 	e.ui.Title(title)
-	e.prompter.Keyboard = false
+	interruptible := e.prompter.Interruptible
+	defer func() { e.prompter.Interruptible = interruptible }()
 	e.prompter.Interruptible = true
-	dns := &installPanelDNS{refresh: env.panelPreview}
 	review := installReview{
 		dry: e.dry,
-		dns: dns,
+		dns: installPanelDNS{lookup: env.stack.Certbot().CheckDNS, refresh: env.panelPreview},
 		ask: func(q ui.Question) ([]string, error) {
 			return askInstallQuestion(e.prompter, q)
 		},
 		show: func(plan preparedInstallPlan) {
 			var transcript bytes.Buffer
 			plan.review(ui.New(ui.Options{Out: &transcript, Err: &transcript}))
-			fmt.Fprintln(e.ui.Stdout(), strings.TrimSpace(transcript.String()))
+			fmt.Fprintln(e.ui.Stdout(), strings.TrimRight(transcript.String(), "\n"))
 		},
 		prepare: func(present func(ui.Question) ([]string, error), edits installSections) (preparedInstallPlan, error) {
 			prompter := *e.prompter
 			prompter.UI = ui.New(ui.Options{Out: io.Discard, Err: io.Discard})
 			prompter.Present = present
 			env.prompter = &prompter
-			edits.checkPanelDNS = dns.lookupAttempt(env.stack.Certbot().CheckDNS)
-			plan, err := env.prepareInstall(true, upgrade, edits)
-			dns.applyReview(&plan)
-			return plan, err
+			return env.prepareInstall(true, upgrade, edits)
 		},
 	}
 	plan, err := review.run(ctx)
@@ -221,7 +351,7 @@ func askInstallQuestion(p *ui.Prompter, q ui.Question) ([]string, error) {
 		case q.Secret:
 			value, err = p.AskValidatedSecret(q.Name, q.Text, q.Validate)
 		case q.Multiple:
-			values, err = p.MultiChooseNamed(q.Name, q.Text, q.Default, q.Options)
+			values, err = p.AskMultiple(q)
 		case len(q.Options) != 0:
 			value, err = p.Choose(q.Name, q.Text, q.Default, q.Options)
 		default:

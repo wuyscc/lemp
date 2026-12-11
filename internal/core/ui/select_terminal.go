@@ -11,9 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func (p *Prompter) selectTerminal(question string, options []Option, cursor int, multiple, confirm bool) ([]string, bool, error) {
+func (p *Prompter) selectTerminal(question string, selection Selection, confirm, keyboard bool) ([]string, bool, error) {
 	file, ok := p.In.(*os.File)
-	if !p.Keyboard || !p.UI.o.TTY || !ok || p.yes() || os.Getenv("TERM") == "dumb" || len(options) == 0 {
+	if !keyboard || !p.UI.o.TTY || !ok || p.yes() || os.Getenv("TERM") == "dumb" || len(selection.options) == 0 {
 		return nil, false, nil
 	}
 	fd := int(file.Fd())
@@ -39,7 +39,7 @@ func (p *Prompter) selectTerminal(question string, options []Option, cursor int,
 		p.br = bufio.NewReader(file)
 	}
 	input := terminalMenuInput{fd: fd, signals: signals, reader: p.br}
-	menu := newSelectionMenu(options, cursor, multiple, confirm)
+	menu := newSelectionMenu(selection, confirm)
 	values, err := menu.run(p.UI.Stdout(), question, input.readKey)
 	return values, true, err
 }

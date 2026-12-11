@@ -20,6 +20,8 @@ import (
 	"meow/internal/core/versions"
 )
 
+const installVersionLookupTimeout = 45 * time.Second
+
 func newInstallCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "install",
@@ -89,37 +91,9 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 		}
 		return err
 	}
-	interactive := e.isTTY() && e.getenv("MEOW_YES") != "1"
-	title := fmt.Sprintf("Set up this server on %s %s", e.stack.Info.ID, e.stack.Info.Version)
-	var plan preparedInstallPlan
-	var err error
-	if interactive && e.getenv("MEOW_INSTALL_CONFIRM") == "" {
-		if e.dry {
-			title += " (dry run)"
-		}
-		plan, err = e.installPlain(title, upgrade)
-		if err != nil {
-			return err
-		}
-	} else {
-		e.ui.Title(title)
-		if e.dry {
-			e.ui.Info("Dry-run mode: no changes will be made to the system")
-		}
-		plan, err = e.prepareInstall(interactive, upgrade, installSections{})
-		if err != nil {
-			return err
-		}
-		plan.review(e.ui)
-		if interactive && !e.dry {
-			proceed, err := e.prompter.Confirm("INSTALL_CONFIRM", "Apply this install plan?")
-			if err != nil {
-				return err
-			}
-			if !proceed {
-				return ui.ErrPromptCancelled
-			}
-		}
+	plan, err := e.reviewInstallPlan(upgrade)
+	if err != nil {
+		return err
 	}
 
 	start := time.Now()
@@ -156,7 +130,7 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 			e.ui.Info("To enable the firewall later, run sudo meow security harden")
 		}
 	}
-	title = "meow install finished"
+	title := "meow install finished"
 	if e.dry {
 		title = "Install preview complete"
 	}
@@ -174,7 +148,6 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections) (preparedInstallPlan, error) {
 	var err error
 	profile := "custom"
-	e.prompter.Keyboard = false
 	if interactive || e.getenv("MEOW_INSTALL_PROFILE") != "" {
 		preferred := "web"
 		if e.getenv("MEOW_EDITION") == "full" {
@@ -222,11 +195,22 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections
 	}
 
 	finder := e.stack.VersionsFinder(false)
+	finder.LookupTimeout = installVersionLookupTimeout
 	var dbVer string
 	if dbEngine != "none" {
+		if interactive {
+			engine := "MariaDB"
+			if dbEngine == "mysql" {
+				engine = "MySQL"
+			}
+			e.ui.Info("Checking %s versions and package availability", engine)
+		}
 		dbVer, err = finder.Pick(e.ctx, scopedInstallPrompt(systemChoices, dbEngine), "DB_VERSION", dbEngine, dbEngine+" version", false)
 		if err != nil {
 			return preparedInstallPlan{}, err
+		}
+		if interactive {
+			e.ui.Info("Checking for existing database services")
 		}
 	}
 	if err := e.stack.PreflightDB(e.ctx, dbEngine); err != nil {
@@ -260,6 +244,9 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections
 		phpPrompter = e.prompter
 	} else if interactive && !choices.MenuDefaults {
 		phpPrompter = &ui.Prompter{UI: e.prompter.UI, Getenv: e.getenv, MenuDefaults: true}
+	}
+	if interactive {
+		e.ui.Info("Checking PHP versions and package availability")
 	}
 	var phpSelection installPHPSelection
 	if interactive && !choosePHP && !e.hasInstallPHPPresets() {
@@ -378,21 +365,15 @@ func (p preparedInstallPlan) databaseLabel() string {
 }
 
 func (p preparedInstallPlan) review(u *ui.UI) {
-	nginxLabel := "nginx"
-	if p.core.NginxTrack == "mainline" {
-		nginxLabel = "nginx (mainline)"
+	u.Title("Review installation")
+	u.Title("Stack")
+	u.Info("nginx: %s", p.core.NginxTrack)
+	database := p.databaseLabel()
+	if database == "" {
+		database = "None"
 	}
-	parts := []string{nginxLabel}
-	if db := p.databaseLabel(); db != "" {
-		parts = append(parts, db)
-	}
-	parts = append(parts, "PHP "+strings.Join(p.core.PHPVersions, ", "))
-	u.Info("Plan: %s", strings.Join(parts, " + "))
-	if p.databaseLabel() == "" {
-		u.Info("Database: none")
-	}
-	u.Title("PHP")
-	u.Info("Versions: %s", strings.Join(p.core.PHPVersions, ", "))
+	u.Info("Database: %s", database)
+	u.Info("PHP versions: %s", strings.Join(p.core.PHPVersions, ", "))
 	if len(p.core.PHPVersions) > 0 {
 		u.Info("Default PHP for new sites: %s", p.core.PHPVersions[0])
 	}
@@ -484,16 +465,16 @@ func installExtraYes(value string) bool {
 }
 
 func (p preparedInstallExtras) review(u *ui.UI) {
+	u.Title("Optional apps")
 	if len(p) == 0 {
-		u.Info("Optional setup: none")
+		u.Info("None")
 	}
 	for _, extra := range p {
 		if domain := extra.domain(); domain == "" {
-			u.Info("Optional setup: %s", stack.ExtraLabel(extra.name))
+			u.Info("%s", stack.ExtraLabel(extra.name))
 		} else {
-			u.Info("Optional setup: %s on %s", stack.ExtraLabel(extra.name), domain)
+			u.Info("%s on %s", stack.ExtraLabel(extra.name), domain)
 			if extra.panel != nil {
-				u.Title("Panel access")
 				reviewPanel(u, *extra.panel)
 			}
 		}
@@ -713,7 +694,10 @@ func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter,
 			}
 			labels[options[i].Value] = options[i].Label
 		}
-		selected, err := scopedInstallPrompt(choices, mode).MultiChooseNamed("PHP_VERSIONS", "PHP versions", recommended, options)
+		selected, err := scopedInstallPrompt(choices, mode).AskMultiple(ui.Question{
+			Name: "PHP_VERSIONS", Text: "PHP versions to install", Default: recommended,
+			Options: options, Checkboxes: true,
+		})
 		if err != nil {
 			return installPHPSelection{}, err
 		}

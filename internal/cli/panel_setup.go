@@ -112,20 +112,16 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 		return preparedPanel{}, err
 	}
 	if opts.AdminPass == "" && interactive {
-		mode, err := scopedInstallPrompt(p, opts.Domain).Choose("PANEL_PASSWORD_MODE", "Panel admin password", "generate", []ui.Option{
-			{Value: "generate", Label: "Generate password and show it after setup"},
-			{Value: "set", Label: "Set password"},
+		password, err := p.AskValidatedSecret("PANEL_ADMIN_PASS", "Panel admin password (press Enter to generate and show it after setup)", func(value string) error {
+			if value == "" {
+				return nil
+			}
+			return paneladmin.ValidatePassword(value)
 		})
 		if err != nil {
 			return preparedPanel{}, err
 		}
-		switch mode {
-		case "generate":
-		case "set":
-			password, err := p.AskValidatedSecret("PANEL_ADMIN_PASS", "New panel admin password", paneladmin.ValidatePassword)
-			if err != nil {
-				return preparedPanel{}, err
-			}
+		if password != "" {
 			_, err = p.AskValidatedSecret("PANEL_ADMIN_PASS_CONFIRM", "Confirm panel admin password", func(repeated string) error {
 				if repeated != password {
 					return errors.New("passwords do not match. Re-enter the confirmation")
@@ -135,10 +131,8 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 			if err != nil {
 				return preparedPanel{}, err
 			}
-			opts.AdminPass = password
-		default:
-			return preparedPanel{}, errors.New("choose to generate or set the panel password")
 		}
+		opts.AdminPass = password
 	}
 	if opts.AdminPass != "" {
 		if err := paneladmin.ValidatePassword(opts.AdminPass); err != nil {
@@ -219,89 +213,6 @@ type panelDNSLookup func(context.Context, string) certbot.DNSPreflight
 type panelDNSReview struct {
 	lookup  panelDNSLookup
 	recheck func(context.Context, string)
-}
-
-// installPanelDNS holds read-only observations for one installer session, so
-// replaying the planner cannot skip answers when DNS changes halfway through.
-// A deliberate review refresh supplies the display observation separately.
-type installPanelDNS struct {
-	observed map[string][]certbot.DNSPreflight
-	reviewed map[string]certbot.DNSPreflight
-	refresh  func(preparedPanel) preparedPanel
-}
-
-func (d *installPanelDNS) lookupAttempt(live panelDNSLookup) panelDNSReview {
-	visits := map[string]int{}
-	lookup := func(ctx context.Context, domain string) certbot.DNSPreflight {
-		i := visits[domain]
-		visits[domain]++
-		if i < len(d.observed[domain]) {
-			result := d.observed[domain][i]
-			return result
-		}
-		result := live(ctx, domain)
-		if ctx.Err() == nil && i == len(d.observed[domain]) {
-			if d.observed == nil {
-				d.observed = make(map[string][]certbot.DNSPreflight)
-			}
-			d.observed[domain] = append(d.observed[domain], result)
-		}
-		return result
-	}
-	return panelDNSReview{
-		lookup: lookup,
-		recheck: func(ctx context.Context, domain string) {
-			if ctx.Err() != nil {
-				return
-			}
-			if observations := d.observed[domain]; visits[domain] < len(observations) {
-				d.observed[domain] = observations[:visits[domain]]
-			}
-			delete(d.reviewed, domain)
-		},
-	}
-}
-
-func (d *installPanelDNS) recordReview(p preparedPanel) {
-	if p.dns == nil {
-		return
-	}
-	if d.reviewed == nil {
-		d.reviewed = make(map[string]certbot.DNSPreflight)
-	}
-	d.reviewed[p.Domain] = *p.dns
-}
-
-func (d *installPanelDNS) applyReview(plan *preparedInstallPlan) {
-	for i, extra := range plan.extras {
-		if dns, ok := d.reviewed[extra.domain()]; ok && extra.panel != nil && extra.panel.access.NeedsCertificate() {
-			preview := *extra.panel
-			preview.dns = &dns
-			plan.extras[i].panel = &preview
-		}
-	}
-}
-
-func (d *installPanelDNS) canRefresh(plan preparedInstallPlan) bool {
-	return d.refresh != nil && slices.ContainsFunc(plan.extras, func(extra preparedInstallExtra) bool {
-		return extra.panel != nil && extra.panel.access.NeedsCertificate()
-	})
-}
-
-func (d *installPanelDNS) refreshReview(plan preparedInstallPlan) preparedInstallPlan {
-	plan.extras = slices.Clone(plan.extras)
-	for i, extra := range plan.extras {
-		if extra.panel != nil && extra.panel.access.NeedsCertificate() {
-			preview := d.refresh(*extra.panel)
-			d.recordReview(preview)
-			plan.extras[i].panel = &preview
-		}
-	}
-	return plan
-}
-
-func (d *installPanelDNS) reset() {
-	d.observed, d.reviewed = nil, nil
 }
 
 // reviewPanelDNS keeps address checks ahead of ACME and credential questions.
@@ -441,7 +352,7 @@ func reviewPanel(u *ui.UI, preview preparedPanel) {
 		}
 		u.Info("Let's Encrypt needs public port 80. If issuance fails, panel setup can finish with HTTPS pending.")
 	}
-	password := "generate on first setup"
+	password := "generate and show after setup"
 	if opts.AdminPass != "" {
 		password = "use supplied password"
 	}

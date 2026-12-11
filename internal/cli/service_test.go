@@ -151,7 +151,7 @@ func TestPanelInstallDomainPrompt(t *testing.T) {
 	hTTY := testHost(root, nil, true, &fakeRunner{})
 	var outBuf, errBuf bytes.Buffer
 	cmd := NewRootWith(&outBuf, &errBuf, hTTY)
-	cmd.SetIn(strings.NewReader("panel.example.com\n1\nadmin@example.com\n\n1\ny\ngate\nprivate-gate-password\n"))
+	cmd.SetIn(strings.NewReader("panel.example.com\n1\nadmin@example.com\n\n\ny\ngate\nprivate-gate-password\n"))
 	cmd.SetArgs([]string{"panel", "install", "--dry-run"})
 	if _, err := cmd.ExecuteC(); err != nil {
 		t.Fatalf("tty panel install: err=%v out=%q errbuf=%q", err, outBuf.String(), errBuf.String())

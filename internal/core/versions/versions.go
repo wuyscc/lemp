@@ -46,15 +46,16 @@ type Distro interface {
 
 // Finder loads, caches and picks versions. HTTP, Distro, UI and Now are required.
 type Finder struct {
-	HTTP     HTTPDoer
-	Distro   Distro
-	UI       *ui.UI
-	CacheDir string        // default /var/cache/meow-lemp
-	EOLURL   string        // default https://endoflife.date/api; file:// reads <dir>/<product>.json
-	TTL      time.Duration // default 24h
-	Now      func() time.Time
-	Refresh  bool          // MEOW_REFRESH: ignore a fresh cache
-	Timeout  time.Duration // per request; default 20s
+	HTTP          HTTPDoer
+	Distro        Distro
+	UI            *ui.UI
+	CacheDir      string        // default /var/cache/meow-lemp
+	EOLURL        string        // default https://endoflife.date/api; file:// reads <dir>/<product>.json
+	TTL           time.Duration // default 24h
+	Now           func() time.Time
+	Refresh       bool          // MEOW_REFRESH: ignore a fresh cache
+	Timeout       time.Duration // per request; default 20s
+	LookupTimeout time.Duration // optional limit for a complete catalog lookup
 	// Sleep waits before the single retry of a transient failure; default a
 	// 2s context-aware timer.
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -222,7 +223,17 @@ func writeCache(dir, path string, rows []Row) error {
 
 // Load returns the rows for product (mariadb|mysql|php), newest first.
 func (f *Finder) Load(ctx context.Context, product string) (Result, error) {
+	ctx, cancel := f.lookupContext(ctx)
+	defer cancel()
 	return f.load(ctx, product, f.fetchJSON, &probeState{})
+}
+
+func (f *Finder) lookupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if f.LookupTimeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeoutCause(ctx, f.LookupTimeout,
+		fmt.Errorf("repository discovery exceeded %s: %w", f.LookupTimeout, context.DeadlineExceeded))
 }
 
 func (f *Finder) load(ctx context.Context, product string, fetch func(context.Context, string) ([]byte, error), st *probeState) (Result, error) {
@@ -245,6 +256,9 @@ func (f *Finder) load(ctx context.Context, product string, fetch func(context.Co
 			return Result{}, fmt.Errorf("parsing %s version list: %w", product, perr)
 		}
 		for _, c := range cands {
+			if ctx.Err() != nil {
+				break
+			}
 			if product == "php" && cmpVersion(c.Version, "7.4") < 0 {
 				continue // these releases use the verified legacy catalog
 			}
@@ -253,7 +267,7 @@ func (f *Finder) load(ctx context.Context, product string, fetch func(context.Co
 				rows = append(rows, c)
 			}
 		}
-		if err := ctx.Err(); err != nil {
+		if err := context.Cause(ctx); err != nil {
 			return Result{}, fmt.Errorf("checking %s repositories: %w", product, err)
 		}
 		if len(rows) == 0 && st.transient {
@@ -273,7 +287,7 @@ func (f *Finder) load(ctx context.Context, product string, fetch func(context.Co
 		}
 	}
 	if len(rows) == 0 {
-		if err := ctx.Err(); err != nil {
+		if err := context.Cause(ctx); err != nil {
 			return Result{}, fmt.Errorf("loading %s versions: %w", product, err)
 		}
 		if rows = readCache(cache); len(rows) > 0 {

@@ -631,10 +631,11 @@ func TestInstallPlanSummaryDurationAndNoExtras(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("install --dry-run failed: code=%d err=%q", code, errs)
 	}
-	planIdx := strings.Index(out, "Plan: nginx + PHP 8.3")
+	planIdx := strings.Index(out, "Review installation")
+	phpIdx := strings.Index(out, "PHP versions: 8.3")
 	step1Idx := strings.Index(out, "Preparing the system")
-	if planIdx < 0 || step1Idx < 0 || planIdx > step1Idx {
-		t.Errorf("expected Plan line before Preparing the system; planIdx=%d step1Idx=%d\nout:\n%s", planIdx, step1Idx, out)
+	if planIdx < 0 || phpIdx <= planIdx || step1Idx <= phpIdx {
+		t.Errorf("expected the review and PHP selection before Preparing the system:\n%s", out)
 	}
 	if !strings.Contains(out, "No extras selected") {
 		t.Errorf("expected 'No extras selected' in output:\n%s", out)
@@ -696,7 +697,7 @@ func TestInstallMainlineAndExtraPHP(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("install --dry-run failed: code=%d err=%q", code, errs)
 	}
-	if !strings.Contains(out, "Plan: nginx (mainline) + PHP 8.3, 8.4") {
+	if !strings.Contains(out, "nginx: mainline") || !strings.Contains(out, "PHP versions: 8.3, 8.4") {
 		t.Errorf("expected mainline + multi-PHP plan in output:\n%s", out)
 	}
 	if captured == nil || captured.stack.Env == nil || len(captured.stack.Env.PHP) != 2 {

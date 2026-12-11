@@ -18,7 +18,7 @@ func (p *Prompter) Confirm(name, question string) (bool, error) {
 		return p.AskYN(name, question, true)
 	}
 	options := []Option{{Value: "yes", Label: "Install"}, {Value: "no", Label: "Cancel"}}
-	results, used, err := p.selectTerminal(question, options, 1, false, true)
+	results, used, err := p.selectTerminal(question, NewSelection(options, []string{"no"}, false), true, p.Keyboard)
 	if used {
 		if errors.Is(err, ErrPromptCancelled) {
 			return false, nil
@@ -36,36 +36,48 @@ func (p *Prompter) MultiChoose(question, recommended string, options []Option) (
 
 // MultiChooseNamed supplies a stable identity to alternate presentations.
 func (p *Prompter) MultiChooseNamed(name, question, recommended string, options []Option) ([]string, error) {
-	if len(options) == 0 {
+	return p.AskMultiple(Question{Name: name, Text: question, Default: recommended, Options: options})
+}
+
+// AskMultiple presents a multiple-choice question with its display settings.
+func (p *Prompter) AskMultiple(q Question) ([]string, error) {
+	if len(q.Options) == 0 {
 		return nil, errors.New("no options available")
 	}
+	q.Multiple = true
 	if p.Present != nil {
-		return p.Present(Question{Name: name, Text: question, Default: recommended, Options: options, Multiple: true})
+		return p.Present(q)
 	}
-	i := -1
-	if recommended != "" {
-		i = defaultIndex(options, recommended)
+	initial := q.Selected
+	if len(initial) == 0 && q.Default != "" {
+		initial = []string{q.Options[defaultIndex(q.Options, q.Default)].Value}
 	}
-	if result, used, err := p.selectTerminal(question, options, i, true, false); used {
+	selection := NewSelection(q.Options, initial, true)
+	if result, used, err := p.selectTerminal(q.Text, selection, false, p.Keyboard || q.Checkboxes); used {
 		return result, err
 	}
-	fmt.Fprintln(p.UI.Stdout(), question)
-	for j, option := range options {
+	fmt.Fprintln(p.UI.Stdout(), q.Text)
+	var indexes []string
+	for j, option := range q.Options {
 		fmt.Fprintf(p.UI.Stdout(), "  %d) %s\n", j+1, option.Label)
+		if selection.Checked(j) {
+			indexes = append(indexes, strconv.Itoa(j+1))
+		}
 	}
+	defaults := selection.Values()
 	prompt := "  Select options (comma-separated): "
-	if i >= 0 {
-		prompt = fmt.Sprintf("  Select options (comma-separated) [%d]: ", i+1)
+	if len(defaults) > 0 {
+		prompt = fmt.Sprintf("  Select options (comma-separated) [%s]: ", strings.Join(indexes, ","))
 	}
 	for {
 		line, err := p.read(prompt)
 		if err != nil {
 			return nil, err
 		}
-		if line == "" && i >= 0 {
-			return []string{options[i].Value}, nil
+		if line == "" && len(defaults) > 0 {
+			return defaults, nil
 		}
-		values, ok := menuNumbers(line, options)
+		values, ok := menuNumbers(line, q.Options)
 		if ok {
 			return values, nil
 		}
@@ -106,7 +118,7 @@ type menuAction uint8
 const (
 	menuWait menuAction = iota
 	menuRedraw
-	menuBell
+	menuEmpty
 	menuDone
 )
 
@@ -117,15 +129,11 @@ type selectionMenu struct {
 	confirm bool
 }
 
-func newSelectionMenu(options []Option, cursor int, multiple, confirm bool) selectionMenu {
+func newSelectionMenu(selection Selection, confirm bool) selectionMenu {
 	menu := selectionMenu{
-		Selection: NewSelection(options, nil, multiple),
-		visible:   min(len(options), 8),
+		Selection: selection,
+		visible:   min(len(selection.options), 8),
 		confirm:   confirm,
-	}
-	if cursor >= 0 {
-		menu.cursor = cursor
-		menu.Toggle()
 	}
 	menu.scroll()
 	return menu
@@ -162,7 +170,7 @@ func (m *selectionMenu) apply(key menuKey) (menuAction, []string) {
 	case menuAccept:
 		values := m.Values()
 		if len(values) == 0 {
-			return menuBell, nil
+			return menuEmpty, nil
 		}
 		return menuDone, values
 	default:
@@ -206,8 +214,8 @@ func (m *selectionMenu) run(out io.Writer, question string, readKey func() (menu
 		switch action {
 		case menuDone:
 			return values, nil
-		case menuBell:
-			fmt.Fprint(out, "\a")
+		case menuEmpty:
+			fmt.Fprintln(out, "\x1b[1A\x1b[2K\r  Select at least one option. Space toggle | Esc cancel")
 		case menuRedraw:
 			fmt.Fprintf(out, "\x1b[%dA", m.visible+1)
 			m.render(out)

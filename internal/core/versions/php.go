@@ -80,6 +80,8 @@ func DefaultPHPCatalog(today time.Time) PHPCatalog {
 // An advanced request shares the lifecycle lookup and the APT package index
 // between the two discovery paths.
 func (f *Finder) PHPCatalog(ctx context.Context, view PHPView) (PHPCatalog, error) {
+	ctx, cancel := f.lookupContext(ctx)
+	defer cancel()
 	var res Result
 	var legacy []Row
 	st := &probeState{}
@@ -88,6 +90,9 @@ func (f *Finder) PHPCatalog(ctx context.Context, view PHPView) (PHPCatalog, erro
 	if view != PHPSupported {
 		var legacyErr error
 		legacy, legacyErr = f.loadLegacyPHP(ctx, fetch, st)
+		if err := context.Cause(ctx); err != nil {
+			return PHPCatalog{}, fmt.Errorf("checking legacy PHP repositories: %w", err)
+		}
 		if legacyErr != nil {
 			return PHPCatalog{}, legacyErr
 		}

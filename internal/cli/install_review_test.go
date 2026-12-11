@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"meow/internal/core/stack"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/panel"
@@ -17,7 +19,7 @@ import (
 	"meow/internal/core/ui"
 )
 
-func TestInstallReviewApprovesPreparedPanelWithoutShowingPassword(t *testing.T) {
+func TestInstallReviewPreparesPanelPasswordWithoutShowingIt(t *testing.T) {
 	root := t.TempDir()
 	for name, body := range map[string]string{
 		"etc/os-release":                        "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
@@ -43,36 +45,46 @@ func TestInstallReviewApprovesPreparedPanelWithoutShowingPassword(t *testing.T) 
 		t.Errorf("planning ran an unexpected command: %v", c)
 		return sys.Result{}, errors.New("unexpected command")
 	}}
-	host := testHost(root, map[string]string{"MEOW_DB_ENGINE": "none"}, true, runner)
 	const password = "sufficient-test-password"
-	input := strings.Join([]string{
-		"2", "panel.example.com", "2", "operator", "2", password,
-		"mismatched-confirmation", password, "1", "",
-	}, "\n")
-	var output bytes.Buffer
-	cmd := NewRootWith(&output, &output, host)
-	cmd.SetIn(strings.NewReader(input))
-	env, err := newCLIEnvWithHost(cmd, host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := env.stack.EnsureDistro(); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := env.installPlain("Set up this server", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(plan.extras) != 1 || plan.extras[0].panel.AdminPass != password ||
-		plan.core.DBEngine != "none" {
-		t.Fatal("approved plan did not retain the selected panel, password and database preset")
-	}
-	transcript := output.String()
-	if strings.Contains(transcript, password) {
-		t.Fatal("password was exposed in the install review")
-	}
-	if !strings.Contains(transcript, "passwords do not match") {
-		t.Fatal("the confirmation prompt accepted the wrong password")
+	for _, tc := range []struct {
+		name, input, preset, wantPassword, review string
+		confirm                                   bool
+	}{
+		{name: "generate", input: "\n", review: "generate and show after setup"},
+		{name: "custom", input: "short\n" + password + "\nmismatched-confirmation\n" + password + "\n",
+			wantPassword: password, review: "use supplied password", confirm: true},
+		{name: "preset", preset: password, wantPassword: password, review: "use supplied password"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := testHost(root, map[string]string{"MEOW_DB_ENGINE": "none", "MEOW_PANEL_ADMIN_PASS": tc.preset}, true, runner)
+			var output bytes.Buffer
+			cmd := NewRootWith(&output, &output, host)
+			cmd.SetIn(strings.NewReader("2\npanel.example.com\n2\noperator\n" + tc.input + "1\n"))
+			env, err := newCLIEnvWithHost(cmd, host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := env.stack.EnsureDistro(); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := env.installPlain("Set up this server", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.extras) != 1 || plan.extras[0].panel.AdminPass != tc.wantPassword ||
+				!plan.extras[0].panel.AdminPrepared || plan.core.DBEngine != "none" {
+				t.Fatal("approved plan did not retain the selected panel, password and database preset")
+			}
+			transcript := output.String()
+			if strings.Contains(transcript, password) || !strings.Contains(transcript, "Panel admin: operator ("+tc.review+")") {
+				t.Fatal("review did not safely summarize the password choice")
+			}
+			if strings.Contains(transcript, "Panel admin password (press Enter") != (tc.preset == "") ||
+				strings.Contains(transcript, "Confirm panel admin password") != tc.confirm ||
+				strings.Contains(transcript, "passwords do not match") != tc.confirm {
+				t.Fatal("installer did not prompt or validate the password as expected")
+			}
+		})
 	}
 }
 
@@ -82,7 +94,6 @@ func TestInstallReviewReplaysCompatibleAnswersAfterSectionEdit(t *testing.T) {
 	var reviews int
 	r := installReview{
 		dry:  true,
-		dns:  &installPanelDNS{},
 		show: func(preparedInstallPlan) { reviews++ },
 		prepare: func(present func(ui.Question) ([]string, error), edits installSections) (preparedInstallPlan, error) {
 			edited = edits.php
@@ -191,7 +202,7 @@ func TestInstallReviewRechecksDNSWithoutRestartingPlanner(t *testing.T) {
 			return []string{"apply"}, nil
 		},
 		show: func(preparedInstallPlan) { reviews++ },
-		dns: &installPanelDNS{refresh: func(p preparedPanel) preparedPanel {
+		dns: installPanelDNS{refresh: func(p preparedPanel) preparedPanel {
 			checks++
 			if p.Domain != domain {
 				t.Fatalf("unexpected DNS check for %s", p.Domain)
@@ -207,5 +218,66 @@ func TestInstallReviewRechecksDNSWithoutRestartingPlanner(t *testing.T) {
 	if plans != 1 || checks != 1 || reviews != 2 || plan.extras[0].panel.dns == nil ||
 		original.extras[0].panel.dns != nil || plan.extras[0].panel.AdminPass != "private-password" {
 		t.Fatal("DNS refresh did not preserve the prepared plan")
+	}
+}
+
+type installReviewTransport func(*http.Request) (*http.Response, error)
+
+func (f installReviewTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestInstallReviewShowsProgressBeforeBlockingRepositoryCheck(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=debian\nVERSION_ID=13\nVERSION_CODENAME=trixie\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+		if c.Name == "uname" {
+			return sys.Result{Stdout: []byte("x86_64\n")}, nil
+		}
+		if c.Name == "systemctl" && slices.Equal(c.Args, []string{"--version"}) {
+			return sys.Result{}, nil
+		}
+		t.Fatalf("unexpected command while checking repositories: %v", c)
+		return sys.Result{}, nil
+	}}
+	host := testHost(root, nil, true, runner)
+	var output bytes.Buffer
+	cmd := NewRootWith(&output, &output, host)
+	cmd.SetIn(strings.NewReader("2\n"))
+	env, err := newCLIEnvWithHost(cmd, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env.ctx = ctx
+	var checked bool
+	env.stack = stack.New(stack.Options{
+		Root: root, Runner: runner, UI: env.ui, Getenv: host.Getenv,
+		HTTP: &http.Client{Transport: installReviewTransport(func(req *http.Request) (*http.Response, error) {
+			checked = true
+			if !strings.HasSuffix(req.URL.Path, "/mariadb.json") {
+				t.Fatalf("expected MariaDB version discovery first, got %s", req.URL.Path)
+			}
+			if got := output.String(); !strings.Contains(got, "Checking MariaDB versions and package availability") {
+				t.Errorf("installer went quiet after profile selection while waiting on metadata:\n%s", got)
+			}
+			cancel()
+			return nil, req.Context().Err()
+		})},
+	})
+	if _, err := env.stack.EnsureDistro(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.installPlain("Set up this server", false); !errors.Is(err, ui.ErrPromptCancelled) {
+		t.Fatalf("expected cancelling the repository check to close the review, got %v", err)
+	}
+	if !checked {
+		t.Fatal("installer did not reach repository discovery")
 	}
 }

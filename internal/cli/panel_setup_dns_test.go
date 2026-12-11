@@ -27,7 +27,6 @@ func TestPanelDNSReviewKeepsEditedDomainWhenPlannerReplays(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview := preparedPanel{InstallOptions: panel.InstallOptions{Domain: original}, access: access}
-	cache := &installPanelDNS{}
 	var lookups []string
 	live := func(_ context.Context, domain string) certbot.DNSPreflight {
 		lookups = append(lookups, domain)
@@ -40,6 +39,7 @@ func TestPanelDNSReviewKeepsEditedDomainWhenPlannerReplays(t *testing.T) {
 			return certbot.DNSPreflight{}
 		}
 	}
+	cache := &installPanelDNS{lookup: live}
 	for attempt := range 3 {
 		var seen []string
 		prompter := &ui.Prompter{Getenv: func(string) string { return "" }, Present: func(q ui.Question) ([]string, error) {
@@ -72,7 +72,7 @@ func TestPanelDNSReviewKeepsEditedDomainWhenPlannerReplays(t *testing.T) {
 				return nil, nil
 			}
 		}}
-		got, err := reviewPanelDNS(context.Background(), prompter, preview, cache.lookupAttempt(live), planAccess)
+		got, err := reviewPanelDNS(context.Background(), prompter, preview, cache.lookupAttempt(), planAccess)
 		if err != nil || got.Domain != corrected || !got.access.NeedsCertificate() || got.DeferHTTPS {
 			t.Fatalf("edited panel review = %+v, err = %v", got, err)
 		}

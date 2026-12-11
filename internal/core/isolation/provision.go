@@ -60,7 +60,7 @@ func (p Provisioner) ProvisionForCreation(ctx context.Context, domain, wantUser,
 	if err != nil {
 		return fail(err)
 	}
-	if key != "" && old.CreationKey == key && old.State == StateActive {
+	if CheckCreation(old, key) == nil {
 		if wantUser != "" && old.User != wantUser {
 			return fail(fmt.Errorf("site account was already prepared with user %s", old.User))
 		}

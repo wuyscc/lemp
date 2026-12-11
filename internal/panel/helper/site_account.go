@@ -177,7 +177,7 @@ func (s *Server) siteDatabase(ctx context.Context, raw json.RawMessage) (any, er
 	if err != nil {
 		return nil, err
 	}
-	if entry.CreationKey != args.CreationKey || entry.State != isolation.StateActive {
+	if isolation.CheckCreation(entry, args.CreationKey) != nil {
 		return nil, errf(rpc.CodeInvalidArgs, "site creation identity does not match")
 	}
 	if err := s.needDB(); err != nil {

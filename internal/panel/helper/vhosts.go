@@ -96,7 +96,7 @@ func (s *Server) scanAppSite(a rpc.SiteScanArgs) (rpc.SiteScanResult, error) {
 	if err != nil {
 		return out, errf(rpc.CodeIO, err.Error())
 	}
-	if !ok || e.CreationKey != a.CreationKey || e.State != isolation.StateActive {
+	if !ok || isolation.CheckCreation(e, a.CreationKey) != nil {
 		return out, nil
 	}
 	v, found, err := s.existing(a.Domain)

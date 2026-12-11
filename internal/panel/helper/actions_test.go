@@ -53,6 +53,7 @@ func newTestServer(t *testing.T, roots ...string) (*Server, *fakeExec) {
 	t.Helper()
 	fx := &fakeExec{out: map[string][]byte{}, fail: map[string]error{}}
 	s, err := New(Config{
+		Root:        t.TempDir(),
 		AllowedUIDs: []uint32{uint32(os.Getuid())},
 		Units:       []string{"nginx", "php8.3-fpm", "mariadb"},
 		Roots:       roots,
@@ -168,6 +169,7 @@ func TestSvcControlExecErrors(t *testing.T) {
 func TestSvcTest(t *testing.T) {
 	fx := &fakeExec{out: map[string][]byte{}, fail: map[string]error{}}
 	s, err := New(Config{
+		Root:        t.TempDir(),
 		AllowedUIDs: []uint32{uint32(os.Getuid())},
 		Units:       []string{"nginx", "php8.3-fpm", "mariadb"},
 		PHP:         []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3"}},

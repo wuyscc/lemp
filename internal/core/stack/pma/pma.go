@@ -276,7 +276,7 @@ func (m *Manager) Install(ctx context.Context, domain string) error {
 		snap = append(snap, m.Layout.Vhost(prevDomain))
 	}
 
-	if err := m.Txn.Begin(snap...); err != nil {
+	if err := m.Txn.Begin(ctx, snap...); err != nil {
 		return err
 	}
 	if poolPath != "" {
@@ -516,7 +516,7 @@ func (m *Manager) Remove(ctx context.Context) error {
 	}
 	snap = append(snap, ht)
 
-	if err := m.Txn.Begin(snap...); err != nil {
+	if err := m.Txn.Begin(ctx, snap...); err != nil {
 		return err
 	}
 	if domain != "" {

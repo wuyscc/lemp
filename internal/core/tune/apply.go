@@ -93,7 +93,7 @@ long_query_time = 2
 	if err := os.MkdirAll(filepath.Dir(cnf), 0o755); err != nil {
 		return fmt.Errorf("tune database: %w", err)
 	}
-	if err := a.Txn.Begin(cnf); err != nil {
+	if err := a.Txn.Begin(ctx, cnf); err != nil {
 		return fmt.Errorf("tune database: snapshot config: %w", err)
 	}
 	if err := sys.WriteFile(cnf, []byte(body), 0o644); err != nil {
@@ -180,7 +180,7 @@ func (a Applier) phpOne(ctx context.Context, v string, in Inputs, p Plan) error 
 	if pm == "" {
 		pm = p.PMDefault
 	}
-	if err := a.Txn.Begin(pool, ini); err != nil {
+	if err := a.Txn.Begin(ctx, pool, ini); err != nil {
 		return fmt.Errorf("tune PHP-FPM %s: snapshot config: %w", v, err)
 	}
 	fail := func(err error) error {
@@ -320,7 +320,7 @@ func (a Applier) Nginx(ctx context.Context, in Inputs, p Plan) error {
 		return nil
 	}
 	conf, main := a.Layout.TuneConf(), a.Layout.MainConf()
-	if err := a.Txn.Begin(conf, main); err != nil {
+	if err := a.Txn.Begin(ctx, conf, main); err != nil {
 		return fmt.Errorf("tune nginx: snapshot config: %w", err)
 	}
 	fail := func(err error) error {

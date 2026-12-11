@@ -354,7 +354,15 @@ func (h Host) apply(ctx context.Context, ngx []change, php []phpChange, user ngi
 	for i, c := range changes {
 		files[i] = c.path
 	}
-	if err := h.Txn.Begin(files...); err != nil {
+	// Hold the configuration lock past the transaction, so restarting PHP-FPM
+	// on the old pools after a failure cannot load another change.
+	lockCtx, unlock, err := h.Txn.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ctx = lockCtx
+	if err := h.Txn.Begin(ctx, files...); err != nil {
 		return err
 	}
 	for _, c := range changes {

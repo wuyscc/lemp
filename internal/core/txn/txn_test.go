@@ -62,7 +62,7 @@ func setup(t *testing.T, dry bool) *env {
 
 func (e *env) edit(t *testing.T) {
 	t.Helper()
-	if err := e.t.Begin(e.a, e.n); err != nil {
+	if err := e.t.Begin(context.Background(), e.a, e.n); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(e.a, []byte("changed"), 0o644)
@@ -122,7 +122,7 @@ func TestRejectionReportsLogPathAndTail(t *testing.T) {
 	f.On("nginx -t", sys.Result{Stderr: []byte("nginx: [emerg] unknown directive \"bogus\"\n"), ExitCode: 1}, &sys.ExitError{Cmd: sys.Cmd{Name: "nginx -t"}, Code: 1})
 	a := filepath.Join(d, "a.conf")
 	os.WriteFile(a, []byte("o"), 0o644)
-	if err := tx.Begin(a); err != nil {
+	if err := tx.Begin(context.Background(), a); err != nil {
 		t.Fatal(err)
 	}
 	err := tx.Commit(context.Background(), false, "nginx")
@@ -274,7 +274,7 @@ func TestSecondBeginDiscardsFirst(t *testing.T) {
 	e := setup(t, false)
 	e.edit(t) // snapshot of orig
 	first := e.t.dir
-	if err := e.t.Begin(e.a); err != nil { // snapshot of "changed"
+	if err := e.t.Begin(context.Background(), e.a); err != nil { // snapshot of "changed"
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(first); !os.IsNotExist(err) {

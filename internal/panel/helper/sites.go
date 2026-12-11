@@ -262,6 +262,9 @@ func (s *Server) writePoolStep(ctx context.Context, a rpc.PoolArgs) (*state.PHP,
 		return nil, nil, err
 	}
 	if err := s.isolationHost().EnsureOPcache(ctx, p.Ver); err != nil {
+		if he, ok := busyError(err); ok {
+			return nil, nil, he
+		}
 		return nil, nil, errf(rpc.CodeExecFailed, err.Error())
 	}
 	conf, err := s.renderPool(a, p, e, paths)

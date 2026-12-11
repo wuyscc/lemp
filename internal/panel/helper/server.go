@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
@@ -428,6 +429,7 @@ func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 	if !ok {
 		return rpc.Response{Error: errf(rpc.CodeUnknownAction, fmt.Sprintf("unknown action %q", req.Action))}
 	}
+	ctx = hostlock.WithOp(ctx, requestOp(req))
 	// Backups run for minutes and are single-flight (backupRunning); they
 	// take s.mu only briefly where they touch shared state.
 	if !longRunning[req.Action] && !networkOnly[req.Action] {
@@ -447,6 +449,17 @@ func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 		return rpc.Response{Error: errf(rpc.CodeInternal, err.Error())}
 	}
 	return rpc.Response{OK: true, Data: data}
+}
+
+// requestOp names a request in the locks it holds: "panel: <action>", plus
+// the domain when the args carry a valid one. Other args are never recorded.
+func requestOp(req rpc.Request) string {
+	op := "panel: " + req.Action
+	var d rpc.DomainArgs
+	if json.Unmarshal(req.Args, &d) == nil && rpc.ValidDomain(d.Domain) {
+		op += " " + d.Domain
+	}
+	return op
 }
 
 // decodeArgs strictly decodes exactly one JSON object into T.

@@ -335,7 +335,7 @@ func (m *Manager) writeInstallVhost(ctx context.Context, p AccessPlan, conf, aut
 	if err != nil {
 		return err
 	}
-	if err := m.Txn.Begin(conf); err != nil {
+	if err := m.Txn.Begin(ctx, conf); err != nil {
 		return err
 	}
 	if err := m.Vhosts.Write(domain, "panel", "", "", body); err != nil {
@@ -514,7 +514,7 @@ func (m *Manager) Remove(ctx context.Context) error {
 	if domain != "" {
 		files = append(files, m.Layout.Vhost(domain))
 	}
-	if err := m.Txn.Begin(files...); err != nil {
+	if err := m.Txn.Begin(ctx, files...); err != nil {
 		return err
 	}
 	for _, f := range files {

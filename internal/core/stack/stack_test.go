@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
 	"meow/internal/core/stack/php"
 	"meow/internal/core/state"
@@ -208,5 +210,23 @@ func TestStackIsolationWiring(t *testing.T) {
 	}
 	if m := stk.Site(); m.Isolation == nil || m.Isolation.Labels != d {
 		t.Errorf("site manager isolation = %+v", m.Isolation)
+	}
+}
+
+func TestStackTxnTakesTheConfigLock(t *testing.T) {
+	root := t.TempDir()
+	stk := New(Options{Root: root})
+	if !stk.Txn().Locking() || !stk.PHPCfg().Txn.Locking() {
+		t.Fatal("stack transactions do not take the config lock")
+	}
+	_, release, err := hostlock.Acquire(hostlock.WithOp(context.Background(), "meow update"), hostlock.Config(root), hostlock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := stk.Txn().Begin(ctx); !errors.Is(err, hostlock.ErrBusy) || !strings.Contains(err.Error(), `"meow update"`) {
+		t.Fatalf("Begin while the config lock is held = %v, want busy naming the holder", err)
 	}
 }

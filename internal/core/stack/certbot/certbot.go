@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"meow/internal/core/hostlock"
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
@@ -27,6 +29,34 @@ import (
 )
 
 const defaultHookPath = "/etc/letsencrypt/renewal-hooks/deploy/meow-lemp-nginx.sh"
+
+// LegacyReloadHook is the deploy hook meow installed before the hook took the
+// configuration lock; installers replace it with ReloadHook.
+const LegacyReloadHook = "#!/bin/sh\nsystemctl reload nginx\n"
+
+// ReloadHook is the certbot deploy hook that reloads nginx after a renewal. It
+// runs outside meow, so it takes the nginx/PHP configuration lock at lockPath
+// with flock(1) to never load a change a meow process is still writing.
+// Without flock, or when the lock stays busy for two minutes, it reloads
+// anyway: a renewed certificate must not wait for the next reload.
+func ReloadHook(lockPath string) []byte {
+	return []byte(`#!/bin/sh
+# Installed by meow: reload nginx under meow's nginx/PHP configuration lock.
+lock=` + shellQuote(lockPath) + `
+if command -v flock >/dev/null 2>&1 && [ -d "${lock%/*}" ]; then
+	umask 077
+	flock -w 120 "$lock" systemctl reload nginx && exit 0
+fi
+exec systemctl reload nginx
+`)
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// configWait is how long `meow ssl` waits for the configuration lock.
+var configWait = 2 * time.Minute
 
 // HTTPDoer performs HTTP requests (for example *http.Client).
 type HTTPDoer interface {
@@ -200,7 +230,7 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 		}
 	}
 
-	if err := u.Run(ctx, "Requesting the certificate", sys.Cmd{Name: "certbot", Args: args}); err != nil {
+	if err := m.requestCertificate(ctx, u, domain, args); err != nil {
 		return err
 	}
 
@@ -221,7 +251,7 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
 		return &PostIssuanceError{Err: fmt.Errorf("creating renewal hook directory: %w", err)}
 	}
-	if err := sys.WriteFile(hook, []byte("#!/bin/sh\nsystemctl reload nginx\n"), 0o755); err != nil {
+	if err := sys.WriteFile(hook, ReloadHook(hostlock.Path(m.Root, "config")), 0o755); err != nil {
 		return &PostIssuanceError{Err: fmt.Errorf("writing renewal hook: %w", err)}
 	}
 
@@ -237,6 +267,39 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 	}
 	u.OK("HTTPS is live: https://%s/", domain)
 	return nil
+}
+
+// requestCertificate runs certbot's nginx plugin, which edits and reloads the
+// site's vhost, under the site lock and then the configuration lock. It is
+// the one ACME run allowed under the configuration lock (ADR 0001, rule B), so
+// installing certbot must happen before it.
+func (m *Manager) requestCertificate(ctx context.Context, u *ui.UI, domain string, args []string) error {
+	if !u.DryRun() {
+		siteCtx, unlockSite, err := isolation.LockLifecycle(ctx, m.Root, domain)
+		if err != nil {
+			return err
+		}
+		defer unlockSite()
+		lockCtx, unlock, err := hostlock.Acquire(siteCtx, hostlock.Config(m.Root), hostlock.Options{
+			Wait: configWait,
+			OnWait: func(h hostlock.Holder, _ time.Duration) {
+				switch {
+				case h.PID > 0 && h.Op != "":
+					u.Info("Waiting for the nginx/PHP configuration, locked by %q (pid %d)", h.Op, h.PID)
+				case h.PID > 0:
+					u.Info("Waiting for the nginx/PHP configuration, locked by pid %d", h.PID)
+				default:
+					u.Info("Waiting for the nginx/PHP configuration, locked by another process")
+				}
+			},
+		})
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		ctx = lockCtx
+	}
+	return u.Run(ctx, "Requesting the certificate", sys.Cmd{Name: "certbot", Args: args})
 }
 
 // DNSPreflight reports DNS mismatches separately from checks that could not

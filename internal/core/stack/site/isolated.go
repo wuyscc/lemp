@@ -705,18 +705,18 @@ func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock st
 }
 
 // dropConfigs deletes the committed vhost and pool ("" = none) and reloads
-// targets. They are deleted outside the transaction: a check that fails on
-// someone else's config must not put them back.
+// targets. They are deleted under the configuration lock but outside the
+// snapshot: a check that fails on someone else's config must not put them back.
 func (m *Manager) dropConfigs(ctx context.Context, poolFile, conf string, targets []string) error {
+	// With no files snapshotted, a failed check has nothing to roll back.
+	if err := m.Txn.Begin(ctx); err != nil {
+		return err
+	}
 	var errs []error
 	for _, f := range []string{poolFile, conf} {
 		if f != "" {
 			errs = append(errs, removeIfExists(f))
 		}
-	}
-	// With no files snapshotted, a failed check has nothing to roll back.
-	if err := m.Txn.Begin(); err != nil {
-		return errors.Join(append(errs, err)...)
 	}
 	return errors.Join(append(errs, m.Txn.Commit(ctx, false, targets...))...)
 }

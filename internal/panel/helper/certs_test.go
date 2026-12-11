@@ -22,8 +22,10 @@ import (
 	"testing"
 	"time"
 
-	"meow/internal/core/sys"
+	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/certbot"
+	"meow/internal/core/sys"
 	"meow/internal/panel/certtest"
 	"meow/internal/panel/helper/rpc"
 )
@@ -290,7 +292,7 @@ func TestCertIssueViaCertbot(t *testing.T) {
 	}
 	// the installer's deploy hook is put in place for renewals
 	hook := filepath.Join(f.le, "renewal-hooks", "deploy", "meow-lemp-nginx.sh")
-	assertFile(t, hook, "#!/bin/sh\nsystemctl reload nginx\n", 0o755)
+	assertFile(t, hook, string(certbot.ReloadHook(hostlock.Path(f.s.cfg.Root, "config"))), 0o755)
 
 	// no email given: the installer's acme_email
 	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}))
@@ -520,4 +522,24 @@ func TestACMETimeouts(t *testing.T) {
 		f.s.timeout(rpc.ActionCertUpload) != 60*time.Second {
 		t.Fatal("timeouts")
 	}
+}
+
+func TestCertIssueReplacesOnlyTheLegacyReloadHook(t *testing.T) {
+	f := newCertFix(t)
+	hook := filepath.Join(f.le, "renewal-hooks", "deploy", "meow-lemp-nginx.sh")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte(certbot.LegacyReloadHook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "admin@example.org"}))
+	assertFile(t, hook, string(certbot.ReloadHook(hostlock.Path(f.s.cfg.Root, "config"))), 0o755)
+
+	custom := "#!/bin/sh\nsystemctl reload nginx && logger renewed\n"
+	if err := os.WriteFile(hook, []byte(custom), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "admin@example.org"}))
+	assertFile(t, hook, custom, 0o755)
 }

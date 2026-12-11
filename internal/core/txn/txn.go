@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/sys"
 )
 
@@ -95,25 +96,100 @@ func (e *ReloadError) Unwrap() error { return e.Err }
 
 // Txn holds one open change at a time.
 type Txn struct {
-	runner sys.Runner
-	ui     UI
-	distro Distro
-	svcs   Services
-	dir    string
-	undos  []func() error
+	runner   sys.Runner
+	ui       UI
+	distro   Distro
+	svcs     Services
+	dir      string
+	undos    []func() error
+	lock     *hostlock.Spec
+	lockWait func(context.Context) time.Duration
+	release  func()
 }
 
-// New returns a Txn. ui may be nil.
+// New returns a Txn. ui may be nil. It takes no lock until WithLock.
 func New(r sys.Runner, u UI, d Distro, s Services) *Txn {
 	return &Txn{runner: r, ui: u, distro: d, svcs: s}
 }
 
-// Begin snapshots files; a missing file is removed again on rollback. A second
-// Begin discards the previous snapshot.
-func (t *Txn) Begin(files ...string) error {
+// DefaultLockWait is how long Begin and Transact wait for the configuration
+// lock unless WithLockWait says otherwise.
+const DefaultLockWait = 2 * time.Minute
+
+// WithLock makes t hold root's nginx/PHP configuration lock from Begin or
+// Transact until the change ends: on commit, rollback, a rejected check, a
+// failed reload or a transaction with no change. A passing Check keeps it.
+// Dry runs take no lock.
+func (t *Txn) WithLock(root string) *Txn {
+	spec := hostlock.Config(root)
+	t.lock = &spec
+	return t
+}
+
+// WithLockWait sets how long Begin and Transact wait for the configuration
+// lock; wait gets their ctx, so it can leave room before a deadline.
+func (t *Txn) WithLockWait(wait func(context.Context) time.Duration) *Txn {
+	t.lockWait = wait
+	return t
+}
+
+// Locking reports whether t takes the configuration lock.
+func (t *Txn) Locking() bool { return t.lock != nil }
+
+// Lock takes the configuration lock for work that must stay under it around a
+// transaction, such as restarting services after a rollback. Begin and
+// Transact re-enter it when given the returned ctx. Without WithLock, or in a
+// dry run, it returns ctx and a no-op release.
+func (t *Txn) Lock(ctx context.Context) (context.Context, func(), error) {
+	if t.lock == nil || t.dryRun() {
+		return ctx, func() {}, nil
+	}
+	wait := DefaultLockWait
+	if t.lockWait != nil {
+		wait = t.lockWait(ctx)
+	}
+	return hostlock.Acquire(ctx, *t.lock, hostlock.Options{Wait: wait, OnWait: t.onWait})
+}
+
+func (t *Txn) onWait(h hostlock.Holder, _ time.Duration) {
+	if t.ui == nil {
+		return
+	}
+	switch {
+	case h.PID > 0 && h.Op != "":
+		t.ui.Info("Waiting for %s, locked by %q (pid %d)", t.lock.Label, h.Op, h.PID)
+	case h.PID > 0:
+		t.ui.Info("Waiting for %s, locked by pid %d", t.lock.Label, h.PID)
+	default:
+		t.ui.Info("Waiting for %s, locked by another process", t.lock.Label)
+	}
+}
+
+func (t *Txn) dryRun() bool {
+	d, ok := t.ui.(interface{ DryRun() bool })
+	return ok && d.DryRun()
+}
+
+// acquire takes the configuration lock for a change that is opening.
+func (t *Txn) acquire(ctx context.Context) error {
+	_, release, err := t.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	t.release = release
+	return nil
+}
+
+// Begin takes the configuration lock, then snapshots files; a missing file is
+// removed again on rollback. A second Begin discards the previous snapshot.
+func (t *Txn) Begin(ctx context.Context, files ...string) error {
 	t.end()
+	if err := t.acquire(ctx); err != nil {
+		return err
+	}
 	dir, err := os.MkdirTemp("", "meow-txn-")
 	if err != nil {
+		t.end()
 		return err
 	}
 	t.dir = dir
@@ -152,11 +228,14 @@ func (t *Txn) Begin(files ...string) error {
 	return nil
 }
 
-// Transact runs steps in order, then validates and reloads targets if any step
-// reported a change. Any failure rolls back all completed steps in reverse
-// order (and reloads the service if reload failed).
+// Transact takes the configuration lock, runs steps in order, then validates
+// and reloads targets if any step reported a change. Any failure rolls back all
+// completed steps in reverse order (and reloads the service if reload failed).
 func (t *Txn) Transact(ctx context.Context, restart bool, steps []Step, targets ...string) error {
 	t.end()
+	if err := t.acquire(ctx); err != nil {
+		return err
+	}
 	changed := false
 	for _, st := range steps {
 		undo, ch, err := st()
@@ -179,22 +258,35 @@ func (t *Txn) Transact(ctx context.Context, restart bool, steps []Step, targets 
 	return t.Commit(ctx, restart, targets...)
 }
 
+// end closes the change: it drops the snapshot and releases the
+// configuration lock. Every way out of a transaction goes through it.
 func (t *Txn) end() {
 	if t.dir != "" {
 		_ = os.RemoveAll(t.dir)
 	}
 	t.dir, t.undos = "", nil
+	if t.release != nil {
+		t.release()
+		t.release = nil
+	}
 }
 
 // Rollback restores the snapshot atomically in reverse order.
 func (t *Txn) Rollback() error {
+	err := t.restore()
+	t.end()
+	return err
+}
+
+// restore puts the snapshot back but keeps the change open.
+func (t *Txn) restore() error {
 	var errs []error
 	for i := len(t.undos) - 1; i >= 0; i-- {
 		if err := t.undos[i](); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	t.end()
+	t.undos = nil
 	return errors.Join(errs...)
 }
 
@@ -285,7 +377,8 @@ func (t *Txn) Commit(ctx context.Context, restart bool, targets ...string) error
 		}
 		attempted = append(attempted, svc)
 		if err := apply(ctx, svc); err != nil {
-			rerr := t.Rollback()
+			// Re-apply the old config before another change can take the lock.
+			rerr := t.restore()
 			recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 			defer cancel()
 			var reapplyErr error
@@ -294,6 +387,7 @@ func (t *Txn) Commit(ctx context.Context, restart bool, targets ...string) error
 					reapplyErr = errors.Join(reapplyErr, fmt.Errorf("%s: %w", service, err))
 				}
 			}
+			t.end()
 			return &ReloadError{
 				Service:     svc,
 				Verb:        verb,

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/panel/helper/rpc"
 )
@@ -38,11 +39,21 @@ func (s *Server) svcControl(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.servicePHP(a.Unit); err != nil {
+	p, err := s.servicePHP(a.Unit)
+	if err != nil {
 		return nil, err
 	}
 	if !svcOps[a.Op] {
 		return nil, errf(rpc.CodeInvalidArgs, "op must be start|stop|restart|reload|status")
+	}
+	if (a.Op == "reload" || a.Op == "restart") && configUnit(a.Unit, p) {
+		// Never load a change another process is still writing.
+		lockCtx, unlock, err := s.lockConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		ctx = lockCtx
 	}
 	if a.Op == "status" {
 		out, err := s.run(ctx, rpc.CodeExecFailed, "systemctl", "show", "--property=ActiveState", "--value", "--", a.Unit)
@@ -55,6 +66,12 @@ func (s *Server) svcControl(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, err
 	}
 	return rpc.SvcControlResult{}, nil
+}
+
+// configUnit reports whether unit reads the nginx/PHP configuration that
+// transactions change: nginx or a PHP-FPM service (p is its inventory entry).
+func configUnit(unit string, p *state.PHP) bool {
+	return unit == "nginx" || p != nil || (strings.Contains(unit, "php") && strings.Contains(unit, "fpm"))
 }
 
 func (s *Server) svcTest(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -76,6 +93,12 @@ func (s *Server) svcTest(ctx context.Context, raw json.RawMessage) (any, error) 
 	if bin == "" {
 		return nil, errf(rpc.CodeInvalidArgs, "config test is only supported for nginx and php-fpm")
 	}
+	lockCtx, unlock, err := s.lockConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	ctx = lockCtx
 	res, err := s.cfg.Runner.Run(ctx, s.cmd(bin, "-t"))
 	if err != nil && ctx.Err() != nil {
 		return nil, errf(rpc.CodeTimeout, bin+": "+ctx.Err().Error())
@@ -90,6 +113,12 @@ func (s *Server) nginxTestReload(ctx context.Context, raw json.RawMessage) (any,
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
+	lockCtx, unlock, err := s.lockConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	ctx = lockCtx
 	out, err := s.run(ctx, rpc.CodeNginxTestFailed, "nginx", "-t")
 	if err != nil {
 		return nil, err

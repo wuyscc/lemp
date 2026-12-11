@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/sys"
 	"meow/internal/panel/helper/rpc"
 )
@@ -199,6 +200,7 @@ func (r *jobRunner) startWithID(
 			ctx, cancel = context.WithCancel(r.ctx)
 		}
 		defer cancel()
+		ctx = hostlock.WithOp(ctx, strings.TrimSpace("panel job "+tool+" "+domain))
 
 		w := &lineWriter{on: j.addLine}
 		err := fn(ctx, w)

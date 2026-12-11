@@ -8,10 +8,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/state"
 	"meow/internal/core/svc"
@@ -148,7 +151,7 @@ func TestSSLSuccessAndHook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read hook: %v", err)
 	}
-	if string(b) != "#!/bin/sh\nsystemctl reload nginx\n" {
+	if string(b) != string(ReloadHook(hostlock.Path(e.root, "config"))) {
 		t.Fatalf("hook content = %q", string(b))
 	}
 	st, err := os.Stat(hook)
@@ -173,7 +176,7 @@ func TestSSLDNSCheckMismatchAbortAndContinue(t *testing.T) {
 		e.mgr.LookupHost = func(context.Context, string) ([]string, error) {
 			return []string{"9.9.9.9"}, nil
 		}
-		err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"})
+		err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"})
 		if err == nil {
 			t.Fatal("expected DNS mismatch abort error")
 		}
@@ -195,7 +198,7 @@ func TestSSLDNSCheckMismatchAbortAndContinue(t *testing.T) {
 		e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
 		e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, errors.New("disabled"))
 
-		if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
+		if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"}); err != nil {
 			t.Fatalf("expected continue with Yes=true, got: %v", err)
 		}
 		if !strings.Contains(e.errOut.String(), "does not resolve yet") {
@@ -213,7 +216,7 @@ func TestSSLDryRun(t *testing.T) {
 	e.mgr.Email = ""
 	e.mgr.LookPath = func(string) (string, error) { return "", errors.New("missing") }
 
-	if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
+	if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"}); err != nil {
 		t.Fatalf("dry-run SSL failed: %v", err)
 	}
 	if e.distro.installed {
@@ -273,9 +276,149 @@ func TestSSLReportsStateFailureAfterCertificateInstallation(t *testing.T) {
 	}
 	e.runner.On("certbot --nginx -d example.com --redirect --non-interactive --agree-tos -m a@example.com", sys.Result{}, nil)
 
-	err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"})
+	err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"})
 	var setupErr *PostIssuanceError
 	if !errors.As(err, &setupErr) || !strings.Contains(err.Error(), "saving ACME contact") {
 		t.Fatalf("expected post-issuance ACME contact error, got %v", err)
+	}
+}
+
+// lockProbe answers certbot by checking which locks are held while it runs.
+type lockProbe struct {
+	*sys.Fake
+	root           string
+	configBusy     bool
+	siteBusy       bool
+	ranCertbot     bool
+	installedFirst bool
+	distro         *fakeDistro
+}
+
+func (p *lockProbe) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+	if c.Name == "certbot" {
+		p.ranCertbot = true
+		p.installedFirst = p.distro.installed
+		_, release, err := hostlock.Acquire(context.Background(), hostlock.Config(p.root), hostlock.Options{})
+		p.configBusy = errors.Is(err, hostlock.ErrBusy)
+		if err == nil {
+			release()
+		}
+		site := hostlock.Spec{Path: filepath.Join(p.root, "var/lib/lemp/site-locks/example.com"), Label: "the site", Rank: hostlock.RankSite}
+		_, release, err = hostlock.Acquire(context.Background(), site, hostlock.Options{})
+		p.siteBusy = errors.Is(err, hostlock.ErrBusy)
+		if err == nil {
+			release()
+		}
+	}
+	return p.Fake.Run(ctx, c)
+}
+
+func TestSSLRunsCertbotUnderTheSiteAndConfigLocks(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	writeVhost(t, e.mgr.Layout, "example.com")
+	e.mgr.LookPath = func(string) (string, error) { return "", errors.New("not found") }
+	probe := &lockProbe{Fake: e.runner, root: e.root, distro: e.distro}
+	e.mgr.UI = ui.New(ui.Options{Out: e.out, Err: e.errOut, Runner: probe})
+	e.mgr.Runner = probe
+
+	if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"}); err != nil {
+		t.Fatalf("SSL: %v", err)
+	}
+	if !probe.ranCertbot || !probe.configBusy || !probe.siteBusy {
+		t.Fatalf("certbot ran=%v with config held=%v and site held=%v", probe.ranCertbot, probe.configBusy, probe.siteBusy)
+	}
+	if !probe.installedFirst {
+		t.Fatal("certbot was installed while the configuration lock was held")
+	}
+	_, release, err := hostlock.Acquire(context.Background(), hostlock.Config(e.root), hostlock.Options{})
+	if err != nil {
+		t.Fatalf("config lock after SSL: %v", err)
+	}
+	release()
+}
+
+func TestSSLWaitsForTheConfigLockAndNamesItsHolder(t *testing.T) {
+	e := newTestEnv(t, false, nil)
+	writeVhost(t, e.mgr.Layout, "example.com")
+	_, release, err := hostlock.Acquire(hostlock.WithOp(context.Background(), "meow site add other.com"), hostlock.Config(e.root), hostlock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	old := configWait
+	configWait = 100 * time.Millisecond
+	t.Cleanup(func() { configWait = old })
+
+	err = e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"})
+	if !errors.Is(err, hostlock.ErrBusy) || !strings.Contains(err.Error(), `"meow site add other.com"`) {
+		t.Fatalf("SSL error = %v, want busy naming the holder", err)
+	}
+	for _, c := range e.runner.Lines() {
+		if strings.HasPrefix(c, "certbot") {
+			t.Fatalf("certbot ran without the lock: %v", e.runner.Lines())
+		}
+	}
+}
+
+// runHook runs the reload hook with PATH limited to stubs that log their argv.
+func runHook(t *testing.T, lock string, flock string) string {
+	t.Helper()
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "log")
+	stub := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stub("systemctl", `echo "systemctl $*" >>`+shellQuote(logPath)+"\n")
+	if flock != "" {
+		stub("flock", `echo "flock $*" >>`+shellQuote(logPath)+"\n"+flock)
+	}
+	hook := filepath.Join(dir, "hook.sh")
+	if err := os.WriteFile(hook, ReloadHook(lock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", hook)
+	cmd.Env = []string{"PATH=" + dir}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("hook: %v\n%s", err, out)
+	}
+	b, _ := os.ReadFile(logPath)
+	return string(b)
+}
+
+func TestReloadHookReloadsUnderTheConfigLock(t *testing.T) {
+	lock := hostlock.Path(t.TempDir(), "config")
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// flock stub: drop "-w 120 <lock>" and run the command.
+	got := runHook(t, lock, "shift 3\nexec \"$@\"\n")
+	want := "flock -w 120 " + lock + " systemctl reload nginx\nsystemctl reload nginx\n"
+	if got != want {
+		t.Fatalf("hook ran:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestReloadHookReloadsAnywayWhenTheLockStaysBusy(t *testing.T) {
+	lock := hostlock.Path(t.TempDir(), "config")
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got := runHook(t, lock, "exit 1\n")
+	want := "flock -w 120 " + lock + " systemctl reload nginx\nsystemctl reload nginx\n"
+	if got != want {
+		t.Fatalf("hook ran:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestReloadHookWithoutFlockOrLockDirStillReloads(t *testing.T) {
+	lock := hostlock.Path(t.TempDir(), "config") // its directory does not exist
+	if got := runHook(t, lock, "exit 1\n"); got != "systemctl reload nginx\n" {
+		t.Fatalf("without the lock dir the hook ran %q", got)
+	}
+	dir := t.TempDir()
+	if got := runHook(t, filepath.Join(dir, "config.lock"), ""); got != "systemctl reload nginx\n" {
+		t.Fatalf("without flock the hook ran %q", got)
 	}
 }

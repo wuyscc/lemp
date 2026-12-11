@@ -71,8 +71,7 @@ func (s *Server) phpService(ver string) string {
 }
 
 func (s *Server) txn() *txn.Txn {
-	t := helperTxn{s: s}
-	return txn.New(t, nil, t, &t)
+	return helperTxn{s: s}.newTxn()
 }
 
 func (s *Server) accounts() isolation.Accounts {
@@ -100,7 +99,7 @@ func (s *Server) siteManager(versions []state.PHP) *site.Manager {
 	for _, php := range versions {
 		adapter.sitePHP[php.Ver] = &php
 	}
-	host.Txn = txn.New(adapter, nil, adapter, &adapter)
+	host.Txn = adapter.newTxn()
 	return &site.Manager{
 		Runner:       s.cfg.Runner,
 		Distro:       helperDistro{s: s, php: versions},
@@ -150,6 +149,9 @@ func (s *Server) siteCreate(ctx context.Context, raw json.RawMessage) (any, erro
 	}
 	e, paths, reused, err := s.siteManager(s.cfg.PHP).PrepareForCreation(ctx, a.Domain, a.User, a.CreationKey)
 	if err != nil {
+		if he, ok := busyError(err); ok {
+			return nil, he
+		}
 		msg := err.Error()
 		switch {
 		case strings.Contains(msg, "is not empty"):

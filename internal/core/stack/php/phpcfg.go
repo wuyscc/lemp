@@ -310,6 +310,14 @@ func (c Cfg) Set(ctx context.Context, ver string, kv map[string]string) error {
 		return err
 	}
 
+	// Lock before listing the vhosts to snapshot, so none is missed.
+	lockCtx, unlock, err := c.Txn.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ctx = lockCtx
+
 	snip := c.Snippet()
 	snap := []string{c.Ini.File(ver, "user"), snip}
 	var upgrade []string
@@ -321,7 +329,7 @@ func (c Cfg) Set(ctx context.Context, ver string, kv map[string]string) error {
 		}
 		snap = append(snap, upgrade...)
 	}
-	if err := c.Txn.Begin(snap...); err != nil {
+	if err := c.Txn.Begin(ctx, snap...); err != nil {
 		return fmt.Errorf("snapshot config: %w", err)
 	}
 	for _, k := range CfgKeys {

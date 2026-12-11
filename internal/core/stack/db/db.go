@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"meow/internal/core/secrets"
 	"meow/internal/core/sys"
@@ -21,6 +22,9 @@ type Server struct {
 	Runner  sys.Runner
 	UI      *ui.UI
 	Creds   *secrets.Store
+	// CredsWait bounds the wait for the site database lock that SetPassword
+	// takes when Creds is set; zero means the default (2m).
+	CredsWait time.Duration
 
 	// Management (manage.go). All optional.
 	Ledger     Ownership // managed databases/accounts; nil = nothing is managed (mutations of existing objects are refused)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -292,4 +293,33 @@ func TestSiteDatabaseAnswersBusyWhileTheSiteDBLockIsHeld(t *testing.T) {
 	// Once released, the request provisions with the lock it took.
 	release()
 	wantCode(t, doFor(f.s, 6*time.Second, rpc.ActionSiteDatabase, rpc.SiteDatabaseArgs{Domain: "a.com", CreationKey: key}), "")
+}
+
+// dbuser.set_password takes the site database lock through the db module and
+// answers busy naming the holder, not a hang.
+func TestDBUserSetPasswordAnswersBusyWhileTheSiteDBLockIsHeld(t *testing.T) {
+	owned := filepath.Join(t.TempDir(), "state.db")
+	if err := db.SaveOwned(owned, db.Owned{Users: []string{"app@localhost"}}); err != nil {
+		t.Fatal(err)
+	}
+	f := newToolFix(t, func(c *Config) { c.OwnedFile = owned })
+	_, release, err := db.LockSiteCredentials(hostlock.WithOp(context.Background(), "meow site add a.com"), f.store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+
+	args := rpc.DBUserArgs{User: "app", Host: "localhost", Password: "S3cret-Pa55word!"}
+	start := time.Now()
+	r := doFor(f.s, 6*time.Second, rpc.ActionDBUserSetPassword, args)
+	wantBusyNaming(t, r, "meow site add a.com")
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("busy dbuser.set_password answered after %v, past the request budget", took)
+	}
+	if len(f.exec.calls) != 0 {
+		t.Fatalf("ran database commands without the site database lock: %v", f.exec.calls)
+	}
+
+	release()
+	wantCode(t, doFor(f.s, 6*time.Second, rpc.ActionDBUserSetPassword, args), "")
 }

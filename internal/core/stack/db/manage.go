@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -220,6 +221,17 @@ func (s Server) SetPassword(ctx context.Context, user, host, password string) er
 	}
 	if err := s.owns("", user, host); err != nil {
 		return err
+	}
+	if s.Creds != nil && !s.dry() {
+		// The account and its stored password change together, so hold the
+		// lock that provisioning and rotation take (re-entered when ctx has it).
+		wait := cmp.Or(s.CredsWait, siteCredentialsWait)
+		lockCtx, unlock, err := LockSiteCredentialsWithin(ctx, s.Creds.Path, wait)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		ctx = lockCtx
 	}
 	sql := "ALTER USER " + Account(user, host) + " IDENTIFIED BY '" + password + "';\n"
 	return s.exec(ctx, "Setting password of "+Account(user, host), sql, "", "")

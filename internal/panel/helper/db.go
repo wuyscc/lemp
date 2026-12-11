@@ -122,7 +122,16 @@ func (s *Server) dbUserSetPassword(ctx context.Context, raw json.RawMessage) (an
 	if err != nil {
 		return nil, err
 	}
-	return struct{}{}, dbErr(ctx, s.dbServer().SetPassword(ctx, a.User, a.Host, a.Password))
+	srv := s.dbServer()
+	// The db module takes the site database lock around the account change;
+	// the request holds s.mu, so wait only within the panel budget.
+	srv.Creds = s.cfg.CredsStore
+	srv.CredsWait = rpcConfigWait(ctx)
+	err = srv.SetPassword(ctx, a.User, a.Host, a.Password)
+	if he, ok := busyError(err); ok {
+		return nil, he
+	}
+	return struct{}{}, dbErr(ctx, err)
 }
 
 func (s *Server) dbUserDrop(ctx context.Context, raw json.RawMessage) (any, error) {

@@ -48,7 +48,7 @@ The CLI holds the install lock across a fresh `meow install`, `meow install --ex
 | site DB | 2m | min(20s, deadline − 5s), under `mu` | 2m |
 | state | 30s | 30s | 30s |
 
-The helper RPC site wait is capped at the default request budget (`cfg.Timeout`, 60s) less 5s, not only at the request's own deadline. `cert.issue` and `backup.restore` get longer deadlines for their work, but the panel calls them with a shorter client timeout; without the cap a busy site lock would outlast that timeout and the panel would never see the busy error. `site.database` takes the site DB lock itself under `mu` with the config wait, then provisions with that ctx so the provisioning code re-enters it.
+The helper RPC site wait is capped at the default request budget (`cfg.Timeout`, 60s) less 5s, not only at the request's own deadline. `cert.issue` and `backup.restore` get longer deadlines for their work, but the panel calls them with a shorter client timeout; without the cap a busy site lock would outlast that timeout and the panel would never see the busy error. `site.database` takes the site DB lock itself under `mu` with the config wait, then provisions with that ctx so the provisioning code re-enters it. `dbuser.set_password` gets the same lock from inside the db module: the helper sets the server's credentials store and the config wait, and `SetPassword` takes the lock (re-entering when the ctx holds it; a dry-run takes none). The CLI's `meow db user passwd` no longer wraps it by hand.
 
 A busy wait in the helper maps to `rpc.CodeBusy`, with the holder named. In the CLI only the config lock (in a transaction) and the certbot config wait print "Waiting for …" once the wait passes one second. The site, site DB and state locks wait silently, up to 2m, 2m and 30s, and then fail naming the holder.
 
@@ -73,7 +73,6 @@ The dpkg lock is a leaf that apt and dpkg take themselves. Every `apt-get` call 
 
 - **a.** The old unlocked renewal hook stays on hosts that never re-run `meow ssl` or a panel certificate action.
 - **b.** `RemovePHP` checks and then acts: the packages are removed before the fresh-list recheck, and a concurrent `site add` can slip past the site-usage check.
-- **c.** The helper's `dbuser.set_password` does not take the site DB lock, so it can interleave with provisioning and `meow secret rotate`. (`meow db user passwd` takes it.)
 - **d.** `nginx.file_save` reads the previous file outside the transaction and takes no site lock.
 - **e.** Installing phpMyAdmin does not exclude a `site add` on the same domain.
 - **f.** `meow panel setup` runs outside the install lock.

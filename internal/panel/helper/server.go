@@ -497,8 +497,9 @@ func (s *Server) lockSite(ctx context.Context, raw json.RawMessage) (context.Con
 	return s.lockDomain(ctx, d.Domain)
 }
 
-// lockDomain takes domain's lifecycle lock, waiting until 5s before the
-// request's deadline so the busy error still reaches the panel.
+// lockDomain takes domain's lifecycle lock, waiting for siteWait: until 5s
+// before the request's deadline, capped at the default request budget
+// (cfg.Timeout) less 5s, so the busy error still reaches the panel.
 func (s *Server) lockDomain(ctx context.Context, domain string) (context.Context, func(), *rpc.Error) {
 	lockCtx, release, err := isolation.LockLifecycleWithin(ctx, s.cfg.Root, domain, s.siteWait(ctx))
 	if err != nil {

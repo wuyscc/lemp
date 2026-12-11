@@ -122,3 +122,26 @@ func TestRotatePasswordInDryRunChangesNothing(t *testing.T) {
 		t.Fatalf("stored = %q %v %v, want the old password", got, ok, err)
 	}
 }
+
+// LockSiteCredentialsWithin gives up after its own wait and names the holder.
+func TestLockSiteCredentialsWithinHonoursItsWait(t *testing.T) {
+	x := newFix(t, false)
+	held := hostlock.WithOp(context.Background(), "meow site add a.com")
+	_, release, err := LockSiteCredentials(held, x.creds.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	start := time.Now()
+	ctx, rel, err := LockSiteCredentialsWithin(context.Background(), x.creds.Path, 100*time.Millisecond)
+	var busy *hostlock.BusyError
+	if !errors.As(err, &busy) || ctx != nil || rel != nil {
+		t.Fatalf("LockSiteCredentialsWithin = %v, %v; want a BusyError", ctx, err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatalf("waited %v, want about 100ms", time.Since(start))
+	}
+	if !strings.Contains(busy.HeldBy(), "meow site add a.com") {
+		t.Errorf("holder = %q", busy.HeldBy())
+	}
+}

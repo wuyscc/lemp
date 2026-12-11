@@ -185,6 +185,23 @@ func (s *Server) siteDatabase(ctx context.Context, raw json.RawMessage) (any, er
 	}
 	server := s.dbServer()
 	server.Creds = s.cfg.CredsStore
+	if server.Creds != nil {
+		// The request holds s.mu, so wait for the site database lock only
+		// within the panel budget and answer busy naming the holder, rather
+		// than letting Provision wait its CLI default past the deadline.
+		lockCtx, unlock, err := db.LockSiteCredentialsWithin(ctx, server.Creds.Path, rpcConfigWait(ctx))
+		if err != nil {
+			if he, ok := busyError(err); ok {
+				return nil, he
+			}
+			if ctx.Err() != nil {
+				return nil, errf(rpc.CodeTimeout, "site database lock: "+ctx.Err().Error())
+			}
+			return nil, errf(rpc.CodeInternal, err.Error())
+		}
+		defer unlock()
+		ctx = lockCtx
+	}
 	result, err := server.Provision(ctx, args.Domain, db.SiteOptions{Name: args.DBName, User: args.DBUser, Creation: args.CreationKey})
 	var fieldErr *db.SiteFieldFailure
 	if errors.As(err, &fieldErr) && errors.Is(err, db.ErrExists) {

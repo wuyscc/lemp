@@ -237,11 +237,19 @@ var siteCredentialsWait = 2 * time.Minute
 // lock, so nested calls with it re-enter. SQL CREATE remains the authority for
 // collisions with other tools or database clients.
 func LockSiteCredentials(ctx context.Context, credsPath string) (context.Context, func(), error) {
+	return LockSiteCredentialsWithin(ctx, credsPath, siteCredentialsWait)
+}
+
+// LockSiteCredentialsWithin is LockSiteCredentials with a caller-chosen wait,
+// for callers whose own budget is shorter than the default (the panel helper
+// answers within its request deadline). A busy lock returns a
+// *hostlock.BusyError that names the holder.
+func LockSiteCredentialsWithin(ctx context.Context, credsPath string, wait time.Duration) (context.Context, func(), error) {
 	return hostlock.Acquire(ctx, hostlock.Spec{
 		Path:  credsPath + ".site-db.lock",
 		Label: "site database provisioning",
 		Rank:  hostlock.RankSiteDB,
-	}, hostlock.Options{Wait: siteCredentialsWait})
+	}, hostlock.Options{Wait: wait})
 }
 
 // RotatePassword gives a managed account a new random password and saves it

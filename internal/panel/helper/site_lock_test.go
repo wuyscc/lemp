@@ -12,6 +12,7 @@ import (
 
 	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/db"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -259,4 +260,36 @@ func TestBusySiteOnCertIssueAnswersWithinTheRequestBudget(t *testing.T) {
 	if len(fx.calls) != 0 {
 		t.Fatalf("ran commands without the site lock: %v", fx.calls)
 	}
+}
+
+// site.database waits for the site database lock only within the request
+// budget and answers busy naming the holder, not a db client timeout.
+func TestSiteDatabaseAnswersBusyWhileTheSiteDBLockIsHeld(t *testing.T) {
+	f := newToolFix(t, func(c *Config) { c.Root = t.TempDir() })
+	const key = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	if err := isolation.RegistryAt(f.s.cfg.Root).Put(isolation.Entry{
+		Domain: "a.com", ID: "00112233", User: "s_a_com", CreationKey: key,
+		UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, release, err := db.LockSiteCredentials(hostlock.WithOp(context.Background(), "meow site add a.com"), f.store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+
+	start := time.Now()
+	r := doFor(f.s, 6*time.Second, rpc.ActionSiteDatabase, rpc.SiteDatabaseArgs{Domain: "a.com", CreationKey: key})
+	wantBusyNaming(t, r, "meow site add a.com")
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("busy site.database answered after %v, past the request budget", took)
+	}
+	if len(f.exec.calls) != 0 {
+		t.Fatalf("ran database commands without the site database lock: %v", f.exec.calls)
+	}
+
+	// Once released, the request provisions with the lock it took.
+	release()
+	wantCode(t, doFor(f.s, 6*time.Second, rpc.ActionSiteDatabase, rpc.SiteDatabaseArgs{Domain: "a.com", CreationKey: key}), "")
 }

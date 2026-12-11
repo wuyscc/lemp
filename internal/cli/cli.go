@@ -10,6 +10,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/buildinfo"
+	"meow/internal/core/hostlock"
+	"meow/internal/core/stack/site"
 	"meow/internal/core/ui"
 	"meow/internal/core/update"
 )
@@ -40,6 +42,9 @@ status, or to start setup on a server that meow has not set up yet.`,
 		Version:       buildinfo.Version,
 		SilenceErrors: true,
 		SilenceUsage:  true,
+		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			hostlock.SetProcessOp(commandOp(cmd, args))
+		},
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
@@ -108,6 +113,17 @@ status, or to start setup on a server that meow has not set up yet.`,
 		},
 	})
 	return root
+}
+
+// commandOp names this invocation in lock holder records: the command path,
+// plus the first argument when it is a domain. Other arguments and flags can
+// hold secrets, so they never appear.
+func commandOp(cmd *cobra.Command, args []string) string {
+	op := cmd.CommandPath()
+	if len(args) > 0 && site.ValidDomain(args[0]) {
+		op += " " + args[0]
+	}
+	return op
 }
 
 func newCompletionCmd() *cobra.Command {

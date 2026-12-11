@@ -117,6 +117,13 @@ func (e *cliEnv) runInstallInteractive(upgrade bool) error {
 
 func (e *cliEnv) runInstall(upgrade bool) error {
 	var interrupted *stack.InstallInterruptedError
+	if !e.dry {
+		unlock, err := e.holdInstallLock(e.state.LockInstall)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	if e.isTTY() && e.getenv("MEOW_YES") != "1" {
 		e.ui.Info("Checking whether this server is ready for setup")
 	}
@@ -132,7 +139,7 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 	}
 
 	if !e.dry {
-		e.savePendingApps(plan.extras)
+		e.savePendingApps(e.ctx, plan.extras)
 	}
 	start := time.Now()
 	finished := e.runInstallExecution("Setting up this server", len(stack.InstallPhases)+extrasMilestones(plan.extras, e.dry), func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
@@ -526,6 +533,13 @@ func (e *cliEnv) installExtrasOnly(recordPending bool) error {
 	if err != nil {
 		return err
 	}
+	if !e.dry {
+		unlock, err := e.holdInstallLock(e.state.LockInstall)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	selected, err := stack.SelectExtras(e.prompter, e.getenv)
 	if err != nil {
 		return err
@@ -593,10 +607,11 @@ func pendingAppRecords(plan preparedInstallExtras) []state.PendingApp {
 }
 
 // savePendingApps records the optional apps still to install so that
-// `meow install --resume` can continue them. A failed write only costs the
-// shorter recovery command, so it is reported and the install goes on.
-func (e *cliEnv) savePendingApps(plan preparedInstallExtras) bool {
-	if err := e.state.WritePendingApps(pendingAppRecords(plan)); err != nil {
+// `meow install --resume` can continue them. ctx must hold the install lock.
+// A failed write only costs the shorter recovery command, so it is reported
+// and the install goes on.
+func (e *cliEnv) savePendingApps(ctx context.Context, plan preparedInstallExtras) bool {
+	if err := e.state.WritePendingApps(ctx, pendingAppRecords(plan)); err != nil {
 		e.ui.Warn("%v", err)
 		return false
 	}
@@ -638,7 +653,7 @@ func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtra
 	for _, extra := range plan {
 		result.pending = append(result.pending, stack.ExtraLabel(extra.name))
 	}
-	result.resumable = recordPending && e.savePendingApps(plan)
+	result.resumable = recordPending && e.savePendingApps(ctx, plan)
 	for i, extra := range plan {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -688,7 +703,7 @@ func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtra
 		event.State = stack.InstallDone
 		report(event)
 		if recordPending {
-			result.resumable = e.savePendingApps(plan[i+1:]) && result.resumable
+			result.resumable = e.savePendingApps(ctx, plan[i+1:]) && result.resumable
 		}
 	}
 	return result, nil
@@ -719,8 +734,18 @@ func (extra preparedInstallExtra) install(ctx context.Context, s *stack.Stack, p
 }
 
 // resumeInstall finishes an interrupted core install from its checkpoint and
-// then any optional apps that setup recorded as still pending.
+// then any optional apps that setup recorded as still pending. The install
+// lock covers both; with no installation state there is nothing to lock.
 func (e *cliEnv) resumeInstall() error {
+	if !e.dry {
+		unlock, err := e.holdInstallLock(e.state.LockInstallResume)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			defer unlock()
+		}
+	}
 	if _, err := os.Lstat(e.state.File()); err == nil {
 		apps, err := e.state.LoadPendingApps()
 		if err != nil {
@@ -758,6 +783,22 @@ func (e *cliEnv) resumeInstall() error {
 	e.ui.Summary("Core install complete", "PHP", strings.Join(res.PHPVersions, ", "),
 		"Add optional apps", "sudo meow install --extras-only", "Status", "meow status", "Log", e.ui.LogPath())
 	return nil
+}
+
+// holdInstallLock takes the install lock with lock and makes e.ctx carry it,
+// so the stack install and the optional apps below re-enter it. unlock
+// restores e.ctx and releases the lock.
+func (e *cliEnv) holdInstallLock(lock func(context.Context) (context.Context, func(), error)) (unlock func(), err error) {
+	ctx, release, err := lock(e.ctx)
+	if err != nil {
+		return nil, err
+	}
+	prev := e.ctx
+	e.ctx = ctx
+	return func() {
+		e.ctx = prev
+		release()
+	}, nil
 }
 
 func pendingAppLabels(apps []state.PendingApp) string {

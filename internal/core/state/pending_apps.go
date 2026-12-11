@@ -1,12 +1,15 @@
 package state
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"meow/internal/core/hostlock"
 )
 
 // PendingApp is an optional app that setup selected but has not installed yet.
@@ -22,8 +25,12 @@ func (s Store) PendingAppsFile() string {
 }
 
 // WritePendingApps records the optional apps that `meow install --resume`
-// should still install. An empty list removes the record.
-func (s Store) WritePendingApps(apps []PendingApp) error {
+// should still install. An empty list removes the record. Only the install
+// holding the install lock through ctx may change it.
+func (s Store) WritePendingApps(ctx context.Context, apps []PendingApp) error {
+	if !hostlock.Held(ctx, s.installDir()) {
+		return errors.New("recording pending optional apps: the install lock is not held")
+	}
 	if len(apps) == 0 {
 		if err := os.Remove(s.PendingAppsFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

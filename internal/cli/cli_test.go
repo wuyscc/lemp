@@ -21,6 +21,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/buildinfo"
+	"meow/internal/core/hostlock"
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 )
 
@@ -765,4 +767,89 @@ func TestCommandShortHelp(t *testing.T) {
 	}
 	root.InitDefaultHelpCmd()
 	walk(root)
+}
+
+// Lock holder records name the command and a domain argument, never other
+// arguments or flags, which can hold secrets.
+func TestCommandOpNamesOnlyTheCommandAndADomain(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"site", "add", "example.com", "--password", "x"}, "meow site add example.com"},
+		{[]string{"site", "add", "--password", "x", "example.com"}, "meow site add example.com"},
+		{[]string{"site", "add", "not a domain", "--password", "x"}, "meow site add"},
+		{[]string{"site", "add", "hunter2", "example.com"}, "meow site add"},
+		{[]string{"site"}, "meow site"},
+	} {
+		var got string
+		root := &cobra.Command{Use: "meow"}
+		site := &cobra.Command{Use: "site", Run: func(cmd *cobra.Command, args []string) { got = commandOp(cmd, args) }}
+		add := &cobra.Command{Use: "add", Run: func(cmd *cobra.Command, args []string) { got = commandOp(cmd, args) }}
+		add.Flags().String("password", "", "")
+		site.AddCommand(add)
+		root.AddCommand(site)
+		root.SetArgs(tc.args)
+		if err := root.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("commandOp(%q) = %q, want %q", tc.args, got, tc.want)
+		}
+	}
+}
+
+// Every invocation records its op before running, so the locks it takes name it.
+func TestRootSetsTheProcessOp(t *testing.T) {
+	t.Cleanup(func() { hostlock.SetProcessOp("") })
+	h := Host{Geteuid: func() int { return 1000 }}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"site", "add", "example.com", "--db-user", "secretuser"}, "meow site add example.com"},
+		{[]string{"site", "add", "Not_A_Domain", "--db-user", "secretuser"}, "meow site add"},
+	} {
+		runWith(h, tc.args...)
+		path := filepath.Join(t.TempDir(), "probe.lock")
+		_, release, err := hostlock.Acquire(context.Background(), hostlock.Spec{Path: path, Label: "probe", Rank: hostlock.RankLeaf}, hostlock.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(path)
+		release()
+		var holder hostlock.Holder
+		if err != nil || json.Unmarshal(body, &holder) != nil || holder.Op != tc.want {
+			t.Errorf("%q recorded holder %s (%v), want op %q", tc.args, body, err, tc.want)
+		}
+	}
+}
+
+func TestUpdateFailsWhileAnInstallRunsButCheckWorks(t *testing.T) {
+	root := t.TempDir()
+	setupInstalledRoot(t, root)
+	asset := "meowlemp-cli-linux-" + runtime.GOARCH + ".tar.gz"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/"+asset+".sha256" {
+			_, _ = w.Write([]byte(strings.Repeat("a", 64) + "  " + asset + "\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	_, release, err := state.Store{Root: root}.LockInstall(hostlock.WithOp(context.Background(), "meow install"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	h := testHost(root, map[string]string{"MEOW_BASE_URL": srv.URL, "MEOW_EDITION": "cli"}, false, &fakeRunner{})
+	code, out, errs := runWith(h, "update")
+	if code == 0 || !strings.Contains(errs, `an install is in progress (this process as "meow install" (pid `) ||
+		!strings.Contains(errs, "run meow update after it finishes") {
+		t.Fatalf("update during an install exited %d\n%s\n%s", code, out, errs)
+	}
+	if code, out, errs := runWith(h, "update", "--check"); code != 0 {
+		t.Fatalf("update --check during an install exited %d\n%s\n%s", code, out, errs)
+	}
 }

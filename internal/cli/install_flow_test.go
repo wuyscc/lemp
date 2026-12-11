@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha512"
 	"encoding/hex"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
@@ -188,6 +190,7 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 					return sys.Result{Stdout: []byte("Candidate: 1.0\n")}, nil
 				}
 				if len(c.Args) > 3 && c.Args[0] == composer && c.Args[1] == "create-project" {
+					probeInstallLock(t, root)
 					projectPHP = c.Name
 					return sys.Result{}, os.WriteFile(filepath.Join(c.Args[3], ".env"), nil, 0o644)
 				}
@@ -245,6 +248,7 @@ func TestInstallExtrasKeepsOrderAndReportsRemainingChoices(t *testing.T) {
 			installCalls := 0
 			runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
 				if c.Name == "apt-get" && slices.Contains(c.Args, "certbot") {
+					probeInstallLock(t, root)
 					installCalls++
 					if installCalls == 2 {
 						return sys.Result{}, errors.New("fixture package failure")
@@ -257,7 +261,7 @@ func TestInstallExtrasKeepsOrderAndReportsRemainingChoices(t *testing.T) {
 			args := []string{"install", "--extras-only", "--dry-run"}
 			if !dry {
 				// Only setup and resume keep the record that a failure resumes from.
-				if err := (state.Store{Root: root}).WritePendingApps([]state.PendingApp{{Name: "certbot"}, {Name: "certbot"}, {Name: "composer"}}); err != nil {
+				if err := writePendingApps(root, []state.PendingApp{{Name: "certbot"}, {Name: "certbot"}, {Name: "composer"}}); err != nil {
 					t.Fatal(err)
 				}
 				args = []string{"install", "--resume"}
@@ -540,7 +544,7 @@ func TestInstallResumeKeepsExplicitDomains(t *testing.T) {
 			if tc.name == "panel domain flag" {
 				apps = []state.PendingApp{{Name: "panel", Domain: "panel-old.example.com"}}
 			}
-			if err := (state.Store{Root: root}).WritePendingApps(apps); err != nil {
+			if err := writePendingApps(root, apps); err != nil {
 				t.Fatal(err)
 			}
 			code, out, stderr := runWith(testHost(root, tc.env, false, &fakeRunner{}), append([]string{"install", "--resume", "--dry-run"}, tc.args...)...)
@@ -561,7 +565,7 @@ func TestInstallExtrasOnlyLeavesResumeRecord(t *testing.T) {
 			root := t.TempDir()
 			setupInstalledRoot(t, root)
 			record := []state.PendingApp{{Name: "pma", Domain: "pma.example.com"}}
-			if err := (state.Store{Root: root}).WritePendingApps(record); err != nil {
+			if err := writePendingApps(root, record); err != nil {
 				t.Fatal(err)
 			}
 			runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
@@ -589,7 +593,7 @@ func TestInstallResumeRejectsUnknownRecordedApp(t *testing.T) {
 	root := t.TempDir()
 	setupInstalledRoot(t, root)
 	store := state.Store{Root: root}
-	if err := store.WritePendingApps([]state.PendingApp{{Name: "nope"}}); err != nil {
+	if err := writePendingApps(root, []state.PendingApp{{Name: "nope"}}); err != nil {
 		t.Fatal(err)
 	}
 	code, out, stderr := runWith(testHost(root, nil, false, &fakeRunner{}), "install", "--resume")
@@ -634,7 +638,7 @@ func TestInstallResumeDeclineKeepsRecord(t *testing.T) {
 	root := t.TempDir()
 	setupInstalledRoot(t, root)
 	record := []state.PendingApp{{Name: "certbot"}}
-	if err := (state.Store{Root: root}).WritePendingApps(record); err != nil {
+	if err := writePendingApps(root, record); err != nil {
 		t.Fatal(err)
 	}
 	runner := &fakeRunner{}
@@ -658,5 +662,63 @@ func TestInstallResumeDeclineKeepsRecord(t *testing.T) {
 	pending, err := (state.Store{Root: root}).LoadPendingApps()
 	if err != nil || !slices.Equal(pending, record) {
 		t.Fatalf("pending apps after a declined resume = %v, %v; want %v", pending, err, record)
+	}
+}
+
+// writePendingApps records apps the way an install does, under its lock.
+func writePendingApps(root string, apps []state.PendingApp) error {
+	store := state.Store{Root: root}
+	ctx, release, err := store.LockInstall(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
+	return store.WritePendingApps(ctx, apps)
+}
+
+// probeInstallLock fails the test unless another process's fail-fast install
+// lock attempt, made while an optional app installs, finds the lock busy.
+func probeInstallLock(t *testing.T, root string) {
+	t.Helper()
+	_, release, err := state.Store{Root: root}.LockInstall(context.Background())
+	if err == nil {
+		release()
+		t.Error("the install lock was free while an optional app installed")
+		return
+	}
+	if !errors.Is(err, hostlock.ErrBusy) {
+		t.Errorf("install lock attempt during an optional app = %v, want busy", err)
+	}
+}
+
+func TestInstallExtrasAndResumeFailWhileAnotherInstallRuns(t *testing.T) {
+	for _, args := range [][]string{{"install", "--extras-only"}, {"install", "--resume"}} {
+		t.Run(args[1], func(t *testing.T) {
+			root := t.TempDir()
+			setupInstalledRoot(t, root)
+			if err := writePendingApps(root, []state.PendingApp{{Name: "certbot"}}); err != nil {
+				t.Fatal(err)
+			}
+			store := state.Store{Root: root}
+			_, release, err := store.LockInstall(hostlock.WithOp(context.Background(), "meow install"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			runner := &fakeRunner{}
+			code, out, stderr := runWith(testHost(root, map[string]string{"MEOW_EXTRAS": "certbot"}, false, runner), args...)
+			if code == 0 || !strings.Contains(stderr, "another stack installation is in progress (") ||
+				!strings.Contains(stderr, `"meow install" (pid `) {
+				t.Fatalf("%v exited %d, want a busy error naming the holder\n%s\n%s", args, code, out, stderr)
+			}
+			for _, call := range runner.calls {
+				if call.Name == "apt-get" {
+					t.Errorf("%v installed packages while another install ran: %v", args, call)
+				}
+			}
+			if pending, err := store.LoadPendingApps(); err != nil || !slices.Equal(pending, []state.PendingApp{{Name: "certbot"}}) {
+				t.Fatalf("pending apps = %v, %v", pending, err)
+			}
+		})
 	}
 }

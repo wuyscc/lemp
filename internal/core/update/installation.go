@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"meow/internal/core/hostdb"
+	"meow/internal/core/hostlock"
 	"meow/internal/core/packages"
 	"meow/internal/core/state"
 	"meow/internal/core/statecutover"
@@ -35,8 +36,9 @@ type releaseInstallation struct {
 	runner       sys.Runner
 	out          *ui.UI
 
-	lockFile   *os.File
-	checkpoint *pendingRelease
+	lockFile       *os.File
+	releaseInstall func()
+	checkpoint     *pendingRelease
 }
 
 type pendingRelease struct {
@@ -50,7 +52,10 @@ type pendingRelease struct {
 
 // openReleaseInstallation keeps the directory locked from checkpoint inspection
 // through installation. A read-only local check only verifies its archive.
-func (u *Updater) openReleaseInstallation(out *ui.UI, readOnly bool) (*releaseInstallation, error) {
+// On an installed host it first takes the install lock, so an update never
+// replaces binaries or migrates state under a running install. The returned
+// ctx carries that lock.
+func (u *Updater) openReleaseInstallation(ctx context.Context, out *ui.UI, readOnly bool) (context.Context, *releaseInstallation, error) {
 	runner := u.Runner
 	if runner == nil {
 		runner = sys.Exec{}
@@ -60,14 +65,19 @@ func (u *Updater) openReleaseInstallation(out *ui.UI, readOnly bool) (*releaseIn
 		checksumPath: u.ChecksumPath, runner: runner, out: out,
 	}
 	if !readOnly {
-		err := i.lockDirectory()
+		var err error
+		if ctx, err = i.lockInstall(ctx); err != nil {
+			return nil, nil, err
+		}
+		err = i.lockDirectory()
 		if errors.Is(err, os.ErrNotExist) {
 			// Inspection and resume require the same lock as installation.
 			// If another updater creates the directory, install rechecks it.
-			return i, nil
+			return ctx, i, nil
 		}
 		if err != nil {
-			return nil, fmt.Errorf("release installation: %w", err)
+			i.close()
+			return nil, nil, fmt.Errorf("release installation: %w", err)
 		}
 	}
 	if !readOnly || u.File == "" {
@@ -75,10 +85,10 @@ func (u *Updater) openReleaseInstallation(out *ui.UI, readOnly bool) (*releaseIn
 		i.checkpoint, err = i.readCheckpoint()
 		if err != nil {
 			i.close()
-			return nil, fmt.Errorf("release installation: %w", err)
+			return nil, nil, fmt.Errorf("release installation: %w", err)
 		}
 	}
-	return i, nil
+	return ctx, i, nil
 }
 
 func (i *releaseInstallation) close() {
@@ -86,7 +96,40 @@ func (i *releaseInstallation) close() {
 		i.lockFile.Close()
 		i.lockFile = nil
 	}
+	if i.releaseInstall != nil {
+		i.releaseInstall()
+		i.releaseInstall = nil
+	}
 }
+
+// lockInstall takes the install lock, fail fast, when this update manages an
+// installed host. A host without installation state has no install to wait for.
+func (i *releaseInstallation) lockInstall(ctx context.Context) (context.Context, error) {
+	if !i.managesHostState() {
+		return ctx, nil
+	}
+	lockCtx, release, err := state.Store{Root: i.root}.LockInstallResume(ctx)
+	if errors.Is(err, os.ErrNotExist) {
+		return ctx, nil
+	}
+	if busy, ok := errors.AsType[*hostlock.BusyError](err); ok {
+		return nil, installInProgressError{busy}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("locking the stack installation: %w", err)
+	}
+	i.releaseInstall = release
+	return lockCtx, nil
+}
+
+// installInProgressError tells the user to retry the update after the install.
+type installInProgressError struct{ *hostlock.BusyError }
+
+func (e installInProgressError) Error() string {
+	return "an install is in progress (" + e.HeldBy() + "); run meow update after it finishes"
+}
+
+func (e installInProgressError) Unwrap() error { return e.BusyError }
 
 func (i *releaseInstallation) pendingAsset() string {
 	if i.checkpoint == nil {

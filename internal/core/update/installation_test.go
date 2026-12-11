@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"meow/internal/core/hostlock"
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -209,5 +211,73 @@ func TestUpdateResumesPartialBinaryReplacement(t *testing.T) {
 	}
 	if requests.Load() != 2 {
 		t.Fatalf("resume fetched a release again, %d requests", requests.Load())
+	}
+}
+
+// An update must not replace binaries or migrate state under a running
+// install; a check only reads, so it still works.
+func TestUpdateFailsFastWhileAnInstallRuns(t *testing.T) {
+	const asset = "meowlemp-cli-linux-amd64.tar.gz"
+	_, sum := buildTarGz(t, []tarEntry{{name: "meow", body: []byte("new release")}})
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path == "/"+asset+".sha256" {
+			w.Write([]byte(sum))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+
+	root := t.TempDir()
+	binDir := filepath.Join(root, "usr/local/bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "meow"), []byte("old release"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, release, err := state.Store{Root: root}.LockInstall(hostlock.WithOp(context.Background(), "meow install"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	out, transcript, _ := newTestUI()
+	up := Updater{
+		HTTP: server.Client(), UI: out, BaseURL: server.URL, Arch: "amd64",
+		Edition: EditionCLI, Root: root, BinDir: binDir, CurrentVersion: "v1.0.0",
+		Prompter: &ui.Prompter{Getenv: func(string) string { return "y" }},
+	}
+	err = up.Run(context.Background(), false)
+	if err == nil || !strings.HasPrefix(err.Error(), `an install is in progress (this process as "meow install" (pid `) ||
+		!strings.HasSuffix(err.Error(), "); run meow update after it finishes") || !errors.Is(err, hostlock.ErrBusy) {
+		t.Fatalf("update during an install = %v", err)
+	}
+	if requests.Load() != 0 {
+		t.Fatalf("update fetched %d release files during an install", requests.Load())
+	}
+	if err := up.Run(context.Background(), true); err != nil || !strings.Contains(transcript.String(), "Update available") {
+		t.Fatalf("check during an install = %v\n%s", err, transcript.String())
+	}
+
+	// Once the install finishes, the update can take the lock.
+	release()
+	if err := up.Run(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	ctx, inst, err := up.openReleaseInstallation(context.Background(), out, false)
+	if err != nil {
+		t.Fatalf("opening the installation after the install = %v", err)
+	}
+	if !hostlock.Held(ctx, filepath.Join(root, "etc/meow-lemp")) {
+		t.Error("the update ctx does not carry the install lock")
+	}
+	inst.close()
+	if _, again, err := (state.Store{Root: root}).LockInstall(context.Background()); err != nil {
+		t.Fatalf("close kept the install lock: %v", err)
+	} else {
+		again()
 	}
 }

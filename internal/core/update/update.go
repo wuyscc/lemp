@@ -281,7 +281,7 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		uOut.Info("Verifying local meow release")
 	}
 	readOnly := checkOnly || u.DryRun || uOut.DryRun()
-	installation, err := u.openReleaseInstallation(uOut, readOnly)
+	ctx, installation, err := u.openReleaseInstallation(ctx, uOut, readOnly)
 	if err != nil {
 		return err
 	}

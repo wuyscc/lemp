@@ -466,19 +466,21 @@ func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 // takes that site's lifecycle lock for them before s.mu, and the code they
 // reach re-enters it through the ctx.
 var domainLocked = map[string]bool{
-	rpc.ActionNginxWriteVhost:  true,
-	rpc.ActionNginxDeleteVhost: true,
-	rpc.ActionSiteServing:      true,
-	rpc.ActionPHPWritePool:     true,
-	rpc.ActionPHPDeletePool:    true,
-	rpc.ActionCertIssue:        true,
-	rpc.ActionCertRenew:        true,
-	rpc.ActionCertUpload:       true,
-	rpc.ActionCertRemove:       true,
-	rpc.ActionCronWrite:        true,
-	rpc.ActionSiteCreate:       true,
-	rpc.ActionSiteRemove:       true,
-	rpc.ActionSiteDatabase:     true,
+	rpc.ActionNginxWriteVhost:    true,
+	rpc.ActionNginxDeleteVhost:   true,
+	rpc.ActionNginxSnippetApply:  true,
+	rpc.ActionNginxSnippetRemove: true,
+	rpc.ActionSiteServing:        true,
+	rpc.ActionPHPWritePool:       true,
+	rpc.ActionPHPDeletePool:      true,
+	rpc.ActionCertIssue:          true,
+	rpc.ActionCertRenew:          true,
+	rpc.ActionCertUpload:         true,
+	rpc.ActionCertRemove:         true,
+	rpc.ActionCronWrite:          true,
+	rpc.ActionSiteCreate:         true,
+	rpc.ActionSiteRemove:         true,
+	rpc.ActionSiteDatabase:       true,
 }
 
 // lockSite takes the lifecycle lock of the domain in a request's args.
@@ -498,7 +500,7 @@ func (s *Server) lockSite(ctx context.Context, raw json.RawMessage) (context.Con
 // lockDomain takes domain's lifecycle lock, waiting until 5s before the
 // request's deadline so the busy error still reaches the panel.
 func (s *Server) lockDomain(ctx context.Context, domain string) (context.Context, func(), *rpc.Error) {
-	lockCtx, release, err := isolation.LockLifecycleWithin(ctx, s.cfg.Root, domain, rpcSiteWait(ctx))
+	lockCtx, release, err := isolation.LockLifecycleWithin(ctx, s.cfg.Root, domain, s.siteWait(ctx))
 	if err != nil {
 		if busy, ok := errors.AsType[*hostlock.BusyError](err); ok {
 			return nil, nil, errf(rpc.CodeBusy, fmt.Sprintf("site %s is being changed by %s", domain, busy.HeldBy()))
@@ -511,14 +513,17 @@ func (s *Server) lockDomain(ctx context.Context, domain string) (context.Context
 	return lockCtx, release, nil
 }
 
-// rpcSiteWait is how long a panel request waits for a site lock: up to 5s
-// before its deadline, or 2m without one.
-func rpcSiteWait(ctx context.Context) time.Duration {
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		return 2 * time.Minute
+// siteWait is how long a panel request waits for a site lock: until 5s
+// before its deadline, but never past the default request budget less 5s.
+// cert.issue and backup.restore get longer deadlines for their work, not for
+// the wait; the panel calls them with a shorter timeout and must still get
+// the busy error naming the holder.
+func (s *Server) siteWait(ctx context.Context) time.Duration {
+	budget := s.cfg.Timeout
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(deadline))
 	}
-	return max(time.Until(deadline)-5*time.Second, 0)
+	return max(budget-5*time.Second, 0)
 }
 
 // requestOp names a request in the locks it holds: "panel: <action>", plus

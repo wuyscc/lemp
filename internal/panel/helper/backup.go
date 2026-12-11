@@ -610,11 +610,12 @@ func (s *Server) backupRestore(ctx context.Context, raw json.RawMessage) (any, e
 	defer unlock()
 	ctx = lockCtx
 	// The site may have been replaced while the request waited for the lock.
+	// Only its identity counts: serving changes such as State may happen.
 	now, ok, err := isolation.RegistryAt(s.cfg.Root).Get(domain)
 	if err != nil {
 		return nil, errf(rpc.CodeInternal, err.Error())
 	}
-	if ok != known || now != entry {
+	if ok != known || now.ID != entry.ID || now.User != entry.User || now.UID != entry.UID {
 		return nil, errf(rpc.CodeSiteIdentityChanged, "site identity has changed")
 	}
 	release, err := s.takeBackupSlot()

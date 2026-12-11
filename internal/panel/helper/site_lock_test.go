@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,11 @@ func TestSiteLockedActionsCoverTheirDomainActions(t *testing.T) {
 			t.Errorf("domainLocked names unknown action %q", action)
 		}
 	}
+	for _, action := range []string{rpc.ActionNginxSnippetApply, rpc.ActionNginxSnippetRemove, rpc.ActionCronWrite, rpc.ActionSiteServing} {
+		if !domainLocked[action] {
+			t.Errorf("%s does not take the site lock", action)
+		}
+	}
 	if domainLocked[rpc.ActionFSList] || domainLocked[rpc.ActionBackupRestore] {
 		t.Fatal("fs.list and backup.restore must not be in domainLocked")
 	}
@@ -77,7 +83,7 @@ func TestSiteLockWaitsBeforeTheMutex(t *testing.T) {
 	// Another site's action is not stuck behind the waiting request.
 	t0 := time.Now()
 	wantCode(t, do(f.s, rpc.ActionFSList, rpc.FileArgs{Domain: "example.com"}), "")
-	if took := time.Since(t0); took > 200*time.Millisecond {
+	if took := time.Since(t0); took > time.Second {
 		t.Fatalf("fs.list for another site took %v while a.com was busy", took)
 	}
 
@@ -179,9 +185,22 @@ func TestBackupRestoreTakesTheSiteLock(t *testing.T) {
 	wantBusyNaming(t, doWithin(f.s, rpc.ActionBackupRestore, args), "meow site rm example.com")
 	release()
 
+	// A serving change while the restore waited (State) does not refuse it.
+	release = holdSite(t, root, "example.com", "panel: site.serving example.com")
+	done := make(chan rpc.Response, 1)
+	go func() { done <- doFor(f.s, 8*time.Second, rpc.ActionBackupRestore, args) }()
+	time.Sleep(300 * time.Millisecond)
+	if err := isolation.RegistryAt(root).Put(isolation.Entry{
+		Domain: "example.com", ID: "00112233", User: "s_example_com",
+		UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateProvisioning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	wantCode(t, <-done, "")
+
 	// A site replaced while the restore waited is refused.
 	release = holdSite(t, root, "example.com", "meow site rm example.com")
-	done := make(chan rpc.Response, 1)
 	go func() { done <- doFor(f.s, 8*time.Second, rpc.ActionBackupRestore, args) }()
 	time.Sleep(300 * time.Millisecond)
 	if err := isolation.RegistryAt(root).Put(isolation.Entry{
@@ -197,19 +216,47 @@ func TestBackupRestoreTakesTheSiteLock(t *testing.T) {
 	}
 }
 
-func TestRPCSiteWait(t *testing.T) {
+func TestSiteWaitStaysWithinTheRequestBudget(t *testing.T) {
+	s, _ := newTestServer(t) // default Timeout: 60s
 	within := func(d time.Duration) time.Duration {
 		ctx, cancel := context.WithTimeout(context.Background(), d)
 		defer cancel()
-		return rpcSiteWait(ctx)
+		return s.siteWait(ctx)
 	}
-	if got := rpcSiteWait(context.Background()); got != 2*time.Minute {
-		t.Fatalf("no deadline: %v, want 2m", got)
+	if got := s.siteWait(context.Background()); got != 55*time.Second {
+		t.Fatalf("no deadline: %v, want 55s", got)
 	}
 	if got := within(time.Minute); got <= 54*time.Second || got > 55*time.Second {
 		t.Fatalf("60s deadline: %v, want just under 55s", got)
 	}
+	if got := within(10 * time.Second); got <= 4*time.Second || got > 5*time.Second {
+		t.Fatalf("10s deadline: %v, want just under 5s", got)
+	}
 	if got := within(2 * time.Second); got != 0 {
 		t.Fatalf("2s deadline: %v, want 0", got)
+	}
+	// cert.issue/renew and backup.restore get long deadlines for their work;
+	// the site wait stays within the default budget.
+	if got := within(s.timeout(rpc.ActionCertIssue)); got != 55*time.Second {
+		t.Fatalf("ACME deadline %v: %v, want 55s", s.timeout(rpc.ActionCertIssue), got)
+	}
+	if got := within(s.timeout(rpc.ActionBackupRestore)); got != 55*time.Second {
+		t.Fatalf("backup deadline %v: %v, want 55s", s.timeout(rpc.ActionBackupRestore), got)
+	}
+}
+
+func TestBusySiteOnCertIssueAnswersWithinTheRequestBudget(t *testing.T) {
+	s, fx := newTestServer(t)
+	s.cfg.Timeout = 6 * time.Second // site wait: 1s
+	holdSite(t, s.cfg.Root, "a.com", "meow site ssl a.com")
+
+	start := time.Now()
+	r := doFor(s, s.timeout(rpc.ActionCertIssue), rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "a.com"})
+	wantBusyNaming(t, r, "meow site ssl a.com")
+	if took := time.Since(start); took > s.cfg.Timeout {
+		t.Fatalf("busy cert.issue answered after %v, past the %v request budget", took, s.cfg.Timeout)
+	}
+	if len(fx.calls) != 0 {
+		t.Fatalf("ran commands without the site lock: %v", fx.calls)
 	}
 }

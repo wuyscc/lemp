@@ -36,16 +36,19 @@ const LegacyReloadHook = "#!/bin/sh\nsystemctl reload nginx\n"
 
 // ReloadHook is the certbot deploy hook that reloads nginx after a renewal. It
 // runs outside meow, so it takes the nginx/PHP configuration lock at lockPath
-// with flock(1) to never load a change a meow process is still writing.
-// Without flock, or when the lock stays busy for two minutes, it reloads
-// anyway: a renewed certificate must not wait for the next reload.
+// with flock(1) to never load a change a meow process is still writing. A
+// reload that fails under the lock fails the hook. Without flock or the lock
+// directory, or when the lock stays busy for two minutes (flock exits 75), it
+// reloads unlocked: a renewed certificate must not wait for the next reload.
 func ReloadHook(lockPath string) []byte {
 	return []byte(`#!/bin/sh
 # Installed by meow: reload nginx under meow's nginx/PHP configuration lock.
 lock=` + shellQuote(lockPath) + `
 if command -v flock >/dev/null 2>&1 && [ -d "${lock%/*}" ]; then
 	umask 077
-	flock -w 120 "$lock" systemctl reload nginx && exit 0
+	flock -E 75 -w 120 "$lock" systemctl reload nginx
+	st=$?
+	[ "$st" -ne 75 ] && exit "$st"
 fi
 exec systemctl reload nginx
 `)

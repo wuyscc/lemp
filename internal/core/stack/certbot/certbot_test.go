@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -176,7 +177,7 @@ func TestSSLDNSCheckMismatchAbortAndContinue(t *testing.T) {
 		e.mgr.LookupHost = func(context.Context, string) ([]string, error) {
 			return []string{"9.9.9.9"}, nil
 		}
-		err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"})
+		err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"})
 		if err == nil {
 			t.Fatal("expected DNS mismatch abort error")
 		}
@@ -198,7 +199,7 @@ func TestSSLDNSCheckMismatchAbortAndContinue(t *testing.T) {
 		e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
 		e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, errors.New("disabled"))
 
-		if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"}); err != nil {
+		if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
 			t.Fatalf("expected continue with Yes=true, got: %v", err)
 		}
 		if !strings.Contains(e.errOut.String(), "does not resolve yet") {
@@ -216,7 +217,7 @@ func TestSSLDryRun(t *testing.T) {
 	e.mgr.Email = ""
 	e.mgr.LookPath = func(string) (string, error) { return "", errors.New("missing") }
 
-	if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"}); err != nil {
+	if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
 		t.Fatalf("dry-run SSL failed: %v", err)
 	}
 	if e.distro.installed {
@@ -276,7 +277,7 @@ func TestSSLReportsStateFailureAfterCertificateInstallation(t *testing.T) {
 	}
 	e.runner.On("certbot --nginx -d example.com --redirect --non-interactive --agree-tos -m a@example.com", sys.Result{}, nil)
 
-	err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", Email: "a@example.com"})
+	err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"})
 	var setupErr *PostIssuanceError
 	if !errors.As(err, &setupErr) || !strings.Contains(err.Error(), "saving ACME contact") {
 		t.Fatalf("expected post-issuance ACME contact error, got %v", err)
@@ -361,7 +362,9 @@ func TestSSLWaitsForTheConfigLockAndNamesItsHolder(t *testing.T) {
 }
 
 // runHook runs the reload hook with PATH limited to stubs that log their argv.
-func runHook(t *testing.T, lock string, flock string) string {
+// flock is the body of the flock stub ("" for none) and systemctl the exit
+// status of the systemctl stub. It returns the log and the hook's exit status.
+func runHook(t *testing.T, lock, flock string, systemctl int) (string, int) {
 	t.Helper()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "log")
@@ -370,7 +373,7 @@ func runHook(t *testing.T, lock string, flock string) string {
 			t.Fatal(err)
 		}
 	}
-	stub("systemctl", `echo "systemctl $*" >>`+shellQuote(logPath)+"\n")
+	stub("systemctl", `echo "systemctl $*" >>`+shellQuote(logPath)+"\nexit "+strconv.Itoa(systemctl)+"\n")
 	if flock != "" {
 		stub("flock", `echo "flock $*" >>`+shellQuote(logPath)+"\n"+flock)
 	}
@@ -380,45 +383,63 @@ func runHook(t *testing.T, lock string, flock string) string {
 	}
 	cmd := exec.Command("/bin/sh", hook)
 	cmd.Env = []string{"PATH=" + dir}
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
 		t.Fatalf("hook: %v\n%s", err, out)
 	}
 	b, _ := os.ReadFile(logPath)
-	return string(b)
+	return string(b), code
 }
+
+// lockDir returns a config lock path whose directory exists.
+func lockDir(t *testing.T) string {
+	t.Helper()
+	lock := hostlock.Path(t.TempDir(), "config")
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return lock
+}
+
+// flockRuns is a flock stub that drops "-E 75 -w 120 <lock>" and runs the command.
+const flockRuns = "shift 5\nexec \"$@\"\n"
 
 func TestReloadHookReloadsUnderTheConfigLock(t *testing.T) {
-	lock := hostlock.Path(t.TempDir(), "config")
-	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	// flock stub: drop "-w 120 <lock>" and run the command.
-	got := runHook(t, lock, "shift 3\nexec \"$@\"\n")
-	want := "flock -w 120 " + lock + " systemctl reload nginx\nsystemctl reload nginx\n"
-	if got != want {
-		t.Fatalf("hook ran:\n%s\nwant:\n%s", got, want)
+	lock := lockDir(t)
+	got, code := runHook(t, lock, flockRuns, 0)
+	want := "flock -E 75 -w 120 " + lock + " systemctl reload nginx\nsystemctl reload nginx\n"
+	if got != want || code != 0 {
+		t.Fatalf("hook ran (exit %d):\n%s\nwant:\n%s", code, got, want)
 	}
 }
 
-func TestReloadHookReloadsAnywayWhenTheLockStaysBusy(t *testing.T) {
-	lock := hostlock.Path(t.TempDir(), "config")
-	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
-		t.Fatal(err)
+func TestReloadHookFailedReloadUnderTheLockDoesNotRetryUnlocked(t *testing.T) {
+	lock := lockDir(t)
+	got, code := runHook(t, lock, flockRuns, 1)
+	want := "flock -E 75 -w 120 " + lock + " systemctl reload nginx\nsystemctl reload nginx\n"
+	if got != want || code != 1 {
+		t.Fatalf("hook ran (exit %d, want 1):\n%s\nwant:\n%s", code, got, want)
 	}
-	got := runHook(t, lock, "exit 1\n")
-	want := "flock -w 120 " + lock + " systemctl reload nginx\nsystemctl reload nginx\n"
-	if got != want {
-		t.Fatalf("hook ran:\n%s\nwant:\n%s", got, want)
+}
+
+func TestReloadHookReloadsAnywayWhenTheLockTimesOut(t *testing.T) {
+	lock := lockDir(t)
+	got, code := runHook(t, lock, "exit 75\n", 0)
+	want := "flock -E 75 -w 120 " + lock + " systemctl reload nginx\nsystemctl reload nginx\n"
+	if got != want || code != 0 {
+		t.Fatalf("hook ran (exit %d):\n%s\nwant:\n%s", code, got, want)
 	}
 }
 
 func TestReloadHookWithoutFlockOrLockDirStillReloads(t *testing.T) {
 	lock := hostlock.Path(t.TempDir(), "config") // its directory does not exist
-	if got := runHook(t, lock, "exit 1\n"); got != "systemctl reload nginx\n" {
-		t.Fatalf("without the lock dir the hook ran %q", got)
+	if got, code := runHook(t, lock, "exit 75\n", 0); got != "systemctl reload nginx\n" || code != 0 {
+		t.Fatalf("without the lock dir the hook ran %q (exit %d)", got, code)
 	}
-	dir := t.TempDir()
-	if got := runHook(t, filepath.Join(dir, "config.lock"), ""); got != "systemctl reload nginx\n" {
-		t.Fatalf("without flock the hook ran %q", got)
+	if got, code := runHook(t, lockDir(t), "", 0); got != "systemctl reload nginx\n" || code != 0 {
+		t.Fatalf("without flock the hook ran %q (exit %d)", got, code)
 	}
 }

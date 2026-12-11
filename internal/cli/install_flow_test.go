@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -321,5 +322,106 @@ func TestPrepareInstallWordPressAdminChoice(t *testing.T) {
 				t.Fatal("review exposed the WordPress password")
 			}
 		})
+	}
+}
+
+// inputForbidden fails the test when install reads from stdin.
+type inputForbidden struct{ t *testing.T }
+
+func (r inputForbidden) Read([]byte) (int, error) {
+	r.t.Errorf("install read input during an unattended run")
+	return 0, io.EOF
+}
+
+func freshInstallRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		"proc/meminfo":                          "MemTotal:        2097152 kB\n",
+		"etc/os-release":                        "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
+		"var/cache/meow-lemp/php.ubuntu24.rows": "8.4|false|2030-12-31|2024-11-21|y\n8.3|false|2030-12-31|2023-11-23|y\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestInstallFlagsSetUnattendedChoices(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "flags only"},
+		{name: "flags beat env presets", env: map[string]string{
+			"MEOW_YES": "0", "MEOW_INSTALL_PROFILE": "custom", "MEOW_DB_ENGINE": "mariadb", "MEOW_PHP_VERSION": "8.4",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+				if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
+					return sys.Result{}, errors.New("inactive")
+				}
+				return sys.Result{}, nil
+			}}
+			h := testHost(freshInstallRoot(t), tc.env, true, runner)
+			h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
+			var out, stderr bytes.Buffer
+			cmd := NewRootWith(&out, &stderr, h)
+			cmd.SetIn(inputForbidden{t})
+			cmd.SetArgs([]string{"install", "--dry-run", "--yes", "--profile", "web", "--db", "none", "--php", "8.3"})
+			_, err := cmd.ExecuteC()
+			got := out.String()
+			if err != nil || !strings.Contains(got, "Database: None") || !strings.Contains(got, "PHP versions: 8.3\n") ||
+				!strings.Contains(got, "Install preview complete") {
+				t.Fatalf("expected an unattended preview with PHP 8.3 and no database, err=%v\n%s\n%s", err, got, stderr.String())
+			}
+			if strings.Contains(got, "Apply this install plan") {
+				t.Fatalf("--yes still asked for approval:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestInstallFlagsRejectUnknownChoices(t *testing.T) {
+	for _, tc := range []struct{ args, want []string }{
+		{args: []string{"--profile", "server"}, want: []string{`"server"`, "web, panel or custom"}},
+		{args: []string{"--db", "postgres"}, want: []string{`"postgres"`, "mariadb, mysql or none"}},
+	} {
+		runner := &fakeRunner{}
+		code, out, stderr := runWith(testHost(freshInstallRoot(t), nil, false, runner), append([]string{"install", "--dry-run"}, tc.args...)...)
+		for _, want := range tc.want {
+			if code == 0 || !strings.Contains(stderr, want) {
+				t.Fatalf("install %v exited %d, want error naming %q\n%s\n%s", tc.args, code, want, out, stderr)
+			}
+		}
+		if len(runner.calls) != 0 || strings.Contains(out, "Set up this server") {
+			t.Fatalf("install %v started before rejecting the flag: %v\n%s", tc.args, runner.calls, out)
+		}
+	}
+}
+
+func TestInstallYesFlagReachesStack(t *testing.T) {
+	var captured *cliEnv
+	h := testHost(freshInstallRoot(t), nil, false, &fakeRunner{})
+	h.onOpen = func(e *cliEnv) { captured = e }
+	cmd := NewRootWith(io.Discard, io.Discard, h)
+	cmd.SetArgs([]string{"install", "--dry-run", "--yes", "--profile", "web", "--db", "none", "--php", "8.3"})
+	_ = cmd.Execute()
+	if captured == nil {
+		t.Fatal("install did not open an environment")
+	}
+	restore := captured.withPresets(map[string]string{"MEOW_YES": "1"})
+	if !captured.stack.Certbot().Yes || captured.prompter.Getenv("MEOW_YES") != "1" || captured.getenv("MEOW_YES") != "1" {
+		t.Fatal("MEOW_YES preset did not reach the stack and prompter")
+	}
+	restore()
+	if captured.stack.Certbot().Yes || captured.prompter.Getenv("MEOW_YES") != "" || captured.getenv("MEOW_YES") != "" {
+		t.Fatal("restore left the MEOW_YES preset in place")
 	}
 }

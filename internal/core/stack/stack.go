@@ -95,6 +95,9 @@ func New(opts Options) *Stack {
 	}
 }
 
+// SetYes sets whether managers accept default answers instead of asking.
+func (s *Stack) SetYes(yes bool) { s.opts.Yes = yes }
+
 // EnsureDistro detects the host OS and initializes Distro if not already done.
 func (s *Stack) EnsureDistro() (distro.Distro, error) {
 	if s.Distro != nil {

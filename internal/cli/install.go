@@ -32,33 +32,49 @@ func newInstallCmd(h Host) *cobra.Command {
 then size them for this server. Run it with sudo on a fresh server; it asks a
 few questions and shows the plan before it changes anything.
 
-For an unattended install, set these variables:
-  MEOW_YES=1               accept the default answer to every question
-  MEOW_INSTALL_PROFILE     web, panel or custom
-  MEOW_DB_ENGINE           mariadb, mysql or none
-  MEOW_PHP_VERSION         PHP version to install, such as 8.3
-  MEOW_EXTRAS              comma-separated apps: pma, composer, wp, laravel, certbot, panel
-  MEOW_PANEL_DOMAIN        domain for the control panel`,
+For an unattended install, pass these flags or set the matching variables.
+A flag that is set wins over its variable.
+  --yes           MEOW_YES=1             accept the default answer to every question
+  --profile       MEOW_INSTALL_PROFILE   web, panel or custom
+  --db            MEOW_DB_ENGINE         mariadb, mysql or none
+  --php           MEOW_PHP_VERSION       PHP version to install, such as 8.3
+                  MEOW_EXTRAS            comma-separated apps: pma, composer, wp, laravel, certbot, panel
+  --panel-domain  MEOW_PANEL_DOMAIN      domain for the control panel`,
 		Example: `  meow install
   meow install --dry-run
+  meow install --yes --profile web --php 8.3
+  meow install --yes --profile panel --db mariadb --panel-domain panel.example.com
   meow install --resume`,
 		GroupID: groupSetup,
 		Args:    cobra.NoArgs,
 	}
-	cmd.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
-		resume, _ := cmd.Flags().GetBool("resume")
-		extrasOnly, _ := cmd.Flags().GetBool("extras-only")
-		switch {
-		case resume:
-			return e.resumeInstall()
-		case extrasOnly:
-			return e.installExtrasOnly()
-		default:
-			upgrade, _ := cmd.Flags().GetBool("upgrade-packages")
-			return e.runInstallInteractive(upgrade)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		// Reject bad choices before the environment opens or anything runs.
+		presets, err := installFlagPresets(cmd)
+		if err != nil {
+			return err
 		}
-	})
+		return cliRun(h, func(e *cliEnv, _ []string) error {
+			defer e.withPresets(presets)()
+			resume, _ := cmd.Flags().GetBool("resume")
+			extrasOnly, _ := cmd.Flags().GetBool("extras-only")
+			switch {
+			case resume:
+				return e.resumeInstall()
+			case extrasOnly:
+				return e.installExtrasOnly()
+			default:
+				upgrade, _ := cmd.Flags().GetBool("upgrade-packages")
+				return e.runInstallInteractive(upgrade)
+			}
+		})(cmd, args)
+	}
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")
+	cmd.Flags().Bool("yes", false, "accept the default answer to every question (same as MEOW_YES=1)")
+	cmd.Flags().String("profile", "", "what to set up: web, panel or custom (same as MEOW_INSTALL_PROFILE)")
+	cmd.Flags().String("db", "", "database engine: mariadb, mysql or none (same as MEOW_DB_ENGINE)")
+	cmd.Flags().String("php", "", "PHP version to install, such as 8.3 (same as MEOW_PHP_VERSION)")
+	cmd.Flags().String("panel-domain", "", "domain for the control panel (same as MEOW_PANEL_DOMAIN)")
 	cmd.Flags().Bool("resume", false, "finish an interrupted core install from its saved checkpoint")
 	cmd.Flags().Bool("extras-only", false, "install selected extras on an existing stack")
 	cmd.Flags().Bool("upgrade-packages", false, "upgrade installed OS packages before setting up the stack")
@@ -738,6 +754,63 @@ func pendingAppLabels(apps []state.PendingApp) string {
 	return strings.Join(labels, ", ")
 }
 
+// withPresets answers the given MEOW_* variables from presets, ahead of the
+// real environment, until restore is called. MEOW_YES also reaches the stack,
+// which reads it once when the environment opens.
+func (e *cliEnv) withPresets(presets map[string]string) (restore func()) {
+	getenv, promptEnv := e.getenv, e.prompter.Getenv
+	overlay := func(key string) string {
+		if value, ok := presets[key]; ok {
+			return value
+		}
+		return getenv(key)
+	}
+	e.getenv, e.prompter.Getenv = overlay, overlay
+	_, setsYes := presets["MEOW_YES"]
+	if setsYes && e.stack != nil {
+		e.stack.SetYes(overlay("MEOW_YES") == "1")
+	}
+	return func() {
+		e.getenv, e.prompter.Getenv = getenv, promptEnv
+		if setsYes && e.stack != nil {
+			e.stack.SetYes(getenv("MEOW_YES") == "1")
+		}
+	}
+}
+
+// installFlagPresets turns the install flags that were set into the MEOW_*
+// presets they stand for, rejecting values the installer would not accept.
+func installFlagPresets(cmd *cobra.Command) (map[string]string, error) {
+	presets := map[string]string{}
+	flags := cmd.Flags()
+	if flags.Changed("yes") {
+		presets["MEOW_YES"] = "0"
+		if yes, _ := flags.GetBool("yes"); yes {
+			presets["MEOW_YES"] = "1"
+		}
+	}
+	for _, f := range []struct {
+		flag, env string
+		allowed   []string
+	}{
+		{"profile", "MEOW_INSTALL_PROFILE", []string{"web", "panel", "custom"}},
+		{"db", "MEOW_DB_ENGINE", []string{"mariadb", "mysql", "none"}},
+		{"php", "MEOW_PHP_VERSION", nil},
+		{"panel-domain", "MEOW_PANEL_DOMAIN", nil},
+	} {
+		if !flags.Changed(f.flag) {
+			continue
+		}
+		value, _ := flags.GetString(f.flag)
+		if f.allowed != nil && !slices.Contains(f.allowed, value) {
+			last := len(f.allowed) - 1
+			return nil, fmt.Errorf("invalid --%s %q (choose %s or %s)", f.flag, value, strings.Join(f.allowed[:last], ", "), f.allowed[last])
+		}
+		presets[f.env] = value
+	}
+	return presets, nil
+}
+
 // resumePendingApps installs the recorded apps by answering the app and domain
 // questions from the record. Other answers, such as passwords, are asked again.
 func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
@@ -753,15 +826,7 @@ func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
 		}
 	}
 	presets["MEOW_EXTRAS"] = strings.Join(names, ",")
-	getenv, promptEnv := e.getenv, e.prompter.Getenv
-	defer func() { e.getenv, e.prompter.Getenv = getenv, promptEnv }()
-	overlay := func(key string) string {
-		if value, ok := presets[key]; ok {
-			return value
-		}
-		return getenv(key)
-	}
-	e.getenv, e.prompter.Getenv = overlay, overlay
+	defer e.withPresets(presets)()
 	e.ui.Info("Continuing with optional apps: %s", pendingAppLabels(apps))
 	return e.installExtrasOnly()
 }

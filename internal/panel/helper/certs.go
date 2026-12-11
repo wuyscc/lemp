@@ -13,7 +13,6 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"path"
 	"sort"
 	"strings"
 	"time"
@@ -361,37 +360,10 @@ func (s *Server) stateEmail() string {
 }
 
 // ensureReloadHook installs the installer's certbot deploy hook (same path
-// and content as `meow ssl`) unless it exists, so renewals reload nginx. A
-// hook from before the configuration lock is replaced.
+// and content as `meow ssl`) unless an admin-edited one is there, so renewals
+// reload nginx. A hook from before the configuration lock is replaced.
 func (s *Server) ensureReloadHook() error {
-	r, err := os.OpenRoot(s.cfg.LEDir)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-	if st, err := r.Lstat(reloadHook); err == nil {
-		if !st.Mode().IsRegular() || st.Mode().Perm()&0o100 == 0 {
-			return errors.New("renewal hook is not a regular executable file")
-		}
-		old, err := r.ReadFile(reloadHook)
-		if err != nil {
-			return err
-		}
-		if string(old) != certbot.LegacyReloadHook {
-			return nil
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if err := r.MkdirAll(path.Dir(reloadHook), 0o755); err != nil {
-		return err
-	}
-	d, err := r.OpenRoot(path.Dir(reloadHook))
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return sys.WriteFileRoot(d, path.Base(reloadHook), certbot.ReloadHook(hostlock.Path(s.cfg.Root, "config")), 0o755, -1, -1)
+	return certbot.InstallReloadHook(s.cfg.LEDir, reloadHook, hostlock.Path(s.cfg.Root, "config"), certbot.KeepEditedHook)
 }
 
 // readLive parses certbot's certificate for domain (live/<domain>/fullchain.pem,

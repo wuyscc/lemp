@@ -252,7 +252,7 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
 		return &PostIssuanceError{Err: fmt.Errorf("creating renewal hook directory: %w", err)}
 	}
-	if err := sys.WriteFile(hook, ReloadHook(hostlock.Path(m.Root, "config")), 0o755); err != nil {
+	if err := InstallReloadHook(filepath.Dir(hook), filepath.Base(hook), hostlock.Path(m.Root, "config"), RewriteHook); err != nil {
 		return &PostIssuanceError{Err: fmt.Errorf("writing renewal hook: %w", err)}
 	}
 

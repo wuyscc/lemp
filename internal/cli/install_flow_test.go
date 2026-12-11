@@ -620,3 +620,12 @@ func TestInstallFlagsRejectCoreChoicesOnExistingStack(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallExtrasOnlyWithNoAppsSaysSoOnce(t *testing.T) {
+	root := t.TempDir()
+	setupInstalledRoot(t, root)
+	code, out, stderr := runWith(testHost(root, nil, false, &fakeRunner{}), "install", "--extras-only", "--yes")
+	if code != 0 || strings.TrimSpace(out) != "* No optional apps selected" {
+		t.Fatalf("extras-only with no apps exited %d, want one line\n%s\n%s", code, out, stderr)
+	}
+}

@@ -534,9 +534,13 @@ func (e *cliEnv) installExtrasOnly(recordPending bool) error {
 	if err != nil {
 		return err
 	}
+	if len(plan) == 0 {
+		e.ui.Info("No optional apps selected")
+		return nil
+	}
 	phpVersion := e.stack.DefaultPHP()
 	plan.review(e.ui)
-	if len(plan) > 0 && e.isTTY() && !e.dry && e.getenv("MEOW_YES") != "1" {
+	if e.isTTY() && !e.dry && e.getenv("MEOW_YES") != "1" {
 		ok, err := e.prompter.Confirm("INSTALL_CONFIRM", "Apply this optional setup?")
 		if err != nil {
 			return err
@@ -552,9 +556,6 @@ func (e *cliEnv) installExtrasOnly(recordPending bool) error {
 	})
 	if finished.err != nil {
 		return fmt.Errorf("core stack installed; optional setup stopped: %w", finished.err)
-	}
-	if len(plan) == 0 {
-		return nil
 	}
 	showPanelNextSteps(e.ui, finished.extras.panels)
 	title, installed := "Optional apps installed", strings.Join(finished.extras.completed, ", ")

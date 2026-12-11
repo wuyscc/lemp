@@ -149,7 +149,7 @@ func newDBCmd(h Host) *cobra.Command {
 		Use:   "add USER",
 		Short: "create a database user",
 		Long: `Create USER for connections from localhost, or from the host in --host. Its
-password is generated, saved in the credentials file and shown once, unless
+password is generated, saved in the credentials store and shown once, unless
 you pass one with --password-stdin. Pass --db to also grant it access to a
 database. Run it with sudo.`,
 		Example: `  meow db user add shop --db shop
@@ -196,7 +196,7 @@ database. Run it with sudo.`,
 		Use:   "passwd USER",
 		Short: "set a new password for a database user",
 		Long: `Set a new password for USER. The password is generated, saved in the
-credentials file and shown once, unless you pass one with --password-stdin.
+credentials store and shown once, unless you pass one with --password-stdin.
 It refuses users that meow did not create. Run it with sudo.`,
 		Example: `  meow db user passwd shop
   printf '%s\n' "$PW" | meow db user passwd shop --password-stdin`,
@@ -241,8 +241,9 @@ It refuses users that meow did not create. Run it with sudo.`,
 		Use:   "grant USER NAME",
 		Short: "give a user privileges on one database",
 		Long: `Give USER the privileges in --priv on the database NAME: read_only,
-read_write, all, or a list such as SELECT,INSERT. Both must have been created
-by meow. Run it with sudo.`,
+read_write, all, or a list such as SELECT,INSERT. It replaces any privileges
+USER already has on NAME. Both must have been created by meow. Run it with
+sudo.`,
 		Example: `  meow db grant shop shop --priv read_write
   meow db grant report shop --priv SELECT --host 10.0.0.5`,
 		Args: cobra.ExactArgs(2),

@@ -25,7 +25,7 @@ func newPMACmd(h Host) *cobra.Command {
 		Short: "install phpMyAdmin on its own domain",
 		Long: `Download and verify phpMyAdmin, then serve it on its own domain through nginx
 with its own PHP-FPM pool, behind a generated basic-auth login stored in the
-credentials file. It asks for the domain when --domain is not set. Run it with
+credentials store. It asks for the domain when --domain is not set. Run it with
 sudo.`,
 		Example: `  meow pma install --domain pma.example.com
   meow pma install --domain pma.example.com --dry-run`,

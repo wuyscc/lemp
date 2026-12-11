@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"meow/internal/core/hostlock"
 )
 
 type installCheckpoint struct {
@@ -20,37 +23,45 @@ func (s Store) installCheckpointFile() string {
 	return filepath.Join(filepath.Dir(s.File()), "install-checkpoint.json")
 }
 
-// LockInstall excludes concurrent installs and resumes for this state directory.
-func (s Store) LockInstall() (func(), error) {
-	dir := filepath.Dir(s.File())
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
+func (s Store) installDir() string { return filepath.Dir(s.File()) }
+
+// LockInstall excludes concurrent installs and resumes for this state
+// directory, creating it when missing. It fails fast and returns a ctx that
+// carries the lock, so nested calls with that ctx re-enter.
+func (s Store) LockInstall(ctx context.Context) (context.Context, func(), error) {
+	if err := os.MkdirAll(s.installDir(), 0o755); err != nil {
+		return nil, nil, err
 	}
-	return s.LockInstallResume()
+	return s.LockInstallResume(ctx)
 }
 
-// LockInstallResume locks an existing installation state directory.
-func (s Store) LockInstallResume() (func(), error) {
-	dir := filepath.Dir(s.File())
-	f, err := os.Open(dir)
+// LockInstallResume locks an existing installation state directory. It
+// returns an error matching os.ErrNotExist when there is nothing to resume.
+func (s Store) LockInstallResume(ctx context.Context) (context.Context, func(), error) {
+	lockCtx, release, err := hostlock.Acquire(ctx, hostlock.Spec{
+		Path:       s.installDir(),
+		Dir:        true,
+		HolderFile: hostlock.Path(s.Root, "install-holder"),
+		Label:      "the stack installation",
+		Rank:       hostlock.RankInstall,
+	}, hostlock.Options{})
+	if busy, ok := errors.AsType[*hostlock.BusyError](err); ok {
+		return nil, nil, installBusyError{busy}
+	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	for {
-		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if !errors.Is(err, syscall.EINTR) {
-			break
-		}
-	}
-	if err != nil {
-		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, errors.New("another stack installation is in progress")
-		}
-		return nil, err
-	}
-	return func() { f.Close() }, nil
+	return lockCtx, release, nil
 }
+
+// installBusyError keeps the fail-fast install message and names the holder.
+type installBusyError struct{ *hostlock.BusyError }
+
+func (e installBusyError) Error() string {
+	return "another stack installation is in progress (" + e.HeldBy() + ")"
+}
+
+func (e installBusyError) Unwrap() error { return e.BusyError }
 
 // WriteInstallEnv records the plan and exact environment produced by the
 // successful package phase. A checkpoint is usable only once env.json matches.

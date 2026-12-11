@@ -248,11 +248,12 @@ func (s *Stack) install(ctx context.Context, plan InstallPlan, checkFresh bool, 
 	}
 
 	if !dry {
-		unlock, err := s.opts.State.LockInstall()
+		lockCtx, unlock, err := s.opts.State.LockInstall(ctx)
 		if err != nil {
 			return InstallResult{}, fmt.Errorf("locking stack installation: %w", err)
 		}
 		defer unlock()
+		ctx = lockCtx
 	}
 	if checkFresh {
 		if err := s.CheckInstallFresh(ctx); err != nil {

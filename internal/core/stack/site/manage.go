@@ -285,11 +285,12 @@ func (m *Manager) Add(ctx context.Context, opts AddOptions) (AddResult, error) {
 		return AddResult{}, errors.New("--db needs a database; none was installed.")
 	}
 	if m.UI == nil || !m.UI.DryRun() {
-		unlock, err := isolation.LockLifecycle(m.State.Root, domain)
+		lockCtx, unlock, err := isolation.LockLifecycle(ctx, m.State.Root, domain)
 		if err != nil {
 			return AddResult{}, err
 		}
 		defer unlock()
+		ctx = lockCtx
 	}
 	conf := m.Layout.Vhost(domain)
 	if _, err := os.Stat(conf); err == nil {
@@ -474,11 +475,12 @@ func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions)
 	if m.drySkip(what) {
 		return nil
 	}
-	unlock, err := isolation.LockLifecycle(m.State.Root, d)
+	lockCtx, unlock, err := isolation.LockLifecycle(ctx, m.State.Root, d)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	ctx = lockCtx
 	current, ok, err := m.isolatedSite(d)
 	if err != nil {
 		return err

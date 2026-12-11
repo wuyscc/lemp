@@ -1,6 +1,7 @@
 package isolation
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -157,7 +158,7 @@ func TestRegistryConcurrentPuts(t *testing.T) {
 // registry must not use that directory as its lock.
 func TestRegistryWorksWhileTheInstallLockIsHeld(t *testing.T) {
 	root := t.TempDir()
-	unlock, err := state.Store{Root: root}.LockInstall()
+	_, unlock, err := state.Store{Root: root}.LockInstall(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

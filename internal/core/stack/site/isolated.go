@@ -157,11 +157,12 @@ func (m *Manager) PrepareForCreation(ctx context.Context, domain, wantUser, key 
 	if err := isolation.CheckHardlinks(m.State.Root); err != nil {
 		return isolation.Entry{}, isolation.Paths{}, false, err
 	}
-	unlock, err := isolation.LockLifecycle(m.State.Root, domain)
+	lockCtx, unlock, err := isolation.LockLifecycle(ctx, m.State.Root, domain)
 	if err != nil {
 		return isolation.Entry{}, isolation.Paths{}, false, err
 	}
 	defer unlock()
+	ctx = lockCtx
 	creation, err := m.provisionSite(ctx, domain, wantUser, key)
 	if err != nil {
 		return isolation.Entry{}, isolation.Paths{}, false, err
@@ -514,11 +515,12 @@ func (m *Manager) Retire(ctx context.Context, domain string, opts Retirement) er
 	if _, ok, err := reg.Get(domain); err != nil || !ok {
 		return err
 	}
-	unlock, err := isolation.LockLifecycle(m.State.Root, domain)
+	lockCtx, unlock, err := isolation.LockLifecycle(ctx, m.State.Root, domain)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	ctx = lockCtx
 	entry, ok, err := reg.Get(domain)
 	if err != nil || !ok {
 		return err

@@ -337,18 +337,21 @@ func TestStackInstallDryAndReal(t *testing.T) {
 			t.Fatal("preview marked the stack installed")
 		}
 
-		unlock, err := st.LockInstall()
+		lockedCtx, unlock, err := st.LockInstall(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, err = retry.ResumeInstall(context.Background())
-		unlock()
 		if err == nil || !strings.Contains(err.Error(), "another stack installation is in progress") {
+			unlock()
 			t.Fatalf("ResumeInstall while locked = %v", err)
 		}
 
-		if _, err := retry.ResumeInstall(context.Background()); err != nil {
-			t.Fatalf("ResumeInstall: %v", err)
+		// A resume whose ctx already holds the install lock re-enters it.
+		_, err = retry.ResumeInstall(lockedCtx)
+		unlock()
+		if err != nil {
+			t.Fatalf("ResumeInstall holding the lock: %v", err)
 		}
 		for _, line := range retryRunner.Lines() {
 			if strings.HasPrefix(line, "apt-get") && !strings.HasSuffix(line, "update") || strings.Contains(line, "enable --now nginx") {

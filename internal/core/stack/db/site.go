@@ -8,15 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"meow/internal/core/hostlock"
 	"meow/internal/core/secrets"
 )
 
@@ -155,11 +152,12 @@ func (s Server) Provision(ctx context.Context, domain string, options ...SiteOpt
 		if s.Creds == nil {
 			return Provisioned{}, errors.New("provisioning needs a credentials store")
 		}
-		unlock, err := lockSiteDB(s.Creds.Path)
+		lockCtx, unlock, err := LockSiteCredentials(ctx, s.Creds.Path)
 		if err != nil {
 			return Provisioned{}, err
 		}
 		defer unlock()
+		ctx = lockCtx
 		if err := ctx.Err(); err != nil {
 			return Provisioned{}, err
 		}
@@ -231,27 +229,19 @@ func (s Server) Provision(ctx context.Context, domain string, options ...SiteOpt
 	return Provisioned{}, fmt.Errorf("could not allocate database names for %s", domain)
 }
 
-// Serialize site provisioning through credential persistence. SQL CREATE
-// remains the authority for collisions with other tools or database clients.
-func lockSiteDB(path string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(path+".site-db.lock", os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
-	}
-	for {
-		err = unix.Flock(int(f.Fd()), unix.LOCK_EX)
-		if !errors.Is(err, unix.EINTR) {
-			break
-		}
-	}
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return func() { _ = f.Close() }, nil
+// siteCredentialsWait is how long LockSiteCredentials waits for another holder.
+var siteCredentialsWait = 2 * time.Minute
+
+// LockSiteCredentials serializes site database provisioning through credential
+// persistence for the store at credsPath. It returns a ctx that carries the
+// lock, so nested calls with it re-enter. SQL CREATE remains the authority for
+// collisions with other tools or database clients.
+func LockSiteCredentials(ctx context.Context, credsPath string) (context.Context, func(), error) {
+	return hostlock.Acquire(ctx, hostlock.Spec{
+		Path:  credsPath + ".site-db.lock",
+		Label: "site database provisioning",
+		Rank:  hostlock.RankSiteDB,
+	}, hostlock.Options{Wait: siteCredentialsWait})
 }
 
 func (s Server) checkpointSiteDB(key string, record *siteDBRecord, phase siteDBPhase) error {

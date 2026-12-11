@@ -77,7 +77,7 @@ func (s *Stack) ResumeInstallWithProgress(ctx context.Context, report func(Insta
 		return InstallResult{}, err
 	}
 	if !dry {
-		unlock, err := s.opts.State.LockInstallResume()
+		lockCtx, unlock, err := s.opts.State.LockInstallResume(ctx)
 		if errors.Is(err, os.ErrNotExist) {
 			return InstallResult{}, fmt.Errorf("cannot resume the core install: loading the install checkpoint: %w", err)
 		}
@@ -85,6 +85,7 @@ func (s *Stack) ResumeInstallWithProgress(ctx context.Context, report func(Insta
 			return InstallResult{}, fmt.Errorf("locking stack installation: %w", err)
 		}
 		defer unlock()
+		ctx = lockCtx
 	}
 	plan, env, err := s.loadInstallResume()
 	if err != nil {

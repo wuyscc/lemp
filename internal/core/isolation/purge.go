@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
+
+	"meow/internal/core/hostlock"
 	"meow/internal/core/sys"
 )
 
@@ -20,9 +23,20 @@ func lockAccount(root, domain string) (func(), error) {
 	return lockDomain(root, domain, "site-account-locks")
 }
 
+// lifecycleWait is how long LockLifecycle waits for another holder.
+var lifecycleWait = 2 * time.Minute
+
 // LockLifecycle serializes changes to a domain's serving and account state.
-func LockLifecycle(root, domain string) (func(), error) {
-	return lockDomain(root, domain, "site-locks")
+// It returns a ctx that carries the lock, so nested calls with it re-enter.
+func LockLifecycle(ctx context.Context, root, domain string) (context.Context, func(), error) {
+	if _, err := PathsFor(root, domain); err != nil {
+		return nil, nil, err
+	}
+	return hostlock.Acquire(ctx, hostlock.Spec{
+		Path:  sys.NewRoot(root).Path(filepath.Join("var/lib/lemp/site-locks", domain)),
+		Label: "the site " + domain,
+		Rank:  hostlock.RankSite,
+	}, hostlock.Options{Wait: lifecycleWait})
 }
 
 func lockDomain(root, domain, directory string) (func(), error) {

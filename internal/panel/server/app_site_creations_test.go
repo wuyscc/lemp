@@ -76,8 +76,8 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 			}
 			statusPath := "/api/v1/tools/jobs/" + jobID + "/site"
 			s := &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}
-			worker := &appSiteCreations{sites: s}
-			if err := worker.processJobs(ctx); err != nil {
+			worker := siteCreations{sites: s}
+			if err := worker.processAppJobs(ctx); err != nil {
 				t.Fatal(err)
 			}
 			_, out = se.req(t, "GET", statusPath, nil)
@@ -113,7 +113,7 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 			if err := reg.Put(entry); err != nil {
 				t.Fatal(err)
 			}
-			if err := worker.processJobs(ctx); err != nil {
+			if err := worker.processAppJobs(ctx); err != nil {
 				t.Fatal(err)
 			}
 			_, out = se.req(t, "GET", statusPath, nil)
@@ -129,7 +129,7 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 				BEGIN SELECT RAISE(ABORT, 'retry creation'); END`); err != nil {
 				t.Fatal(err)
 			}
-			if err := worker.processJobs(ctx); err != nil {
+			if err := worker.processAppJobs(ctx); err != nil {
 				t.Fatal(err)
 			}
 			_, out = se.req(t, "GET", statusPath, nil)
@@ -148,9 +148,9 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 			if _, err := se.db.Exec(`DROP TRIGGER abort_app_create`); err != nil {
 				t.Fatal(err)
 			}
-			worker = &appSiteCreations{sites: s} // panel restarted too
+			worker = siteCreations{sites: s} // panel restarted too
 			for range 2 {
-				if err := worker.processJobs(ctx); err != nil {
+				if err := worker.processAppJobs(ctx); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -193,7 +193,7 @@ func TestLegacyApplicationHTTPSRequestStillRegistersInstallerSite(t *testing.T) 
 	if err := enqueueHTTPS(ctx, s.db, nil, &jobID, domain, "admin@example.com", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&appSiteCreations{sites: s}).processJobs(ctx); err != nil {
+	if err := (siteCreations{sites: s}).processAppJobs(ctx); err != nil {
 		t.Fatal(err)
 	}
 	status, err := (httpsRequests{db: s.db}).toolStatus(ctx, jobID)

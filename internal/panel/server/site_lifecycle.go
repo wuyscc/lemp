@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -32,70 +31,7 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 		}
 		return nil, err
 	}
-	return mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
-		creations := siteCreations{db: s.db}
-		attempt, err := creations.reserveDirect(ctx, st.Domain, in.LetsEncrypt)
-		if err != nil {
-			return nil, err
-		}
-
-		if err := s.prepareSiteCreation(ctx, st, attempt.key, in); err != nil {
-			return nil, err
-		}
-		id, err := creations.complete(ctx, attempt, st)
-		if err != nil {
-			return nil, siteRecordError(st.Domain, "creation", true, err)
-		}
-		record, err := s.get(strconv.FormatInt(id, 10))
-		if err == nil {
-			record.Database = st.Database
-		}
-		return record, err
-	})
-}
-
-// prepareSiteCreation compensates for a serving failure only when this call
-// successfully prepared a fresh account. A lost prepare reply or a recovered
-// account leaves the keyed attempt available to the next request.
-func (s *sites) prepareSiteCreation(ctx context.Context, st *Site, key string, in siteReq) error {
-	var reused bool
-	plan := newStepPlan(ctx, helperErr)
-	plan.call("create site account "+st.Domain, func(ctx context.Context) error {
-		info, err := s.h.CreateSite(ctx, rpc.SiteCreateArgs{Domain: st.Domain, User: st.User, CreationKey: key})
-		if err != nil {
-			return err
-		}
-		st.User, st.Dir, st.hostID = info.User, info.Dir, info.HostID
-		reused = info.Reused
-		return nil
-	}, func(ctx context.Context) error {
-		if reused {
-			return nil
-		}
-		return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain, CreationKey: key})
-	})
-	if in.DB {
-		plan.call("create site database", func(ctx context.Context) error {
-			result, err := s.h.CreateSiteDatabase(ctx, rpc.SiteDatabaseArgs{Domain: st.Domain, CreationKey: key, DBName: in.DBName, DBUser: in.DBUser})
-			if err != nil {
-				return err
-			}
-			st.Database = &result
-			return nil
-		}, nil)
-	}
-	plan.call("apply serving configuration for "+st.Domain, func(ctx context.Context) error {
-		if args, ok := servingTransition(nil, st); ok {
-			return s.h.ApplySiteServing(ctx, args)
-		}
-		if reused {
-			// A prior attempt may have applied serving before losing its panel
-			// record. The helper discovers and removes the existing artifacts.
-			return s.h.ApplySiteServing(ctx, rpc.SiteServingArgs{Domain: st.Domain})
-		}
-		return nil
-	}, nil)
-	return plan.run()
+	return (siteCreations{sites: s}).createDirect(st, in)
 }
 
 func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
@@ -215,7 +151,7 @@ func (s *sites) deleteSite(id string, deleteFiles bool) error {
 				return helperErr(err)
 			}
 		}
-		if err := (siteCreations{db: s.db}).removeSiteRecord(ctx, prev); err != nil {
+		if err := (siteCreations{sites: s}).removeSiteRecord(ctx, prev); err != nil {
 			return siteRecordError(prev.Domain, "delete", true, err)
 		}
 		return nil

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -19,10 +20,10 @@ const (
 	appCreationFailed  = "failed"
 )
 
-// siteCreations owns domain reservations and records completed creations.
-// Callers hold sites.mu across reservations, host changes, and completion.
+// siteCreations owns reservations, host preparation and recovery, and final
+// registration. It holds the shared site lock across each creation mutation.
 type siteCreations struct {
-	db *sql.DB
+	sites *sites
 }
 
 type siteCreation struct {
@@ -40,31 +41,79 @@ type appSiteStatus struct {
 	Error  string `json:"error,omitempty"`
 }
 
-func (r siteCreations) reserveDirect(ctx context.Context, domain string, https *httpsRequest) (siteCreation, error) {
-	attempt := siteCreation{domain: domain, key: rand.Text()}
-	if https != nil {
-		attempt.httpsEmail = https.Email
-	}
-	return r.reserve(ctx, attempt)
+func (r siteCreations) createDirect(st *Site, in siteReq) (*Site, error) {
+	return mutateResult(&r.sites.mu, func(ctx context.Context) (*Site, error) {
+		attempt := siteCreation{domain: st.Domain, key: rand.Text()}
+		if in.LetsEncrypt != nil {
+			attempt.httpsEmail = in.LetsEncrypt.Email
+		}
+		attempt, err := r.reserve(ctx, attempt)
+		if err != nil {
+			return nil, err
+		}
+
+		if err := r.prepareDirect(ctx, st, attempt.key, in); err != nil {
+			return nil, err
+		}
+		id, err := r.complete(ctx, attempt, st)
+		if err != nil {
+			return nil, siteRecordError(st.Domain, "creation", true, err)
+		}
+		record, err := r.sites.get(strconv.FormatInt(id, 10))
+		if err == nil {
+			record.Database = st.Database
+		}
+		return record, err
+	})
 }
 
-func (r siteCreations) reserveApp(ctx context.Context, args rpc.ToolRunArgs, https *httpsRequest) (siteCreation, error) {
-	args.CreationKey = rand.Text()
-	if err := rpc.CheckToolRunArgs(args); err != nil {
-		return siteCreation{}, asyncJobErr(err)
+// prepareDirect compensates for later failures only when this call prepared
+// a fresh account. A lost prepare reply or a recovered account keeps the
+// keyed attempt available to the next request.
+func (r siteCreations) prepareDirect(ctx context.Context, st *Site, key string, in siteReq) error {
+	h := r.sites.h
+	var reused bool
+	plan := newStepPlan(ctx, helperErr)
+	plan.call("create site account "+st.Domain, func(ctx context.Context) error {
+		info, err := h.CreateSite(ctx, rpc.SiteCreateArgs{Domain: st.Domain, User: st.User, CreationKey: key})
+		if err != nil {
+			return err
+		}
+		st.User, st.Dir, st.hostID = info.User, info.Dir, info.HostID
+		reused = info.Reused
+		return nil
+	}, func(ctx context.Context) error {
+		if reused {
+			return nil
+		}
+		return h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain, CreationKey: key})
+	})
+	if in.DB {
+		plan.call("create site database", func(ctx context.Context) error {
+			result, err := h.CreateSiteDatabase(ctx, rpc.SiteDatabaseArgs{Domain: st.Domain, CreationKey: key, DBName: in.DBName, DBUser: in.DBUser})
+			if err != nil {
+				return err
+			}
+			st.Database = &result
+			return nil
+		}, nil)
 	}
-	attempt := siteCreation{
-		domain: args.Domain, key: args.CreationKey, jobID: rpc.AppJobID(args.CreationKey),
-		tool: args.Tool,
-	}
-	if https != nil {
-		attempt.httpsEmail = https.Email
-	}
-	return r.reserve(ctx, attempt)
+	plan.call("apply serving configuration for "+st.Domain, func(ctx context.Context) error {
+		if args, ok := servingTransition(nil, st); ok {
+			return h.ApplySiteServing(ctx, args)
+		}
+		if reused {
+			// A prior attempt may have applied serving before losing its panel
+			// record. The helper discovers and removes the existing artifacts.
+			return h.ApplySiteServing(ctx, rpc.SiteServingArgs{Domain: st.Domain})
+		}
+		return nil
+	}, nil)
+	return plan.run()
 }
 
 func (r siteCreations) reserve(ctx context.Context, attempt siteCreation) (siteCreation, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.sites.db.BeginTx(ctx, nil)
 	if err != nil {
 		return siteCreation{}, err
 	}
@@ -108,19 +157,19 @@ func (r siteCreations) reserve(ctx context.Context, attempt siteCreation) (siteC
 }
 
 func (r siteCreations) cancelApp(ctx context.Context, attempt siteCreation) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM app_site_creations WHERE job_id = ? AND state = ?`,
+	_, err := r.sites.db.ExecContext(ctx, `DELETE FROM app_site_creations WHERE job_id = ? AND state = ?`,
 		attempt.jobID, appCreationPending)
 	return err
 }
 
 func (r siteCreations) failApp(ctx context.Context, attempt siteCreation, message string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE app_site_creations SET state = ?, error = ?, https_email = ''
+	_, err := r.sites.db.ExecContext(ctx, `UPDATE app_site_creations SET state = ?, error = ?, https_email = ''
 		WHERE job_id = ? AND state = ?`, appCreationFailed, message, attempt.jobID, appCreationPending)
 	return err
 }
 
 func (r siteCreations) pendingApps(ctx context.Context) ([]siteCreation, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT job_id, creation_key, tool, domain, https_email, started_at
+	rows, err := r.sites.db.QueryContext(ctx, `SELECT job_id, creation_key, tool, domain, https_email, started_at
 		FROM app_site_creations WHERE state = ? ORDER BY started_at, job_id`, appCreationPending)
 	if err != nil {
 		return nil, err
@@ -139,7 +188,7 @@ func (r siteCreations) pendingApps(ctx context.Context) ([]siteCreation, error) 
 
 func (r siteCreations) appStatus(ctx context.Context, jobID string) (*appSiteStatus, error) {
 	var status appSiteStatus
-	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(site_id, 0), state, error
+	err := r.sites.db.QueryRowContext(ctx, `SELECT COALESCE(site_id, 0), state, error
 		FROM app_site_creations WHERE job_id = ?`, jobID).Scan(&status.SiteID, &status.State, &status.Error)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -153,7 +202,7 @@ func (r siteCreations) appStatus(ctx context.Context, jobID string) (*appSiteSta
 // complete makes the panel record and HTTPS request visible together. A
 // rollback leaves the attempt available for retry with the same host identity.
 func (r siteCreations) complete(ctx context.Context, attempt siteCreation, st *Site) (int64, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.sites.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -192,7 +241,7 @@ func (r siteCreations) complete(ctx context.Context, attempt siteCreation, st *S
 // removeSiteRecord runs after the helper releases the domain's account. An
 // imported site can have a leftover direct reservation from an earlier create.
 func (r siteCreations) removeSiteRecord(ctx context.Context, st *Site) error {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.sites.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

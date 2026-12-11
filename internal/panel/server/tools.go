@@ -176,10 +176,10 @@ type toolRunReq struct {
 }
 
 type tools struct {
-	https httpsRequests
-	apps  *appSiteCreations
-	env   *state.Env
-	h     *rpc.Client
+	https     httpsRequests
+	creations siteCreations
+	env       *state.Env
+	h         *rpc.Client
 }
 
 func (t *tools) list(c fiber.Ctx) error {
@@ -211,7 +211,7 @@ func (t *tools) run(c fiber.Ctx) error {
 	}
 	var res rpc.ToolRunResult
 	if isAppInstall(id) {
-		res, err = t.apps.start(a, in.LetsEncrypt)
+		res, err = t.creations.startApp(a, in.LetsEncrypt)
 	} else {
 		res, err = callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
 			return t.h.ToolsRun(ctx, a)
@@ -274,7 +274,7 @@ func (t *tools) jobSite(c fiber.Ctx) error {
 	if !rpc.ValidJobID(id) {
 		return api.Err(fiber.StatusNotFound, "not_found", "no such job")
 	}
-	data, err := t.apps.status(c.Context(), id)
+	data, err := t.creations.appStatus(c.Context(), id)
 	if err != nil {
 		return err
 	}

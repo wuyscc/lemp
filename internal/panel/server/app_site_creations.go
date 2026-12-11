@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"log"
@@ -17,30 +18,32 @@ import (
 // Allow time for the helper's 30-minute tool timeout and a final scan.
 const appCreationExpiry = 35 * time.Minute
 
-type appSiteCreations struct {
-	sites *sites
-}
-
 func isAppInstall(tool string) bool {
 	return tool == rpc.ToolWPInstall || tool == rpc.ToolLaravelNew
 }
 
-// start reserves the domain and records the job before the helper can begin
+// startApp reserves the domain and records the job before the helper can begin
 // installing. Only the data needed to finish registration is persisted.
-func (a *appSiteCreations) start(args rpc.ToolRunArgs, https *httpsRequest) (rpc.ToolRunResult, error) {
-	s := a.sites
+func (r siteCreations) startApp(args rpc.ToolRunArgs, https *httpsRequest) (rpc.ToolRunResult, error) {
+	s := r.sites
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
 	defer cancel()
-	creations := siteCreations{db: s.db}
-	attempt, err := creations.reserveApp(ctx, args, https)
+	args.CreationKey = rand.Text()
+	if err := rpc.CheckToolRunArgs(args); err != nil {
+		return rpc.ToolRunResult{}, asyncJobErr(err)
+	}
+	jobID := rpc.AppJobID(args.CreationKey)
+	attempt := siteCreation{domain: args.Domain, key: args.CreationKey, jobID: jobID, tool: args.Tool}
+	if https != nil {
+		attempt.httpsEmail = https.Email
+	}
+	attempt, err := r.reserve(ctx, attempt)
 	if err != nil {
 		return rpc.ToolRunResult{}, err
 	}
-	args.CreationKey = attempt.key
-	jobID := attempt.jobID
 	result, err := s.h.ToolsRun(ctx, args)
 	if err == nil && result.Job == jobID {
 		return result, nil
@@ -55,7 +58,7 @@ func (a *appSiteCreations) start(args rpc.ToolRunArgs, https *httpsRequest) (rpc
 		// The helper rejected the request or no request reached it.
 		cleanup, stop := context.WithTimeout(context.Background(), toolHelperTimeout)
 		defer stop()
-		if removeErr := creations.cancelApp(cleanup, attempt); removeErr != nil {
+		if removeErr := r.cancelApp(cleanup, attempt); removeErr != nil {
 			log.Printf("remove rejected application creation %s: %v", jobID, removeErr)
 		}
 		return rpc.ToolRunResult{}, asyncJobErr(err)
@@ -66,15 +69,11 @@ func (a *appSiteCreations) start(args rpc.ToolRunArgs, https *httpsRequest) (rpc
 	return rpc.ToolRunResult{Job: jobID}, nil
 }
 
-func (a *appSiteCreations) status(ctx context.Context, jobID string) (*appSiteStatus, error) {
-	return (siteCreations{db: a.sites.db}).appStatus(ctx, jobID)
-}
-
-func (a *appSiteCreations) run(ctx context.Context) {
+func (r siteCreations) runApps(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		if err := a.processJobs(ctx); err != nil && ctx.Err() == nil {
+		if err := r.processAppJobs(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("application site creation worker: %v", err)
 		}
 		select {
@@ -85,17 +84,17 @@ func (a *appSiteCreations) run(ctx context.Context) {
 	}
 }
 
-func (a *appSiteCreations) processJobs(ctx context.Context) error {
-	pending, err := (siteCreations{db: a.sites.db}).pendingApps(ctx)
+func (r siteCreations) processAppJobs(ctx context.Context) error {
+	pending, err := r.pendingApps(ctx)
 	if err != nil {
 		return err
 	}
 	if len(pending) == 0 {
-		return a.processLegacyJobs(ctx)
+		return r.processLegacyJobs(ctx)
 	}
 	call, cancel := context.WithTimeout(ctx, toolHelperTimeout)
 	defer cancel()
-	summaries, err := a.sites.h.ToolsList(call)
+	summaries, err := r.sites.h.ToolsList(call)
 	if err != nil {
 		return err
 	}
@@ -107,25 +106,24 @@ func (a *appSiteCreations) processJobs(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := a.processJob(ctx, job, jobs[job.jobID]); err != nil && ctx.Err() == nil {
+		if err := r.recoverApp(ctx, job, jobs[job.jobID]); err != nil && ctx.Err() == nil {
 			log.Printf("finish application site creation %s: %v", job.jobID, err)
 		}
 	}
-	return a.processLegacyJobs(ctx)
+	return r.processLegacyJobs(ctx)
 }
 
-func (a *appSiteCreations) processJob(ctx context.Context, job siteCreation, summary rpc.ToolJob) error {
-	s := a.sites
+func (r siteCreations) recoverApp(ctx context.Context, job siteCreation, summary rpc.ToolJob) error {
+	s := r.sites
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	creations := siteCreations{db: s.db}
 	if summary.ID != "" && summary.Domain == job.domain && summary.Tool == job.tool {
 		switch summary.State {
 		case rpc.ToolRunning:
 			return nil
 		case rpc.ToolOK:
 		default:
-			return creations.failApp(ctx, job, "The application install failed. Check the job output.")
+			return r.failApp(ctx, job, "The application install failed. Check the job output.")
 		}
 	}
 	call, cancel := context.WithTimeout(ctx, helperTimeout)
@@ -138,7 +136,7 @@ func (a *appSiteCreations) processJob(ctx context.Context, job siteCreation, sum
 	}
 	if len(result.Sites) == 0 {
 		if time.Since(time.Unix(job.startedAt, 0)) >= appCreationExpiry {
-			return creations.failApp(ctx, job, "The application install did not leave a completed site.")
+			return r.failApp(ctx, job, "The application install did not leave a completed site.")
 		}
 		return nil
 	}
@@ -154,28 +152,28 @@ func (a *appSiteCreations) processJob(ctx context.Context, job siteCreation, sum
 		// Host prerequisites may become valid again, for example after restoring PHP.
 		return errors.New(c.Reason)
 	}
-	_, err = creations.complete(ctx, job, scannedSite(c, false))
+	_, err = r.complete(ctx, job, scannedSite(c, false))
 	return err
 }
 
 // Requests created by earlier versions did not record an application identity.
 // Preserve their import behavior while handing attached sites to the HTTPS worker.
-func (a *appSiteCreations) processLegacyJobs(ctx context.Context) error {
-	requests := httpsRequests{db: a.sites.db}
+func (r siteCreations) processLegacyJobs(ctx context.Context) error {
+	requests := httpsRequests{db: r.sites.db}
 	jobs, err := requests.waitingForApp(ctx)
 	if err != nil {
 		return err
 	}
 	for _, job := range jobs {
-		if _, err := a.linkLegacySite(ctx, requests, job); err != nil && !errors.Is(err, errHTTPSJobGone) {
+		if _, err := r.linkLegacySite(ctx, requests, job); err != nil && !errors.Is(err, errHTTPSJobGone) {
 			log.Printf("register legacy application site %s: %v", job.domain, err)
 		}
 	}
 	return ctx.Err()
 }
 
-func (a *appSiteCreations) linkLegacySite(ctx context.Context, requests httpsRequests, j httpsJob) (httpsJob, error) {
-	s := a.sites
+func (r siteCreations) linkLegacySite(ctx context.Context, requests httpsRequests, j httpsJob) (httpsJob, error) {
+	s := r.sites
 	call, cancel := context.WithTimeout(ctx, toolHelperTimeout)
 	defer cancel()
 	jobs, err := s.h.ToolsList(call) // Reading job summaries does not consume installer credentials.

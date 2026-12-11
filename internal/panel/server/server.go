@@ -120,10 +120,10 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/security/sessions/:id", sessionOnly, sec.revokeSession)
 	st := &sites{db: db, env: e, h: h}
 	https := &httpsSetup{sites: st}
-	apps := &appSiteCreations{sites: st}
+	creations := siteCreations{sites: st}
 	if o.httpsWorker != nil {
 		go https.run(o.httpsWorker)
-		go apps.run(o.httpsWorker)
+		go creations.runApps(o.httpsWorker)
 	}
 	v1.Get("/system/env", func(c fiber.Ctx) error {
 		ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
@@ -233,7 +233,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Get("/logs", lg.list)
 	v1.Get("/logs/:id", lg.tail)
 	v1.Get("/logs/:id/stream", lg.stream)
-	tl := &tools{env: e, h: h, https: https.requests(), apps: apps}
+	tl := &tools{env: e, h: h, https: https.requests(), creations: creations}
 	v1.Get("/tools", sessionOnly, tl.list)
 	v1.Post("/tools/:tool/run", sessionOnly, tl.run)
 	v1.Get("/tools/jobs", sessionOnly, tl.jobs)

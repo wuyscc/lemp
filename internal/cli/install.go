@@ -598,10 +598,23 @@ type installExtrasResult struct {
 	resumable bool
 }
 
+// pendingAppRecords turns the plan into resume records, keeping the
+// WordPress and Laravel choices but never the WordPress admin password.
 func pendingAppRecords(plan preparedInstallExtras) []state.PendingApp {
 	apps := make([]state.PendingApp, 0, len(plan))
 	for _, extra := range plan {
-		apps = append(apps, state.PendingApp{Name: extra.name, Domain: extra.domain()})
+		app := state.PendingApp{Name: extra.name, Domain: extra.domain()}
+		switch extra.name {
+		case "wp":
+			app.WordPress = &state.PendingWordPress{}
+			if admin := extra.wordPressAdmin; admin != nil {
+				*app.WordPress = state.PendingWordPress{Core: true, AdminUser: admin.User, AdminEmail: admin.Email, Title: admin.Title}
+			}
+		case "laravel":
+			scheduler := extra.laravelScheduler
+			app.LaravelScheduler = &scheduler
+		}
+		apps = append(apps, app)
 	}
 	return apps
 }
@@ -611,7 +624,12 @@ func pendingAppRecords(plan preparedInstallExtras) []state.PendingApp {
 // A failed write only costs the shorter recovery command, so it is reported
 // and the install goes on.
 func (e *cliEnv) savePendingApps(ctx context.Context, plan preparedInstallExtras) bool {
-	if err := e.state.WritePendingApps(ctx, pendingAppRecords(plan)); err != nil {
+	return e.savePendingRecords(ctx, pendingAppRecords(plan))
+}
+
+// savePendingRecords writes the resume record like savePendingApps.
+func (e *cliEnv) savePendingRecords(ctx context.Context, apps []state.PendingApp) bool {
+	if err := e.state.WritePendingApps(ctx, apps); err != nil {
 		e.ui.Warn("%v", err)
 		return false
 	}
@@ -733,6 +751,8 @@ func (extra preparedInstallExtra) install(ctx context.Context, s *stack.Stack, p
 	}
 }
 
+const nothingToResume = "Nothing to resume: this server is set up. Add optional apps with sudo meow install --extras-only"
+
 // resumeInstall finishes an interrupted core install from its checkpoint and
 // then any optional apps that setup recorded as still pending. The install
 // lock covers both; with no installation state there is nothing to lock.
@@ -752,7 +772,7 @@ func (e *cliEnv) resumeInstall() error {
 			return err
 		}
 		if len(apps) == 0 {
-			e.ui.Info("Nothing to resume: this server is set up. Add optional apps with sudo meow install --extras-only")
+			e.ui.Info("%s", nothingToResume)
 			return nil
 		}
 		return e.resumePendingApps(apps)
@@ -877,26 +897,77 @@ func installFlagPresets(cmd *cobra.Command) (map[string]string, error) {
 	return presets, nil
 }
 
-// resumePendingApps installs the recorded apps by answering the app and domain
-// questions from the record, unless a flag or variable already sets the
-// domain. Other answers, such as passwords, are asked again.
+// resumePendingApps installs the recorded apps by answering the app, domain,
+// and WordPress and Laravel questions from the record, unless a flag or
+// variable already answers them. Apps that are already installed are skipped
+// and dropped from the record. Other answers, such as passwords, are asked
+// again.
 func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
-	presets := map[string]string{}
-	names := make([]string, 0, len(apps))
 	for _, app := range apps {
 		if !slices.Contains(stack.AllExtras, app.Name) {
 			return fmt.Errorf("the pending optional apps record %s names an unknown app %q; remove it to start fresh", e.state.PendingAppsFile(), app.Name)
 		}
+	}
+	remaining := make([]state.PendingApp, 0, len(apps))
+	for _, app := range apps {
+		installed, err := e.stack.ExtraInstalled(app.Name, app.Domain)
+		if err != nil {
+			return fmt.Errorf("checking whether %s is installed: %w", stack.ExtraLabel(app.Name), err)
+		}
+		if installed {
+			e.ui.Info("Already installed: %s; skipping", stack.ExtraLabel(app.Name))
+			continue
+		}
+		remaining = append(remaining, app)
+	}
+	if len(remaining) < len(apps) && !e.dry {
+		// e.ctx holds the install lock that resumeInstall took.
+		e.savePendingRecords(e.ctx, remaining)
+	}
+	if len(remaining) == 0 {
+		e.ui.Info("%s", nothingToResume)
+		return nil
+	}
+	defer e.withPresets(e.resumePresets(remaining))()
+	e.ui.Info("Continuing with optional apps: %s", pendingAppLabels(remaining))
+	return e.installExtrasOnly(true)
+}
+
+// resumePresets answers the installer questions from the recorded apps. A
+// value that a flag or variable already sets wins over the recorded one.
+func (e *cliEnv) resumePresets(apps []state.PendingApp) map[string]string {
+	presets := map[string]string{}
+	set := func(key, value string) {
+		if value != "" && e.getenv(key) == "" {
+			presets[key] = value
+		}
+	}
+	yesNo := func(yes bool) string {
+		if yes {
+			return "y"
+		}
+		return "n"
+	}
+	names := make([]string, 0, len(apps))
+	for _, app := range apps {
 		names = append(names, app.Name)
-		// A domain given by flag or environment wins over the recorded one.
-		if key := "MEOW_" + strings.ToUpper(app.Name) + "_DOMAIN"; app.Domain != "" && e.getenv(key) == "" {
-			presets[key] = app.Domain
+		set("MEOW_"+strings.ToUpper(app.Name)+"_DOMAIN", app.Domain)
+		if wp := app.WordPress; app.Name == "wp" && wp != nil {
+			// A recorded admin name would turn the account back on, so an
+			// env that declines the account keeps none of its details.
+			if core := e.getenv("MEOW_WP_CORE"); core == "" || installExtraYes(core) {
+				set("MEOW_WP_ADMIN_USER", wp.AdminUser)
+				set("MEOW_WP_ADMIN_EMAIL", wp.AdminEmail)
+				set("MEOW_WP_TITLE", wp.Title)
+			}
+			set("MEOW_WP_CORE", yesNo(wp.Core))
+		}
+		if app.Name == "laravel" && app.LaravelScheduler != nil {
+			set("MEOW_LARAVEL_CRON", yesNo(*app.LaravelScheduler))
 		}
 	}
 	presets["MEOW_EXTRAS"] = strings.Join(names, ",")
-	defer e.withPresets(presets)()
-	e.ui.Info("Continuing with optional apps: %s", pendingAppLabels(apps))
-	return e.installExtrasOnly(true)
+	return presets
 }
 
 type installPHPSelection struct {

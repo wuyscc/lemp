@@ -17,6 +17,19 @@ import (
 type PendingApp struct {
 	Name   string `json:"name"`
 	Domain string `json:"domain,omitempty"`
+	// WordPress holds the WordPress admin choices; the password is never kept.
+	WordPress *PendingWordPress `json:"wordpress,omitempty"`
+	// LaravelScheduler records whether the Laravel scheduler goes into cron.
+	LaravelScheduler *bool `json:"laravel_scheduler,omitempty"`
+}
+
+// PendingWordPress is the WordPress admin account setup chose, without its
+// password.
+type PendingWordPress struct {
+	Core       bool   `json:"core"`
+	AdminUser  string `json:"admin_user,omitempty"`
+	AdminEmail string `json:"admin_email,omitempty"`
+	Title      string `json:"title,omitempty"`
 }
 
 // PendingAppsFile is the path of the pending optional apps record.

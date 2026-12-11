@@ -82,6 +82,12 @@ func (m *Manager) lookPath(file string) (string, error) {
 	return exec.LookPath(file)
 }
 
+// Installed reports whether an executable Composer is at m.Bin.
+func (m *Manager) Installed() bool {
+	st, err := os.Stat(m.bin())
+	return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
+}
+
 // Install ensures Composer is installed at m.Bin, downloading and verifying
 // its installer SHA-384 signature when missing.
 func (m *Manager) Install(ctx context.Context, phpVer string) error {
@@ -93,7 +99,7 @@ func (m *Manager) Install(ctx context.Context, phpVer string) error {
 	}
 	u := m.ui()
 	bin := m.bin()
-	if st, err := os.Stat(bin); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+	if m.Installed() {
 		u.OK("Composer already installed - keeping it")
 		return nil
 	}

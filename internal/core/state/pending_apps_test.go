@@ -78,3 +78,36 @@ func TestPendingAppsRejectsWritableRecord(t *testing.T) {
 		t.Fatalf("error gives no recovery path: %v", err)
 	}
 }
+
+// A record written before the WordPress and Laravel choices existed still loads.
+func TestPendingAppsLoadsOldFormatRecord(t *testing.T) {
+	s := newStore(t)
+	lockedInstall(t, s)
+	old := `[{"name":"wp","domain":"blog.example.com"},{"name":"laravel","domain":"app.example.com"},{"name":"composer"}]`
+	if err := os.WriteFile(s.PendingAppsFile(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LoadPendingApps()
+	want := []PendingApp{{Name: "wp", Domain: "blog.example.com"}, {Name: "laravel", Domain: "app.example.com"}, {Name: "composer"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("old record = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestPendingAppsKeepWordPressAndLaravelChoices(t *testing.T) {
+	s := newStore(t)
+	ctx := lockedInstall(t, s)
+	scheduler := true
+	want := []PendingApp{
+		{Name: "wp", Domain: "blog.example.com", WordPress: &PendingWordPress{Core: true, AdminUser: "editor", AdminEmail: "e@example.com", Title: "Blog"}},
+		{Name: "laravel", Domain: "app.example.com", LaravelScheduler: &scheduler},
+	}
+	if err := s.WritePendingApps(ctx, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LoadPendingApps()
+	if err != nil || len(got) != 2 || got[0].WordPress == nil || *got[0].WordPress != *want[0].WordPress ||
+		got[1].LaravelScheduler == nil || !*got[1].LaravelScheduler {
+		t.Fatalf("pending apps = %+v, %v", got, err)
+	}
+}

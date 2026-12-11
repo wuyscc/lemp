@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"meow/internal/core/isolation"
+	"meow/internal/core/stack/pma"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/ui"
 )
@@ -202,4 +204,41 @@ func ExtraLabel(name string) string {
 	default:
 		return name
 	}
+}
+
+// ExtraInstalled reports whether the optional app name is already set up, on
+// domain for the apps that have one, so a resumed install can skip it.
+func (s *Stack) ExtraInstalled(name, domain string) (bool, error) {
+	switch name {
+	case "pma":
+		return s.PMA().Installed() && s.opts.State.Get(pma.StateKey) == domain, nil
+	case "composer":
+		return s.Composer().Installed(), nil
+	case "certbot":
+		_, err := s.opts.LookPath("certbot")
+		return err == nil, nil
+	case "panel":
+		current, err := s.Panel().Domain()
+		if err != nil {
+			return false, err
+		}
+		return current == domain, nil
+	case "wp":
+		return s.siteInstalled(domain, "wordpress")
+	case "laravel":
+		return s.siteInstalled(domain, "laravel")
+	default:
+		return false, unknownExtra(name)
+	}
+}
+
+// siteInstalled reports whether domain is a finished site of type typ: active
+// in the registry and served by a vhost of that type.
+func (s *Stack) siteInstalled(domain, typ string) (bool, error) {
+	entry, ok, err := isolation.RegistryAt(s.opts.State.Root).Get(domain)
+	if err != nil || !ok || entry.State != isolation.StateActive {
+		return false, err
+	}
+	got, err := site.In(s.Layout).Get(domain, "type")
+	return err == nil && got == typ, nil
 }

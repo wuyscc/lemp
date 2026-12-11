@@ -629,3 +629,34 @@ func TestInstallExtrasOnlyWithNoAppsSaysSoOnce(t *testing.T) {
 		t.Fatalf("extras-only with no apps exited %d, want one line\n%s\n%s", code, out, stderr)
 	}
 }
+
+func TestInstallResumeDeclineKeepsRecord(t *testing.T) {
+	root := t.TempDir()
+	setupInstalledRoot(t, root)
+	record := []state.PendingApp{{Name: "certbot"}}
+	if err := (state.Store{Root: root}).WritePendingApps(record); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{}
+	var out, stderr bytes.Buffer
+	cmd := NewRootWith(&out, &stderr, testHost(root, nil, true, runner))
+	cmd.SetIn(strings.NewReader("n\n"))
+	cmd.SetArgs([]string{"install", "--resume"})
+	if _, err := cmd.ExecuteC(); err != nil {
+		t.Fatalf("resume: %v\n%s\n%s", err, out.String(), stderr.String())
+	}
+	got := out.String()
+	if !strings.Contains(got, "Apply this optional setup?") || !strings.Contains(got, "Optional setup cancelled.") ||
+		strings.Contains(got, "Installing Certbot") {
+		t.Fatalf("resume did not ask before applying, or applied after a decline\n%s", got)
+	}
+	for _, call := range runner.calls {
+		if call.Name == "apt-get" {
+			t.Errorf("package operation ran after the resume was declined: %v", call)
+		}
+	}
+	pending, err := (state.Store{Root: root}).LoadPendingApps()
+	if err != nil || !slices.Equal(pending, record) {
+		t.Fatalf("pending apps after a declined resume = %v, %v; want %v", pending, err, record)
+	}
+}

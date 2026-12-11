@@ -545,3 +545,19 @@ func TestSymlinksAreRefused(t *testing.T) {
 		}
 	})
 }
+
+func TestWaitingMessageNamesTheHolder(t *testing.T) {
+	const label = "the nginx/PHP configuration"
+	for _, c := range []struct {
+		h    Holder
+		want string
+	}{
+		{Holder{PID: 12, Op: "meow site add a.com"}, `Waiting for the nginx/PHP configuration, locked by "meow site add a.com" (pid 12)`},
+		{Holder{PID: 12}, "Waiting for the nginx/PHP configuration, locked by pid 12"},
+		{Holder{}, "Waiting for the nginx/PHP configuration, locked by another process"},
+	} {
+		if got := WaitingMessage(label, c.h); got != c.want {
+			t.Errorf("WaitingMessage(%+v) = %q, want %q", c.h, got, c.want)
+		}
+	}
+}

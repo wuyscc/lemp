@@ -155,14 +155,7 @@ func (t *Txn) onWait(h hostlock.Holder, _ time.Duration) {
 	if t.ui == nil {
 		return
 	}
-	switch {
-	case h.PID > 0 && h.Op != "":
-		t.ui.Info("Waiting for %s, locked by %q (pid %d)", t.lock.Label, h.Op, h.PID)
-	case h.PID > 0:
-		t.ui.Info("Waiting for %s, locked by pid %d", t.lock.Label, h.PID)
-	default:
-		t.ui.Info("Waiting for %s, locked by another process", t.lock.Label)
-	}
+	t.ui.Info("%s", hostlock.WaitingMessage(t.lock.Label, h))
 }
 
 func (t *Txn) dryRun() bool {

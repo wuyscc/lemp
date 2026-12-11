@@ -281,17 +281,11 @@ func (m *Manager) requestCertificate(ctx context.Context, u *ui.UI, domain strin
 			return err
 		}
 		defer unlockSite()
-		lockCtx, unlock, err := hostlock.Acquire(siteCtx, hostlock.Config(m.Root), hostlock.Options{
+		spec := hostlock.Config(m.Root)
+		lockCtx, unlock, err := hostlock.Acquire(siteCtx, spec, hostlock.Options{
 			Wait: configWait,
 			OnWait: func(h hostlock.Holder, _ time.Duration) {
-				switch {
-				case h.PID > 0 && h.Op != "":
-					u.Info("Waiting for the nginx/PHP configuration, locked by %q (pid %d)", h.Op, h.PID)
-				case h.PID > 0:
-					u.Info("Waiting for the nginx/PHP configuration, locked by pid %d", h.PID)
-				default:
-					u.Info("Waiting for the nginx/PHP configuration, locked by another process")
-				}
+				u.Info("%s", hostlock.WaitingMessage(spec.Label, h))
 			},
 		})
 		if err != nil {

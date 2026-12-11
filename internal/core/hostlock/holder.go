@@ -136,3 +136,17 @@ func (h *Holder) describe() string {
 	}
 	return fmt.Sprintf("%q (pid %d, running %s)", h.Op, h.PID, running)
 }
+
+// WaitingMessage is the line a CLI prints from Options.OnWait while it waits
+// for the lock labelled label, e.g. `Waiting for the nginx/PHP configuration,
+// locked by "meow site add a.com" (pid 123)`.
+func WaitingMessage(label string, h Holder) string {
+	switch {
+	case h.PID > 0 && h.Op != "":
+		return fmt.Sprintf("Waiting for %s, locked by %q (pid %d)", label, h.Op, h.PID)
+	case h.PID > 0:
+		return fmt.Sprintf("Waiting for %s, locked by pid %d", label, h.PID)
+	default:
+		return fmt.Sprintf("Waiting for %s, locked by another process", label)
+	}
+}

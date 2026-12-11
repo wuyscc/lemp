@@ -123,7 +123,9 @@ browser passkeys.
 If setup stops, the summary shows completed work, where it stopped, the next
 step, and the install log. A verified checkpoint offers
 `sudo meow install --resume` to finish core setup. If an extra fails after
-core setup, the summary shows a targeted retry command for that extra.
+core setup, fix the reported issue and run `sudo meow install --resume`; it
+installs the optional apps that are still pending, starting with the one that
+failed.
 
 ### Non-interactive
 
@@ -136,6 +138,28 @@ curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo 
 | `MEOW_EDITION` | `cli` or `full`. Overrides automatic edition selection. Any other value is an error. |
 | `MEOW_REF` | Release tag to install. Default: latest. |
 | `MEOW_BASE_URL` | Download base URL. Default: the GitHub release assets. |
+
+Arguments after `sh -s --` go to `meow`, so the installer can also run an
+unattended setup:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo sh -s -- install --yes --profile web --php 8.3
+```
+
+`meow install` takes each choice as a flag or as the matching variable. A flag
+that is set wins over its variable.
+
+| Flag | Variable | Meaning |
+|---|---|---|
+| `--yes` | `MEOW_YES=1` | Accept the default answer to every question. |
+| `--profile` | `MEOW_INSTALL_PROFILE` | `web`, `panel` or `custom`. |
+| `--db` | `MEOW_DB_ENGINE` | `mariadb`, `mysql` or `none`. |
+| `--php` | `MEOW_PHP_VERSION` | PHP version to install, such as `8.3`. |
+| | `MEOW_EXTRAS` | Comma-separated optional apps: `pma`, `composer`, `wp`, `laravel`, `certbot`, `panel`. |
+| `--panel-domain` | `MEOW_PANEL_DOMAIN` | Domain for the control panel. |
+
+`--profile`, `--db` and `--php` apply only to a fresh install, not to
+`--resume` or `--extras-only`.
 
 ### Manual install
 

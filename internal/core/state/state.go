@@ -227,7 +227,8 @@ func (e *Env) ToInput() EnvInput {
 // with edit(fresh list), writes it atomically and returns the updated Env.
 // edit gets a copy it may modify; an edit error aborts without writing. Use
 // it to apply a change as a delta on the current file rather than writing a
-// list built from a possibly stale Env.
+// list built from a possibly stale Env. edit runs while the state lock is
+// held, so it must not take a lock (state or any other) or do slow work.
 func (s Store) UpdatePHPList(edit func([]PHP) ([]PHP, error)) (*Env, error) {
 	release, err := s.lockState()
 	if err != nil {
@@ -251,7 +252,9 @@ func (s Store) UpdatePHPList(edit func([]PHP) ([]PHP, error)) (*Env, error) {
 }
 
 // UpdatePHP replaces the PHP list in env.json with phps and updates env.PHP on
-// success. Prefer UpdatePHPList, which edits the fresh list.
+// success. It is a whole-list overwrite that can drop a concurrent change made
+// since env was read; it is kept only for compatibility. Use UpdatePHPList,
+// which edits the fresh list.
 func (s Store) UpdatePHP(env *Env, phps []PHP) error {
 	if env == nil {
 		return errors.New("env is nil")

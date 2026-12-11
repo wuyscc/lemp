@@ -171,8 +171,13 @@ func TestInstallAndChecksum(t *testing.T) {
 	if m.Installed() {
 		t.Fatal("expected not installed initially")
 	}
+	var out bytes.Buffer
+	m.UI = ui.New(ui.Options{Out: &out, Err: &out, Runner: runner})
 	if err := m.Install(context.Background(), "pma.example.com"); err != nil {
 		t.Fatalf("Install: %v", err)
+	}
+	if !strings.Contains(out.String(), "meow ssl pma.example.com\n") {
+		t.Errorf("summary does not name the SSL command:\n%s", out.String())
 	}
 	if !m.Installed() {
 		t.Fatal("expected Installed() == true")

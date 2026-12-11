@@ -319,7 +319,7 @@ func (m *Manager) Install(ctx context.Context, domain string) error {
 	u.Summary("phpMyAdmin",
 		"URL", "http://"+domain+"/",
 		"Login", fmt.Sprintf("pma (password in %s)", credsPath),
-		"Next", "meow ssl enable "+domain,
+		"Next", "meow ssl "+domain,
 	)
 	return nil
 }

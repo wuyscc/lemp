@@ -407,21 +407,46 @@ func TestInstallFlagsRejectUnknownChoices(t *testing.T) {
 }
 
 func TestInstallYesFlagReachesStack(t *testing.T) {
-	var captured *cliEnv
-	h := testHost(freshInstallRoot(t), nil, false, &fakeRunner{})
-	h.onOpen = func(e *cliEnv) { captured = e }
-	cmd := NewRootWith(io.Discard, io.Discard, h)
-	cmd.SetArgs([]string{"install", "--dry-run", "--yes", "--profile", "web", "--db", "none", "--php", "8.3"})
-	_ = cmd.Execute()
-	if captured == nil {
-		t.Fatal("install did not open an environment")
-	}
-	restore := captured.withPresets(map[string]string{"MEOW_YES": "1"})
-	if !captured.stack.Certbot().Yes || captured.prompter.Getenv("MEOW_YES") != "1" || captured.getenv("MEOW_YES") != "1" {
-		t.Fatal("MEOW_YES preset did not reach the stack and prompter")
-	}
-	restore()
-	if captured.stack.Certbot().Yes || captured.prompter.Getenv("MEOW_YES") != "" || captured.getenv("MEOW_YES") != "" {
-		t.Fatal("restore left the MEOW_YES preset in place")
+	for _, tc := range []struct {
+		name               string
+		env                map[string]string
+		flag               string
+		duringRun, restore bool
+	}{
+		{name: "yes flag", flag: "--yes", duringRun: true, restore: false},
+		{name: "explicit no over MEOW_YES", env: map[string]string{"MEOW_YES": "1"}, flag: "--yes=false", duringRun: false, restore: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured *cliEnv
+			var seen []bool
+			runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+				// The runner is called while install runs, after the flag presets apply.
+				if captured != nil {
+					seen = append(seen, captured.stack.Certbot().Yes)
+				}
+				if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
+					return sys.Result{}, errors.New("inactive")
+				}
+				return sys.Result{}, nil
+			}}
+			h := testHost(freshInstallRoot(t), tc.env, false, runner)
+			h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
+			h.onOpen = func(e *cliEnv) { captured = e }
+			cmd := NewRootWith(io.Discard, io.Discard, h)
+			cmd.SetIn(strings.NewReader(""))
+			cmd.SetArgs([]string{"install", "--dry-run", tc.flag, "--profile", "web", "--db", "none", "--php", "8.3"})
+			_ = cmd.Execute()
+			if captured == nil || len(seen) == 0 {
+				t.Fatal("install ran no commands to observe the stack through")
+			}
+			for _, yes := range seen {
+				if yes != tc.duringRun {
+					t.Fatalf("stack Yes during the run = %v, want %v", yes, tc.duringRun)
+				}
+			}
+			if captured.stack.Certbot().Yes != tc.restore {
+				t.Fatalf("stack Yes after the run = %v, want %v", captured.stack.Certbot().Yes, tc.restore)
+			}
+		})
 	}
 }

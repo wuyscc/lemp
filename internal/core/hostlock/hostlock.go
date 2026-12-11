@@ -144,14 +144,63 @@ func Acquire(ctx context.Context, s Spec, o Options) (context.Context, func(), e
 	return withToken(ctx, tok), release, nil
 }
 
+// open opens the lock without following a symlink at its final component,
+// since root later writes and truncates it.
 func open(s Spec) (*os.File, error) {
+	var (
+		f   *os.File
+		err error
+	)
 	if s.Dir {
-		return os.Open(s.Path)
+		f, err = os.OpenFile(s.Path, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	} else {
+		if err := ensurePrivateDir(filepath.Dir(s.Path)); err != nil {
+			return nil, err
+		}
+		f, err = os.OpenFile(s.Path, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	return os.OpenFile(s.Path, os.O_CREATE|os.O_RDWR, 0600)
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if s.Dir && !st.IsDir() {
+		f.Close()
+		return nil, fmt.Errorf("lock path %s is not a directory", s.Path)
+	}
+	if !s.Dir && !st.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("lock file %s is not a regular file", s.Path)
+	}
+	return f, nil
+}
+
+// ensurePrivateDir makes dir a real 0700 directory. Missing ancestors are
+// created 0755 so non-root services can still traverse paths like
+// /var/lib/lemp. A symlink or non-directory at dir is refused.
+func ensurePrivateDir(dir string) error {
+	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	d, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("lock directory %s is not a real directory: %w", dir, err)
+	}
+	defer d.Close()
+	st, err := d.Stat()
+	if err != nil {
+		return err
+	}
+	if st.Mode().Perm() != 0700 {
+		return d.Chmod(0700)
+	}
+	return nil
 }
 
 func tryLock(f *os.File) error {

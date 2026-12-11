@@ -442,3 +442,106 @@ func TestSubprocessHolder(t *testing.T) {
 		rel()
 	}
 }
+
+func TestLockDirAncestorsStayTraversable(t *testing.T) {
+	old := unix.Umask(0o022)
+	defer unix.Umask(old)
+	root := t.TempDir()
+	mustAcquire(t, context.Background(), Config(root))
+	for rel, want := range map[string]os.FileMode{"var/lib/lemp": 0755, "var/lib/lemp/locks": 0700} {
+		st, err := os.Stat(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != want {
+			t.Errorf("%s mode = %v, want %v", rel, st.Mode().Perm(), want)
+		}
+	}
+}
+
+func TestLooseLockDirIsTightened(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Dir(Path(root, "config"))
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	mustAcquire(t, context.Background(), Config(root))
+	st, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0700 {
+		t.Fatalf("locks dir mode = %v, want 0700", st.Mode().Perm())
+	}
+}
+
+func TestSymlinksAreRefused(t *testing.T) {
+	t.Run("lock file", func(t *testing.T) {
+		root := t.TempDir()
+		target := filepath.Join(root, "victim")
+		if err := os.WriteFile(target, []byte("keep me"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		s := Config(root)
+		if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, s.Path); err != nil {
+			t.Fatal(err)
+		}
+		if _, rel, err := Acquire(context.Background(), s, Options{}); err == nil {
+			rel()
+			t.Fatal("Acquire followed a symlinked lock file")
+		}
+		if raw, _ := os.ReadFile(target); string(raw) != "keep me" {
+			t.Fatalf("symlink target was changed to %q", raw)
+		}
+	})
+	t.Run("locks dir", func(t *testing.T) {
+		root := t.TempDir()
+		elsewhere := t.TempDir()
+		s := Config(root)
+		if err := os.MkdirAll(filepath.Dir(filepath.Dir(s.Path)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(elsewhere, filepath.Dir(s.Path)); err != nil {
+			t.Fatal(err)
+		}
+		if _, rel, err := Acquire(context.Background(), s, Options{}); err == nil {
+			rel()
+			t.Fatal("Acquire used a symlinked lock dir")
+		}
+		if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+			t.Fatalf("files created through the symlink: %v", entries)
+		}
+	})
+	t.Run("dir lock", func(t *testing.T) {
+		root := t.TempDir()
+		real := filepath.Join(root, "real")
+		if err := os.Mkdir(real, 0700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(root, "link")
+		if err := os.Symlink(real, link); err != nil {
+			t.Fatal(err)
+		}
+		s := Spec{Path: link, Dir: true, Label: "the stack installation", Rank: RankInstall}
+		if _, rel, err := Acquire(context.Background(), s, Options{}); err == nil {
+			rel()
+			t.Fatal("Acquire followed a symlinked lock dir")
+		}
+	})
+	t.Run("lock path is a dir", func(t *testing.T) {
+		s := Config(t.TempDir())
+		if err := os.MkdirAll(s.Path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, rel, err := Acquire(context.Background(), s, Options{}); err == nil {
+			rel()
+			t.Fatal("Acquire accepted a directory as a lock file")
+		}
+	})
+}

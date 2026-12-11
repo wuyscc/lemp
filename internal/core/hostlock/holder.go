@@ -64,7 +64,7 @@ func recordHolder(f *os.File, s Spec, h Holder) error {
 
 // writeHolderFile replaces path atomically, so a waiter never reads half a record.
 func writeHolderFile(path string, body []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := ensurePrivateDir(filepath.Dir(path)); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")

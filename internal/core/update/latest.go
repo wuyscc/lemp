@@ -28,6 +28,12 @@ func LatestRelease(ctx context.Context, client HTTPDoer, arch string) (string, e
 	return release.version, nil
 }
 
+// IsStableRelease reports whether version is a published release tag such as
+// v1.2.3, rather than a development or modified build.
+func IsStableRelease(version string) bool {
+	return stableReleaseTag.MatchString(version)
+}
+
 // CompareStableReleases compares numeric release tags. Development builds do
 // not have a position in the release sequence.
 func CompareStableReleases(current, latest string) (int, bool) {

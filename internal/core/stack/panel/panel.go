@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"meow/internal/core/buildinfo"
 	"meow/internal/core/hostdb"
 	"meow/internal/core/panelruntime"
 	"meow/internal/core/render"
@@ -431,6 +432,16 @@ func isLegacyPanelBinary(p string) bool {
 	return bytes.Contains(data, []byte("-meow-bin"))
 }
 
+// panelReleaseRef pins the downloaded panel to this meow's release, because
+// the panel must come from the same release as meow. Development builds have
+// no matching release and use the latest one.
+func panelReleaseRef() string {
+	if update.IsStableRelease(buildinfo.Version) {
+		return buildinfo.Version
+	}
+	return ""
+}
+
 func (m *Manager) fetchBinary(ctx context.Context, dst string) error {
 	asset, err := update.AssetName(update.EditionFull, m.Arch)
 	if err != nil {
@@ -439,7 +450,7 @@ func (m *Manager) fetchBinary(ctx context.Context, dst string) error {
 
 	u := m.ui()
 	u.Info("Downloading the panel")
-	rel, err := update.FetchRelease(ctx, m.HTTP, update.ReleaseURL(m.PanelURL, ""), asset, []string{"meow-panel"}, func() {
+	rel, err := update.FetchRelease(ctx, m.HTTP, update.ReleaseURL(m.PanelURL, panelReleaseRef()), asset, []string{"meow-panel"}, func() {
 		u.OK("Panel checksum verified")
 	})
 	if err != nil {

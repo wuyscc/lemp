@@ -719,8 +719,6 @@ func TestInstallMainlineAndExtraPHP(t *testing.T) {
 // TestCommandShortHelp keeps every one-line description in the same style:
 // present, no "a | b" subcommand lists and no trailing period.
 func TestCommandShortHelp(t *testing.T) {
-	// Skipped until task 2 rewrites the site, apps, db and php help text.
-	t.Skip("enabled in task 2")
 	root := NewRootWith(io.Discard, io.Discard, Host{})
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {

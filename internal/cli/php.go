@@ -21,14 +21,17 @@ type phpListRowJSON struct {
 func newPHPCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "php",
-		Short:   "list | install | remove | default | show | set | ext   manage PHP versions, settings and extensions",
+		Short:   "manage PHP versions, settings and extensions",
 		GroupID: groupSetup,
 	}
 
 	show := &cobra.Command{
 		Use:   "show",
 		Short: "show current PHP settings",
-		Args:  cobra.NoArgs,
+		Long:  "Print the settings that 'meow php set' manages and their current values for the default PHP version, or the one in --php.",
+		Example: `  meow php show
+  meow php show --php 8.3`,
+		Args: cobra.NoArgs,
 	}
 	showVer := show.Flags().String("php", "", "PHP version (default: installed PHP)")
 	show.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
@@ -49,8 +52,16 @@ func newPHPCmd(h Host) *cobra.Command {
 	// php set intentionally does NOT offer --dry-run.
 	set := &cobra.Command{
 		Use:   "set KEY=VALUE...",
-		Short: "change PHP settings (kept across 'meow tune')",
-		Args:  cobra.MinimumNArgs(1),
+		Short: "change PHP settings, kept across 'meow tune'",
+		Long: `Write one or more KEY=VALUE settings to the php.ini of the default PHP version,
+or the one in --php, and reload PHP-FPM; upload and timeout limits update nginx
+too. Run it with sudo.
+
+Keys: ` + strings.Join(php.CfgKeys, " "),
+		Example: `  meow php set memory_limit=512M
+  meow php set upload_max_filesize=128M post_max_size=140M
+  meow php set --php 8.3 date.timezone=Europe/Berlin`,
+		Args: cobra.MinimumNArgs(1),
 	}
 	setVer := set.Flags().String("php", "", "PHP version (default: installed PHP)")
 	set.RunE = cliRun(h, func(e *cliEnv, args []string) error {
@@ -84,7 +95,10 @@ func newPHPListCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "list installed PHP versions",
-		Args:  cobra.NoArgs,
+		Long:  "Print each installed PHP version with its PHP-FPM service, whether it is running, and which one is the default.",
+		Example: `  meow php list
+  meow php list --json`,
+		Args: cobra.NoArgs,
 	}
 	jsonOut := cmd.Flags().Bool("json", false, "output as JSON")
 	cmd.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
@@ -129,7 +143,12 @@ func newPHPInstallCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install VERSION",
 		Short: "install an additional PHP version",
-		Args:  cobra.ExactArgs(1),
+		Long: `Install PHP VERSION with PHP-FPM next to the versions you have, then tune
+PHP-FPM for this server. Set MEOW_ALLOW_EOL=1 to allow a version past its end
+of life. Run it with sudo.`,
+		Example: `  meow php install 8.3
+  meow php install 8.4 --dry-run`,
+		Args: cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			ver := args[0]
 			if !php.ValidVersion(ver) {
@@ -151,7 +170,11 @@ func newPHPRemoveCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "remove VERSION",
 		Short: "remove an installed PHP version",
-		Args:  cobra.ExactArgs(1),
+		Long: `Remove PHP VERSION and its packages. It refuses the only installed version,
+and a version that sites still use unless you pass --force. Run it with sudo.`,
+		Example: `  meow php remove 8.2 --dry-run
+  meow php remove 8.2`,
+		Args: cobra.ExactArgs(1),
 	}
 	force := cmd.Flags().Bool("force", false, "remove even if sites still reference this PHP version")
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")
@@ -166,9 +189,11 @@ func newPHPRemoveCmd(h Host) *cobra.Command {
 
 func newPHPDefaultCmd(h Host) *cobra.Command {
 	return &cobra.Command{
-		Use:   "default VERSION",
-		Short: "set the default PHP version",
-		Args:  cobra.ExactArgs(1),
+		Use:     "default VERSION",
+		Short:   "set the default PHP version",
+		Long:    "Make VERSION the PHP version that new sites, Composer and other commands use when you do not pick one. Existing sites keep their version. Run it with sudo.",
+		Example: "  meow php default 8.3",
+		Args:    cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			ver := args[0]
 			if _, err := e.loadInstalled(); err != nil {
@@ -186,13 +211,16 @@ func newPHPDefaultCmd(h Host) *cobra.Command {
 func newPHPExtCmd(h Host) *cobra.Command {
 	extCmd := &cobra.Command{
 		Use:   "ext",
-		Short: "list | add | remove   manage PHP extensions",
+		Short: "list, add and remove PHP extensions",
 	}
 
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "list loaded PHP extensions",
-		Args:  cobra.NoArgs,
+		Long:  "Print the extensions loaded by the default PHP version, or the one in --php.",
+		Example: `  meow php ext list
+  meow php ext list --php 8.3`,
+		Args: cobra.NoArgs,
 	}
 	listVer := list.Flags().String("php", "", "PHP version (default: default PHP)")
 	list.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
@@ -212,7 +240,12 @@ func newPHPExtCmd(h Host) *cobra.Command {
 	add := &cobra.Command{
 		Use:   "add EXT...",
 		Short: "install PHP extensions",
-		Args:  cobra.MinimumNArgs(1),
+		Long: `Install the packages for one or more extensions on the default PHP version,
+or the one in --php, and restart PHP-FPM. Pass --package with one exact
+repository package name instead. Run it with sudo.`,
+		Example: `  meow php ext add redis imagick
+  meow php ext add intl --php 8.3`,
+		Args: cobra.MinimumNArgs(1),
 	}
 	addVer := add.Flags().String("php", "", "PHP version (default: default PHP)")
 	addExact := add.Flags().Bool("package", false, "use the exact repository package name")
@@ -233,7 +266,12 @@ func newPHPExtCmd(h Host) *cobra.Command {
 	remove := &cobra.Command{
 		Use:   "remove EXT...",
 		Short: "remove PHP extensions",
-		Args:  cobra.MinimumNArgs(1),
+		Long: `Remove the packages for one or more extensions from the default PHP version,
+or the one in --php, and restart PHP-FPM. Pass --package with one exact
+repository package name instead. Run it with sudo.`,
+		Example: `  meow php ext remove imagick
+  meow php ext remove redis --php 8.3`,
+		Args: cobra.MinimumNArgs(1),
 	}
 	removeVer := remove.Flags().String("php", "", "PHP version (default: default PHP)")
 	removeExact := remove.Flags().Bool("package", false, "use the exact repository package name")

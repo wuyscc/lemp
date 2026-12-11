@@ -15,15 +15,21 @@ import (
 func newPMACmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "pma",
-		Short:   "install | remove   phpMyAdmin on its own domain, behind a generated htpasswd login",
+		Short:   "manage phpMyAdmin on its own domain",
 		GroupID: groupApps,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
 
 	install := &cobra.Command{
 		Use:   "install",
-		Short: "install phpMyAdmin",
-		Args:  cobra.NoArgs,
+		Short: "install phpMyAdmin on its own domain",
+		Long: `Download and verify phpMyAdmin, then serve it on its own domain through nginx
+with its own PHP-FPM pool, behind a generated basic-auth login stored in the
+credentials file. It asks for the domain when --domain is not set. Run it with
+sudo.`,
+		Example: `  meow pma install --domain pma.example.com
+  meow pma install --domain pma.example.com --dry-run`,
+		Args: cobra.NoArgs,
 	}
 	domain := install.Flags().String("domain", "", "domain for phpMyAdmin")
 	install.RunE = cliRun(h, func(e *cliEnv, _ []string) error {
@@ -53,7 +59,10 @@ func newPMACmd(h Host) *cobra.Command {
 	remove := &cobra.Command{
 		Use:   "remove",
 		Short: "remove phpMyAdmin",
-		Args:  cobra.NoArgs,
+		Long:  "Remove phpMyAdmin's nginx site, PHP-FPM pool, login file and files after you confirm. Run it with sudo.",
+		Example: `  meow pma remove --dry-run
+  meow pma remove`,
+		Args: cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
@@ -69,7 +78,7 @@ func newPMACmd(h Host) *cobra.Command {
 func newComposerCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "composer",
-		Short:   "install   Composer (installer signature verified)",
+		Short:   "install Composer, the PHP package manager",
 		GroupID: groupApps,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
@@ -77,7 +86,10 @@ func newComposerCmd(h Host) *cobra.Command {
 	root.AddCommand(&cobra.Command{
 		Use:   "install",
 		Short: "install Composer",
-		Args:  cobra.NoArgs,
+		Long: `Download the Composer installer, check its signature and install Composer to
+/usr/local/bin/composer. It keeps an existing Composer. Run it with sudo.`,
+		Example: `  meow composer install`,
+		Args:    cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
@@ -91,7 +103,7 @@ func newComposerCmd(h Host) *cobra.Command {
 func newWPCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "wp",
-		Short:   "install DOMAIN   new WordPress site with database and wp-cli",
+		Short:   "create WordPress sites",
 		GroupID: groupApps,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
@@ -99,7 +111,12 @@ func newWPCmd(h Host) *cobra.Command {
 	install := &cobra.Command{
 		Use:   "install DOMAIN",
 		Short: "install a new WordPress site",
-		Args:  cobra.ExactArgs(1),
+		Long: `Create DOMAIN as a site with its own database, download and verify WordPress
+and wp-cli, and write wp-config.php. It offers to create the WordPress admin
+account unless MEOW_WP_ADMIN_USER is set. Run it with sudo.`,
+		Example: `  meow wp install blog.example.com
+  meow wp install blog.example.com --php 8.3`,
+		Args: cobra.ExactArgs(1),
 	}
 	phpVer := install.Flags().String("php", "", "PHP version (default: installed PHP)")
 	siteUser := install.Flags().String("user", "", "system user (default: generated)")
@@ -126,7 +143,7 @@ func newWPCmd(h Host) *cobra.Command {
 func newLaravelCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "laravel",
-		Short:   "new DOMAIN   new Laravel project (docroot public/)",
+		Short:   "create Laravel sites",
 		GroupID: groupApps,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
@@ -134,7 +151,12 @@ func newLaravelCmd(h Host) *cobra.Command {
 	newCmd := &cobra.Command{
 		Use:   "new DOMAIN",
 		Short: "create a new Laravel site",
-		Args:  cobra.ExactArgs(1),
+		Long: `Create DOMAIN as a site, install Composer if needed and create a new Laravel
+project in it, served from its public/ folder. Pass --db to also create a
+database and write its login to .env. Run it with sudo.`,
+		Example: `  meow laravel new app.example.com
+  meow laravel new app.example.com --db --php 8.3`,
+		Args: cobra.ExactArgs(1),
 	}
 	phpVer := newCmd.Flags().String("php", "", "PHP version (default: installed PHP)")
 	withDB := newCmd.Flags().Bool("db", false, "create a database and user for the site")
@@ -162,8 +184,13 @@ func newLaravelCmd(h Host) *cobra.Command {
 
 func newSSLCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "ssl DOMAIN",
-		Short:   "DOMAIN [--www]   free HTTPS certificate (Let's Encrypt)",
+		Use:   "ssl DOMAIN",
+		Short: "get a free HTTPS certificate from Let's Encrypt",
+		Long: `Request a Let's Encrypt certificate for DOMAIN with certbot, switch its nginx
+site to HTTPS and turn on automatic renewal. DOMAIN must already point at
+this server. Run it with sudo.`,
+		Example: `  meow ssl example.com
+  meow ssl example.com --www`,
 		GroupID: groupApps,
 		Args:    cobra.ExactArgs(1),
 	}

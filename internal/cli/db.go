@@ -96,13 +96,15 @@ func (e *cliEnv) announceDBPassword(ctx, user, host, pw string) error {
 func newDBCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "db",
-		Short:   "list | create | drop | user | grant | revoke   manage databases and users",
+		Short:   "manage databases, users and privileges",
 		GroupID: groupDB,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "show what would run without changing anything")
 
 	list := &cobra.Command{
 		Use: "list", Short: "list the databases, users and grants on the server", Args: cobra.NoArgs,
+		Long:    "Print every database, user and grant on the server and mark the ones meow created. Run it with sudo.",
+		Example: "  meow db list\n  meow db list --json",
 	}
 	listJSON := list.Flags().Bool("json", false, "output as JSON")
 	list.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, _ []string) error { return dbList(e, srv, *listJSON) })
@@ -110,6 +112,9 @@ func newDBCmd(h Host) *cobra.Command {
 
 	create := &cobra.Command{
 		Use: "create NAME", Short: "create a database", Args: cobra.ExactArgs(1),
+		Long: `Create the database NAME with the utf8mb4 character set unless you pass
+--charset, and record it as created by meow. Run it with sudo.`,
+		Example: "  meow db create shop\n  meow db create legacy --charset latin1",
 	}
 	charset := create.Flags().String("charset", "utf8mb4", "character set (utf8mb4 or latin1)")
 	collation := create.Flags().String("collation", "", "collation (default: the charset's default)")
@@ -128,6 +133,8 @@ func newDBCmd(h Host) *cobra.Command {
 
 	root.AddCommand(&cobra.Command{
 		Use: "drop NAME", Short: "drop a database created by meow", Args: cobra.ExactArgs(1),
+		Long:    "Delete the database NAME and all its data. It refuses databases that meow did not create. Run it with sudo.",
+		Example: "  meow db drop shop --dry-run\n  meow db drop shop",
 		RunE: dbRun(h, func(e *cliEnv, srv *db.Server, a []string) error {
 			if err := srv.DropDB(e.ctx, a[0]); err != nil {
 				return dbMsg("database "+a[0], err)
@@ -137,8 +144,19 @@ func newDBCmd(h Host) *cobra.Command {
 		}),
 	})
 
-	user := &cobra.Command{Use: "user", Short: "add | passwd | drop   manage database users"}
-	add := &cobra.Command{Use: "add USER", Short: "create a user (password is generated unless --password-stdin)", Args: cobra.ExactArgs(1)}
+	user := &cobra.Command{Use: "user", Short: "create, change and drop database users"}
+	add := &cobra.Command{
+		Use:   "add USER",
+		Short: "create a database user",
+		Long: `Create USER for connections from localhost, or from the host in --host. Its
+password is generated, saved in the credentials file and shown once, unless
+you pass one with --password-stdin. Pass --db to also grant it access to a
+database. Run it with sudo.`,
+		Example: `  meow db user add shop --db shop
+  meow db user add report --db shop --priv read_only --host 10.0.0.5
+  printf '%s\n' "$PW" | meow db user add shop --password-stdin`,
+		Args: cobra.ExactArgs(1),
+	}
 	host := add.Flags().String("host", "localhost", "an IP address or hostname")
 	stdinPW := add.Flags().Bool("password-stdin", false, "read the password from stdin instead of generating one")
 	onDB := add.Flags().String("db", "", "also grant access to this database")
@@ -174,7 +192,16 @@ func newDBCmd(h Host) *cobra.Command {
 		return nil
 	})
 
-	passwd := &cobra.Command{Use: "passwd USER", Short: "set a new password (generated unless --password-stdin)", Args: cobra.ExactArgs(1)}
+	passwd := &cobra.Command{
+		Use:   "passwd USER",
+		Short: "set a new password for a database user",
+		Long: `Set a new password for USER. The password is generated, saved in the
+credentials file and shown once, unless you pass one with --password-stdin.
+It refuses users that meow did not create. Run it with sudo.`,
+		Example: `  meow db user passwd shop
+  printf '%s\n' "$PW" | meow db user passwd shop --password-stdin`,
+		Args: cobra.ExactArgs(1),
+	}
 	phost := passwd.Flags().String("host", "localhost", "an IP address or hostname")
 	pstdin := passwd.Flags().Bool("password-stdin", false, "read the password from stdin instead of generating one")
 	passwd.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, a []string) error {
@@ -192,7 +219,13 @@ func newDBCmd(h Host) *cobra.Command {
 		return nil
 	})
 
-	udrop := &cobra.Command{Use: "drop USER", Short: "drop a user created by meow", Args: cobra.ExactArgs(1)}
+	udrop := &cobra.Command{
+		Use:     "drop USER",
+		Short:   "drop a database user created by meow",
+		Long:    "Delete USER for localhost, or for the host in --host. It refuses users that meow did not create. Run it with sudo.",
+		Example: "  meow db user drop shop\n  meow db user drop report --host 10.0.0.5",
+		Args:    cobra.ExactArgs(1),
+	}
 	dhost := udrop.Flags().String("host", "localhost", "an IP address or hostname")
 	udrop.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, a []string) error {
 		if err := srv.DropUser(e.ctx, a[0], *dhost); err != nil {
@@ -204,7 +237,16 @@ func newDBCmd(h Host) *cobra.Command {
 	user.AddCommand(add, passwd, udrop)
 	root.AddCommand(user)
 
-	grant := &cobra.Command{Use: "grant USER NAME", Short: "give a user privileges on one database", Args: cobra.ExactArgs(2)}
+	grant := &cobra.Command{
+		Use:   "grant USER NAME",
+		Short: "give a user privileges on one database",
+		Long: `Give USER the privileges in --priv on the database NAME: read_only,
+read_write, all, or a list such as SELECT,INSERT. Both must have been created
+by meow. Run it with sudo.`,
+		Example: `  meow db grant shop shop --priv read_write
+  meow db grant report shop --priv SELECT --host 10.0.0.5`,
+		Args: cobra.ExactArgs(2),
+	}
 	ghost := grant.Flags().String("host", "localhost", "an IP address or hostname")
 	gpriv := grant.Flags().String("priv", "", "read_only, read_write, all or SELECT,INSERT,... (required)")
 	grant.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, a []string) error {
@@ -218,7 +260,13 @@ func newDBCmd(h Host) *cobra.Command {
 		fmt.Fprintf(e.out, "granted %s on %s to %s@%s\n", *gpriv, a[1], a[0], *ghost)
 		return nil
 	})
-	revoke := &cobra.Command{Use: "revoke USER NAME", Short: "remove all of a user's privileges on one database", Args: cobra.ExactArgs(2)}
+	revoke := &cobra.Command{
+		Use:     "revoke USER NAME",
+		Short:   "remove all of a user's privileges on one database",
+		Long:    "Remove every privilege USER has on the database NAME; the user itself stays. Both must have been created by meow. Run it with sudo.",
+		Example: "  meow db revoke report shop\n  meow db revoke report shop --host 10.0.0.5",
+		Args:    cobra.ExactArgs(2),
+	}
 	rhost := revoke.Flags().String("host", "localhost", "an IP address or hostname")
 	revoke.RunE = dbRun(h, func(e *cliEnv, srv *db.Server, a []string) error {
 		if err := srv.Revoke(e.ctx, a[1], a[0], *rhost); err != nil {

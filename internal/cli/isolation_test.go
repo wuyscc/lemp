@@ -126,7 +126,7 @@ func TestPMACommandFlags(t *testing.T) {
 
 	// `meow pma attach` is no longer a command.
 	code, out, errs = runWith(h, "pma", "attach", "a.example.com")
-	if !strings.Contains(out+errs, "install | remove") || strings.Contains(out+errs, "attach /pma") {
+	if !strings.Contains(out+errs, "manage phpMyAdmin on its own domain") || strings.Contains(out+errs, "attach /pma") {
 		t.Errorf("pma attach should be unknown: code=%d out=%q err=%q", code, out, errs)
 	}
 }

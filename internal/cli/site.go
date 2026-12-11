@@ -16,7 +16,7 @@ import (
 func newSiteCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "site",
-		Short:   "add | list | remove | fix",
+		Short:   "create, list and remove sites",
 		GroupID: groupSites,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
@@ -24,7 +24,13 @@ func newSiteCmd(h Host) *cobra.Command {
 	add := &cobra.Command{
 		Use:   "add DOMAIN",
 		Short: "create a site and nginx vhost",
-		Args:  cobra.ExactArgs(1),
+		Long: `Create DOMAIN with its own system user, site folder, PHP-FPM pool and nginx
+vhost, then reload nginx and PHP-FPM. Pass --db to also create a database and
+user for it. Run it with sudo; use --dry-run to see the changes first.`,
+		Example: `  meow site add example.com
+  meow site add example.com --type static
+  meow site add shop.example.com --php 8.3 --db`,
+		Args: cobra.ExactArgs(1),
 	}
 	typ := add.Flags().String("type", "php", "site type: php, static, wordpress, or laravel")
 	phpVer := add.Flags().String("php", "", "PHP version (default: installed PHP)")
@@ -66,8 +72,13 @@ func newSiteCmd(h Host) *cobra.Command {
 	var deleteFiles bool
 	remove := &cobra.Command{
 		Use:   "remove DOMAIN",
-		Short: "remove a site",
-		Args:  cobra.ExactArgs(1),
+		Short: "remove a site and its nginx vhost",
+		Long: `Remove the nginx vhost, PHP-FPM pool and system user of DOMAIN after you
+confirm. The site folder stays on disk unless you pass --delete-files. Run it
+with sudo.`,
+		Example: `  meow site remove example.com
+  meow site remove example.com --delete-files`,
+		Args: cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
@@ -89,7 +100,12 @@ func newSiteCmd(h Host) *cobra.Command {
 	fix := &cobra.Command{
 		Use:   "fix [DOMAIN]",
 		Short: "reset owner and permissions of one site or all sites",
-		Args:  cobra.MaximumNArgs(1),
+		Long: `Give the files of DOMAIN, or of every site when you leave it out, back to the
+site's user, with files set to 640 and folders to 750. Use it after copying
+files in as root. Run it with sudo.`,
+		Example: `  meow site fix example.com
+  meow site fix`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err

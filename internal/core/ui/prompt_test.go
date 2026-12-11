@@ -157,6 +157,39 @@ func TestEOFAndNilIn(t *testing.T) {
 	}
 }
 
+func TestNoInputNamesPreset(t *testing.T) {
+	for name, ask := range map[string]func(*Prompter) error{
+		"Choose": func(p *Prompter) error {
+			_, err := p.Choose("DB_ENGINE", "Database engine", "a", opts)
+			return err
+		},
+		"Ask": func(p *Prompter) error {
+			_, err := p.Ask("DB_ENGINE", "Database engine", "")
+			return err
+		},
+		"AskSecret": func(p *Prompter) error {
+			_, err := p.AskSecret("DB_ENGINE", "Database engine")
+			return err
+		},
+		"Confirm": func(p *Prompter) error {
+			_, err := p.Confirm("DB_ENGINE", "Database engine")
+			return err
+		},
+	} {
+		p, _, _ := newP("", nil)
+		p.In = nil
+		err := ask(p)
+		if !errors.Is(err, ErrNoInput) {
+			t.Errorf("%s: err %v, want ErrNoInput", name, err)
+			continue
+		}
+		want := `no answer for "Database engine": set MEOW_DB_ENGINE or run in a terminal`
+		if err.Error() != want {
+			t.Errorf("%s: err %q, want %q", name, err, want)
+		}
+	}
+}
+
 func TestColourStyling(t *testing.T) {
 	var out bytes.Buffer
 	p := &Prompter{UI: New(Options{Out: &out, Colour: true}), In: strings.NewReader("\n"), Getenv: func(string) string { return "" }}

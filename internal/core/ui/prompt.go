@@ -17,6 +17,25 @@ import (
 // ErrNoInput is returned when an interactive read is needed but impossible.
 var ErrNoInput = errors.New("no input available; set MEOW_* variables for unattended use")
 
+// noAnswerError is ErrNoInput for a named question, naming its preset.
+type noAnswerError struct{ name, question string }
+
+func (e *noAnswerError) Error() string {
+	return fmt.Sprintf("no answer for %q: set MEOW_%s or run in a terminal", e.question, e.name)
+}
+
+func (e *noAnswerError) Unwrap() error { return ErrNoInput }
+
+// noAnswer names the preset for name when err is ErrNoInput. Errors already
+// naming a preset and other errors pass through unchanged.
+func noAnswer(err error, name, question string) error {
+	var named *noAnswerError
+	if name == "" || !errors.Is(err, ErrNoInput) || errors.As(err, &named) {
+		return err
+	}
+	return &noAnswerError{name: name, question: question}
+}
+
 // Option is one entry of a Choose menu.
 type Option struct{ Value, Label string }
 
@@ -139,6 +158,12 @@ func (p *Prompter) askSecret(name, question string, validate func(string) error)
 		}
 		return answer[0], nil
 	}
+	value, err := p.readSecret(question)
+	return value, noAnswer(err, name, question)
+}
+
+// readSecret prints question and reads a line with echo off on a terminal.
+func (p *Prompter) readSecret(question string) (string, error) {
 	if p.In == nil {
 		return "", ErrNoInput
 	}
@@ -183,7 +208,7 @@ func (p *Prompter) AskQuestion(q Question) (string, error) {
 	}
 	ans, err := p.read(fmt.Sprintf("  %s?%s %s%s: ", cyn, rst, question, hint))
 	if err != nil {
-		return "", err
+		return "", noAnswer(err, name, question)
 	}
 	if ans == "" {
 		ans = def
@@ -213,7 +238,7 @@ func (p *Prompter) AskYN(name, question string, defYes bool) (bool, error) {
 		_, dim, cyn, rst := p.UI.Styles()
 		a, err := p.read(fmt.Sprintf("  %s?%s %s %s[%s]%s: ", cyn, rst, question, dim, hint, rst))
 		if err != nil {
-			return false, err
+			return false, noAnswer(err, name, question)
 		}
 		if ans = a; ans == "" {
 			ans = def
@@ -258,7 +283,7 @@ func (p *Prompter) Choose(name, question, def string, opts []Option) (string, er
 	for {
 		ans, err := p.read(fmt.Sprintf("  %s>%s Choose %s[%d]%s: ", cyn, rst, dim, defn, rst))
 		if err != nil {
-			return "", err
+			return "", noAnswer(err, name, question)
 		}
 		if ans == "" {
 			ans = strconv.Itoa(defn)

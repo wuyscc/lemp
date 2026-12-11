@@ -72,7 +72,7 @@ func (p *Prompter) AskMultiple(q Question) ([]string, error) {
 	for {
 		line, err := p.read(prompt)
 		if err != nil {
-			return nil, err
+			return nil, noAnswer(err, q.Name, q.Text)
 		}
 		if line == "" && len(defaults) > 0 {
 			return defaults, nil

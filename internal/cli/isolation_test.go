@@ -120,7 +120,7 @@ func TestPMACommandFlags(t *testing.T) {
 
 	// Non-interactive `meow pma install` without --domain errors.
 	code, out, errs := runWith(h, "pma", "install")
-	if code == 0 || !strings.Contains(out+errs, "no input available") {
+	if code == 0 || !strings.Contains(out+errs, `no answer for "Domain for phpMyAdmin": set MEOW_PMA_DOMAIN`) {
 		t.Errorf("non-interactive pma install: code=%d out=%q err=%q", code, out, errs)
 	}
 

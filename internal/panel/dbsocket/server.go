@@ -39,7 +39,13 @@ func authorize(transaction bool, action sqlite.AuthorizerActionCode, name, detai
 		if transaction {
 			return sqlite.AuthorizerOK
 		}
-	case sqlite.AuthRead, sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete:
+	case sqlite.AuthRead:
+		// SQLite can omit both the schema and column for a table-level
+		// read, including COUNT(*) without a column predicate.
+		if (schema == "main" || (schema == "" && detail == "")) && panelTables[name] {
+			return sqlite.AuthorizerOK
+		}
+	case sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete:
 		if schema == "main" && panelTables[name] {
 			return sqlite.AuthorizerOK
 		}

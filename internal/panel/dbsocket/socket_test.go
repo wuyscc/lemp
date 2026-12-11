@@ -47,6 +47,15 @@ func TestSocketPanelTransactionsAndPermissions(t *testing.T) {
 	if exists, err := accounts.HasUsers(); err != nil || exists {
 		t.Fatalf("check for users in an empty panel: exists=%t, err=%v", exists, err)
 	}
+	for _, query := range []string{
+		"SELECT COUNT(*) FROM sites WHERE 1=1",
+		"SELECT COUNT(*) FROM backup_jobs j JOIN sites s ON s.id = j.site_id WHERE 1=1",
+	} {
+		var total int
+		if err := panel.QueryRow(query).Scan(&total); err != nil || total != 0 {
+			t.Errorf("%s: total=%d, err=%v", query, total, err)
+		}
+	}
 
 	transaction, err := panel.Begin()
 	if err != nil {

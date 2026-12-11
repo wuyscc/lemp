@@ -82,13 +82,7 @@ func (s *Server) cronWrite(ctx context.Context, raw json.RawMessage) (any, error
 	if err := s.checkCron(a); err != nil {
 		return nil, err
 	}
-	// Match site teardown's lock order, including when the CLI retires a site.
-	lockCtx, unlock, err := isolation.LockLifecycle(ctx, s.cfg.Root, a.Domain)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	ctx = lockCtx
+	// Handle holds the site lock (domainLocked), as site teardown does.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

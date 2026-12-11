@@ -50,7 +50,7 @@ func asyncJobErr(err error) error {
 	}
 	switch he.Code {
 	case rpc.CodeBusy:
-		return api.Err(fiber.StatusConflict, "busy", "another tool is still running; wait for it to finish")
+		return busyErr(he, "another tool is still running; wait for it to finish")
 	case rpc.CodeNotFound:
 		return api.Err(fiber.StatusNotFound, "not_found", "no such job (jobs are forgotten when the helper restarts)")
 	case rpc.CodeConflict:
@@ -65,8 +65,19 @@ func asyncJobErr(err error) error {
 	return helperErr(err)
 }
 
+// busyErr shows the helper's busy message, which names the process holding
+// the lock, or fallback when the helper sent none.
+func busyErr(he *rpc.Error, fallback string) error {
+	msg := he.Message
+	if msg == "" {
+		msg = fallback
+	}
+	return api.Err(fiber.StatusConflict, "busy", msg)
+}
+
 // helperErr maps helper failures to fixed API errors; the helper's message
-// (command output, paths) is logged, never sent to the browser.
+// (command output, paths) is logged, never sent to the browser. Busy errors
+// are the exception: their message only names the lock and its holder.
 func helperErr(err error) error {
 	log.Printf("helper call failed: %v", err)
 	var he *rpc.Error
@@ -74,6 +85,8 @@ func helperErr(err error) error {
 		return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
 	}
 	switch he.Code {
+	case rpc.CodeBusy:
+		return busyErr(he, "another change is still running; try again shortly")
 	case rpc.CodeNginxTestFailed:
 		return api.Err(fiber.StatusUnprocessableEntity, "nginx_test_failed", "nginx rejected the configuration; the change was rolled back")
 	case rpc.CodePHPTestFailed:

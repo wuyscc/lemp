@@ -29,6 +29,12 @@ var lifecycleWait = 2 * time.Minute
 // LockLifecycle serializes changes to a domain's serving and account state.
 // It returns a ctx that carries the lock, so nested calls with it re-enter.
 func LockLifecycle(ctx context.Context, root, domain string) (context.Context, func(), error) {
+	return LockLifecycleWithin(ctx, root, domain, lifecycleWait)
+}
+
+// LockLifecycleWithin is LockLifecycle with the caller's wait, for the panel
+// helper, whose requests must answer before their deadline.
+func LockLifecycleWithin(ctx context.Context, root, domain string, wait time.Duration) (context.Context, func(), error) {
 	if _, err := PathsFor(root, domain); err != nil {
 		return nil, nil, err
 	}
@@ -36,7 +42,7 @@ func LockLifecycle(ctx context.Context, root, domain string) (context.Context, f
 		Path:  sys.NewRoot(root).Path(filepath.Join("var/lib/lemp/site-locks", domain)),
 		Label: "the site " + domain,
 		Rank:  hostlock.RankSite,
-	}, hostlock.Options{Wait: lifecycleWait})
+	}, hostlock.Options{Wait: wait})
 }
 
 func lockDomain(root, domain, directory string) (func(), error) {

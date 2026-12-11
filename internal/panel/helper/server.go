@@ -430,11 +430,22 @@ func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 		return rpc.Response{Error: errf(rpc.CodeUnknownAction, fmt.Sprintf("unknown action %q", req.Action))}
 	}
 	ctx = hostlock.WithOp(ctx, requestOp(req))
+	// The site lock comes before s.mu in the lock order, so a request waiting
+	// for a busy site does not stall panel actions on other sites.
+	if domainLocked[req.Action] {
+		lockCtx, release, err := s.lockSite(ctx, req.Args)
+		if err != nil {
+			return rpc.Response{Error: err}
+		}
+		defer release()
+		ctx = lockCtx
+	}
 	// Backups run for minutes and are single-flight (backupRunning); they
 	// take s.mu only briefly where they touch shared state.
 	if !longRunning[req.Action] && !networkOnly[req.Action] {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		ctx = hostlock.MarkHelperMutex(ctx)
 	}
 	out, err := act(ctx, req.Args)
 	if err != nil {
@@ -449,6 +460,65 @@ func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 		return rpc.Response{Error: errf(rpc.CodeInternal, err.Error())}
 	}
 	return rpc.Response{OK: true, Data: data}
+}
+
+// domainLocked actions change one site's serving or account state. Handle
+// takes that site's lifecycle lock for them before s.mu, and the code they
+// reach re-enters it through the ctx.
+var domainLocked = map[string]bool{
+	rpc.ActionNginxWriteVhost:  true,
+	rpc.ActionNginxDeleteVhost: true,
+	rpc.ActionSiteServing:      true,
+	rpc.ActionPHPWritePool:     true,
+	rpc.ActionPHPDeletePool:    true,
+	rpc.ActionCertIssue:        true,
+	rpc.ActionCertRenew:        true,
+	rpc.ActionCertUpload:       true,
+	rpc.ActionCertRemove:       true,
+	rpc.ActionCronWrite:        true,
+	rpc.ActionSiteCreate:       true,
+	rpc.ActionSiteRemove:       true,
+	rpc.ActionSiteDatabase:     true,
+}
+
+// lockSite takes the lifecycle lock of the domain in a request's args.
+func (s *Server) lockSite(ctx context.Context, raw json.RawMessage) (context.Context, func(), *rpc.Error) {
+	var d rpc.DomainArgs
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &d); err != nil {
+			return nil, nil, errf(rpc.CodeInvalidArgs, err.Error())
+		}
+	}
+	if !rpc.ValidDomain(d.Domain) {
+		return nil, nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "domain", Message: "invalid domain"}
+	}
+	return s.lockDomain(ctx, d.Domain)
+}
+
+// lockDomain takes domain's lifecycle lock, waiting until 5s before the
+// request's deadline so the busy error still reaches the panel.
+func (s *Server) lockDomain(ctx context.Context, domain string) (context.Context, func(), *rpc.Error) {
+	lockCtx, release, err := isolation.LockLifecycleWithin(ctx, s.cfg.Root, domain, rpcSiteWait(ctx))
+	if err != nil {
+		if busy, ok := errors.AsType[*hostlock.BusyError](err); ok {
+			return nil, nil, errf(rpc.CodeBusy, fmt.Sprintf("site %s is being changed by %s", domain, busy.HeldBy()))
+		}
+		if ctx.Err() != nil {
+			return nil, nil, errf(rpc.CodeTimeout, "site lock: "+ctx.Err().Error())
+		}
+		return nil, nil, errf(rpc.CodeInternal, err.Error())
+	}
+	return lockCtx, release, nil
+}
+
+// rpcSiteWait is how long a panel request waits for a site lock: up to 5s
+// before its deadline, or 2m without one.
+func rpcSiteWait(ctx context.Context) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 2 * time.Minute
+	}
+	return max(time.Until(deadline)-5*time.Second, 0)
 }
 
 // requestOp names a request in the locks it holds: "panel: <action>", plus

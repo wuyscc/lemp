@@ -236,7 +236,7 @@ func certErr(err error) error {
 		}
 		return api.Err(fiber.StatusBadGateway, "acme_failed", "the certificate authority could not issue the certificate")
 	case rpc.CodeBusy:
-		return api.Err(fiber.StatusConflict, "busy", "another certificate operation is still running; try again shortly")
+		return busyErr(he, "another certificate operation is still running; try again shortly")
 	case rpc.CodeTimeout:
 		return api.Err(fiber.StatusGatewayTimeout, "timeout", "the certificate operation timed out")
 	case rpc.CodeNotFound:

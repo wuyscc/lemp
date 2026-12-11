@@ -596,6 +596,27 @@ func (s *Server) backupRestore(ctx context.Context, raw json.RawMessage) (any, e
 			return nil, err
 		}
 	}
+	// The site lock comes before s.mu, which ownsDBs takes during extract.
+	known := a.Files
+	if !known {
+		if entry, known, err = isolation.RegistryAt(s.cfg.Root).Get(domain); err != nil {
+			return nil, errf(rpc.CodeInternal, err.Error())
+		}
+	}
+	lockCtx, unlock, he := s.lockDomain(ctx, domain)
+	if he != nil {
+		return nil, he
+	}
+	defer unlock()
+	ctx = lockCtx
+	// The site may have been replaced while the request waited for the lock.
+	now, ok, err := isolation.RegistryAt(s.cfg.Root).Get(domain)
+	if err != nil {
+		return nil, errf(rpc.CodeInternal, err.Error())
+	}
+	if ok != known || now != entry {
+		return nil, errf(rpc.CodeSiteIdentityChanged, "site identity has changed")
+	}
 	release, err := s.takeBackupSlot()
 	if err != nil {
 		return nil, err

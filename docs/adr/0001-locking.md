@@ -12,10 +12,11 @@ The root CLI `meow`, the panel's root helper `meow-helper` and `meow update` all
 
 ## Lock order
 
-Take locks only in this order, lowest first, and hold at most one site lock:
+Take locks only in this order, lowest first, and hold at most one site lock.
+The list numbers them 1–10; in code (`hostlock.Rank`) the same order is ranked 10–100 in steps of ten, leaving gaps for new locks.
 
 1. **Install lock**: flock on the `/etc/meow-lemp` dir, fail fast.
-2. **Release install lock**: flock on the bin dir, fail fast.
+2. **Release install lock**: flock on the bin dir, fail fast. It is a plain flock taken by `meow update`, not a hostlock lock, so the runtime rank check does not see it; its order holds by construction, because the updater takes it only after the install lock and before anything else.
 3. **Site lifecycle lock**: `/var/lib/lemp/site-locks/<domain>`.
 4. **Helper `Server.mu`**: a marker in the ctx only.
 5. **Site account lock** (taken by a subprocess).
@@ -23,7 +24,13 @@ Take locks only in this order, lowest first, and hold at most one site lock:
 7. **Config lock**: `locks/config.lock`.
 8. **Site DB lock**: `<creds>.site-db.lock`.
 9. **State lock**: `locks/state.lock`.
-10. **Leaves**: secrets store, package cache, hostdb backup dir, statecutover, dpkg.
+10. **Leaves**: secrets store, package cache, hostdb backup dir, statecutover, dpkg. These are legacy flocks (and dpkg's own lock), not hostlock locks, so the runtime rank check does not cover them. Each is taken last and held only around its own short operation.
+
+## The install lock
+
+The CLI holds the install lock across a fresh `meow install`, `meow install --extras-only`, and `meow install --resume`, which covers both the core resume and the optional apps still pending. The optional apps that a fresh install sets up run under the same hold. A dry-run takes no lock.
+
+`meow update` takes the install lock fail fast, before the release install lock, unless it runs with `--check` or as a dry-run. It treats the host as installed when `/etc/meow-lemp` exists; without that directory there is no install to exclude and it takes no install lock. A busy install lock makes the update stop with "an install is in progress (…); run meow update after it finishes".
 
 ## Rules
 
@@ -36,18 +43,45 @@ Take locks only in this order, lowest first, and hold at most one site lock:
 | Lock | CLI | Helper RPC | Helper job |
 |---|---|---|---|
 | install | fail fast | n/a | n/a |
-| site | 2m | deadline − 5s, taken before `mu` | 2m |
+| site | 2m | min(deadline, `cfg.Timeout`) − 5s, taken before `mu` | 2m |
 | config | 2m | min(20s, deadline − 5s), under `mu` | 2m |
-| site DB | 2m | deadline − 5s | 2m |
+| site DB | 2m | min(20s, deadline − 5s), under `mu` | 2m |
 | state | 30s | 30s | 30s |
 
-A busy wait in the helper maps to `rpc.CodeBusy`, with the holder named. The CLI prints "Waiting for …" once a wait passes one second.
+The helper RPC site wait is capped at the default request budget (`cfg.Timeout`, 60s) less 5s, not only at the request's own deadline. `cert.issue` and `backup.restore` get longer deadlines for their work, but the panel calls them with a shorter client timeout; without the cap a busy site lock would outlast that timeout and the panel would never see the busy error. `site.database` takes the site DB lock itself under `mu` with the config wait, then provisions with that ctx so the provisioning code re-enters it.
+
+A busy wait in the helper maps to `rpc.CodeBusy`, with the holder named. In the CLI only the config lock (in a transaction) and the certbot config wait print "Waiting for …" once the wait passes one second. The site, site DB and state locks wait silently, up to 2m, 2m and 30s, and then fail naming the holder.
+
+## The certbot renewal hook
+
+The deploy hook that certbot runs after a renewal (`/etc/letsencrypt/renewal-hooks/deploy/meow-lemp-nginx.sh`) runs outside meow, so it takes the config lock with `flock -E 75 -w 120 <lock> systemctl reload nginx`:
+
+- A reload that fails under the lock fails the hook.
+- When `flock` is not installed, the lock directory is missing, or the lock stays busy for 120s (exit 75), it reloads nginx unlocked: a renewed certificate must not wait for the next reload.
+- Any other `flock` error skips the reload and fails the hook with that status.
+- It needs util-linux `flock` 2.26 or newer for `-E`.
+
+`meow ssl` always rewrites the hook. The panel helper, on a certificate action, writes the hook when it is missing and replaces it only when it is byte-for-byte the legacy unlocked hook (`#!/bin/sh` plus `systemctl reload nginx`), so a hook the admin edited stays as it is.
 
 ## The dpkg lock
 
 The dpkg lock is a leaf that apt and dpkg take themselves. Every `apt-get` call passes `-o DPkg::Lock::Timeout=300`, so it waits up to five minutes for another apt, dpkg or unattended-upgrades run instead of failing at once. dnf already waits for the RPM database lock and needs no option.
 
 **Follow-up:** removing a PHP extension package (`internal/core/packages/php_extensions.go`) still runs `dpkg --remove`, which fails at once when the dpkg lock is busy. It is not switched to `apt-get -y remove` because that is not equivalent: `dpkg --remove` refuses when another installed package depends on the target, while `apt-get -y remove` would remove those dependents as well. The `apt-get -s remove` simulation guards this only at the time it runs, so the switch would turn a refusal into a wider removal if the package set changes in between. A fix needs a wait for the lock around the `dpkg` call (for example retrying while `/var/lib/dpkg/lock-frontend` is held) without giving up that refusal.
+
+## Follow-ups (out of scope)
+
+- **a.** The old unlocked renewal hook stays on hosts that never re-run `meow ssl` or a panel certificate action.
+- **b.** `RemovePHP` checks and then acts: the packages are removed before the fresh-list recheck, and a concurrent `site add` can slip past the site-usage check.
+- **c.** The helper's `dbuser.set_password` does not take the site DB lock, so it can interleave with provisioning and `meow secret rotate`. (`meow db user passwd` takes it.)
+- **d.** `nginx.file_save` reads the previous file outside the transaction and takes no site lock.
+- **e.** Installing phpMyAdmin does not exclude a `site add` on the same domain.
+- **f.** `meow panel setup` runs outside the install lock.
+- **g.** `dpkg --remove` does not wait for the dpkg lock (see "The dpkg lock").
+- **h.** During `meow update` the old helper keeps running without these locks until finalize restarts it, and holders recorded by older binaries show as "unknown".
+- **i.** apt older than 1.9.11 ignores `DPkg::Lock::Timeout` and still fails at once on a busy dpkg lock.
+- **j.** Update's `ensureDefaultNginxVhost` (`internal/core/update/migrate.go`) writes the default vhost and reloads nginx without the config lock.
+- **k.** Behaviour change: the CLI's site and site DB locks used to wait forever and now give up after 2m, naming the holder.
 
 ## Considered options
 

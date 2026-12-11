@@ -17,7 +17,7 @@
 - **Site HTTPS setup** — the process of finding or obtaining a certificate and enabling HTTPS in an **isolated site**’s **Serving configuration**. It can start during site creation, during an application install, or from an existing site.
 - **Managed site schedule** — a recurring task configured by meow for an **isolated site**, such as the Laravel scheduler or a script scheduled in the panel.
 - **Database registry** — the databases, accounts identified by username and host, and grants that the panel can manage. The ownership ledger records which live objects meow owns.
-- **Install lock** — the lock that allows only one stack installation, resume or extras run on the host at a time. See [ADR 0001](docs/adr/0001-locking.md).
+- **Install lock** — the lock that allows only one stack installation, resume or extras run on the host at a time, and keeps `meow update` from replacing binaries or migrating state during one. See [ADR 0001](docs/adr/0001-locking.md).
 - **Site lifecycle lock** — the per-domain lock held while a site's serving configuration, account or backups change. At most one is held at a time. See [ADR 0001](docs/adr/0001-locking.md).
 - **Config lock** — the lock held while nginx or PHP configuration is changed, validated and reloaded, so no process sees another's half-written files. See [ADR 0001](docs/adr/0001-locking.md).
 - **State lock** — the lock held for each read-modify-write of the recorded stack state. See [ADR 0001](docs/adr/0001-locking.md).

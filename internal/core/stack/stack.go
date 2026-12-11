@@ -405,7 +405,6 @@ func (s *Stack) Panel() *panel.Manager {
 		Layout:    s.Layout,
 		Vhosts:    site.In(s.Layout),
 		Txn:       s.Txn(),
-		Svc:       s.Svc,
 		Login:     s.Login(),
 		Certbot:   s.Certbot(),
 		State:     s.opts.State,

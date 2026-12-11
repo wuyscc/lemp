@@ -119,7 +119,6 @@ func newTestEnv(t *testing.T, dryRun bool, envMap map[string]string) *testEnv {
 		Layout:    layout,
 		Vhosts:    site.Vhosts{Dir: layout.VhostDir()},
 		Txn:       tx,
-		Svc:       svcs,
 		Login:     &login.Manager{Layout: layout, Store: creds},
 		Certbot:   cb,
 		State:     st,

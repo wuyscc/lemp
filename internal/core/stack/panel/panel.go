@@ -16,13 +16,13 @@ import (
 	"strings"
 
 	"meow/internal/core/hostdb"
+	"meow/internal/core/panelruntime"
 	"meow/internal/core/render"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/login"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
-	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/core/ui"
@@ -77,7 +77,6 @@ type Manager struct {
 	Layout    nginx.Layout
 	Vhosts    site.Vhosts
 	Txn       *txn.Txn
-	Svc       svc.Manager
 	Login     *login.Manager
 	Certbot   *certbot.Manager
 	State     state.Store
@@ -238,21 +237,8 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 		return err
 	}
 
-	if err := os.MkdirAll(unitDir, 0o755); err != nil {
-		return err
-	}
-	vars := map[string]string{"BIN": binPath}
-	for _, unit := range []string{"meow-helper.service", "meow-panel.service"} {
-		body, err := render.FS(templates.FS, "panel/"+unit, vars)
-		if err != nil {
-			return err
-		}
-		if err := sys.WriteFile(filepath.Join(unitDir, unit), []byte(body), 0o644); err != nil {
-			return err
-		}
-	}
-
-	if err := u.Run(ctx, "Reloading systemd", sys.Cmd{Name: "systemctl", Args: []string{"daemon-reload"}}); err != nil {
+	units := panelruntime.Systemd{Root: sys.NewRoot(m.State.Root), Dir: unitDir, Runner: m.Runner}
+	if err := units.Configure(ctx, binPath); err != nil {
 		return err
 	}
 	if m.Distro != nil {
@@ -300,26 +286,9 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 	if m.InstallActivity != nil {
 		m.InstallActivity("Starting panel services")
 	}
-	helperActive := m.Svc.Active(ctx, "meow-helper")
-	panelActive := m.Svc.Active(ctx, "meow-panel")
-	if err := m.Svc.Enable(ctx, "meow-helper"); err != nil {
+	u.Info("Starting panel services and checking readiness")
+	if err := units.Enable(ctx); err != nil {
 		return err
-	}
-	if helperActive {
-		if err := m.Svc.Restart(ctx, "meow-helper"); err != nil {
-			return err
-		}
-	}
-	if err := m.Svc.Enable(ctx, "meow-panel"); err != nil {
-		return err
-	}
-	if panelActive {
-		if _, err := m.Runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"try-restart", hostdb.DatabaseService}}); err != nil {
-			return err
-		}
-		if err := m.Svc.Restart(ctx, "meow-panel"); err != nil {
-			return err
-		}
 	}
 	if m.InstallActivity != nil {
 		switch {

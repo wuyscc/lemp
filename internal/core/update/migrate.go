@@ -12,13 +12,11 @@ import (
 	"strings"
 
 	"meow/internal/core/applog"
-	"meow/internal/core/hostdb"
-	"meow/internal/core/render"
+	"meow/internal/core/panelruntime"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
-	"meow/templates"
 )
 
 const (
@@ -143,7 +141,7 @@ func MigrateServer(ctx context.Context, opts MigrateOptions) (MigrateResult, err
 	}
 
 	if opts.Edition == EditionFull && !res.UnitsRendered && panelUnitsExist(unitDir) {
-		if err := syncPanelUnits(ctx, runner, u, panelBin, unitDir, opts.DryRun, &res); err != nil {
+		if err := syncPanelUnits(ctx, runner, u, opts.Root, panelBin, unitDir, opts.DryRun, &res); err != nil {
 			return res, err
 		}
 	}
@@ -204,15 +202,20 @@ func relocatePanelAndRenderUnits(ctx context.Context, opts MigrateOptions, runne
 		}
 	}
 
-	return syncPanelUnits(ctx, runner, u, panelBin, unitDir, opts.DryRun, res)
+	return syncPanelUnits(ctx, runner, u, opts.Root, panelBin, unitDir, opts.DryRun, res)
 }
 
-func syncPanelUnits(ctx context.Context, runner sys.Runner, u *ui.UI, panelBin, unitDir string, dryRun bool, res *MigrateResult) error {
+func syncPanelUnits(ctx context.Context, runner sys.Runner, u *ui.UI, root, panelBin, unitDir string, dryRun bool, res *MigrateResult) error {
 	if dryRun {
 		u.Info("[dry-run] re-render meow-panel systemd units for %s and restart services", panelBin)
 		return nil
 	}
-	if err := renderAndRestartPanelUnits(ctx, runner, panelBin, unitDir); err != nil {
+	units := panelruntime.Systemd{Root: sys.NewRoot(root), Dir: unitDir, Runner: runner}
+	if err := units.Configure(ctx, panelBin); err != nil {
+		return err
+	}
+	u.Info("Restarting panel services and checking readiness")
+	if err := units.Restart(ctx); err != nil {
 		return err
 	}
 	res.UnitsRendered = true
@@ -227,34 +230,6 @@ func panelUnitsExist(unitDir string) bool {
 		}
 	}
 	return false
-}
-
-func renderAndRestartPanelUnits(ctx context.Context, runner sys.Runner, panelBin, unitDir string) error {
-	if err := os.MkdirAll(unitDir, 0o755); err != nil {
-		return err
-	}
-	vars := map[string]string{"BIN": panelBin}
-	for _, unit := range []string{"meow-helper.service", "meow-panel.service"} {
-		body, err := render.FS(templates.FS, "panel/"+unit, vars)
-		if err != nil {
-			return err
-		}
-		if err := sys.WriteFile(filepath.Join(unitDir, unit), []byte(body), 0o644); err != nil {
-			return err
-		}
-	}
-	if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"daemon-reload"}}); err != nil {
-		return fmt.Errorf("systemctl daemon-reload: %w", err)
-	}
-	if _, err := os.Stat(filepath.Join(unitDir, hostdb.DatabaseService)); err == nil {
-		if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"try-restart", hostdb.DatabaseService}}); err != nil {
-			return fmt.Errorf("restart panel database service: %w", err)
-		}
-	}
-	if _, err := runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"restart", "meow-helper", "meow-panel"}}); err != nil {
-		return fmt.Errorf("systemctl restart meow-helper meow-panel: %w", err)
-	}
-	return nil
 }
 
 func detectPanelState(ctx context.Context, runner sys.Runner, panelBin string) panelState {

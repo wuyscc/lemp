@@ -598,3 +598,25 @@ func TestInstallResumeRejectsUnknownRecordedApp(t *testing.T) {
 		t.Fatalf("resume exited %d without a recovery path\n%s\n%s", code, out, stderr)
 	}
 }
+
+func TestInstallFlagsRejectCoreChoicesOnExistingStack(t *testing.T) {
+	for _, mode := range []string{"--resume", "--extras-only"} {
+		for _, choice := range [][]string{{"--profile", "web"}, {"--db", "none"}, {"--php", "8.3"}} {
+			root := t.TempDir()
+			setupInstalledRoot(t, root)
+			runner := &fakeRunner{}
+			args := append([]string{"install", mode}, choice...)
+			code, out, stderr := runWith(testHost(root, map[string]string{"MEOW_EXTRAS": "certbot"}, false, runner), args...)
+			if code == 0 || !strings.Contains(stderr, choice[0]+" cannot be used with "+mode) || len(runner.calls) != 0 {
+				t.Fatalf("install %v exited %d after %d commands, want a flag error\n%s\n%s", args, code, len(runner.calls), out, stderr)
+			}
+		}
+		// --yes and --panel-domain still apply to the optional apps.
+		root := t.TempDir()
+		setupInstalledRoot(t, root)
+		code, out, stderr := runWith(testHost(root, map[string]string{"MEOW_EXTRAS": "certbot"}, false, &fakeRunner{}), "install", mode, "--dry-run", "--yes", "--panel-domain", "panel.example.com")
+		if code != 0 {
+			t.Fatalf("install %s with --yes and --panel-domain exited %d\n%s\n%s", mode, code, out, stderr)
+		}
+	}
+}

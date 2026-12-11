@@ -39,7 +39,9 @@ A flag that is set wins over its variable.
   --db            MEOW_DB_ENGINE         mariadb, mysql or none
   --php           MEOW_PHP_VERSION       PHP version to install, such as 8.3
                   MEOW_EXTRAS            comma-separated apps: pma, composer, wp, laravel, certbot, panel
-  --panel-domain  MEOW_PANEL_DOMAIN      domain for the control panel`,
+  --panel-domain  MEOW_PANEL_DOMAIN      domain for the control panel
+--profile, --db and --php apply only to a fresh install, not to --resume or
+--extras-only.`,
 		Example: `  meow install
   meow install --dry-run
   meow install --yes --profile web --php 8.3
@@ -794,6 +796,17 @@ func (e *cliEnv) withPresets(presets map[string]string) (restore func()) {
 func installFlagPresets(cmd *cobra.Command) (map[string]string, error) {
 	presets := map[string]string{}
 	flags := cmd.Flags()
+	// The core stack choices mean nothing once the stack exists.
+	for _, mode := range []string{"resume", "extras-only"} {
+		if !flags.Changed(mode) {
+			continue
+		}
+		for _, choice := range []string{"profile", "db", "php"} {
+			if flags.Changed(choice) {
+				return nil, fmt.Errorf("--%s cannot be used with --%s: it only applies to a fresh install", choice, mode)
+			}
+		}
+	}
 	if flags.Changed("yes") {
 		presets["MEOW_YES"] = "0"
 		if yes, _ := flags.GetBool("yes"); yes {

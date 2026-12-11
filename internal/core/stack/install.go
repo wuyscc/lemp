@@ -45,6 +45,7 @@ type InstallProgress struct {
 	Next             string // next milestone when the plan determines it
 	State            InstallProgressState
 	ReadOnly         bool // the milestone only checks existing state
+	DetailShown      bool // the installer displays this activity in its own heading
 }
 
 type InstallProgressState string
@@ -70,16 +71,29 @@ const fail2banPhaseName = "Configuring fail2ban"
 // InstallFinalizePhase marks the last core milestone.
 const InstallFinalizePhase = "finalize"
 
+// Milestones a fresh install and a resumed install each report, in order.
+// Progress output numbers them, so keep these lists in step with install and
+// ResumeInstallWithProgress.
+var (
+	InstallPhases       = []string{"check", "system", "nginx", "database", "php", "checkpoint", "tune", "isolation", "fail2ban", InstallFinalizePhase}
+	ResumeInstallPhases = []string{"resume", "tune", "isolation", "fail2ban", InstallFinalizePhase}
+)
+
 func (p *installProgress) emit(event InstallProgress) {
 	if p.report != nil {
 		p.report(event)
 	} else if p.ui != nil {
+		if event.DetailShown {
+			return
+		}
 		if event.Detail != "" {
 			p.ui.Info("%s", event.Detail)
 		} else if event.State == InstallRunning {
 			p.ui.Title(event.Name)
+		} else if event.State == InstallDone || event.State == InstallPreviewed {
+			p.ui.OK("%s", event.Name)
 		} else {
-			p.ui.Info("[%s] %s", event.State, event.Name)
+			p.ui.Info("%s: %s", event.State, event.Name)
 		}
 	}
 }
@@ -98,6 +112,13 @@ func (p *installProgress) enterPhase(phase InstallProgress) {
 func (p *installProgress) detail(detail string) {
 	event := p.active
 	event.Detail = detail
+	p.emit(event)
+}
+
+func (p *installProgress) installerHeading(detail string) {
+	event := p.active
+	event.Detail = detail
+	event.DetailShown = true
 	p.emit(event)
 }
 
@@ -299,7 +320,7 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress
 	var dbService string
 	switch dbEngine {
 	case "mariadb":
-		progress.detail("Installing MariaDB " + plan.DBVersion)
+		progress.installerHeading("MariaDB " + plan.DBVersion)
 		srv, err := (db.Installer{D: d, S: s.Svc, UI: s.opts.UI, Runner: s.opts.Runner, Creds: s.opts.Creds}).InstallMariaDB(ctx, plan.DBVersion)
 		if err != nil {
 			return state.EnvInput{}, fmt.Errorf("installing MariaDB: %w", err)
@@ -307,7 +328,7 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress
 		dbService = srv.Service
 		s.DB = &srv
 	case "mysql":
-		progress.detail("Installing MySQL " + plan.DBVersion)
+		progress.installerHeading("MySQL " + plan.DBVersion)
 		srv, err := (db.Installer{D: d, S: s.Svc, UI: s.opts.UI, Runner: s.opts.Runner, Creds: s.opts.Creds}).InstallMySQL(ctx, plan.DBVersion)
 		if err != nil {
 			return state.EnvInput{}, fmt.Errorf("installing MySQL: %w", err)
@@ -322,8 +343,9 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress
 	progress.enter("php", "Installing PHP", "Save the recovery checkpoint")
 	phpEntries := make([]state.PHP, 0, len(plan.PHPVersions))
 	for i, ver := range plan.PHPVersions {
-		progress.detail(fmt.Sprintf("PHP %s (%d of %d)", ver, i+1, len(plan.PHPVersions)))
-		if err := s.PHPInstaller().Install(ctx, ver); err != nil {
+		title := fmt.Sprintf("PHP %s (%d of %d)", ver, i+1, len(plan.PHPVersions))
+		progress.installerHeading(title)
+		if err := s.PHPInstaller().InstallWithTitle(ctx, ver, title); err != nil {
 			return state.EnvInput{}, fmt.Errorf("installing PHP %s: %w", ver, err)
 		}
 		phpEntries = append(phpEntries, s.phpEntry(ver))

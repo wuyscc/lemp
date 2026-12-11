@@ -121,7 +121,7 @@ func TestInstallReviewReplaysCompatibleAnswersAfterSectionEdit(t *testing.T) {
 		},
 		ask: func(q ui.Question) ([]string, error) {
 			if q.Name == "" {
-				if q.Default != "cancel" || q.Options[0].Label != "Preview changes" {
+				if q.Default != "apply" || q.Options[0].Label != "Preview changes" {
 					t.Fatalf("unexpected review question: %+v", q)
 				}
 				for _, o := range q.Options {

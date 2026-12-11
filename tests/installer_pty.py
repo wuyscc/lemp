@@ -12,9 +12,12 @@ import os
 from pathlib import Path
 import pty
 import select
+import shlex
+import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import termios
@@ -175,12 +178,14 @@ class SetupTranscript(unittest.TestCase):
         self.assertNotIn(b"\x1b[?1049h", tty.output)
         tty.wait()
 
-    def test_review_defaults_to_cancel_and_keeps_profile_in_scrollback(self):
+    def test_review_defaults_to_install_and_keeps_profile_in_scrollback(self):
         tty = self.start("setup")
         tty.wait_for(b"Choose [1]")
+        mark = len(tty.output)
         tty.send(b"\n")
-        tty.wait_for(b"Choose [2]")
-        tty.send(b"\n")
+        tty.wait_for(b"Choose [1]", mark)
+        self.assertIn(b"1) Install now", tty.output[mark:])
+        tty.send(b"2\n")
         tty.wait_for(b"Installation cancelled")
         self.assertIn(b"What would you like to set up?", tty.output)
         self.assertIn(b"Default PHP for new sites: 8.4", tty.output)
@@ -218,7 +223,7 @@ class SetupTranscript(unittest.TestCase):
         tty.wait_for(b"Default PHP for new sites", start)
         tty.send(b"\n")
         tty.wait_for(b"PHP versions: 8.3, 8.4", start)
-        tty.send(b"\n")
+        tty.send(b"2\n")
         tty.wait_for(b"Installation cancelled")
         self.assertIn(b"Default PHP for new sites: 8.3", tty.output)
         self.assertEqual(tty.output.count(b"Review installation"), 3)
@@ -239,9 +244,40 @@ class SetupTranscript(unittest.TestCase):
         tty.wait_for(b"press Enter to generate")
         tty.send(b"\n")
         tty.wait_for(b"Panel admin: operator (generate and show after setup)")
-        tty.send(b"\n")
+        tty.send(b"2\n")
         tty.wait_for(b"Installation cancelled")
         self.assertNotIn(b"Confirm panel admin password", tty.output)
+        tty.wait()
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and os.geteuid() == 0 and shutil.which("sudo") and shutil.which("script"),
+        "requires root, sudo and util-linux script",
+    )
+    def test_sudo_pipeline_accepts_profile_choice(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        release = Path(work.name)
+        arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(os.uname().machine)
+        if arch is None:
+            self.skipTest("unsupported installer architecture")
+        archive = release / f"meowlemp-cli-linux-{arch}.tar.gz"
+        with tarfile.open(archive, "w:gz") as output:
+            output.add(self.driver, arcname="meow")
+        checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+        archive.with_suffix(".gz.sha256").write_text(f"{checksum}  {archive.name}\n")
+        sudo = shlex.join([
+            "sudo", "-n", f"MEOW_BIN_DIR={release / 'bin'}", f"MEOW_BASE_URL={release.as_uri()}",
+            "MEOW_TEST_INSTALL_TRANSCRIPT=setup", "NO_COLOR=1",
+            "sh", "-s", "--", "-test.run", "^TestInstallTerminalDriver$",
+        ])
+        # script supplies the controlling terminal that sudo uses for its PTY.
+        tty = Terminal(self)
+        tty.start(["script", "-qec", f"cat {shlex.quote(str(ROOT / 'install.sh'))} | {sudo}", "/dev/null"])
+        tty.wait_for(b"Choose [1]")
+        tty.send(b"2\n")
+        tty.wait_for(b"Control panel domain")
+        tty.send(b"\x03")
+        tty.wait_for(b"Installation cancelled")
         tty.wait()
 
     def test_password_input_is_hidden_and_interrupt_restores_echo(self):
@@ -261,7 +297,7 @@ class SetupTranscript(unittest.TestCase):
     def test_inline_progress_reaches_optional_work_and_waits_for_cancel(self):
         tty = self.start("progress")
         tty.wait_for(b"Waiting for the certificate")
-        tty.wait_for(b"[Done] Finalizing the core stack")
+        tty.wait_for(b"Finalizing the core stack\r\n")
         tty.process.send_signal(signal.SIGINT)
         tty.wait_for(b"Worker stopped")
         self.assertIn(b"Finalizing the core stack", tty.output)

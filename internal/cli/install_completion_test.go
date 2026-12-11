@@ -25,9 +25,9 @@ func TestInstallCompletionPutsPanelAccessFirst(t *testing.T) {
 			u := ui.New(ui.Options{Out: &out, Err: &out})
 			panels := []panel.InstallResult{tc.access}
 			showPanelNextSteps(u, panels)
-			u.Summary("meow install finished", installCompletion(stack.InstallResult{}, preparedInstallPlan{}, panels, 0, "meow status", "/tmp/install.log", false)...)
+			u.Summary("Server ready", installCompletion(stack.InstallResult{}, preparedInstallPlan{}, panels, 0, "meow status", "/tmp/install.log", false)...)
 			output := out.String()
-			if first, installed := strings.Index(output, "\n  "+tc.first+"\n"), strings.Index(output, "Web stack"); first < 0 || installed <= first || !strings.Contains(output, "/tmp/install.log") || strings.Count(output, tc.first) != 1 {
+			if first, installed := strings.Index(output, "\n  "+tc.first+"\n"), strings.Index(output, "Server ready"); first < 0 || installed <= first || !strings.Contains(output, "/tmp/install.log") || strings.Count(output, tc.first) != 1 {
 				t.Fatalf("unexpected completion summary:\n%s", output)
 			}
 		})

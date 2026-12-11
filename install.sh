@@ -113,12 +113,17 @@ ok "Installed ${c_bold}${ed:-cli}${c_reset} edition to $BIN"
 record "bootstrap complete"
 cleanup; trap - EXIT
 if [ "${MEOW_NO_EXEC:-}" = "1" ]; then
+  info "Next, set up this server: sudo meow"
   exit 0
 fi
-info "meow is installed. Next, choose what to set up on this server."
 export MEOW_EDITION="${ed:-cli}"
 export MEOW_BOOTSTRAPPED=1
 if [ ! -t 0 ] && ( : <"$TTY" ) 2>/dev/null; then
+  # sudo may start pipeline commands in the background of its PTY. Setting
+  # the existing mode triggers the foreground handoff before meow polls.
+  if [ -t 1 ]; then
+    ( settings=$(stty -g) && stty "$settings" ) <"$TTY" 2>/dev/null || :
+  fi
   exec "$BIN/meow" "$@" <"$TTY"
 fi
 exec "$BIN/meow" "$@"

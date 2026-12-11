@@ -34,9 +34,6 @@ func installCompletion(res stack.InstallResult, plan preparedInstallPlan, panels
 			next = ""
 		}
 	}
-	if !dry {
-		rows = append(rows, "Web stack", "Installed")
-	}
 	return append(rows,
 		"nginx", res.NginxVersion,
 		"Database", plan.databaseLabel(),

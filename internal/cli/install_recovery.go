@@ -71,11 +71,17 @@ func (s installRunStatus) show(u *ui.UI, run installProgressResult, dry bool) {
 		if stoppedAt == "" {
 			stoppedAt = "Installing " + stack.ExtraLabel(failedExtra.name)
 		}
+		if run.extras.resumable {
+			next = "Fix the reported issue, then run sudo meow install --resume"
+			break
+		}
 		assignments := "MEOW_EXTRAS=" + failedExtra.name
 		if failedExtra.domain != "" {
 			assignments += " MEOW_" + strings.ToUpper(failedExtra.name) + "_DOMAIN=" + failedExtra.domain
 		}
 		next = "sudo env " + assignments + " meow install --extras-only"
+	case run.coreComplete && len(pending) > 0 && run.extras.resumable:
+		next = "sudo meow install --resume"
 	case run.coreComplete && len(pending) > 0:
 		next = "sudo meow install --extras-only"
 	case run.coreComplete:
@@ -99,9 +105,9 @@ func (s installRunStatus) show(u *ui.UI, run installProgressResult, dry bool) {
 		"Still pending", strings.Join(pending, ", "), "Next step", next, "Install log", u.LogPath())
 }
 
-func (e *cliEnv) runInstallExecution(title string, work func(context.Context, func(stack.InstallProgress)) installProgressResult) installProgressResult {
+func (e *cliEnv) runInstallExecution(title string, total int, work func(context.Context, func(stack.InstallProgress)) installProgressResult) installProgressResult {
 	var status installRunStatus
-	finished := e.runInstallProgress(title, func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
+	finished := e.runInstallProgress(title, total, func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
 		return work(ctx, func(event stack.InstallProgress) {
 			status.observe(event)
 			report(event)

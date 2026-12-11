@@ -64,6 +64,17 @@ func TestInstallRecoveryShowsOnlySafeNextSteps(t *testing.T) {
 			omit:   "--resume",
 		},
 		{
+			name:         "recorded optional setup failure",
+			coreComplete: true,
+			events: []progress{
+				{ID: "extra:panel", Name: "Installing Control panel for panel.example.com", State: stack.InstallFailed},
+			},
+			extras: installExtrasResult{pending: []string{"WordPress"}, resumable: true},
+			err:    &installExtraFailure{name: "panel", domain: "panel.example.com", cause: errors.New("panel setup failed")},
+			want:   []string{"Still pending", "WordPress", "then run sudo meow install --resume"},
+			omit:   "MEOW_PANEL_DOMAIN",
+		},
+		{
 			name:         "interruption between optional choices",
 			coreComplete: true,
 			events: []progress{

@@ -63,13 +63,18 @@ type Installer struct {
 // Install adds the repo, installs PHP and PHP-FPM, points the pool at nginx,
 // writes the install ini layer, tests the configuration and (re)starts FPM.
 func (i Installer) Install(ctx context.Context, ver string) error {
+	return i.InstallWithTitle(ctx, ver, "PHP "+ver)
+}
+
+// InstallWithTitle installs PHP-FPM under the supplied transcript heading.
+func (i Installer) InstallWithTitle(ctx context.Context, ver, title string) error {
 	if !versionRe.MatchString(ver) {
 		return fmt.Errorf("Bad PHP version: %s (expected like 8.3)", ver)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	i.UI.Title("PHP " + ver)
+	i.UI.Title(title)
 	if err := i.D.PHPRepo(ctx); err != nil {
 		return fmt.Errorf("php repo: %w", err)
 	}

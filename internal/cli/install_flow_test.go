@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -29,7 +30,7 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 		}},
 		{name: "correct invalid domain", input: "2\ninvalid domain\npanel.example.com\n2\n\n\n2\n", want: "enter a valid domain"},
 		{name: "wordpress requires database", input: "1\n", want: "wordpress requires", env: map[string]string{"MEOW_EXTRAS": "wp"}},
-		{name: "preview panel", input: "2\npanel.example.com\n1\nadmin@example.com\n\n\n1\n", want: "Would install panel on panel.example.com", dry: true},
+		{name: "preview panel", input: "2\npanel.example.com\n1\nadmin@example.com\n\n\n1\n", want: "Would install Control panel on panel.example.com", dry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -86,8 +87,9 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 				got := out.String()
 				review := strings.Index(got, "Review installation")
 				domain := strings.Index(got, "Control panel on panel.example.com")
+				summary := strings.Index(got, "Stack and system changes")
 				confirm := strings.Index(got, "Apply this install plan")
-				if err != nil || review < 0 || domain <= review || confirm <= domain || !strings.Contains(got, tc.want) {
+				if err != nil || review < 0 || domain <= review || summary <= domain || confirm <= summary || !strings.Contains(got, tc.want) {
 					t.Fatalf("expected complete plan before confirmation, err=%v\n%s", err, got)
 				}
 				basic := strings.Index(got, "Panel Basic Auth: gate (use supplied password)")
@@ -251,18 +253,34 @@ func TestInstallExtrasKeepsOrderAndReportsRemainingChoices(t *testing.T) {
 			}
 			code, out, stderr := runWith(host, args...)
 			if dry {
-				if code != 0 || installCalls != 0 || strings.Count(out, "Would install certbot") != 2 ||
-					!strings.Contains(out, "Would install composer") {
+				if code != 0 || installCalls != 0 || strings.Count(out, "Would install Certbot") != 2 ||
+					!strings.Contains(out, "Would install Composer") {
 					t.Fatalf("preview made %d install calls and exited %d\n%s\n%s", installCalls, code, out, stderr)
 				}
 				return
 			}
-			if code == 0 || installCalls != 2 || strings.Count(out, "[Running] Installing Certbot") != 2 ||
-				strings.Count(out, "[Done] Installing Certbot") != 1 || !strings.Contains(out, "[Failed] Installing Certbot") ||
+			if code == 0 || installCalls != 2 || strings.Count(out, "] Installing Certbot\n") != 2 ||
+				strings.Count(out, "+ Installing Certbot") != 1 || !strings.Contains(out, "Failed: Installing Certbot") ||
 				!strings.Contains(out, "Core stack installed, Certbot") || !strings.Contains(out, "Still pending") ||
 				!strings.Contains(out, "Composer") || strings.Contains(out, "Installing Composer") ||
-				!strings.Contains(out, "sudo env MEOW_EXTRAS=certbot meow install --extras-only") {
+				!strings.Contains(out, "sudo meow install --resume") {
 				t.Fatalf("install made %d install calls and exited %d\n%s\n%s", installCalls, code, out, stderr)
+			}
+			pending, err := (state.Store{Root: root}).LoadPendingApps()
+			if err != nil || !slices.Equal(pending, []state.PendingApp{{Name: "certbot"}, {Name: "composer"}}) {
+				t.Fatalf("pending apps = %v, %v", pending, err)
+			}
+			code, out, stderr = runWith(host, "install", "--resume")
+			if code != 0 || installCalls != 3 || !strings.Contains(out, "Continuing with optional apps: Certbot, Composer") ||
+				!strings.Contains(out, "Optional apps installed") {
+				t.Fatalf("resume made %d install calls and exited %d\n%s\n%s", installCalls, code, out, stderr)
+			}
+			if pending, err := (state.Store{Root: root}).LoadPendingApps(); err != nil || pending != nil {
+				t.Fatalf("pending apps after resume = %v, %v", pending, err)
+			}
+			code, out, _ = runWith(host, "install", "--resume")
+			if code != 0 || !strings.Contains(out, "Nothing to resume") {
+				t.Fatalf("second resume exited %d\n%s", code, out)
 			}
 		})
 	}

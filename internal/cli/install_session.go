@@ -183,7 +183,7 @@ func (r *installReview) reviewQuestion(plan preparedInstallPlan, answers map[ins
 	if r.dns.canRefresh(plan) {
 		options = append(options, ui.Option{Value: "dns", Label: "Recheck DNS"})
 	}
-	return ui.Question{Text: installApprovalQuestion, Default: "cancel", Options: options}
+	return ui.Question{Text: installApprovalQuestion, Default: "apply", Options: options}
 }
 
 // installPanelDNS holds read-only observations for one installer session, so
@@ -324,6 +324,9 @@ func (e *cliEnv) installPlain(title string, upgrade bool) (preparedInstallPlan, 
 			var transcript bytes.Buffer
 			plan.review(ui.New(ui.Options{Out: &transcript, Err: &transcript}))
 			fmt.Fprintln(e.ui.Stdout(), strings.TrimRight(transcript.String(), "\n"))
+			if !e.dry {
+				fmt.Fprintln(e.ui.Stdout(), "\nNothing on this server has changed yet.")
+			}
 		},
 		prepare: func(present func(ui.Question) ([]string, error), edits installSections) (preparedInstallPlan, error) {
 			prompter := *e.prompter

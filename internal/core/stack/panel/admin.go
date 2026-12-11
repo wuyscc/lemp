@@ -67,18 +67,21 @@ func (m *Manager) showAdminSetup(setup adminSetup) error {
 	if setup.Password == "" {
 		return nil
 	}
-	u.Info("At your first sign-in, the panel will ask you to set a new password.")
+	firstSignIn := "At your first sign-in, the panel will ask you to set a new password."
 	terminal, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
 	if err != nil {
 		u.Info("Initial panel credentials are stored in %s", setup.credentialFile)
+		u.Info("%s", firstSignIn)
 		return nil
 	}
 	_, showErr := fmt.Fprintf(terminal, "  Generated panel admin password: %s\n", setup.Password)
 	closeErr := terminal.Close()
 	if err := errors.Join(showErr, closeErr); err != nil {
 		u.Info("Initial panel credentials are stored in %s", setup.credentialFile)
+		u.Info("%s", firstSignIn)
 		return nil
 	}
+	u.Info("This password is shown only once. %s", firstSignIn)
 	if err := os.Remove(setup.credentialFile); err != nil {
 		return fmt.Errorf("removing the temporary panel credentials at %s: %w", setup.credentialFile, err)
 	}

@@ -72,7 +72,7 @@ func TestInstallTerminalDriver(t *testing.T) {
 		}
 		fmt.Fprintln(os.Stdout, "Password entry cancelled")
 	case "progress":
-		finished := env.runInstallProgress("Setting up this server", func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
+		finished := env.runInstallProgress("Setting up this server", 0, func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
 			report(stack.InstallProgress{ID: "core", Name: "Finalizing the core stack", State: stack.InstallDone})
 			report(stack.InstallProgress{ID: "extra:panel", Name: "Installing the control panel", Next: "Install Certbot", State: stack.InstallRunning})
 			env.ui.Info("Starting panel services")

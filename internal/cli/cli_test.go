@@ -637,8 +637,11 @@ func TestInstallPlanSummaryDurationAndNoExtras(t *testing.T) {
 	if planIdx < 0 || phpIdx <= planIdx || step1Idx <= phpIdx {
 		t.Errorf("expected the review and PHP selection before Preparing the system:\n%s", out)
 	}
-	if !strings.Contains(out, "No extras selected") {
-		t.Errorf("expected 'No extras selected' in output:\n%s", out)
+	if !strings.Contains(out, "[1/10] Checking the server") || !strings.Contains(out, "[10/10] Finalizing the core stack") {
+		t.Errorf("expected numbered milestones in output:\n%s", out)
+	}
+	if !strings.Contains(out, "No optional apps selected") {
+		t.Errorf("expected 'No optional apps selected' in output:\n%s", out)
 	}
 	if !strings.Contains(out, "Duration") {
 		t.Errorf("expected 'Duration' in summary:\n%s", out)
@@ -699,6 +702,11 @@ func TestInstallMainlineAndExtraPHP(t *testing.T) {
 	}
 	if !strings.Contains(out, "nginx: mainline") || !strings.Contains(out, "PHP versions: 8.3, 8.4") {
 		t.Errorf("expected mainline + multi-PHP plan in output:\n%s", out)
+	}
+	for _, heading := range []string{"PHP 8.3 (1 of 2)", "PHP 8.4 (2 of 2)"} {
+		if strings.Count(out, heading) != 1 || !strings.Contains(out, "\n"+heading+"\n") {
+			t.Errorf("expected a single PHP heading %q in output:\n%s", heading, out)
+		}
 	}
 	if captured == nil || captured.stack.Env == nil || len(captured.stack.Env.PHP) != 2 {
 		t.Fatalf("expected 2 PHP entries in Env, got %+v", captured)

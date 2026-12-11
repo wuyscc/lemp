@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"meow/internal/core/stack/php"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/stack/wp"
+	"meow/internal/core/state"
 	"meow/internal/core/ui"
 	"meow/internal/core/versions"
 )
@@ -51,13 +53,14 @@ func newInstallCmd(h Host) *cobra.Command {
 }
 
 func (e *cliEnv) runWelcome() error {
+	// install.sh has just announced the install, so go straight to the setup.
+	if e.getenv("MEOW_BOOTSTRAPPED") == "1" && e.isTTY() && e.getenv("MEOW_START_INSTALL") == "" {
+		return e.runInstallInteractive(false)
+	}
 	e.ui.Title("meow " + buildinfo.Version + " is ready")
 	if e.getenv("MEOW_YES") != "1" && !e.isTTY() && e.getenv("MEOW_START_INSTALL") == "" {
 		e.ui.Info("Next: meow install     (all commands: meow help)")
 		return nil
-	}
-	if e.getenv("MEOW_BOOTSTRAPPED") == "1" && e.isTTY() && e.getenv("MEOW_START_INSTALL") == "" {
-		return e.runInstallInteractive(false)
 	}
 	e.prompter.Keyboard = e.isTTY()
 	yes, err := e.prompter.Confirm("START_INSTALL", "Set up this server now?")
@@ -96,8 +99,11 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 		return err
 	}
 
+	if !e.dry {
+		e.savePendingApps(plan.extras)
+	}
 	start := time.Now()
-	finished := e.runInstallExecution("Setting up this server", func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
+	finished := e.runInstallExecution("Setting up this server", len(stack.InstallPhases)+extrasMilestones(plan.extras, e.dry), func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
 		var run installProgressResult
 		run.result, run.err = e.stack.InstallFreshWithProgress(ctx, plan.core, func(event stack.InstallProgress) {
 			if event.ID == stack.InstallFinalizePhase && event.State == stack.InstallRunning && len(plan.extras) > 0 {
@@ -125,12 +131,7 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 	}
 	res := finished.result
 
-	if !e.dry {
-		if active, _, err := e.stack.Distro.FirewallStatus(e.ctx); err == nil && !active {
-			e.ui.Info("To enable the firewall later, run sudo meow security harden")
-		}
-	}
-	title := "meow install finished"
+	title := "Server ready"
 	if e.dry {
 		title = "Install preview complete"
 	}
@@ -139,6 +140,11 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 		next += " --db"
 	}
 	e.ui.Summary(title, installCompletion(res, plan, finished.extras.panels, time.Since(start), next, e.ui.LogPath(), e.dry)...)
+	if !e.dry {
+		if active, _, err := e.stack.Distro.FirewallStatus(e.ctx); err == nil && !active {
+			e.ui.Info("The firewall is off. Turn it on with: sudo meow security harden")
+		}
+	}
 	if handoffErr != nil {
 		return fmt.Errorf("setup finished; panel credential handoff needs attention: %w", handoffErr)
 	}
@@ -331,7 +337,7 @@ func (e *cliEnv) selectInstallExtras(profile string, choose, hasDB bool) ([]stri
 		enabled := slices.Contains(selected, name) || !chosenApps && name == "panel" && profile == "panel"
 		if e.getenv("MEOW_"+key) != "" {
 			var err error
-			enabled, err = e.prompter.AskYN(key, "Install "+name+"?", enabled)
+			enabled, err = e.prompter.AskYN(key, "Install "+stack.ExtraLabel(name)+"?", enabled)
 			if err != nil {
 				return nil, err
 			}
@@ -366,7 +372,8 @@ func (p preparedInstallPlan) databaseLabel() string {
 
 func (p preparedInstallPlan) review(u *ui.UI) {
 	u.Title("Review installation")
-	u.Title("Stack")
+	p.extras.review(u)
+	u.Title("Stack and system changes")
 	u.Info("nginx: %s", p.core.NginxTrack)
 	database := p.databaseLabel()
 	if database == "" {
@@ -380,7 +387,6 @@ func (p preparedInstallPlan) review(u *ui.UI) {
 	if p.phpNotice != "" {
 		u.Info("%s", p.phpNotice)
 	}
-	u.Title("System changes")
 	role := map[string]string{"web": "Mostly websites", "shared": "Websites and database together", "db": "Database-heavy"}[p.core.TuneRole]
 	if role == "" {
 		role = p.core.TuneRole
@@ -391,7 +397,6 @@ func (p preparedInstallPlan) review(u *ui.UI) {
 	} else {
 		u.Info("OS package upgrades: skip")
 	}
-	p.extras.review(u)
 }
 
 type preparedInstallExtra struct {
@@ -502,14 +507,32 @@ func (e *cliEnv) installExtrasOnly() error {
 			return err
 		}
 	}
-	finished := e.runInstallExecution("Setting up optional apps", func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
+	finished := e.runInstallExecution("Setting up optional apps", extrasMilestones(plan, e.dry), func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
 		extras, err := e.runInstallExtras(ctx, plan, phpVersion, report, false)
 		return installProgressResult{coreComplete: true, extras: extras, err: err}
 	})
 	if finished.err != nil {
 		return fmt.Errorf("core stack installed; optional setup stopped: %w", finished.err)
 	}
+	if len(plan) == 0 {
+		return nil
+	}
+	showPanelNextSteps(e.ui, finished.extras.panels)
+	title, installed := "Optional apps installed", strings.Join(finished.extras.completed, ", ")
+	if e.dry {
+		title, installed = "Optional apps preview complete", ""
+	}
+	e.ui.Summary(title, "Installed", installed, "Status", "meow status", "Log", e.ui.LogPath())
 	return nil
+}
+
+// extrasMilestones counts the optional apps that report progress; previews
+// only list them.
+func extrasMilestones(plan preparedInstallExtras, dry bool) int {
+	if dry {
+		return 0
+	}
+	return len(plan)
 }
 
 type installExtrasResult struct {
@@ -517,6 +540,27 @@ type installExtrasResult struct {
 	pending   []string
 	panels    []panel.InstallResult
 	handoffs  []func() error
+	// resumable reports that the unfinished apps are recorded for --resume.
+	resumable bool
+}
+
+func pendingAppRecords(plan preparedInstallExtras) []state.PendingApp {
+	apps := make([]state.PendingApp, 0, len(plan))
+	for _, extra := range plan {
+		apps = append(apps, state.PendingApp{Name: extra.name, Domain: extra.domain()})
+	}
+	return apps
+}
+
+// savePendingApps records the optional apps still to install so that
+// `meow install --resume` can continue them. A failed write only costs the
+// shorter recovery command, so it is reported and the install goes on.
+func (e *cliEnv) savePendingApps(plan preparedInstallExtras) bool {
+	if err := e.state.WritePendingApps(pendingAppRecords(plan)); err != nil {
+		e.ui.Warn("%v", err)
+		return false
+	}
+	return true
 }
 
 type installExtraFailure struct {
@@ -526,9 +570,9 @@ type installExtraFailure struct {
 
 func (f *installExtraFailure) Error() string {
 	if f.domain != "" {
-		return fmt.Sprintf("install extra %s for %s: %v", f.name, f.domain, f.cause)
+		return fmt.Sprintf("installing %s for %s: %v", stack.ExtraLabel(f.name), f.domain, f.cause)
 	}
-	return fmt.Sprintf("install extra %s: %v", f.name, f.cause)
+	return fmt.Sprintf("installing %s: %v", stack.ExtraLabel(f.name), f.cause)
 }
 
 func (f *installExtraFailure) Unwrap() error { return f.cause }
@@ -536,15 +580,15 @@ func (f *installExtraFailure) Unwrap() error { return f.cause }
 func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtras, phpVersion string, report func(stack.InstallProgress), deferHandoff bool) (installExtrasResult, error) {
 	var result installExtrasResult
 	if len(plan) == 0 {
-		e.ui.Info("No extras selected")
+		e.ui.Info("No optional apps selected")
 		return result, nil
 	}
 	if e.dry {
 		for _, extra := range plan {
 			if domain := extra.domain(); domain != "" {
-				e.ui.Info("Would install %s on %s", extra.name, domain)
+				e.ui.Info("Would install %s on %s", stack.ExtraLabel(extra.name), domain)
 			} else {
-				e.ui.Info("Would install %s", extra.name)
+				e.ui.Info("Would install %s", stack.ExtraLabel(extra.name))
 			}
 		}
 		return result, nil
@@ -552,7 +596,8 @@ func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtra
 	for _, extra := range plan {
 		result.pending = append(result.pending, stack.ExtraLabel(extra.name))
 	}
-	for _, extra := range plan {
+	result.resumable = e.savePendingApps(plan)
+	for i, extra := range plan {
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
@@ -600,6 +645,7 @@ func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtra
 		result.completed = append(result.completed, label)
 		event.State = stack.InstallDone
 		report(event)
+		result.resumable = e.savePendingApps(plan[i+1:]) && result.resumable
 	}
 	return result, nil
 }
@@ -628,8 +674,21 @@ func (extra preparedInstallExtra) install(ctx context.Context, s *stack.Stack, p
 	}
 }
 
+// resumeInstall finishes an interrupted core install from its checkpoint and
+// then any optional apps that setup recorded as still pending.
 func (e *cliEnv) resumeInstall() error {
-	finished := e.runInstallExecution("Resuming server setup", func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
+	if _, err := os.Lstat(e.state.File()); err == nil {
+		apps, err := e.state.LoadPendingApps()
+		if err != nil {
+			return err
+		}
+		if len(apps) == 0 {
+			e.ui.Info("Nothing to resume: this server is set up. Add optional apps with sudo meow install --extras-only")
+			return nil
+		}
+		return e.resumePendingApps(apps)
+	}
+	finished := e.runInstallExecution("Resuming server setup", len(stack.ResumeInstallPhases), func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
 		res, err := e.stack.ResumeInstallWithProgress(ctx, report)
 		return installProgressResult{result: res, err: err}
 	})
@@ -637,13 +696,60 @@ func (e *cliEnv) resumeInstall() error {
 	if err != nil {
 		return err
 	}
+	apps, appsErr := e.state.LoadPendingApps()
+	if appsErr != nil {
+		e.ui.Warn("%v", appsErr)
+	}
 	if e.dry {
 		e.ui.Info("Resume preview complete")
+		if len(apps) > 0 {
+			e.ui.Info("Then continue with optional apps: %s", pendingAppLabels(apps))
+		}
 		return nil
 	}
+	if len(apps) > 0 {
+		e.ui.OK("Core install complete (PHP %s)", strings.Join(res.PHPVersions, ", "))
+		return e.resumePendingApps(apps)
+	}
 	e.ui.Summary("Core install complete", "PHP", strings.Join(res.PHPVersions, ", "),
-		"Optional setup", "sudo meow install --extras-only", "Status", "meow status", "Log", e.ui.LogPath())
+		"Add optional apps", "sudo meow install --extras-only", "Status", "meow status", "Log", e.ui.LogPath())
 	return nil
+}
+
+func pendingAppLabels(apps []state.PendingApp) string {
+	labels := make([]string, 0, len(apps))
+	for _, app := range apps {
+		labels = append(labels, stack.ExtraLabel(app.Name))
+	}
+	return strings.Join(labels, ", ")
+}
+
+// resumePendingApps installs the recorded apps by answering the app and domain
+// questions from the record. Other answers, such as passwords, are asked again.
+func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
+	presets := map[string]string{}
+	names := make([]string, 0, len(apps))
+	for _, app := range apps {
+		if !slices.Contains(stack.AllExtras, app.Name) {
+			return fmt.Errorf("the pending optional apps record names an unknown app %q", app.Name)
+		}
+		names = append(names, app.Name)
+		if app.Domain != "" {
+			presets["MEOW_"+strings.ToUpper(app.Name)+"_DOMAIN"] = app.Domain
+		}
+	}
+	presets["MEOW_EXTRAS"] = strings.Join(names, ",")
+	getenv, promptEnv := e.getenv, e.prompter.Getenv
+	defer func() { e.getenv, e.prompter.Getenv = getenv, promptEnv }()
+	overlay := func(key string) string {
+		if value, ok := presets[key]; ok {
+			return value
+		}
+		return getenv(key)
+	}
+	e.getenv, e.prompter.Getenv = overlay, overlay
+	e.ui.Info("Continuing with optional apps: %s", pendingAppLabels(apps))
+	return e.installExtrasOnly()
 }
 
 type installPHPSelection struct {

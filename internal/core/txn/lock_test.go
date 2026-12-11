@@ -160,13 +160,27 @@ func TestDryRunTakesNoLock(t *testing.T) {
 	root := t.TempDir()
 	h := &fakeHost{}
 	u := ui.New(ui.Options{DryRun: true, Runner: sys.NewFake()})
-	tx := New(sys.NewFake(), u, h, h).WithLock(root)
+	tx := New(sys.NewFake(), u, h, h).WithLock(root).WithDryRun(true)
 	if err := tx.Begin(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
 	if configBusy(t, root) {
 		t.Fatal("a dry run took the config lock")
+	}
+}
+
+func TestDryRunIsSetOnTheTxnNotReadFromTheUI(t *testing.T) {
+	root := t.TempDir()
+	h := &fakeHost{}
+	u := ui.New(ui.Options{DryRun: true, Runner: sys.NewFake()})
+	tx := New(sys.NewFake(), u, h, h).WithLock(root)
+	if err := tx.Begin(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if !configBusy(t, root) {
+		t.Fatal("a Txn without WithDryRun skipped the config lock because its UI is in dry-run mode")
 	}
 }
 

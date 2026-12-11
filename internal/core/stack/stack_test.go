@@ -230,3 +230,18 @@ func TestStackTxnTakesTheConfigLock(t *testing.T) {
 		t.Fatalf("Begin while the config lock is held = %v, want busy naming the holder", err)
 	}
 }
+
+func TestStackDryRunTxnTakesNoConfigLock(t *testing.T) {
+	root := t.TempDir()
+	stk := New(Options{Root: root, DryRun: true})
+	_, release, err := hostlock.Acquire(context.Background(), hostlock.Config(root), hostlock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	tx := stk.Txn()
+	if err := tx.Begin(context.Background()); err != nil {
+		t.Fatalf("dry-run Begin while the config lock is held = %v, want no lock taken", err)
+	}
+	_ = tx.Rollback()
+}

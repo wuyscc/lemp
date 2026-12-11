@@ -104,6 +104,7 @@ type Txn struct {
 	undos    []func() error
 	lock     *hostlock.Spec
 	lockWait func(context.Context) time.Duration
+	dryRun   bool
 	release  func()
 }
 
@@ -119,7 +120,7 @@ const DefaultLockWait = 2 * time.Minute
 // WithLock makes t hold root's nginx/PHP configuration lock from Begin or
 // Transact until the change ends: on commit, rollback, a rejected check, a
 // failed reload or a transaction with no change. A passing Check keeps it.
-// Dry runs take no lock.
+// A dry run (WithDryRun) takes no lock.
 func (t *Txn) WithLock(root string) *Txn {
 	spec := hostlock.Config(root)
 	t.lock = &spec
@@ -133,15 +134,22 @@ func (t *Txn) WithLockWait(wait func(context.Context) time.Duration) *Txn {
 	return t
 }
 
+// WithDryRun marks t as part of a dry run, which takes no configuration lock.
+// The UI's DrySkip still decides which service actions are skipped.
+func (t *Txn) WithDryRun(dry bool) *Txn {
+	t.dryRun = dry
+	return t
+}
+
 // Locking reports whether t takes the configuration lock.
 func (t *Txn) Locking() bool { return t.lock != nil }
 
 // Lock takes the configuration lock for work that must stay under it around a
 // transaction, such as restarting services after a rollback. Begin and
-// Transact re-enter it when given the returned ctx. Without WithLock, or in a
-// dry run, it returns ctx and a no-op release.
+// Transact re-enter it when given the returned ctx. Without WithLock, or with
+// WithDryRun(true), it returns ctx and a no-op release.
 func (t *Txn) Lock(ctx context.Context) (context.Context, func(), error) {
-	if t.lock == nil || t.dryRun() {
+	if t.lock == nil || t.dryRun {
 		return ctx, func() {}, nil
 	}
 	wait := DefaultLockWait
@@ -156,11 +164,6 @@ func (t *Txn) onWait(h hostlock.Holder, _ time.Duration) {
 		return
 	}
 	t.ui.Info("%s", hostlock.WaitingMessage(t.lock.Label, h))
-}
-
-func (t *Txn) dryRun() bool {
-	d, ok := t.ui.(interface{ DryRun() bool })
-	return ok && d.DryRun()
 }
 
 // acquire takes the configuration lock for a change that is opening.

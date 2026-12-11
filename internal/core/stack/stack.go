@@ -230,13 +230,14 @@ func (s *Stack) PHPInstaller() php.Installer {
 }
 
 // Txn returns a transaction manager for nginx and PHP config edits. Each
-// change holds the host's configuration lock, waiting up to two minutes.
+// change holds the host's configuration lock, waiting up to two minutes; a
+// dry run takes no lock.
 func (s *Stack) Txn() *txn.Txn {
 	var u txn.UI
 	if s.opts.UI != nil {
 		u = s.opts.UI
 	}
-	return txn.New(s.opts.Runner, u, s.Distro, s.Svc).WithLock(s.opts.Root)
+	return txn.New(s.opts.Runner, u, s.Distro, s.Svc).WithLock(s.opts.Root).WithDryRun(s.opts.DryRun)
 }
 
 // PHPIni returns a PHP ini editor.

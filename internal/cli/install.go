@@ -26,8 +26,22 @@ const installVersionLookupTimeout = 45 * time.Second
 
 func newInstallCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "install",
-		Short:   "install nginx, a database (MariaDB or MySQL) and PHP-FPM",
+		Use:   "install",
+		Short: "set up nginx, a database, PHP and optional apps",
+		Long: `Install nginx, MariaDB or MySQL, PHP-FPM and any optional apps you pick,
+then size them for this server. Run it with sudo on a fresh server; it asks a
+few questions and shows the plan before it changes anything.
+
+For an unattended install, set these variables:
+  MEOW_YES=1               accept the default answer to every question
+  MEOW_INSTALL_PROFILE     web, panel or custom
+  MEOW_DB_ENGINE           mariadb, mysql or none
+  MEOW_PHP_VERSION         PHP version to install, such as 8.3
+  MEOW_EXTRAS              comma-separated apps: pma, composer, wp, laravel, certbot, panel
+  MEOW_PANEL_DOMAIN        domain for the control panel`,
+		Example: `  meow install
+  meow install --dry-run
+  meow install --resume`,
 		GroupID: groupSetup,
 		Args:    cobra.NoArgs,
 	}

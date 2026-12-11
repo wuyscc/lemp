@@ -17,7 +17,7 @@ import (
 func newDashboardCmd(h Host) *cobra.Command {
 	return &cobra.Command{
 		Use:     "tui",
-		Short:   "print read-only server status",
+		Short:   "print a short server status summary",
 		Hidden:  true,
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,

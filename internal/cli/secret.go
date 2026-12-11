@@ -13,13 +13,14 @@ import (
 func newSecretCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "secret",
-		Short:   "list | show | rotate | export   manage stored credentials",
+		Short:   "view and rotate stored credentials",
 		GroupID: groupInfo,
 	}
 
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "list stored credential names",
+		Long:  "Print the name of every credential meow has stored, one per line, without values. Run it with sudo.",
 		Args:  cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			names, err := e.creds.List()
@@ -34,9 +35,11 @@ func newSecretCmd(h Host) *cobra.Command {
 	}
 
 	show := &cobra.Command{
-		Use:   "show NAME",
-		Short: "print the value of one credential",
-		Args:  cobra.ExactArgs(1),
+		Use:     "show NAME",
+		Short:   "print the value of one credential",
+		Long:    "Print the stored value of credential NAME. Run it with sudo; find names with meow secret list.",
+		Example: `  meow secret show example_db_password`,
+		Args:    cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			val, ok, err := e.creds.Get(args[0])
 			if err != nil {
@@ -53,7 +56,12 @@ func newSecretCmd(h Host) *cobra.Command {
 	rotate := &cobra.Command{
 		Use:   "rotate NAME",
 		Short: "rotate a database user or basic-auth credential",
-		Args:  cobra.ExactArgs(1),
+		Long: `Generate a new password for credential NAME, apply it to the database user or
+basic-auth login, store it and print it. NAME ends in _db_password or
+_htpasswd_password, or is the part before that suffix. Run it with sudo.`,
+		Example: `  meow secret rotate example_db_password
+  meow secret rotate pma`,
+		Args: cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			return e.rotateSecret(args[0])
 		}),
@@ -61,8 +69,10 @@ func newSecretCmd(h Host) *cobra.Command {
 
 	export := &cobra.Command{
 		Use:   "export",
-		Short: "export all credentials as NAME=VALUE (requires a TTY)",
-		Args:  cobra.NoArgs,
+		Short: "print all credentials as NAME=VALUE lines",
+		Long: `Print every stored credential as NAME=VALUE. It refuses to write to a pipe or
+file, so run it with sudo in an interactive terminal.`,
+		Args: cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if !e.isTTY() {
 				return errors.New("secret export: refusing to write secrets to non-TTY stdout")

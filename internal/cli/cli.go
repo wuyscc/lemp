@@ -31,8 +31,11 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 func NewRootWith(stdout, stderr io.Writer, host Host) *cobra.Command {
 	h := host.withDefaults()
 	root := &cobra.Command{
-		Use:           "meow",
-		Short:         "meow - LEMP stack manager (Ubuntu, Debian, Rocky/Alma)",
+		Use:   "meow",
+		Short: "set up and manage a LEMP web server",
+		Long: `meow installs and manages nginx, MariaDB or MySQL, and PHP-FPM on Ubuntu,
+Debian, Rocky Linux and AlmaLinux. Run it with no command to see server
+status, or to start setup on a server that meow has not set up yet.`,
 		Version:       buildinfo.Version,
 		SilenceErrors: true,
 		SilenceUsage:  true,
@@ -89,7 +92,7 @@ func NewRootWith(stdout, stderr io.Writer, host Host) *cobra.Command {
 
 	root.AddCommand(&cobra.Command{
 		Use:     "version",
-		Short:   "print the installed version",
+		Short:   "print the installed meow version",
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -108,8 +111,13 @@ func NewRootWith(stdout, stderr io.Writer, host Host) *cobra.Command {
 
 func newCompletionCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:       "completion [bash|zsh|fish|powershell]",
-		Short:     "generate shell completion script",
+		Use:   "completion [bash|zsh|fish|powershell]",
+		Short: "print a shell completion script",
+		Long: `Print a completion script for bash, zsh, fish or PowerShell to stdout.
+Load it from your shell's startup file to complete meow commands and flags.`,
+		Example: `  meow completion bash > /etc/bash_completion.d/meow
+  meow completion zsh > "${fpath[1]}/_meow"
+  meow completion fish > ~/.config/fish/completions/meow.fish`,
 		GroupID:   groupInfo,
 		ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
 		Args:      cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),

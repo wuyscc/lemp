@@ -10,8 +10,13 @@ import (
 
 func newTuneCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "tune",
-		Short:   "size DB, PHP-FPM and nginx for this server's RAM/CPU",
+		Use:   "tune",
+		Short: "size the database, PHP-FPM and nginx for this server",
+		Long: `Rewrite database, PHP-FPM and nginx settings to fit this server's memory and
+CPU count, then restart or reload each service to apply them. Run it with
+sudo after you resize the server; use --show to see the sizing first.`,
+		Example: `  meow tune --show
+  meow tune`,
 		GroupID: groupSetup,
 		Args:    cobra.NoArgs,
 	}

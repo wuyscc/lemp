@@ -51,8 +51,14 @@ type versionsJSON struct {
 
 func newVersionsCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "versions",
-		Short:   "list installable versions with LTS/EOL status",
+		Use:   "versions",
+		Short: "list installable database and PHP versions",
+		Long: `List the MariaDB, MySQL and PHP versions this server can install, with LTS
+and end-of-life status. Results are cached; use --refresh to check the
+upstream and vendor repositories again. Run it with sudo.`,
+		Example: `  meow versions
+  meow versions --refresh
+  meow versions --json`,
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
 	}
@@ -108,8 +114,15 @@ func newVersionsCmd(h Host) *cobra.Command {
 
 func newUpdateCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "update",
-		Short:   "fetch the latest meow-lemp",
+		Use:   "update",
+		Short: "update meow to the latest release",
+		Long: `Download the latest meow release, verify its checksum and replace the
+installed binaries. Use --check to only see whether an update exists, or
+--check-packages to list pending nginx, database and PHP package updates.
+Run it with sudo.`,
+		Example: `  meow update --check
+  meow update
+  meow update --file meowlemp-linux-amd64.tar.gz --checksum-file meowlemp-linux-amd64.tar.gz.sha256`,
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
 	}
@@ -202,8 +215,11 @@ func newUpdateCmd(h Host) *cobra.Command {
 
 func newVerifyCmd(h Host) *cobra.Command {
 	return &cobra.Command{
-		Use:     "verify",
-		Short:   "check installed meow-lemp binaries against release checksums",
+		Use:   "verify",
+		Short: "check installed meow binaries against release checksums",
+		Long: `Download the checksum-verified release that matches this server and compare
+its binaries with the installed meow binaries. It changes nothing on the
+server; run it with sudo.`,
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
@@ -251,8 +267,12 @@ type statusJSON struct {
 
 func newStatusCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "status",
-		Short:   "OS, services, sites and extras",
+		Use:   "status",
+		Short: "show the OS, services, sites and installed apps",
+		Long: `Show the OS, the state and version of each stack service, the managed sites
+and which optional apps are installed. It changes nothing; run it with sudo.`,
+		Example: `  meow status
+  meow status --json`,
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
 	}

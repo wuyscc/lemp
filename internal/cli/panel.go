@@ -11,15 +11,20 @@ import (
 func newPanelCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "panel",
-		Short:   "install, remove, or manage panel credentials",
+		Short:   "install, remove and manage the web control panel",
 		GroupID: groupApps,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
 
 	install := &cobra.Command{
 		Use:   "install",
-		Short: "install meow-panel behind nginx",
-		Args:  cobra.NoArgs,
+		Short: "install the web control panel behind nginx",
+		Long: `Install meow-panel and serve it on its own domain through nginx, with a
+Let's Encrypt certificate unless you pass --http. It asks for the domain when
+neither --domain nor MEOW_PANEL_DOMAIN is set. Run it with sudo.`,
+		Example: `  meow panel install --domain panel.example.com
+  meow panel install --domain panel.example.com --dry-run`,
+		Args: cobra.NoArgs,
 	}
 	domain := install.Flags().String("domain", "", "domain for the panel (required, or MEOW_PANEL_DOMAIN)")
 	binary := install.Flags().String("binary", "", "path to a local meow-panel binary instead of downloading")
@@ -53,9 +58,11 @@ func newPanelCmd(h Host) *cobra.Command {
 	})
 
 	remove := &cobra.Command{
-		Use:   "remove",
-		Short: "remove meow-panel",
-		Args:  cobra.NoArgs,
+		Use:     "remove",
+		Short:   "remove the web control panel",
+		Long:    "Stop meow-panel and remove its services, binary and nginx site. Panel data stays on disk. Run it with sudo.",
+		Example: "  meow panel remove --dry-run\n  meow panel remove",
+		Args:    cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
@@ -65,9 +72,11 @@ func newPanelCmd(h Host) *cobra.Command {
 	}
 
 	passwd := &cobra.Command{
-		Use:   "passwd",
-		Short: "rotate the panel basic-auth password",
-		Args:  cobra.NoArgs,
+		Use:     "passwd",
+		Short:   "set a new basic-auth password for the panel",
+		Long:    "Generate a new password for the nginx basic-auth login in front of the panel and print it. Run it with sudo.",
+		Example: "  meow panel passwd",
+		Args:    cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err

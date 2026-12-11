@@ -12,7 +12,11 @@ func newPanelResetPasswordCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "reset-password",
 		Short: "reset a panel login password and end its web sessions",
-		Args:  cobra.NoArgs,
+		Long: `Set a new password for an existing panel account and sign it out of every
+browser. It asks for the password twice, so run it with sudo in an
+interactive terminal.`,
+		Example: `  meow panel reset-password --user admin`,
+		Args:    cobra.NoArgs,
 	}
 	username := cmd.Flags().String("user", "", "existing panel username")
 	_ = cmd.MarkFlagRequired("user")

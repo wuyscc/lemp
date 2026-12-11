@@ -12,15 +12,19 @@ import (
 func newServiceCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "service",
-		Short:   "status | start | stop | restart | reload   manage stack systemd services",
+		Short:   "check, start, stop and restart stack services",
 		GroupID: groupSetup,
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
 
 	status := &cobra.Command{
 		Use:   "status [UNIT]",
-		Short: "show status of stack services or a specific unit",
-		Args:  cobra.MaximumNArgs(1),
+		Short: "show whether stack services are running and enabled",
+		Long: `Show whether each stack service is running and enabled at boot. Name nginx,
+db, php or a systemd unit to show only that service. Run it with sudo.`,
+		Example: `  meow service status
+  meow service status php`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			env, err := e.loadInstalled()
 			if err != nil {
@@ -56,7 +60,10 @@ func newServiceCmd(h Host) *cobra.Command {
 		return &cobra.Command{
 			Use:   use + " UNIT",
 			Short: short,
-			Args:  cobra.ExactArgs(1),
+			Long: "Run systemctl " + use + ` on UNIT. UNIT is nginx, db, php or a systemd unit
+name; php covers every installed PHP-FPM version. Run it with sudo.`,
+			Example: "  meow service " + use + " nginx\n  meow service " + use + " php --dry-run",
+			Args:    cobra.ExactArgs(1),
 			RunE: cliRun(h, func(e *cliEnv, args []string) error {
 				env, err := e.loadInstalled()
 				if err != nil {

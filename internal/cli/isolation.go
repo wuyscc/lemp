@@ -13,7 +13,7 @@ import (
 func newIsolationCmd(h Host) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "isolation",
-		Short:   "status   show whether the server is ready for isolated sites",
+		Short:   "check per-site user isolation",
 		GroupID: groupSetup,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -29,8 +29,10 @@ func newIsolationCmd(h Host) *cobra.Command {
 
 	status := &cobra.Command{
 		Use:   "status",
-		Short: "show whether the server is ready for isolated sites",
-		Args:  cobra.NoArgs,
+		Short: "show whether isolation is enabled and how many sites use it",
+		Long: `Show whether this server is ready to run sites under their own system user,
+and how many sites already do. It changes nothing; run it with sudo.`,
+		Args: cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
@@ -54,15 +56,21 @@ func newIsolationCmd(h Host) *cobra.Command {
 
 func newIsolationAccountCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:    "account",
-		Short:  "create or remove a site account (used by the panel helper)",
+		Use:   "account",
+		Short: "create or remove a site account for the panel helper",
+		Long: `Create or remove the system user that runs an isolated site. The panel helper
+calls these commands; you do not need to run them by hand.`,
 		Hidden: true,
 	}
 	var wantUser, creationKey string
 	add := &cobra.Command{
 		Use:   "add <domain>",
-		Short: "provision a site account and print its registry entry as JSON",
-		Args:  cobra.ExactArgs(1),
+		Short: "create a site account and print its registry entry as JSON",
+		Long: `Create the system user for DOMAIN, record it in the isolation registry and
+print the entry as JSON. Run it with sudo.`,
+		Example: `  meow isolation account add example.com
+  meow isolation account add example.com --user example`,
+		Args: cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			entry, _, err := accountProvisioner(e).ProvisionForCreation(e.ctx, args[0], wantUser, creationKey)
 			if err != nil {
@@ -79,7 +87,11 @@ func newIsolationAccountCmd(h Host) *cobra.Command {
 	remove := &cobra.Command{
 		Use:   "remove <domain>",
 		Short: "remove a site account",
-		Args:  cobra.ExactArgs(1),
+		Long: `Remove the system user for DOMAIN and its isolation registry entry. Site files
+stay unless you pass --delete-files with the site's --host-id. Run it with sudo.`,
+		Example: `  meow isolation account remove example.com
+  meow isolation account remove example.com --host-id ID --delete-files`,
+		Args: cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			return accountProvisioner(e).Retire(e.ctx, args[0], hostID, deleteFiles)
 		}),
@@ -90,12 +102,14 @@ func newIsolationAccountCmd(h Host) *cobra.Command {
 	pmaCmd := &cobra.Command{
 		Use:    "pma",
 		Short:  "create or remove the meow-pma system user",
+		Long:   "Create or remove the system user that runs phpMyAdmin. The panel helper calls these commands.",
 		Hidden: true,
 	}
 	pmaCmd.AddCommand(
 		&cobra.Command{
 			Use:   "add",
 			Short: "create the meow-pma system user",
+			Long:  "Create the meow-pma system user if it does not exist. Run it with sudo.",
 			Args:  cobra.NoArgs,
 			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 				return sys.EnsureSystemUser(e.ctx, e.runner, "meow-pma", "")
@@ -104,6 +118,7 @@ func newIsolationAccountCmd(h Host) *cobra.Command {
 		&cobra.Command{
 			Use:   "remove",
 			Short: "remove the meow-pma system user",
+			Long:  "Remove the meow-pma system user. Run it with sudo.",
 			Args:  cobra.NoArgs,
 			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 				return sys.RemoveSystemUser(e.ctx, e.runner, "meow-pma")

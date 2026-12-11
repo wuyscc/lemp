@@ -715,3 +715,31 @@ func TestInstallMainlineAndExtraPHP(t *testing.T) {
 		t.Errorf("unexpected PHP versions: %+v", captured.stack.Env.PHP)
 	}
 }
+
+// TestCommandShortHelp keeps every one-line description in the same style:
+// present, no "a | b" subcommand lists and no trailing period.
+func TestCommandShortHelp(t *testing.T) {
+	// Skipped until task 2 rewrites the site, apps, db and php help text.
+	t.Skip("enabled in task 2")
+	root := NewRootWith(io.Discard, io.Discard, Host{})
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		if cmd.Name() == "help" && cmd.Parent() == root {
+			return
+		}
+		short := cmd.Short
+		switch {
+		case short == "":
+			t.Errorf("%s: Short is empty", cmd.CommandPath())
+		case strings.Contains(short, " | "):
+			t.Errorf("%s: Short lists subcommands: %q", cmd.CommandPath(), short)
+		case strings.HasSuffix(short, "."):
+			t.Errorf("%s: Short ends with a period: %q", cmd.CommandPath(), short)
+		}
+		for _, sub := range cmd.Commands() {
+			walk(sub)
+		}
+	}
+	root.InitDefaultHelpCmd()
+	walk(root)
+}

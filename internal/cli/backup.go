@@ -10,8 +10,15 @@ import (
 )
 
 func newBackupCmd(h Host) *cobra.Command {
-	cmd := &cobra.Command{Use: "backup", Short: "back up meow host state", GroupID: groupInfo}
-	state := &cobra.Command{Use: "state", Short: "create a verified SQLite state snapshot", Args: cobra.NoArgs}
+	cmd := &cobra.Command{Use: "backup", Short: "back up meow's own records", GroupID: groupInfo}
+	state := &cobra.Command{
+		Use:   "state",
+		Short: "save a verified snapshot of meow's state database",
+		Long: `Copy meow's SQLite state database into a new backup folder, check that the
+copy is valid, and print the folder path. Run it with sudo. It does not back
+up site files or site databases.`,
+		Args: cobra.NoArgs,
+	}
 	scheduled := state.Flags().Bool("scheduled", false, "apply scheduled snapshot retention")
 	_ = state.Flags().MarkHidden("scheduled")
 	state.RunE = func(cmd *cobra.Command, _ []string) error {

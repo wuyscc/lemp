@@ -34,8 +34,13 @@ var statfs = func(path string) (uint64, error) {
 
 func newDoctorCmd(h Host) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "doctor",
-		Short:   "check OS, ports, disk space, and stack health",
+		Use:   "doctor",
+		Short: "check the OS, ports, disk space and stack health",
+		Long: `Run read-only checks on the OS, ports 80 and 443, free disk space and the
+installed stack, and report anything that needs attention. It changes
+nothing and works without root, though sudo lets it read every file it checks.`,
+		Example: `  meow doctor
+  meow doctor --json`,
 		GroupID: groupInfo,
 		Args:    cobra.NoArgs,
 	}

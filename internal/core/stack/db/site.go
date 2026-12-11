@@ -247,10 +247,18 @@ func LockSiteCredentials(ctx context.Context, credsPath string) (context.Context
 // RotatePassword gives a managed account a new random password and saves it
 // in store as <user>_db_password. It holds the site credentials lock that
 // Provision takes, so a rotation cannot interleave with provisioning or
-// another rotation. It returns the new password.
+// another rotation. It returns the new password. In dry-run it changes
+// nothing, neither the account nor the store, and returns "".
 func (s Server) RotatePassword(ctx context.Context, user, host string, store *secrets.Store) (string, error) {
 	if store == nil {
 		return "", errors.New("rotating a password needs a credentials store")
+	}
+	if err := checkUser(user, host); err != nil {
+		return "", err
+	}
+	if s.dry() {
+		s.UI.DrySkip("rotate the password of " + Account(user, host))
+		return "", nil
 	}
 	lockCtx, unlock, err := LockSiteCredentials(ctx, store.Path)
 	if err != nil {

@@ -138,6 +138,9 @@ func (e *cliEnv) rotateDBUser(user string) error {
 	if err != nil {
 		return err
 	}
+	if pw == "" || e.dry {
+		return nil // dry-run: nothing rotated, DrySkip already said so
+	}
 	fmt.Fprintf(e.out, "rotated %s_db_password\n  password: %s\n", user, pw)
 	return nil
 }

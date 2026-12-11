@@ -101,3 +101,24 @@ func TestRotatePasswordChangesAndStoresThePassword(t *testing.T) {
 		t.Fatalf("stored = %q %v %v, want the new password", got, ok, err)
 	}
 }
+
+// In dry-run RotatePassword runs no ALTER USER and leaves the store as it was.
+func TestRotatePasswordInDryRunChangesNothing(t *testing.T) {
+	x := newFix(t, true)
+	if err := x.creds.Set("app_db_password", "old"); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := mgmt(t, x, "mariadb")
+	pw, err := s.RotatePassword(context.Background(), "app", "localhost", x.creds)
+	if err != nil || pw != "" {
+		t.Fatalf("dry-run RotatePassword = %q, %v; want \"\", nil", pw, err)
+	}
+	for _, in := range x.f.Stdins() {
+		if strings.Contains(string(in), "ALTER USER") {
+			t.Fatalf("ALTER USER ran in dry-run: %q", in)
+		}
+	}
+	if got, ok, err := x.creds.Get("app_db_password"); err != nil || !ok || got != "old" {
+		t.Fatalf("stored = %q %v %v, want the old password", got, ok, err)
+	}
+}

@@ -830,7 +830,7 @@ func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
 	names := make([]string, 0, len(apps))
 	for _, app := range apps {
 		if !slices.Contains(stack.AllExtras, app.Name) {
-			return fmt.Errorf("the pending optional apps record names an unknown app %q", app.Name)
+			return fmt.Errorf("the pending optional apps record %s names an unknown app %q; remove it to start fresh", e.state.PendingAppsFile(), app.Name)
 		}
 		names = append(names, app.Name)
 		// A domain given by flag or environment wins over the recorded one.

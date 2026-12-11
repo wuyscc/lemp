@@ -584,3 +584,17 @@ func TestInstallExtrasOnlyLeavesResumeRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallResumeRejectsUnknownRecordedApp(t *testing.T) {
+	root := t.TempDir()
+	setupInstalledRoot(t, root)
+	store := state.Store{Root: root}
+	if err := store.WritePendingApps([]state.PendingApp{{Name: "nope"}}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := runWith(testHost(root, nil, false, &fakeRunner{}), "install", "--resume")
+	if code == 0 || !strings.Contains(stderr, `unknown app "nope"`) || !strings.Contains(stderr, store.PendingAppsFile()) ||
+		!strings.Contains(stderr, "remove it to start fresh") {
+		t.Fatalf("resume exited %d without a recovery path\n%s\n%s", code, out, stderr)
+	}
+}

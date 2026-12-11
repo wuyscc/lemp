@@ -16,7 +16,8 @@ type PendingApp struct {
 	Domain string `json:"domain,omitempty"`
 }
 
-func (s Store) pendingAppsFile() string {
+// PendingAppsFile is the path of the pending optional apps record.
+func (s Store) PendingAppsFile() string {
 	return filepath.Join(filepath.Dir(s.File()), "pending-apps.json")
 }
 
@@ -24,7 +25,7 @@ func (s Store) pendingAppsFile() string {
 // should still install. An empty list removes the record.
 func (s Store) WritePendingApps(apps []PendingApp) error {
 	if len(apps) == 0 {
-		if err := os.Remove(s.pendingAppsFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(s.PendingAppsFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil
@@ -33,7 +34,7 @@ func (s Store) WritePendingApps(apps []PendingApp) error {
 	if err != nil {
 		return err
 	}
-	if err := writeAtomic(s.pendingAppsFile(), body); err != nil {
+	if err := writeAtomic(s.PendingAppsFile(), body); err != nil {
 		return fmt.Errorf("recording pending optional apps: %w", err)
 	}
 	return nil
@@ -43,7 +44,7 @@ func (s Store) WritePendingApps(apps []PendingApp) error {
 // record. The record must be a regular file owned by this user and writable by
 // no one else, because its values become installer answers.
 func (s Store) LoadPendingApps() ([]PendingApp, error) {
-	path := s.pendingAppsFile()
+	path := s.PendingAppsFile()
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -53,7 +54,7 @@ func (s Store) LoadPendingApps() ([]PendingApp, error) {
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return nil, errors.New("the pending optional apps record is not a trusted file")
+		return nil, fmt.Errorf("the pending optional apps record %s is not a trusted file; remove it to start fresh", path)
 	}
 	body, err := os.ReadFile(path)
 	if err != nil {
@@ -61,7 +62,7 @@ func (s Store) LoadPendingApps() ([]PendingApp, error) {
 	}
 	var apps []PendingApp
 	if err := json.Unmarshal(body, &apps); err != nil {
-		return nil, fmt.Errorf("reading pending optional apps: %w", err)
+		return nil, fmt.Errorf("reading the pending optional apps record %s (remove it to start fresh): %w", path, err)
 	}
 	return apps, nil
 }

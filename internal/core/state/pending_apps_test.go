@@ -3,6 +3,7 @@ package state
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -22,7 +23,7 @@ func TestPendingAppsRoundTripAndClear(t *testing.T) {
 	if err := s.WritePendingApps(nil); err != nil {
 		t.Fatal(err)
 	}
-	if exists(s.pendingAppsFile()) {
+	if exists(s.PendingAppsFile()) {
 		t.Fatal("an empty list kept the record")
 	}
 	if err := s.WritePendingApps(nil); err != nil {
@@ -35,10 +36,14 @@ func TestPendingAppsRejectsWritableRecord(t *testing.T) {
 	if err := s.WritePendingApps([]PendingApp{{Name: "composer"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(s.pendingAppsFile(), 0o666); err != nil {
+	if err := os.Chmod(s.PendingAppsFile(), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.LoadPendingApps(); err == nil {
+	_, err := s.LoadPendingApps()
+	if err == nil {
 		t.Fatal("a world-writable record was trusted")
+	}
+	if !strings.Contains(err.Error(), s.PendingAppsFile()) || !strings.Contains(err.Error(), "remove it to start fresh") {
+		t.Fatalf("error gives no recovery path: %v", err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/buildinfo"
@@ -145,7 +146,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	return RunWith(args, stdout, stderr, currentDefaultHost())
 }
 
-// RunWith executes the CLI with the provided Host collaborators.
+// RunWith executes the CLI with the provided Host collaborators. On a
+// terminal that allows colour, the "meow:" error prefix is bold red.
 func RunWith(args []string, stdout, stderr io.Writer, host Host) int {
 	root := NewRootWith(stdout, stderr, host)
 	root.SetArgs(args)
@@ -156,9 +158,20 @@ func RunWith(args []string, stdout, stderr io.Writer, host Host) int {
 	if err == nil {
 		return 0
 	}
-	fmt.Fprintf(stderr, "meow: %v\n", err)
+	h := host.withDefaults()
+	prefix := "meow:"
+	if h.StderrIsTerminal(stderr) && h.Getenv("NO_COLOR") == "" && h.Getenv("TERM") != "dumb" {
+		prefix = "\x1b[1;31mmeow:\x1b[0m"
+	}
+	fmt.Fprintf(stderr, "%s %v\n", prefix, err)
 	if cmd == root && len(args) > 0 { // unknown command or bad root flag: show how to use it
 		fmt.Fprint(stderr, root.UsageString())
 	}
 	return 1
+}
+
+// stderrIsTerminal reports whether w is a terminal file.
+func stderrIsTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(f.Fd())
 }

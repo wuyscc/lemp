@@ -130,6 +130,7 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 				"usr/local/bin/composer": "composer fixture",
 			}
 			args := []string{"install"}
+			input := "1\n" // approve the install plan
 			env := map[string]string{
 				"MEOW_EXTRAS":         "laravel",
 				"MEOW_LARAVEL_DOMAIN": " Laravel.Example.COM ",
@@ -141,6 +142,7 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 				files["etc/php/8.3/fpm/conf.d/.keep"] = ""
 				files["etc/php/8.4/fpm/conf.d/.keep"] = ""
 				args = append(args, "--extras-only")
+				input = "y\n" // apply the optional setup
 			} else {
 				files["etc/os-release"] = "ID=ubuntu\nVERSION_ID=\"24.04\"\n"
 				files["etc/nginx/nginx.conf"] = "user nginx;\nworker_processes auto;\nevents { worker_connections 768; }\nhttp {}\n"
@@ -208,7 +210,7 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 			}
 			h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
 			cmd := NewRootWith(&out, &stderr, h)
-			cmd.SetIn(strings.NewReader("1\n"))
+			cmd.SetIn(strings.NewReader(input))
 			cmd.SetArgs(args)
 			if _, err := cmd.ExecuteC(); err != nil {
 				t.Fatalf("install: %v\n%s", err, out.String())
@@ -282,6 +284,48 @@ func TestInstallExtrasKeepsOrderAndReportsRemainingChoices(t *testing.T) {
 			code, out, _ = runWith(host, "install", "--resume")
 			if code != 0 || !strings.Contains(out, "Nothing to resume") {
 				t.Fatalf("second resume exited %d\n%s", code, out)
+			}
+		})
+	}
+}
+
+func TestInstallExtrasOnlyConfirmsEveryPlan(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		apply       bool
+	}{
+		{name: "decline", input: "n\n"},
+		{name: "accept", input: "y\n", apply: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			setupInstalledRoot(t, root)
+			runner := &fakeRunner{}
+			var out, stderr bytes.Buffer
+			cmd := NewRootWith(&out, &stderr, testHost(root, map[string]string{"MEOW_EXTRAS": "certbot"}, true, runner))
+			cmd.SetIn(strings.NewReader(tc.input))
+			cmd.SetArgs([]string{"install", "--extras-only"})
+			if _, err := cmd.ExecuteC(); err != nil {
+				t.Fatalf("install: %v\n%s\n%s", err, out.String(), stderr.String())
+			}
+			got := out.String()
+			if !strings.Contains(got, "Apply this optional setup?") {
+				t.Fatalf("Certbot-only plan was not confirmed\n%s", got)
+			}
+			if tc.apply {
+				if !strings.Contains(got, "Optional apps installed") || strings.Contains(got, "Optional setup cancelled.") {
+					t.Fatalf("accepted plan did not install\n%s", got)
+				}
+				return
+			}
+			if !strings.Contains(got, "Optional setup cancelled.") || strings.Contains(got, "Optional apps installed") ||
+				strings.Contains(got, "Installing Certbot") {
+				t.Fatalf("declined plan was applied\n%s", got)
+			}
+			for _, call := range runner.calls {
+				if call.Name == "apt-get" {
+					t.Errorf("package operation ran after the plan was declined: %v", call)
+				}
 			}
 		})
 	}

@@ -124,6 +124,31 @@ func TestUnknownCommand(t *testing.T) {
 	}
 }
 
+func TestErrorPrefixColour(t *testing.T) {
+	const plain = "meow: unknown command \"bogus\" for \"meow\"\n"
+	const coloured = "\x1b[1;31mmeow:\x1b[0m unknown command \"bogus\" for \"meow\"\n"
+	for _, tc := range []struct {
+		name     string
+		terminal bool
+		env      map[string]string
+		want     string
+	}{
+		{name: "terminal", terminal: true, env: map[string]string{"TERM": "xterm-256color"}, want: coloured},
+		{name: "not a terminal", env: map[string]string{"TERM": "xterm-256color"}, want: plain},
+		{name: "NO_COLOR", terminal: true, env: map[string]string{"TERM": "xterm-256color", "NO_COLOR": "1"}, want: plain},
+		{name: "dumb terminal", terminal: true, env: map[string]string{"TERM": "dumb"}, want: plain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := testHost(t.TempDir(), tc.env, false, nil)
+			h.StderrIsTerminal = func(io.Writer) bool { return tc.terminal }
+			code, _, errs := runWith(h, "bogus")
+			if code != 1 || !strings.HasPrefix(errs, tc.want) {
+				t.Errorf("code=%d err=%q, want prefix %q", code, errs, tc.want)
+			}
+		})
+	}
+}
+
 func TestHelpListsGroupsAndCommands(t *testing.T) {
 	_, out, _ := run("help")
 	for _, want := range []string{

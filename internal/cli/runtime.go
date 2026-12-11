@@ -38,6 +38,9 @@ type Host struct {
 	NumCPU   func() int
 	LookPath func(string) (string, error)
 	Lookup   func(string) (int, int, error)
+	// StderrIsTerminal reports whether the error stream is a terminal, which
+	// allows a coloured "meow:" prefix on errors.
+	StderrIsTerminal func(io.Writer) bool
 
 	onOpen func(*cliEnv) // test-only hook within package cli
 }
@@ -78,6 +81,9 @@ func (h Host) withDefaults() Host {
 	}
 	if h.LookPath == nil {
 		h.LookPath = exec.LookPath
+	}
+	if h.StderrIsTerminal == nil {
+		h.StderrIsTerminal = stderrIsTerminal
 	}
 	return h
 }

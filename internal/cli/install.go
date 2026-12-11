@@ -531,10 +531,14 @@ func (e *cliEnv) installExtrasOnly() error {
 	}
 	phpVersion := e.stack.DefaultPHP()
 	plan.review(e.ui)
-	if e.isTTY() && !e.dry && e.getenv("MEOW_YES") != "1" && plan.hasPanel() {
+	if len(plan) > 0 && e.isTTY() && !e.dry && e.getenv("MEOW_YES") != "1" {
 		ok, err := e.prompter.Confirm("INSTALL_CONFIRM", "Apply this optional setup?")
-		if err != nil || !ok {
+		if err != nil {
 			return err
+		}
+		if !ok {
+			e.ui.Info("Optional setup cancelled.")
+			return nil
 		}
 	}
 	finished := e.runInstallExecution("Setting up optional apps", extrasMilestones(plan, e.dry), func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {

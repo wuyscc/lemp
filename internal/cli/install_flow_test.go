@@ -2,8 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha512"
+	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -250,6 +253,7 @@ func TestInstallExtrasKeepsOrderAndReportsRemainingChoices(t *testing.T) {
 				return sys.Result{}, nil
 			}}
 			host := testHost(root, map[string]string{"MEOW_EXTRAS": "certbot,certbot,composer"}, false, runner)
+			host.onOpen = func(e *cliEnv) { e.http.Transport = composerDownloads(t) }
 			args := []string{"install", "--extras-only"}
 			if dry {
 				args = append(args, "--dry-run")
@@ -287,6 +291,25 @@ func TestInstallExtrasKeepsOrderAndReportsRemainingChoices(t *testing.T) {
 			}
 		})
 	}
+}
+
+// composerDownloads serves the Composer installer and its signature, so a
+// Composer install runs without the network.
+func composerDownloads(t *testing.T) http.RoundTripper {
+	const installer = "<?php // composer installer fixture"
+	sum := sha512.Sum384([]byte(installer))
+	return installReviewTransport(func(req *http.Request) (*http.Response, error) {
+		body := installer
+		switch req.URL.String() {
+		case "https://composer.github.io/installer.sig":
+			body = hex.EncodeToString(sum[:])
+		case "https://getcomposer.org/installer":
+		default:
+			t.Errorf("unexpected download %s", req.URL)
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})
 }
 
 func TestInstallExtrasOnlyConfirmsEveryPlan(t *testing.T) {

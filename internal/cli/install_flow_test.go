@@ -254,9 +254,13 @@ func TestInstallExtrasKeepsOrderAndReportsRemainingChoices(t *testing.T) {
 			}}
 			host := testHost(root, map[string]string{"MEOW_EXTRAS": "certbot,certbot,composer"}, false, runner)
 			host.onOpen = func(e *cliEnv) { e.http.Transport = composerDownloads(t) }
-			args := []string{"install", "--extras-only"}
-			if dry {
-				args = append(args, "--dry-run")
+			args := []string{"install", "--extras-only", "--dry-run"}
+			if !dry {
+				// Only setup and resume keep the record that a failure resumes from.
+				if err := (state.Store{Root: root}).WritePendingApps([]state.PendingApp{{Name: "certbot"}, {Name: "certbot"}, {Name: "composer"}}); err != nil {
+					t.Fatal(err)
+				}
+				args = []string{"install", "--resume"}
 			}
 			code, out, stderr := runWith(host, args...)
 			if dry {
@@ -542,6 +546,40 @@ func TestInstallResumeKeepsExplicitDomains(t *testing.T) {
 			code, out, stderr := runWith(testHost(root, tc.env, false, &fakeRunner{}), append([]string{"install", "--resume", "--dry-run"}, tc.args...)...)
 			if code != 0 || !strings.Contains(out, " on "+tc.want) || strings.Contains(out, "old.example.com") && tc.want != "old.example.com" {
 				t.Fatalf("resume exited %d, want the plan on %s\n%s\n%s", code, tc.want, out, stderr)
+			}
+		})
+	}
+}
+
+func TestInstallExtrasOnlyLeavesResumeRecord(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		name := "success"
+		if fail {
+			name = "failure"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			setupInstalledRoot(t, root)
+			record := []state.PendingApp{{Name: "pma", Domain: "pma.example.com"}}
+			if err := (state.Store{Root: root}).WritePendingApps(record); err != nil {
+				t.Fatal(err)
+			}
+			runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+				if fail && c.Name == "apt-get" && slices.Contains(c.Args, "certbot") {
+					return sys.Result{}, errors.New("fixture package failure")
+				}
+				return sys.Result{}, nil
+			}}
+			code, out, stderr := runWith(testHost(root, map[string]string{"MEOW_EXTRAS": "certbot"}, false, runner), "install", "--extras-only")
+			if fail != (code != 0) {
+				t.Fatalf("extras-only exited %d\n%s\n%s", code, out, stderr)
+			}
+			if fail && (!strings.Contains(out, "sudo env MEOW_EXTRAS=certbot meow install --extras-only") || strings.Contains(out, "--resume")) {
+				t.Fatalf("failure did not print the extras-only retry\n%s", out)
+			}
+			pending, err := (state.Store{Root: root}).LoadPendingApps()
+			if err != nil || !slices.Equal(pending, record) {
+				t.Fatalf("pending apps after extras-only = %v, %v; want %v", pending, err, record)
 			}
 		})
 	}

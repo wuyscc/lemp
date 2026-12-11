@@ -62,7 +62,7 @@ A flag that is set wins over its variable.
 			case resume:
 				return e.resumeInstall()
 			case extrasOnly:
-				return e.installExtrasOnly()
+				return e.installExtrasOnly(false)
 			default:
 				upgrade, _ := cmd.Flags().GetBool("upgrade-packages")
 				return e.runInstallInteractive(upgrade)
@@ -145,7 +145,7 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 			return run
 		}
 		run.coreComplete = true
-		run.extras, run.err = e.runInstallExtras(ctx, plan.extras, plan.core.PHPVersions[0], report, true)
+		run.extras, run.err = e.runInstallExtras(ctx, plan.extras, plan.core.PHPVersions[0], report, true, true)
 		return run
 	})
 	showPanelNextSteps(e.ui, finished.extras.panels)
@@ -516,7 +516,10 @@ func (p preparedInstallExtras) review(u *ui.UI) {
 	}
 }
 
-func (e *cliEnv) installExtrasOnly() error {
+// installExtrasOnly installs the selected optional apps on an existing stack.
+// recordPending keeps the resume record up to date; only a resume does that,
+// so a plain --extras-only run leaves an existing record alone.
+func (e *cliEnv) installExtrasOnly(recordPending bool) error {
 	env, err := e.loadInstalled()
 	if err != nil {
 		return err
@@ -542,7 +545,7 @@ func (e *cliEnv) installExtrasOnly() error {
 		}
 	}
 	finished := e.runInstallExecution("Setting up optional apps", extrasMilestones(plan, e.dry), func(ctx context.Context, report func(stack.InstallProgress)) installProgressResult {
-		extras, err := e.runInstallExtras(ctx, plan, phpVersion, report, false)
+		extras, err := e.runInstallExtras(ctx, plan, phpVersion, report, false, recordPending)
 		return installProgressResult{coreComplete: true, extras: extras, err: err}
 	})
 	if finished.err != nil {
@@ -611,7 +614,9 @@ func (f *installExtraFailure) Error() string {
 
 func (f *installExtraFailure) Unwrap() error { return f.cause }
 
-func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtras, phpVersion string, report func(stack.InstallProgress), deferHandoff bool) (installExtrasResult, error) {
+// runInstallExtras installs the plan in order. With recordPending it keeps the
+// resume record to the apps still to install, so a failure can be resumed.
+func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtras, phpVersion string, report func(stack.InstallProgress), deferHandoff, recordPending bool) (installExtrasResult, error) {
 	var result installExtrasResult
 	if len(plan) == 0 {
 		e.ui.Info("No optional apps selected")
@@ -630,7 +635,7 @@ func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtra
 	for _, extra := range plan {
 		result.pending = append(result.pending, stack.ExtraLabel(extra.name))
 	}
-	result.resumable = e.savePendingApps(plan)
+	result.resumable = recordPending && e.savePendingApps(plan)
 	for i, extra := range plan {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -679,7 +684,9 @@ func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtra
 		result.completed = append(result.completed, label)
 		event.State = stack.InstallDone
 		report(event)
-		result.resumable = e.savePendingApps(plan[i+1:]) && result.resumable
+		if recordPending {
+			result.resumable = e.savePendingApps(plan[i+1:]) && result.resumable
+		}
 	}
 	return result, nil
 }
@@ -834,7 +841,7 @@ func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
 	presets["MEOW_EXTRAS"] = strings.Join(names, ",")
 	defer e.withPresets(presets)()
 	e.ui.Info("Continuing with optional apps: %s", pendingAppLabels(apps))
-	return e.installExtrasOnly()
+	return e.installExtrasOnly(true)
 }
 
 type installPHPSelection struct {

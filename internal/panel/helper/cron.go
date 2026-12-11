@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/siteschedule"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
@@ -17,6 +18,9 @@ const CronDir = siteschedule.Dir
 func (s *Server) checkCron(a rpc.CronWriteArgs) error {
 	if !rpc.ValidDomain(a.Domain) {
 		return errf(rpc.CodeInvalidArgs, "invalid domain")
+	}
+	if a.HostID != "" && !isolation.ValidID(a.HostID) {
+		return errf(rpc.CodeInvalidArgs, "invalid site identity")
 	}
 	if s.cfg.CronDir == "" {
 		return errf(rpc.CodeInvalidArgs, "cron not configured")
@@ -78,13 +82,27 @@ func (s *Server) cronWrite(ctx context.Context, raw json.RawMessage) (any, error
 	if err := s.checkCron(a); err != nil {
 		return nil, err
 	}
+	// Match site teardown's lock order, including when the CLI retires a site.
+	unlock, err := isolation.LockLifecycle(s.cfg.Root, a.Domain)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var user, codeDir, phpBin string
-	if len(a.Entries) > 0 {
+	if len(a.Entries) > 0 || a.HostID != "" {
 		entry, paths, err := s.registeredSite(a.Domain)
 		if err != nil {
 			return nil, err
 		}
+		if entry.State != isolation.StateActive || a.HostID != "" && entry.ID != a.HostID {
+			return nil, errf(rpc.CodeSiteIdentityChanged, "site identity has changed")
+		}
 		user, codeDir = entry.User, paths.Code
+	}
+	if len(a.Entries) > 0 {
 		phpBin, err = s.cronPHPBin(a.PHP)
 		if err != nil {
 			return nil, err

@@ -6,7 +6,6 @@ import (
 	"log"
 	"path"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -39,7 +38,6 @@ type cronReq struct {
 type cronJobs struct {
 	sites *sites
 	h     *rpc.Client
-	mu    sync.Mutex // serialises mutations so DB and cron file stay in step
 }
 
 func (cj *cronJobs) load(site *Site) ([]CronEntry, error) {
@@ -79,13 +77,17 @@ func (cj *cronJobs) command(site *Site, e CronEntry) string {
 
 // push renders the site's cron file from entries (none removes it).
 func (cj *cronJobs) push(site *Site, entries []CronEntry) error {
+	return callHelperVoid(helperTimeout, cronErr, func(ctx context.Context) error {
+		return cj.write(ctx, site, entries)
+	})
+}
+
+func (cj *cronJobs) write(ctx context.Context, site *Site, entries []CronEntry) error {
 	es := make([]rpc.CronEntry, 0, len(entries))
 	for _, e := range entries {
 		es = append(es, rpc.CronEntry{Schedule: e.Schedule, Kind: e.Kind, Script: e.Script, Enabled: e.Enabled})
 	}
-	return callHelperVoid(helperTimeout, cronErr, func(ctx context.Context) error {
-		return cj.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain, PHP: site.PHPVersion, Entries: es})
-	})
+	return cj.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain, HostID: site.hostID, PHP: site.PHPVersion, Entries: es})
 }
 
 // revert restores the cron file to entries after a failed DB write.
@@ -136,6 +138,15 @@ func (cj *cronJobs) list(c fiber.Ctx) error {
 	return api.OK(c, es)
 }
 
+// siteToWrite is called under sites.mu, shared with settings and removal.
+func (cj *cronJobs) siteToWrite(id string) (*Site, error) {
+	st, err := cj.sites.get(id)
+	if err != nil {
+		return nil, err
+	}
+	return st, st.checkMutable()
+}
+
 func (cj *cronJobs) create(c fiber.Ctx) error {
 	in, err := api.Bind[cronReq](c)
 	if err != nil {
@@ -145,9 +156,9 @@ func (cj *cronJobs) create(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	cj.mu.Lock()
-	defer cj.mu.Unlock()
-	st, err := cj.sites.get(c.Params("id"))
+	cj.sites.mu.Lock()
+	defer cj.sites.mu.Unlock()
+	st, err := cj.siteToWrite(c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -198,9 +209,9 @@ func (cj *cronJobs) update(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	cj.mu.Lock()
-	defer cj.mu.Unlock()
-	st, err := cj.sites.get(c.Params("id"))
+	cj.sites.mu.Lock()
+	defer cj.sites.mu.Unlock()
+	st, err := cj.siteToWrite(c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -235,9 +246,9 @@ func (cj *cronJobs) remove(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	cj.mu.Lock()
-	defer cj.mu.Unlock()
-	st, err := cj.sites.get(c.Params("id"))
+	cj.sites.mu.Lock()
+	defer cj.sites.mu.Unlock()
+	st, err := cj.siteToWrite(c.Params("id"))
 	if err != nil {
 		return err
 	}

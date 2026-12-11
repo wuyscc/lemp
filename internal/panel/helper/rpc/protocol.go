@@ -705,6 +705,7 @@ type CronEntry = siteschedule.Entry
 // CronWriteArgs replaces the site's cron file; no entries removes it.
 type CronWriteArgs struct {
 	Domain  string      `json:"domain"`
+	HostID  string      `json:"host_id,omitempty"`
 	PHP     string      `json:"php,omitempty"`
 	Entries []CronEntry `json:"entries"`
 }

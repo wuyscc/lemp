@@ -91,6 +91,7 @@ func TestCronWriteValidates(t *testing.T) {
 	good := rpc.CronEntry{Schedule: "* * * * *", Kind: rpc.CronPHP, Script: "a.php", Enabled: true}
 	cases := map[string]rpc.CronWriteArgs{
 		"domain":   {Domain: "../x", Entries: []rpc.CronEntry{good}},
+		"identity": {Domain: "example.com", HostID: "invalid", Entries: []rpc.CronEntry{good}},
 		"schedule": {Domain: "example.com", Entries: []rpc.CronEntry{{Schedule: "* * * * * x", Kind: rpc.CronPHP, Script: "a.php"}}},
 		"script":   {Domain: "example.com", Entries: []rpc.CronEntry{{Schedule: "* * * * *", Kind: rpc.CronPHP, Script: "a.php; reboot"}}},
 		"kind":     {Domain: "example.com", Entries: []rpc.CronEntry{{Schedule: "* * * * *", Kind: "sh", Script: "a.php"}}},
@@ -108,6 +109,29 @@ func TestCronWriteValidates(t *testing.T) {
 	wantCode(t, do(f.s, rpc.ActionCronWrite, cases["script"]), rpc.CodeInvalidArgs)
 	if ents, _ := os.ReadDir(f.s.cfg.CronDir); len(ents) != 1 {
 		t.Fatal(ents)
+	}
+}
+
+func TestCronWriteRejectsReplacedSite(t *testing.T) {
+	f := newFileFix(t)
+	file := filepath.Join(f.s.cfg.CronDir, "lemp-example_com")
+	args := rpc.CronWriteArgs{
+		Domain: "example.com", HostID: "00112233",
+		Entries: []rpc.CronEntry{{Schedule: "@daily", Kind: rpc.CronArtisan, Enabled: true}},
+	}
+	wantCode(t, do(f.s, rpc.ActionCronWrite, args), "")
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.HostID = "abcd1234"
+	args.Entries[0].Schedule = "@hourly"
+	wantCode(t, do(f.s, rpc.ActionCronWrite, args), rpc.CodeSiteIdentityChanged)
+	args.Entries = nil
+	wantCode(t, do(f.s, rpc.ActionCronWrite, args), rpc.CodeSiteIdentityChanged)
+	after, err := os.ReadFile(file)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("schedule changed for a stale identity: %v\n%s", err, after)
 	}
 }
 

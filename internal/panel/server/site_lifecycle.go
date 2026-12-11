@@ -64,12 +64,19 @@ func (s *sites) setSiteHTTPS(ctx context.Context, current *Site, enabled bool) e
 	return s.saveSiteChange(ctx, current, &next)
 }
 
+func (st *Site) checkMutable() error {
+	if st.purgeID != "" {
+		return api.Err(fiber.StatusConflict, "purge_pending", "Finish deleting the site folder before changing its settings.")
+	}
+	return nil
+}
+
 // saveSiteChange reverses schedule changes if serving or the panel write
 // fails. The helper commits serving changes separately, so a failed panel
 // write leaves them in place for the next attempt to reconcile.
 func (s *sites) saveSiteChange(ctx context.Context, prev, next *Site) error {
-	if prev.purgeID != "" {
-		return api.Err(fiber.StatusConflict, "purge_pending", "Finish deleting the site folder before changing its settings.")
+	if err := prev.checkMutable(); err != nil {
+		return err
 	}
 	plan := newStepPlan(ctx, helperErr)
 	if err := s.planSiteScheduleChange(plan, prev, next); err != nil {
@@ -93,16 +100,9 @@ func (s *sites) planSiteScheduleChange(plan *stepPlan, prev, next *Site) error {
 	if err != nil || len(entries) == 0 {
 		return err
 	}
-	es := make([]rpc.CronEntry, 0, len(entries))
-	for _, entry := range entries {
-		es = append(es, rpc.CronEntry{Schedule: entry.Schedule, Kind: entry.Kind, Script: entry.Script, Enabled: entry.Enabled})
-	}
-	write := func(ctx context.Context, st *Site) error {
-		return s.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: st.Domain, PHP: st.PHPVersion, Entries: es})
-	}
 	plan.call("update cron php "+next.Domain,
-		func(ctx context.Context) error { return write(ctx, next) },
-		func(ctx context.Context) error { return write(ctx, prev) })
+		func(ctx context.Context) error { return cj.write(ctx, next, entries) },
+		func(ctx context.Context) error { return cj.write(ctx, prev, entries) })
 	return nil
 }
 

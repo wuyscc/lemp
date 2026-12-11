@@ -175,6 +175,63 @@ func TestCronRemovedWithSite(t *testing.T) {
 	}
 }
 
+func TestCronCannotChangeWhileSitePurgeIsPending(t *testing.T) {
+	se, id := newFileEnv(t)
+	siteURL := "/api/v1/sites/" + id
+	cronURL := siteURL + "/cron"
+	code, out := se.req(t, "POST", cronURL, map[string]any{"schedule": "@daily", "kind": "artisan"})
+	if code != 201 {
+		t.Fatalf("create cron: %d %v", code, out)
+	}
+	entryURL := cronURL + "/" + fmt.Sprint(out["data"].(map[string]any)["id"])
+
+	// Account retirement reads /proc after removing the schedule. A file
+	// at that path fails the process check while the site is still registered.
+	proc := filepath.Join(filepath.Dir(se.www), "proc")
+	if err := os.WriteFile(proc, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	removeURL := siteURL + "?delete_files=true"
+	if code, out = se.req(t, "DELETE", removeURL, nil); code != 502 {
+		t.Fatalf("partial purge: %d %v", code, out)
+	}
+	if _, err := os.Stat(cronFile(se)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial purge did not remove cron: %v", err)
+	}
+
+	se.h.calls = nil
+	update := map[string]any{"schedule": "@hourly", "kind": "artisan"}
+	for _, change := range []struct {
+		method string
+		url    string
+		body   any
+	}{
+		{"POST", cronURL, update},
+		{"PUT", entryURL, update},
+		{"DELETE", entryURL, nil},
+	} {
+		code, out := se.req(t, change.method, change.url, change.body)
+		if errCode, _, _ := errOf(out); code != 409 || errCode != "purge_pending" {
+			t.Errorf("%s while purge pending: %d %v", change.method, code, out)
+		}
+	}
+	if len(se.h.calls) > 0 {
+		t.Errorf("schedule mutation reached the helper: %v", se.h.calls)
+	}
+	if _, err := os.Stat(cronFile(se)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("schedule file was recreated: %v", err)
+	}
+	if err := os.Remove(proc); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := se.req(t, "DELETE", removeURL, nil); code != 200 {
+		t.Fatalf("retry purge: %d %v", code, out)
+	}
+	if code, out := se.req(t, "GET", cronURL, nil); code != 404 {
+		t.Fatalf("list after purge: %d %v", code, out)
+	}
+}
+
 func TestCronRewrittenOnPHPChange(t *testing.T) {
 	se, id := newFileEnv(t)
 	base := "/api/v1/sites/" + id + "/cron"

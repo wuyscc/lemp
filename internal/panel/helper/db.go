@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -126,7 +127,9 @@ func (s *Server) dbUserSetPassword(ctx context.Context, raw json.RawMessage) (an
 	// The db module takes the site database lock around the account change;
 	// the request holds s.mu, so wait only within the panel budget.
 	srv.Creds = s.cfg.CredsStore
-	srv.CredsWait = s.lockWait(ctx, siteDBLock)
+	// lockWait is 0 with little request time left; db reads 0 as its default
+	// wait, so pass -1 to fail fast and answer busy naming the holder.
+	srv.CredsWait = cmp.Or(s.lockWait(ctx, siteDBLock), -1)
 	err = srv.SetPassword(ctx, a.User, a.Host, a.Password)
 	if he, ok := busyError(err); ok {
 		return nil, he

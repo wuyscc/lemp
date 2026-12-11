@@ -277,3 +277,24 @@ func TestDBUserSetPasswordAnswersBusyWhileTheSiteDBLockIsHeld(t *testing.T) {
 	release()
 	wantCode(t, doFor(f.s, 6*time.Second, rpc.ActionDBUserSetPassword, args), "")
 }
+
+func TestDBUserSetPasswordAnswersBusyAtOnceWithLittleRequestTimeLeft(t *testing.T) {
+	owned := filepath.Join(t.TempDir(), "state.db")
+	if err := db.SaveOwned(owned, db.Owned{Users: []string{"app@localhost"}}); err != nil {
+		t.Fatal(err)
+	}
+	f := newToolFix(t, func(c *Config) { c.OwnedFile = owned })
+	_, release, err := db.LockSiteCredentials(hostlock.WithOp(context.Background(), "meow site add a.com"), f.store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+
+	args := rpc.DBUserArgs{User: "app", Host: "localhost", Password: "S3cret-Pa55word!"}
+	start := time.Now()
+	r := doFor(f.s, 4*time.Second, rpc.ActionDBUserSetPassword, args)
+	wantBusyNaming(t, r, "meow site add a.com")
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("busy dbuser.set_password waited %v with 4s of request left, want an immediate answer", took)
+	}
+}

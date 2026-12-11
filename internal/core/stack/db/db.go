@@ -23,7 +23,8 @@ type Server struct {
 	UI      *ui.UI
 	Creds   *secrets.Store
 	// CredsWait bounds the wait for the site database lock that SetPassword
-	// takes when Creds is set; zero means the default (2m).
+	// takes when Creds is set; zero means the default (2m) and a
+	// negative value fails fast with the busy error.
 	CredsWait time.Duration
 
 	// Management (manage.go). All optional.

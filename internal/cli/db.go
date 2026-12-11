@@ -209,7 +209,18 @@ It refuses users that meow did not create. Run it with sudo.`,
 		if err != nil {
 			return err
 		}
-		if err := srv.SetPassword(e.ctx, a[0], *phost, pw); err != nil {
+		ctx := e.ctx
+		if !e.dry && e.creds != nil {
+			// Same lock as site provisioning and secret rotate, so the
+			// account and its stored password change together.
+			lockCtx, unlock, err := db.LockSiteCredentials(ctx, e.creds.Path)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+			ctx = lockCtx
+		}
+		if err := srv.SetPassword(ctx, a[0], *phost, pw); err != nil {
 			return dbMsg("user "+a[0]+"@"+*phost, err)
 		}
 		if generated {

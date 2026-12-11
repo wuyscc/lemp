@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,7 +10,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/sys"
@@ -277,5 +280,47 @@ func TestDBHelpAndRootOnly(t *testing.T) {
 	// the real openEnv refuses non-root before touching anything
 	if code, _, e := runWith(Host{Geteuid: func() int { return 1000 }}, "db", "list"); code == 0 || e == "" {
 		t.Errorf("db list as non-root: %d %q", code, e)
+	}
+}
+
+// meow db user passwd waits for the site database lock that provisioning and
+// secret rotate hold, so the account and the stored password change together.
+func TestDBPasswdWaitsForTheSiteDBLock(t *testing.T) {
+	x := withDB(t)
+	_, release, err := db.LockSiteCredentials(hostlock.WithOp(context.Background(), "meow site add a.com"), x.creds.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		code   int
+		out, e string
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, out, e := x.run("", "user", "passwd", "app")
+		done <- result{code, out, e}
+	}()
+	select {
+	case r := <-done:
+		release()
+		t.Fatalf("passwd ran while the lock was held: %+v", r)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if len(x.f.Lines()) != 0 {
+		release()
+		t.Fatalf("ALTER USER ran while the lock was held: %v", x.f.Lines())
+	}
+	release()
+	select {
+	case r := <-done:
+		if r.code != 0 {
+			t.Fatalf("passwd after release: %s", r.e)
+		}
+		v, ok, _ := x.creds.Get("app_db_password")
+		if !ok || !strings.Contains(x.stdins()[0], "IDENTIFIED BY '"+v+"'") {
+			t.Fatalf("stored %q %v, stdin %q", v, ok, x.stdins())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("passwd did not run after the lock was released")
 	}
 }

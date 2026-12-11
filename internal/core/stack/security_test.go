@@ -104,7 +104,7 @@ func TestHardenSecurityDebian(t *testing.T) {
 		"ufw allow 2222/tcp",
 		"ufw allow 80,443/tcp",
 		"ufw --force enable",
-		"apt-get install -y -qq fail2ban",
+		"apt-get -o DPkg::Lock::Timeout=300 install -y -qq fail2ban",
 		"fail2ban-client -t",
 		"systemctl enable --now fail2ban",
 		"systemctl restart fail2ban",

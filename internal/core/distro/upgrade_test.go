@@ -10,8 +10,8 @@ import (
 
 func TestPkgUpgrade(t *testing.T) {
 	ctx := context.Background()
-	const refresh = "apt-get -o APT::Update::Error-Mode=any update -qq"
-	const upgrade = "env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-remove -o Dpkg::Options::=--force-confold"
+	const refresh = "apt-get -o DPkg::Lock::Timeout=300 -o APT::Update::Error-Mode=any update -qq"
+	const upgrade = "env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 upgrade -y --no-remove -o Dpkg::Options::=--force-confold"
 	t.Run("debian", func(t *testing.T) {
 		e := newEnv(t, "debian", "trixie")
 		if err := e.d.PkgUpgrade(ctx); err != nil {

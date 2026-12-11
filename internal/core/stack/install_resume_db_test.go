@@ -58,7 +58,7 @@ func TestResumeInstallUsesPersistedDatabaseWithoutProvisioning(t *testing.T) {
 		t.Fatalf("resume lost the database selection: %+v, DB=%+v", result, stk.DB)
 	}
 	for _, line := range runner.Lines() {
-		if (strings.Contains(line, "apt-get install") && !strings.HasSuffix(line, " nftables") && !strings.HasSuffix(line, " fail2ban")) || strings.Contains(line, "ALTER USER") ||
+		if (strings.Contains(line, "apt-get -o DPkg::Lock::Timeout=300 install") && !strings.HasSuffix(line, " nftables") && !strings.HasSuffix(line, " fail2ban")) || strings.Contains(line, "ALTER USER") ||
 			strings.Contains(line, "mysql_secure_installation") || strings.Contains(line, "mariadb-install-db") {
 			t.Errorf("resuming tried to provision packages or database: %s", line)
 		}

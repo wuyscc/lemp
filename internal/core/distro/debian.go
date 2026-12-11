@@ -27,6 +27,12 @@ func (d *debian) arch() string {
 
 // --- packages ---
 
+// AptLockTimeout makes apt-get wait up to five minutes for the dpkg lock
+// held by another apt, dpkg or unattended-upgrades run instead of failing at
+// once. Pass it as "-o", AptLockTimeout right after apt-get, before the
+// subcommand. dnf needs no equivalent because it already waits for its lock.
+const AptLockTimeout = "DPkg::Lock::Timeout=300"
+
 func (d *debian) PkgInstall(ctx context.Context, desc string, pkgs ...string) error {
 	return d.aptPackages(ctx, desc, "install", pkgs)
 }
@@ -38,7 +44,7 @@ func (d *debian) PkgRemove(ctx context.Context, desc string, pkgs ...string) err
 func (d *debian) aptPackages(ctx context.Context, desc, operation string, pkgs []string) error {
 	return d.o.UI.RunWithDiagnostics(ctx, desc, sys.Cmd{
 		Name: "apt-get",
-		Args: append([]string{operation, "-y", "-qq"}, pkgs...),
+		Args: append([]string{"-o", AptLockTimeout, operation, "-y", "-qq"}, pkgs...),
 		Env:  append(os.Environ(), "DEBIAN_FRONTEND=noninteractive"),
 	})
 }
@@ -46,12 +52,12 @@ func (d *debian) aptPackages(ctx context.Context, desc, operation string, pkgs [
 func (d *debian) PkgUpgrade(ctx context.Context) error {
 	u := d.o.UI
 	if err := u.RunWithDiagnostics(ctx, "Refreshing package metadata for upgrade", sys.Cmd{
-		Name: "apt-get", Args: []string{"-o", "APT::Update::Error-Mode=any", "update", "-qq"},
+		Name: "apt-get", Args: []string{"-o", AptLockTimeout, "-o", "APT::Update::Error-Mode=any", "update", "-qq"},
 	}); err != nil {
 		return err
 	}
 	return u.RunWithDiagnostics(ctx, "Upgrading installed OS packages", sys.Cmd{
-		Name: "env", Args: []string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "upgrade", "-y", "--no-remove", "-o", "Dpkg::Options::=--force-confold"},
+		Name: "env", Args: []string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "-o", AptLockTimeout, "upgrade", "-y", "--no-remove", "-o", "Dpkg::Options::=--force-confold"},
 	})
 }
 
@@ -60,10 +66,10 @@ func (d *debian) PkgUpgrade(ctx context.Context) error {
 func (d *debian) PkgRefresh(ctx context.Context) error {
 	u := d.o.UI
 	u.Info("Refreshing package index")
-	if u.DrySkip("apt-get update -qq") {
+	if u.DrySkip("apt-get -o " + AptLockTimeout + " update -qq") {
 		return nil
 	}
-	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "apt-get", Args: []string{"update", "-qq"}})
+	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "apt-get", Args: []string{"-o", AptLockTimeout, "update", "-qq"}})
 	u.LogOutput(res.Stdout)
 	u.LogOutput(res.Stderr)
 	if cerr := ctx.Err(); cerr != nil {

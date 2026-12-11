@@ -43,6 +43,12 @@ Take locks only in this order, lowest first, and hold at most one site lock:
 
 A busy wait in the helper maps to `rpc.CodeBusy`, with the holder named. The CLI prints "Waiting for …" once a wait passes one second.
 
+## The dpkg lock
+
+The dpkg lock is a leaf that apt and dpkg take themselves. Every `apt-get` call passes `-o DPkg::Lock::Timeout=300`, so it waits up to five minutes for another apt, dpkg or unattended-upgrades run instead of failing at once. dnf already waits for the RPM database lock and needs no option.
+
+**Follow-up:** removing a PHP extension package (`internal/core/packages/php_extensions.go`) still runs `dpkg --remove`, which fails at once when the dpkg lock is busy. It is not switched to `apt-get -y remove` because that is not equivalent: `dpkg --remove` refuses when another installed package depends on the target, while `apt-get -y remove` would remove those dependents as well. The `apt-get -s remove` simulation guards this only at the time it runs, so the switch would turn a refusal into a wider removal if the package set changes in between. A fix needs a wait for the lock around the `dpkg` call (for example retrying while `/var/lib/dpkg/lock-frontend` is held) without giving up that refusal.
+
 ## Considered options
 
 - **One host-wide lock**: simplest, but a long tool or PHP job would block every panel action.

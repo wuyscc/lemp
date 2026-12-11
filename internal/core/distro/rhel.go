@@ -66,6 +66,9 @@ func (d *rhel) selinuxMode(ctx context.Context) string {
 
 // --- packages ---
 
+// dnf needs no lock-wait option, unlike apt-get (see AptLockTimeout): it
+// already waits while another dnf or rpm run holds the RPM database lock.
+
 func (d *rhel) PkgInstall(ctx context.Context, desc string, pkgs ...string) error {
 	return d.o.UI.Run(ctx, desc, sys.Cmd{Name: "dnf", Args: append([]string{"-q", "install", "-y"}, pkgs...)})
 }

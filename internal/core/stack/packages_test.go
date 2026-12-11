@@ -61,24 +61,24 @@ func TestPHPExtensionPackagesUseCurrentHostEvidenceForChanges(t *testing.T) {
 		{"php8.4-mysql", "is not a confirmed optional", true},
 		{"php8.4-pgsql", "removal also requires removing php8.4-fpm", true},
 	}
-	on("apt-get -s remove -- php8.4-pgsql", "Remv php8.4-pgsql [8.4.15]\nRemv php8.4-fpm [8.4.15]\n")
+	on("apt-get -o DPkg::Lock::Timeout=300 -s remove -- php8.4-pgsql", "Remv php8.4-pgsql [8.4.15]\nRemv php8.4-fpm [8.4.15]\n")
 	for _, change := range changes {
 		if err := stk.ChangePHPPackage(ctx, "", change.name, change.remove); err == nil || !strings.Contains(err.Error(), change.message) {
 			t.Fatalf("change %s: %v, want %q", change.name, err, change.message)
 		}
 	}
 	for _, line := range runner.Lines() {
-		if strings.HasPrefix(line, "apt-get install") || strings.HasPrefix(line, "dpkg --remove") || strings.HasPrefix(line, "systemctl restart") {
+		if strings.HasPrefix(line, "apt-get -o DPkg::Lock::Timeout=300 install") || strings.HasPrefix(line, "dpkg --remove") || strings.HasPrefix(line, "systemctl restart") {
 			t.Fatalf("rejected change ran %s", line)
 		}
 	}
 
-	on("apt-get -s remove -- php8.4-pgsql", "Remv php8.4-pgsql:amd64 [8.4.15]\n")
+	on("apt-get -o DPkg::Lock::Timeout=300 -s remove -- php8.4-pgsql", "Remv php8.4-pgsql:amd64 [8.4.15]\n")
 	if err := stk.ChangePHPPackage(ctx, "", "php8.4-pgsql", true); err != nil {
 		t.Fatal(err)
 	}
 	lines := runner.Lines()
-	want := []string{"apt-get -s remove -- php8.4-pgsql", "dpkg --remove -- php8.4-pgsql", "systemctl restart php8.4-fpm"}
+	want := []string{"apt-get -o DPkg::Lock::Timeout=300 -s remove -- php8.4-pgsql", "dpkg --remove -- php8.4-pgsql", "systemctl restart php8.4-fpm"}
 	if len(lines) < len(want) || !slices.Equal(lines[len(lines)-len(want):], want) {
 		t.Fatalf("removal ran %v, want commands ending in %v", lines, want)
 	}

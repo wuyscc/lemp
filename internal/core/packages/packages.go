@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"meow/internal/core/distro"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 )
@@ -134,7 +135,7 @@ func (m Manager) Refresh(ctx context.Context, force bool) (Status, error) {
 }
 
 func (m Manager) collect(ctx context.Context) (snapshot, error) {
-	name, args := "apt-get", []string{"-o", "APT::Update::Error-Mode=any", "-qq", "update"}
+	name, args := "apt-get", []string{"-o", distro.AptLockTimeout, "-o", "APT::Update::Error-Mode=any", "-qq", "update"}
 	if m.Env.Family == "rhel" {
 		name, args = "dnf", []string{"-q", "--refresh", "--setopt=*.skip_if_unavailable=False", "makecache"}
 	}

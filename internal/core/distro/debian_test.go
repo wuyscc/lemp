@@ -63,7 +63,7 @@ func eqLines(t *testing.T, got, want []string) {
 	}
 }
 
-const install = "apt-get install -y -qq "
+const install = "apt-get -o DPkg::Lock::Timeout=300 install -y -qq "
 
 func TestPkgInstall(t *testing.T) {
 	e := newEnv(t, "debian", "bookworm")
@@ -78,11 +78,11 @@ func TestPkgInstall(t *testing.T) {
 
 func TestPkgRefreshWarnsOnly(t *testing.T) {
 	e := newEnv(t, "debian", "bookworm")
-	e.f.On("apt-get update -qq", sys.Result{}, errors.New("boom"))
+	e.f.On("apt-get -o DPkg::Lock::Timeout=300 update -qq", sys.Result{}, errors.New("boom"))
 	if err := e.d.PkgRefresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	eqLines(t, e.f.Lines(), []string{"apt-get update -qq"})
+	eqLines(t, e.f.Lines(), []string{"apt-get -o DPkg::Lock::Timeout=300 update -qq"})
 	if !strings.Contains(e.err.String()+e.out.String(), "apt-get update reported errors") {
 		t.Fatalf("no warning: %q %q", e.out, e.err)
 	}
@@ -117,7 +117,7 @@ func TestBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	eqLines(t, e.f.Lines(), []string{
-		"apt-get update -qq",
+		"apt-get -o DPkg::Lock::Timeout=300 update -qq",
 		install + "curl ca-certificates gnupg openssl unzip tar gzip acl lsb-release",
 	})
 }
@@ -135,7 +135,7 @@ func TestNginxRepo(t *testing.T) {
 		}
 		l := e.f.Lines()
 		if len(l) != 3 || !strings.HasPrefix(l[0], "curl -fsSL https://nginx.org/keys/nginx_signing.key -o ") ||
-			l[1] != "gpg --dearmor" || l[2] != "apt-get update -qq" {
+			l[1] != "gpg --dearmor" || l[2] != "apt-get -o DPkg::Lock::Timeout=300 update -qq" {
 			t.Fatalf("lines %q", l)
 		}
 		tmp := strings.TrimPrefix(l[0], "curl -fsSL https://nginx.org/keys/nginx_signing.key -o ")
@@ -274,7 +274,7 @@ func TestCancelledContext(t *testing.T) {
 	e := newEnv(t, "debian", "bookworm")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	e.f.On("apt-get update -qq", sys.Result{}, context.Canceled)
+	e.f.On("apt-get -o DPkg::Lock::Timeout=300 update -qq", sys.Result{}, context.Canceled)
 	if err := e.d.PkgRefresh(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("PkgRefresh err=%v", err)
 	}
@@ -330,7 +330,7 @@ func TestPHPRepoUbuntu(t *testing.T) {
 	eqLines(t, e.f.Lines(), []string{
 		install + "software-properties-common",
 		"add-apt-repository -y ppa:ondrej/php",
-		"apt-get update -qq",
+		"apt-get -o DPkg::Lock::Timeout=300 update -qq",
 	})
 }
 
@@ -341,7 +341,7 @@ func TestPHPRepoDebian(t *testing.T) {
 	}
 	l := e.f.Lines()
 	key := filepath.Join(e.root, "usr/share/keyrings/deb.sury.org-php.gpg")
-	if len(l) != 2 || !strings.HasPrefix(l[0], "curl -fsSL https://packages.sury.org/php/apt.gpg -o ") || l[1] != "apt-get update -qq" {
+	if len(l) != 2 || !strings.HasPrefix(l[0], "curl -fsSL https://packages.sury.org/php/apt.gpg -o ") || l[1] != "apt-get -o DPkg::Lock::Timeout=300 update -qq" {
 		t.Fatalf("lines %q", l)
 	}
 	if _, err := os.Stat(key); err != nil {
@@ -421,7 +421,7 @@ func TestMariaDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := e.f.Lines()
-	if len(l) != 2 || !strings.HasPrefix(l[0], "curl -fsSL https://mariadb.org/mariadb_release_signing_key.pgp -o ") || l[1] != "apt-get update -qq" {
+	if len(l) != 2 || !strings.HasPrefix(l[0], "curl -fsSL https://mariadb.org/mariadb_release_signing_key.pgp -o ") || l[1] != "apt-get -o DPkg::Lock::Timeout=300 update -qq" {
 		t.Fatalf("lines %q", l)
 	}
 	want := "deb [signed-by=/etc/apt/keyrings/mariadb-keyring.pgp] https://mirror.mariadb.org/repo/11.4/ubuntu noble main\n"
@@ -625,7 +625,7 @@ func TestPkgRemove(t *testing.T) {
 	if err := e.d.PkgRemove(context.Background(), "Removing x", "a", "b"); err != nil {
 		t.Fatal(err)
 	}
-	eqLines(t, e.f.Lines(), []string{"apt-get remove -y -qq a b"})
+	eqLines(t, e.f.Lines(), []string{"apt-get -o DPkg::Lock::Timeout=300 remove -y -qq a b"})
 	if !strings.Contains(e.out.String(), "Removing x") {
 		t.Fatal(e.out.String())
 	}
@@ -656,5 +656,38 @@ func TestDebianPHPExtPkg(t *testing.T) {
 	pkg, err := e.d.PHPExtPkg(ctx, "8.3", "redis")
 	if err != nil || pkg != "php8.3-redis" {
 		t.Fatalf("got (%q, %v), want (php8.3-redis, nil)", pkg, err)
+	}
+}
+
+// Every apt-get call waits for a dpkg lock held by another apt, dpkg or
+// unattended-upgrades run instead of failing at once.
+func TestAptGetWaitsForTheDpkgLock(t *testing.T) {
+	e := newEnv(t, "debian", "trixie")
+	ctx := context.Background()
+	for name, call := range map[string]func() error{
+		"install": func() error { return e.d.PkgInstall(ctx, "x", "a") },
+		"remove":  func() error { return e.d.PkgRemove(ctx, "x", "a") },
+		"upgrade": func() error { return e.d.PkgUpgrade(ctx) },
+		"refresh": func() error { return e.d.PkgRefresh(ctx) },
+	} {
+		if err := call(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	seen := 0
+	for _, c := range e.f.Calls() {
+		argv := append([]string{c.Name}, c.Args...)
+		for i, a := range argv {
+			if a != "apt-get" {
+				continue
+			}
+			seen++
+			if len(argv) < i+3 || argv[i+1] != "-o" || argv[i+2] != AptLockTimeout {
+				t.Errorf("apt-get call without the dpkg lock wait: %q", argv)
+			}
+		}
+	}
+	if seen != 5 {
+		t.Fatalf("saw %d apt-get calls, want 5: %q", seen, e.f.Lines())
 	}
 }

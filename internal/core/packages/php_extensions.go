@@ -105,7 +105,7 @@ func (p PHPExtensions) confirmRemoval(ctx context.Context, name string) error {
 		_, err := p.manager.run(ctx, "rpm", "-e", "--test", "--", name)
 		return err
 	}
-	raw, err := p.manager.run(ctx, "apt-get", "-s", "remove", "--", name)
+	raw, err := p.manager.run(ctx, "apt-get", "-o", distro.AptLockTimeout, "-s", "remove", "--", name)
 	if err != nil {
 		return err
 	}

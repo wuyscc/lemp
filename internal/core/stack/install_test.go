@@ -141,11 +141,11 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		if !slices.Equal(ids, want) || !upgrade || !version || !skippedDB || !nextPHP {
 			t.Fatalf("incorrect install progress: %+v", progress)
 		}
-		if !strings.Contains(out.String(), "apt-get upgrade -y --no-remove") {
+		if !strings.Contains(out.String(), "apt-get -o DPkg::Lock::Timeout=300 upgrade -y --no-remove") {
 			t.Fatalf("dry-run omitted upgrade from preview: %s", &out)
 		}
 		for _, cmd := range fake.Lines() {
-			if strings.Contains(cmd, "apt-get upgrade") {
+			if strings.Contains(cmd, "apt-get -o DPkg::Lock::Timeout=300 upgrade") {
 				t.Fatalf("dry-run executed %q", cmd)
 			}
 		}
@@ -174,7 +174,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		seedOS(t, tmp)
 		seedSupportedPHPVersions(t, tmp)
 		fake := sys.NewFake()
-		fake.On("env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-remove -o Dpkg::Options::=--force-confold", sys.Result{}, errors.New("upgrade failed"))
+		fake.On("env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 upgrade -y --no-remove -o Dpkg::Options::=--force-confold", sys.Result{}, errors.New("upgrade failed"))
 		stk := New(Options{
 			Root: tmp, Runner: fake, State: state.Store{Root: tmp},
 			UI: ui.New(ui.Options{Runner: fake, Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}),
@@ -186,8 +186,8 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		want := []string{
 			"uname -m",
 			"systemctl --version",
-			"apt-get -o APT::Update::Error-Mode=any update -qq",
-			"env DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-remove -o Dpkg::Options::=--force-confold",
+			"apt-get -o DPkg::Lock::Timeout=300 -o APT::Update::Error-Mode=any update -qq",
+			"env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 upgrade -y --no-remove -o Dpkg::Options::=--force-confold",
 		}
 		if got := fake.Lines(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("commands = %q, want %q", got, want)
@@ -257,7 +257,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		if _, err := os.Stat(st.File()); err != nil {
 			t.Errorf("expected state file at %s: %v", st.File(), err)
 		}
-		if !strings.Contains(strings.Join(fake.Lines(), "\n"), "apt-get install -y -qq jq") {
+		if !strings.Contains(strings.Join(fake.Lines(), "\n"), "apt-get -o DPkg::Lock::Timeout=300 install -y -qq jq") {
 			t.Errorf("expected jq to be installed when missing from PATH; lines:\n%s", strings.Join(fake.Lines(), "\n"))
 		}
 	})

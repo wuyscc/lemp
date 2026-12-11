@@ -19,7 +19,7 @@ func TestAPTRefreshKeepsLastSuccessAndDiscoversModules(t *testing.T) {
 	m := Manager{Root: t.TempDir(), Runner: runner, Env: &state.Env{
 		Family: "debian", DB: state.DB{Engine: "mariadb"}, PHP: []state.PHP{{Ver: "8.3"}, {Ver: "8.4"}},
 	}}
-	const refresh = "apt-get -o APT::Update::Error-Mode=any -qq update"
+	const refresh = "apt-get -o DPkg::Lock::Timeout=300 -o APT::Update::Error-Mode=any -qq update"
 	on := func(line, out string) { runner.On(line, sys.Result{Stdout: []byte(out)}, nil) }
 	on("apt list --upgradable", `Listing...
 mariadb-server/stable 11.8.2 arm64 [upgradable from: 11.8.1]
@@ -68,7 +68,7 @@ php8.2-fpm/stable 8.2.3 arm64 [upgradable from: 8.2.2]
 	if err != nil || !catalog.Stale || len(catalog.Available) != 2 {
 		t.Fatalf("cached catalog = %+v, %v", catalog, err)
 	}
-	on("apt-get -s remove -- php8.4-pgsql", "Remv php8.4-pgsql [8.4.15]\nRemv php8.4-fpm [8.4.15]\n")
+	on("apt-get -o DPkg::Lock::Timeout=300 -s remove -- php8.4-pgsql", "Remv php8.4-pgsql [8.4.15]\nRemv php8.4-fpm [8.4.15]\n")
 	u := ui.New(ui.Options{Out: io.Discard, Err: io.Discard, Runner: runner})
 	if err := extensions.Remove(ctx, "php8.4-pgsql", u, false); err == nil {
 		t.Fatal("removal would also remove PHP-FPM")

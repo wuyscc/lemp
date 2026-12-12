@@ -69,3 +69,12 @@ test('versionDiff splits at the last separator before the first difference', () 
 	assert.deepEqual(m.versionDiff('1.0', '1.0.1'), { common: '1.', installed: '0', candidate: '0.1' });
 	assert.deepEqual(m.versionDiff('1.0', '1.0'), { common: '1.0', installed: '', candidate: '' });
 });
+
+test('dashboardUpdates counts pending packages and links to the tab that has them', () => {
+	assert.deepEqual(m.dashboardUpdates(null, null), { text: 'Packages have not been checked yet', pending: 0, href: '/updates' });
+	assert.deepEqual(m.dashboardUpdates(status(0), status(0)), { text: 'Packages are up to date', pending: 0, href: '/updates' });
+	assert.deepEqual(m.dashboardUpdates(status(3), status(12)), { text: '12 packages can be upgraded, 3 of them LEMP', pending: 12, href: '/updates' });
+	assert.deepEqual(m.dashboardUpdates(status(0), status(5)), { text: '5 system packages can be upgraded', pending: 5, href: '/updates?tab=system' });
+	assert.deepEqual(m.dashboardUpdates(status(2), { updates: [], stale: true }), { text: '2 LEMP packages can be upgraded', pending: 2, href: '/updates' });
+	assert.equal(m.dashboardUpdates(status(1), status(1)).text, '1 package can be upgraded, 1 of them LEMP');
+});

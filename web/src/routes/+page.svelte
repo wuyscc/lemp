@@ -1,8 +1,7 @@
 <script lang="ts">
-	import PackageUpdates from './PackageUpdates.svelte';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { onMount } from 'svelte';
-	import { Code, Database, Server, Cpu, MemoryStick, HardDrive, Activity, Clock, ChevronDown } from '@lucide/svelte';
+	import { Code, Database, Server, Cpu, MemoryStick, HardDrive, Activity, Clock, ChevronDown, PackageCheck } from '@lucide/svelte';
 	import LoadingPlaceholder from '#lib/components/LoadingPlaceholder.svelte';
 	import RetryMessage from '#lib/components/RetryMessage.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -17,7 +16,8 @@
 	import { failedJobs, listBackupJobs, type BackupJob } from '#lib/api/backups.js';
 	import { getMonitoringStatus, type MonitoringStatus } from '#lib/api/monitoring.js';
 	import { listSites, type Site } from '#lib/api/sites.js';
-	import { getEnv, getMetrics, listServices, type Env, type Metrics, type Service } from '#lib/api/system.js';
+	import { getEnv, getMetrics, getPackageStatus, getSystemPackageStatus, listServices, type Env, type Metrics, type PackageStatus, type Service } from '#lib/api/system.js';
+	import { dashboardUpdates } from '#lib/package-updates.js';
 	import { bytes, pct, uptime } from '#lib/format.js';
 	import { CERT_STATUS_DOT, RUN_STATUS_DOT } from '#lib/status.js';
 
@@ -41,7 +41,8 @@
 		certs: { value: null, failed: false } as Check<Cert[]>,
 		audit: { value: null, failed: false } as Check<AuditEntry[]>,
 		backupJobs: { value: null, failed: false } as Check<BackupJob[]>,
-		monitoring: { value: null, failed: false } as Check<MonitoringStatus>
+		monitoring: { value: null, failed: false } as Check<MonitoringStatus>,
+		packages: { value: null, failed: false } as Check<{ lemp: PackageStatus | null; system: PackageStatus | null }>
 	});
 	const env = $derived(dashboardData.env.value);
 	const metrics = $derived(dashboardData.metrics.value);
@@ -50,6 +51,7 @@
 	const certs = $derived(dashboardData.certs.value);
 	const audit = $derived(dashboardData.audit.value);
 	const backupJobs = $derived(dashboardData.backupJobs.value);
+	const packageLine = $derived(dashboardData.packages.value ? dashboardUpdates(dashboardData.packages.value.lemp, dashboardData.packages.value.system) : null);
 	const incidents = $derived(dashboardData.monitoring.failed ? [] : dashboardData.monitoring.value?.open_incidents ?? []);
 	const failingChecks = $derived(dashboardData.monitoring.failed ? [] : (dashboardData.monitoring.value?.checks ?? [])
 		.filter((check) => check.status === 'failing' && !incidents.some((incident) => incident.key === check.key)));
@@ -108,7 +110,12 @@
 		certs: () => load('certs', dashboardData.certs, () => allPages((page) => listCerts(`sort=not_after&per_page=100&page=${page}`))),
 		audit: () => load('audit', dashboardData.audit, async () => (await listAudit('sort=-ts&per_page=8')).data),
 		backupJobs: () => load('backupJobs', dashboardData.backupJobs, () => allPages((page) => listBackupJobs(`per_page=100&page=${page}`))),
-		monitoring: () => load('monitoring', dashboardData.monitoring, getMonitoringStatus)
+		monitoring: () => load('monitoring', dashboardData.monitoring, getMonitoringStatus),
+		packages: () => load('packages', dashboardData.packages, async () => {
+			const [lemp, system] = await Promise.all([getPackageStatus().catch(() => null), getSystemPackageStatus().catch(() => null)]);
+			if (!lemp && !system) throw new Error('package status unavailable');
+			return { lemp, system };
+		})
 	};
 
 	onMount(() => {
@@ -208,6 +215,16 @@
 		<StatCard label="Database" icon={Database} value={env?.db.engine ?? null} caption={env?.db.service} />
 		<StatCard label="System" icon={Server} value={env?.family ?? null} caption={env?.os} />
 	</div>
+{/if}
+
+{#if packageLine || dashboardData.packages.failed}
+	<a href={packageLine?.href ?? '/updates'} class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border bg-card px-4 py-2.5 text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+		<span class="flex min-w-0 items-center gap-2">
+			<PackageCheck class="size-4 shrink-0 {packageLine?.pending ? 'text-primary' : 'text-muted-foreground'}" aria-hidden="true" />
+			{packageLine?.text ?? 'Package updates are unavailable'}
+		</span>
+		<span class="text-xs text-primary">{packageLine?.pending ? 'Review updates' : 'Open updates'}</span>
+	</a>
 {/if}
 
 <div class="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2 2xl:grid-cols-4">
@@ -363,4 +380,3 @@
 	</div>
 </div>
 
-<PackageUpdates />

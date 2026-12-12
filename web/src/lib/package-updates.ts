@@ -67,3 +67,17 @@ export function versionDiff(installed: string, candidate: string) {
 	return { common: installed.slice(0, cut), installed: installed.slice(cut), candidate: candidate.slice(cut) };
 }
 
+/** The dashboard's one-line package summary and where it links. Null status: not loaded. */
+export function dashboardUpdates(lemp: PackageStatus | null, system: PackageStatus | null) {
+	const pending = (s: PackageStatus | null) => (s?.checked_at ? s.updates.length : 0);
+	const l = pending(lemp);
+	const s = pending(system);
+	const href = l === 0 && s > 0 ? '/updates?tab=system' : '/updates';
+	if (!lemp?.checked_at && !system?.checked_at) return { text: 'Packages have not been checked yet', pending: 0, href };
+	if (l + s === 0) return { text: 'Packages are up to date', pending: 0, href };
+	// The system scope lists every upgradable package, so it already holds the LEMP ones.
+	const text = l > 0 && s >= l ? `${plural(s, 'package')} can be upgraded, ${l} of them LEMP`
+		: l > 0 ? `${plural(l, 'LEMP package')} can be upgraded`
+		: `${plural(s, 'system package')} can be upgraded`;
+	return { text, pending: Math.max(l, s), href };
+}

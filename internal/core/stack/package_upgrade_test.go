@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"meow/internal/core/hostlock"
@@ -227,5 +229,55 @@ func TestUpgradeKeepsAptRunningWhenCancelled(t *testing.T) {
 	_, _ = stk.UpgradePackages(ctx, PackageUpgradeOptions{Scope: packages.ScopeLEMP})
 	if aptCtxErr != nil {
 		t.Fatalf("apt-get ran with a cancelled ctx (%v): a signal would SIGKILL it mid-dpkg", aptCtxErr)
+	}
+}
+
+// brokenPipe fails every write with EPIPE once broken is set, like the
+// helper's end of a systemd-run --pipe closing.
+type brokenPipe struct{ broken *atomic.Bool }
+
+func (w brokenPipe) Write(p []byte) (int, error) {
+	if w.broken.Load() {
+		return 0, syscall.EPIPE
+	}
+	return len(p), nil
+}
+
+func TestUpgradeFinishesItsStepsAfterTheOutputPipeCloses(t *testing.T) {
+	for _, family := range []string{"debian", "rhel"} {
+		t.Run(family, func(t *testing.T) {
+			var broken atomic.Bool
+			stk, runner, _ := upgradeStackWith(t, false, func(_ context.Context, cmd sys.Cmd) {
+				if cmd.Name == "env" || cmd.Name == "dnf" && slices.Contains(cmd.Args, "upgrade") {
+					broken.Store(true) // the helper stops following while apt runs
+				}
+			})
+			out := brokenPipe{&broken}
+			stk.opts.UI = ui.New(ui.Options{Out: out, Err: out, Runner: stk.opts.Runner})
+			stk.Svc.UI = stk.opts.UI
+			stk.Env.Family = family
+			runner.On("rpm -qa --qf %{NAME}\t%{EVR}\\n", sys.Result{Stdout: []byte("mariadb-server\t11.8.1-1\nnginx\t1.28.0-1\nphp84-php-fpm\t8.4.15-1\n")}, nil)
+			runner.On("dnf -q -C repoquery --upgrades --latest-limit=1 --archlist=x86_64,noarch --qf %{name}\t%{evr}",
+				sys.Result{Stdout: []byte("mariadb-server\t11.8.2-1\nnginx\t1.28.1-1\nphp84-php-fpm\t8.4.16-1\n")}, nil)
+			if _, err := stk.UpgradePackages(context.Background(), PackageUpgradeOptions{Scope: packages.ScopeLEMP}); err != nil {
+				t.Fatal(err)
+			}
+			if !broken.Load() {
+				t.Fatal("the upgrade command never ran")
+			}
+			lines := runner.Lines()
+			upgrade, refresh := aptLEMPUpgrade, aptMetadata
+			if family == "rhel" {
+				upgrade = "dnf upgrade -y --setopt=obsoletes=0 mariadb-server nginx php84-php-fpm"
+				refresh = "dnf -q --refresh --setopt=*.skip_if_unavailable=False makecache"
+			}
+			step := indexOf(t, lines, upgrade, 0)
+			if family == "rhel" {
+				step = indexOf(t, lines, "systemctl restart mariadb", step)
+			}
+			step = indexOf(t, lines, "systemctl reload nginx", step)
+			step = indexOf(t, lines, "systemctl reload php8.4-fpm", step)
+			indexOf(t, lines, refresh, step)
+		})
 	}
 }

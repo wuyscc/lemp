@@ -102,7 +102,8 @@ func (s *Server) packageUpgrade(_ context.Context, raw json.RawMessage) (any, er
 // host unit. The helper's sandbox (ProtectSystem=strict) would stop dpkg from
 // writing /usr and /etc, and apt must never be killed mid-dpkg: when the job
 // stops following (timeout or helper shutdown) the unit keeps running in its
-// own cgroup. The CLI takes the install lock itself (ADR 0001 rule A) and
+// own cgroup; meow ignores SIGPIPE there, so losing the output pipe does not
+// stop the steps after apt. The CLI takes the install lock itself (ADR 0001 rule A) and
 // exits with stack.ExitInstallBusy when it is held.
 func (s *Server) runPackageUpgrade(ctx context.Context, out io.Writer, scope packages.Scope) error {
 	id, err := newJobID()
@@ -124,7 +125,7 @@ func (s *Server) runPackageUpgrade(ctx context.Context, out io.Writer, scope pac
 	w.Flush()
 	if ctx.Err() != nil {
 		// Killing the waiting systemd-run client leaves the unit running.
-		return fmt.Errorf("stopped following the package upgrade; it keeps running in %s (journalctl -u %s)", unit, unit)
+		return fmt.Errorf("stopped following the package upgrade; it keeps running in %s and still reloads the services and refreshes the package check, but its further output is not shown (see systemctl status %s and /var/log/meow-lemp/cli)", unit, unit)
 	}
 	if ee, ok := errors.AsType[*sys.ExitError](err); ok && ee.Code == stack.ExitInstallBusy {
 		return &jobError{error: errors.New("an install, update or package upgrade is in progress; try again after it finishes"), code: rpc.CodeBusy}

@@ -90,6 +90,12 @@ status 75. Run it with sudo.`,
   meow packages upgrade --system --yes`,
 		Args: cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
+			// The panel runs this in a host unit whose output is the helper's
+			// pipe. When the helper stops following, writes to stdout and
+			// stderr must fail quietly (EPIPE) instead of killing meow with
+			// SIGPIPE, so the reloads, restart and package check after apt
+			// still run. Progress writes never abort a step.
+			signal.Ignore(syscall.SIGPIPE)
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}

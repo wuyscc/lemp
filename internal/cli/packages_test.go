@@ -2,8 +2,11 @@ package cli
 
 import (
 	"context"
+	"os/signal"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"meow/internal/core/hostlock"
@@ -99,5 +102,44 @@ func TestPackagesUpgradeExitsBusyWhileInstallLockHeld(t *testing.T) {
 		if strings.HasPrefix(line, "env ") {
 			t.Fatalf("ran %s while the install lock was busy", line)
 		}
+	}
+}
+
+// closedPipe fails every write with EPIPE once broken is set.
+type closedPipe struct{ broken *atomic.Bool }
+
+func (w closedPipe) Write(p []byte) (int, error) {
+	if w.broken.Load() {
+		return 0, syscall.EPIPE
+	}
+	return len(p), nil
+}
+
+func TestPackagesUpgradeSurvivesAClosedOutputPipe(t *testing.T) {
+	root := t.TempDir()
+	setupInstalledRoot(t, root)
+	fake := sys.NewFake()
+	fake.On("apt list --upgradable", sys.Result{Stdout: []byte(cliUpgradable)}, nil)
+	var broken atomic.Bool
+	runner := sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+		if c.Name == "env" {
+			broken.Store(true) // the helper stops following while apt runs
+		}
+		return fake.Run(ctx, c)
+	})
+	out := closedPipe{&broken}
+	code := RunWith([]string{"packages", "upgrade", "--yes"}, out, out, testHost(root, nil, false, runner))
+	if code != 0 || !broken.Load() {
+		t.Fatalf("code=%d, upgrade ran=%v", code, broken.Load())
+	}
+	if !signal.Ignored(syscall.SIGPIPE) {
+		t.Fatal("meow packages upgrade does not ignore SIGPIPE: a closed pipe would kill it after apt")
+	}
+	lines := fake.Lines()
+	upgrade := slices.Index(lines, "env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install --only-upgrade -y --no-remove -o Dpkg::Options::=--force-confold nginx")
+	reload := slices.Index(lines, "systemctl reload nginx")
+	refresh := slices.Index(lines[max(reload, 0):], "apt-get -o DPkg::Lock::Timeout=300 -o APT::Update::Error-Mode=any -qq update")
+	if upgrade < 0 || reload < upgrade || refresh < 0 {
+		t.Fatalf("upgrade %d, reload %d, refresh after reload %d in:\n%s", upgrade, reload, refresh, strings.Join(lines, "\n"))
 	}
 }

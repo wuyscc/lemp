@@ -2710,7 +2710,7 @@
      "sites"
     ],
     "summary": "Turn the www alias on or off",
-    "description": "Sets whether the active site's vhost also serves www.<domain>, re-rendering and reloading it; the vhost is the record. 422 no_site for a disabled site; 422 cert_unusable when HTTPS is on and the certificate does not cover www.<domain> (a new certificate is needed: turn HTTPS off, turn www on, then set up HTTPS again).",
+    "description": "Sets whether the active site's vhost also serves www.<domain>, re-rendering and reloading it; the vhost is the record. When the vhost already does what is asked, nothing is written or reloaded. 422 no_site for a disabled site; 422 cert_unusable when HTTPS is on and the certificate does not cover www.<domain> (a new certificate is needed: turn HTTPS off, turn www on, then set up HTTPS again).",
     "parameters": [
      {
       "name": "id",

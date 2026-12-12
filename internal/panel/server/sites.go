@@ -266,7 +266,8 @@ type wwwReq struct {
 	Enabled *bool `json:"enabled" validate:"required"`
 }
 
-// setWWW turns the www.<domain> alias of an active site on or off.
+// setWWW turns the www.<domain> alias of an active site on or off. When the
+// vhost already does what is asked, nothing is written or reloaded.
 func (s *sites) setWWW(c fiber.Ctx) error {
 	in, err := api.Bind[wwwReq](c)
 	if err != nil {
@@ -279,6 +280,13 @@ func (s *sites) setWWW(c fiber.Ctx) error {
 		}
 		if current.Status != "active" {
 			return nil, api.Err(fiber.StatusUnprocessableEntity, "no_site", "Enable the site before changing www.")
+		}
+		now, err := s.h.SiteWWW(ctx, rpc.SiteWWWArgs{Domain: current.Domain})
+		if err != nil {
+			return nil, helperErr(err)
+		}
+		if now.WWW == *in.Enabled {
+			return current, nil
 		}
 		next := *current
 		next.Imported, next.setWWW = false, in.Enabled

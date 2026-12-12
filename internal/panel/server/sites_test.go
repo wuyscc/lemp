@@ -1151,6 +1151,39 @@ func TestSiteReadReportsWhetherWWWResolves(t *testing.T) {
 	}
 }
 
+func TestSiteWWWToggleThatChangesNothingWritesNothing(t *testing.T) {
+	se := newSiteEnv(t)
+	domain := "same.example.com"
+	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain})
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	id := fmt.Sprint(out["data"].(map[string]any)["id"])
+	path := "/api/v1/sites/" + id
+	// Mark the site imported: a real save would re-render and clear it.
+	if _, err := se.db.Exec(`UPDATE sites SET imported = 1 WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(se.nginx, domain+".conf")
+	before, _ := os.ReadFile(conf)
+	code, out = se.req(t, "PUT", path+"/www", map[string]any{"enabled": false})
+	if code != 200 {
+		t.Fatalf("PUT www=false: %d %v", code, out)
+	}
+	data := out["data"].(map[string]any)
+	if data["www"] != false || data["imported"] != true {
+		t.Fatalf("no-op toggle: %v", data)
+	}
+	for _, call := range se.h.calls {
+		if call == rpc.ActionSiteServing {
+			t.Fatalf("no-op toggle wrote the vhost: %v", se.h.calls)
+		}
+	}
+	if after, _ := os.ReadFile(conf); string(after) != string(before) {
+		t.Fatalf("vhost changed:\n%s", after)
+	}
+}
+
 func TestSiteDeleteWithDatabaseForgetsTheDroppedRegistryRows(t *testing.T) {
 	se := newSiteEnv(t)
 	code, out := se.req(t, "POST", "/api/v1/sites", site("dropdb.example.com"))

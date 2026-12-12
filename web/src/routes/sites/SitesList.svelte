@@ -32,7 +32,7 @@
 	import { runTool } from '#lib/api/tools.js';
 	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
-	import { enableWWWMessage, WWW_CHOICES, wwwChoiceBody, type WWWChoice } from '#lib/www.js';
+	import { enableWWWMessage } from '#lib/www.js';
 	import ImportSites from '#lib/components/ImportSites.svelte';
 	import LoadingPlaceholder from '#lib/components/LoadingPlaceholder.svelte';
 	import RetryMessage from '#lib/components/RetryMessage.svelte';
@@ -127,7 +127,7 @@
 		return Object.keys(dbError).length > 0;
 	}
 	let toggling = $state<Record<number, boolean>>({});
-	let wwwChoice = $state<WWWChoice>('auto');
+	let serveWWW = $state(false);
 
 	async function toggleStatus(s: Site) {
 		if (toggling[s.id]) return;
@@ -185,7 +185,7 @@
 					root: d.root,
 					redirects: d.redirects,
 					basic_auth: authBody(d),
-					www: wwwChoiceBody(wwwChoice),
+					www: serveWWW,
 					...(preset === 'php' && createDB && databaseAvailable ? { db: true, ...databaseNames() } : {}),
 					...(d.enable_https ? { lets_encrypt: { email: d.https_email.trim() } } : {})
 				});
@@ -275,7 +275,7 @@
 		createDB = false;
 		dbName = dbUser = '';
 		dbError = {};
-		wwwChoice = 'auto';
+		serveWWW = false;
 		preset = (php?.length ?? 0) > 0 ? 'php' : 'static';
 		createOpen = true;
 	}
@@ -525,11 +525,13 @@
 		<Field id="domain" label="Domain" error={$errors.domain} hint="Lowercase, up to {siteRules.max_domain_len} characters. It cannot be changed later.">
 			<Input id="domain" bind:value={$form.domain} placeholder="example.com" autocomplete="off" spellcheck="false" aria-invalid={$errors.domain ? 'true' : undefined} aria-describedby="domain-hint{$errors.domain ? ' domain-err' : ''}" />
 		</Field>
-		<Field id="new-www" label="Include www.{$form.domain.trim() || '<domain>'}" hint={wwwChoice === 'auto' ? 'Served only when the www name resolves in DNS when the site is created.' : wwwChoice === 'include' ? 'Served even without a DNS record. A certificate request leaves it out until the record exists.' : 'Only the domain itself is served. You can turn www on later in the site’s network settings.'}>
-			<NativeSelect id="new-www" class="w-full" bind:value={wwwChoice} aria-describedby="new-www-hint">
-				{#each WWW_CHOICES as c}<option value={c.value}>{c.label}</option>{/each}
-			</NativeSelect>
-		</Field>
+		<label class="flex items-start gap-2 text-sm">
+			<Checkbox bind:checked={serveWWW} class="mt-0.5" />
+			<span class="grid gap-0.5">
+				<span>Also serve www.{$form.domain.trim() || '<domain>'}</span>
+				<span class="text-xs text-muted-foreground">Off by default. Turn it on only if the www name has a DNS record; you can change it later in the site’s network settings.</span>
+			</span>
+		</label>
 		<Field id="user" label="System user" error={$errors.user} hint="Optional. Leave blank to auto-generate one. Cannot be changed later.">
 			<Input id="user" bind:value={$form.user} placeholder="Generate automatically" autocomplete="off" spellcheck="false" aria-invalid={$errors.user ? 'true' : undefined} aria-describedby="user-hint{$errors.user ? ' user-err' : ''}" />
 		</Field>

@@ -330,6 +330,10 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	var bad []api.FieldError
 	st := &Site{Domain: in.Domain, Status: in.Status, PHPVersion: in.PHPVersion, Root: in.Root,
 		Monitor: in.Monitor, MonitorPath: in.MonitorPath, resetEdited: in.ResetEdited, setWWW: in.WWW, Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
+	if prev == nil && st.setWWW == nil {
+		// A new site serves its domain only; www is an explicit choice.
+		st.setWWW = new(bool)
+	}
 	if st.Status == "" {
 		st.Status = "active"
 	}

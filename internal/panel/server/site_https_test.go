@@ -352,7 +352,7 @@ func TestSiteHTTPSDropsAWWWAliasWithoutDNS(t *testing.T) {
 	se := newSiteEnv(t)
 	domain := "nodns.example.com"
 	se.dns["www."+domain] = true
-	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain,
+	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain, "www": true,
 		"lets_encrypt": map[string]string{"email": "admin@example.com"}})
 	if code != 201 {
 		t.Fatalf("create: %d %v", code, out)
@@ -395,7 +395,7 @@ func TestCertificateIssueReportsASkippedWWWAlias(t *testing.T) {
 	se := newSiteEnv(t)
 	domain := "issue.example.com"
 	se.dns["www."+domain] = true
-	if code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain}); code != 201 {
+	if code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain, "www": true}); code != 201 {
 		t.Fatalf("create: %d %v", code, out)
 	}
 	for _, tc := range []struct {

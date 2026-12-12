@@ -57,15 +57,3 @@ export function enableWWWMessage(site: { domain: string; www_skipped?: boolean; 
 	if (!site) return '';
 	return wwwSkippedMessage(site.domain, site.www_skipped, 'enable') || site.www_notice || '';
 }
-
-/** The add-site choice for www.<domain>. */
-export type WWWChoice = 'auto' | 'include' | 'omit';
-
-export const WWW_CHOICES: { value: WWWChoice; label: string }[] = [
-	{ value: 'auto', label: 'Detect from DNS' },
-	{ value: 'include', label: 'Include' },
-	{ value: 'omit', label: 'Leave out' }
-];
-
-/** The create body's www value: null lets the server detect it from DNS. */
-export const wwwChoiceBody = (choice: WWWChoice): boolean | null => (choice === 'include' ? true : choice === 'omit' ? false : null);

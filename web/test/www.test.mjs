@@ -53,11 +53,3 @@ test('re-enable message prefers the skipped notice, then the server notice', () 
 	assert.match(www.enableWWWMessage({ domain: 'example.com', www_skipped: true }), /^www\.example\.com was left out/);
 	assert.equal(www.enableWWWMessage({ domain: 'example.com', www_notice: 'checked nothing' }), 'checked nothing');
 });
-
-test('add-site choice maps to the create body', () => {
-	assert.deepEqual(www.WWW_CHOICES.map((c) => c.value), ['auto', 'include', 'omit']);
-	assert.equal(www.WWW_CHOICES[0].label, 'Detect from DNS');
-	assert.equal(www.wwwChoiceBody('auto'), null);
-	assert.equal(www.wwwChoiceBody('include'), true);
-	assert.equal(www.wwwChoiceBody('omit'), false);
-});

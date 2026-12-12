@@ -1101,7 +1101,7 @@ func TestSiteCreateChoosesWhetherToServeWWW(t *testing.T) {
 		want   bool
 	}{
 		{"auto-missing.example.com", nil, false},
-		{"resolves.example.com", nil, true},
+		{"resolves.example.com", nil, false}, // www is opt-in, even when it resolves
 		{"include.example.com", true, true},
 		{"leave.example.com", false, false},
 	} {

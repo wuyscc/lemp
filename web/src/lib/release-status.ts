@@ -18,3 +18,9 @@ export function releaseHeadline(release: ReleaseStatus | undefined, failed: bool
 		default: return { tone: 'neutral', text: 'Not checked yet' };
 	}
 }
+
+/** The server's clock now: its reported time plus what elapsed locally since the response, so client clock skew does not distort relative times. */
+export function serverNow(serverTime: string | undefined, receivedAt: number, clientNow: number): number {
+	const t = serverTime ? Date.parse(serverTime) : NaN;
+	return Number.isNaN(t) ? clientNow : t + Math.max(0, clientNow - receivedAt);
+}

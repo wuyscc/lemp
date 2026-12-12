@@ -167,7 +167,6 @@
 							<span class="inline-flex size-8 shrink-0 items-center justify-center bg-primary font-mono text-sm font-semibold uppercase text-primary-foreground" aria-hidden="true">{initial}</span>
 							<div class="min-w-0">
 								<p class="truncate text-sm font-medium" title={data.user.username}>{data.user.username}</p>
-								<p class="text-xs text-muted-foreground">Signed in</p>
 							</div>
 						</div>
 						<DropdownMenu.Separator />
@@ -190,11 +189,30 @@
 				{@render navigation(false)}
 			</div>
 			<div class="border-t p-1.5">
-				<button type="button" class="{cell} w-full {collapsed ? 'justify-center' : ''} focus-visible:outline-2 focus-visible:outline-ring"
-					aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand' : undefined}
+<Tooltip.Provider delayDuration={200}>
+					{#if collapsed}
+						<Tooltip.Root>
+							<Tooltip.Trigger>
+								{#snippet child({ props })}
+													<button {...props} type="button" class="{cell} w-full {collapsed ? 'justify-center' : ''} focus-visible:outline-2 focus-visible:outline-ring"
+					aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
 					aria-controls="desktop-sidebar" aria-expanded={!collapsed} onclick={toggleSidebar}>
 					{#if collapsed}<PanelLeftOpen class="size-4" />{:else}<PanelLeftClose class="size-4" />Collapse{/if}
 				</button>
+								{/snippet}
+							</Tooltip.Trigger>
+							<Tooltip.Portal>
+								<Tooltip.Content role="tooltip" side="right" sideOffset={8} class="z-50 border bg-popover px-2 py-1 text-xs text-popover-foreground">Expand</Tooltip.Content>
+							</Tooltip.Portal>
+						</Tooltip.Root>
+					{:else}
+										<button type="button" class="{cell} w-full {collapsed ? 'justify-center' : ''} focus-visible:outline-2 focus-visible:outline-ring"
+					aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+					aria-controls="desktop-sidebar" aria-expanded={!collapsed} onclick={toggleSidebar}>
+					{#if collapsed}<PanelLeftOpen class="size-4" />{:else}<PanelLeftClose class="size-4" />Collapse{/if}
+				</button>
+					{/if}
+				</Tooltip.Provider>
 			</div>
 		</aside>
 		<main class="relative min-w-0 px-3 py-5 sm:px-5 lg:px-7 2xl:px-8">

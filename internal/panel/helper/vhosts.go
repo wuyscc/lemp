@@ -9,6 +9,7 @@ import (
 	"meow/internal/core/isolation"
 	"meow/internal/core/resolver"
 	"meow/internal/core/stack/site"
+	"meow/internal/core/wwwalias"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -107,11 +108,11 @@ func (s *Server) siteWWW(ctx context.Context, raw json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	out := rpc.SiteWWWResult{WWW: v.HasName("www." + a.Domain)}
+	out := rpc.SiteWWWResult{WWW: v.HasName(wwwalias.Name(a.Domain))}
 	if a.CheckDNS {
 		ctx, cancel := context.WithTimeout(ctx, wwwDNSTimeout)
 		defer cancel()
-		out.DNS = wwwDNS(s.resolver().Lookup(ctx, "www."+a.Domain).Status)
+		out.DNS = wwwDNS(s.resolver().Lookup(ctx, wwwalias.Name(a.Domain)).Status)
 	}
 	return out, nil
 }

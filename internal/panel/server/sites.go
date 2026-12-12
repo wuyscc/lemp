@@ -20,6 +20,7 @@ import (
 	"meow/internal/core/stack/db"
 	coresite "meow/internal/core/stack/site"
 	"meow/internal/core/state"
+	"meow/internal/core/wwwalias"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
@@ -314,12 +315,11 @@ func (s *sites) setWWW(c fiber.Ctx) error {
 
 // wwwNotice says why a www alias that is on may not be reachable yet.
 func wwwNotice(domain, dns string) string {
-	alias := "www." + domain
 	switch dns {
 	case rpc.WWWDNSMissing:
-		return alias + " is on, but it has no DNS record yet. Add the record so visitors can reach it."
+		return wwwalias.NoRecord.Text(domain)
 	case rpc.WWWDNSUnknown:
-		return alias + " is on, but its DNS record could not be checked. Make sure the record exists."
+		return wwwalias.Unchecked.Text(domain)
 	}
 	return ""
 }

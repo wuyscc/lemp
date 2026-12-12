@@ -19,11 +19,11 @@ import (
 
 	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
-	"meow/internal/core/resolver"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
+	"meow/internal/core/wwwalias"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -274,17 +274,21 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 		if err != nil {
 			return nil, err
 		}
-		if alias := "www." + domain; vhost.HasName(alias) {
-			if s.resolver().Lookup(ctx, alias).Status == resolver.NotFound {
-				if err := s.dropVhostName(ctx, domain, alias); err != nil {
-					return nil, err
-				}
-				wwwSkipped = true
-			} else {
-				args = append(args, "-d", alias)
-				if ok && !certificateCovers(info, alias) {
-					args = append(args, "--expand")
-				}
+		alias := wwwalias.Name(domain)
+		req := wwwalias.Request{Phase: wwwalias.Certificate, VhostServes: vhost.HasName(alias)}
+		if req.NeedsDNS() {
+			req.DNS = s.resolver().Lookup(ctx, alias).Status
+		}
+		switch d := wwwalias.Decide(req); {
+		case d.Drop:
+			if err := s.dropVhostName(ctx, domain, alias); err != nil {
+				return nil, err
+			}
+			wwwSkipped = d.Notice == wwwalias.LeftOut
+		case d.Serve:
+			args = append(args, "-d", alias)
+			if ok && !certificateCovers(info, alias) {
+				args = append(args, "--expand")
 			}
 		}
 		if email == "" {
@@ -533,10 +537,10 @@ func (s *Server) certGet(_ context.Context, raw json.RawMessage) (any, error) {
 }
 
 func siteCertificate(domain string, vhost site.Vhost, info rpc.CertInfo) rpc.CertGetResult {
-	alias := "www." + domain
+	alias := wwwalias.Name(domain)
 	return rpc.CertGetResult{
 		Certificate: &info,
-		CoversSite:  certificateCovers(info, domain) && (!vhost.HasName(alias) || certificateCovers(info, alias)),
+		CoversSite:  wwwalias.CoversSite(certificateCovers(info, domain), vhost.HasName(alias), certificateCovers(info, alias)),
 	}
 }
 

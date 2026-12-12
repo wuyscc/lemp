@@ -28,6 +28,13 @@ type Cert struct {
 	Status   string `json:"status"`    // valid | expiring | expired
 }
 
+// issuedCert is a newly issued certificate. WWWSkipped: www.<domain> had no
+// DNS record, so the certificate leaves it out and the site no longer serves it.
+type issuedCert struct {
+	Cert
+	WWWSkipped bool `json:"www_skipped"`
+}
+
 type issueReq struct {
 	Domain string `json:"domain" validate:"required,domain"`
 	Email  string `json:"email" validate:"required,acme_email"`
@@ -42,7 +49,7 @@ type uploadReq struct {
 // CertStore is the subset of *rpc.Client used for certificate operations.
 type CertStore interface {
 	CertList(ctx context.Context) (rpc.CertListResult, error)
-	CertIssue(ctx context.Context, args rpc.CertIssueArgs) (rpc.CertInfo, error)
+	CertIssue(ctx context.Context, args rpc.CertIssueArgs) (rpc.CertIssueResult, error)
 	CertUpload(ctx context.Context, args rpc.CertUploadArgs) (rpc.CertInfo, error)
 	CertRenew(ctx context.Context, domain string) (rpc.CertInfo, error)
 	CertRemove(ctx context.Context, domain string) error
@@ -145,13 +152,13 @@ func (s *certs) issue(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	info, err := callHelper(helperTimeout, certErr, func(ctx context.Context) (rpc.CertInfo, error) {
+	res, err := callHelper(helperTimeout, certErr, func(ctx context.Context) (rpc.CertIssueResult, error) {
 		return s.h.CertIssue(ctx, rpc.CertIssueArgs{Domain: in.Domain, Email: in.Email})
 	})
 	if err != nil {
 		return err
 	}
-	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: s.decorate(info)})
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: issuedCert{Cert: s.decorate(res.CertInfo), WWWSkipped: res.WWWSkipped}})
 }
 
 func (s *certs) upload(c fiber.Ctx) error {

@@ -24,17 +24,21 @@ type httpsSetup struct {
 	sites *sites
 }
 
+// httpsStatus.WWWSkipped: the certificate this setup requested left out
+// www.<domain> because it had no DNS record, so the site no longer serves it.
 type httpsStatus struct {
 	State       httpsPhase `json:"state"`
 	Error       string     `json:"error,omitempty"`
 	Certificate *Cert      `json:"certificate"`
 	CanActivate bool       `json:"can_activate"`
+	WWWSkipped  bool       `json:"www_skipped"`
 }
 
 type toolHTTPSStatus struct {
-	SiteID int64      `json:"site_id,omitempty"`
-	State  httpsPhase `json:"state"`
-	Error  string     `json:"error,omitempty"`
+	SiteID     int64      `json:"site_id,omitempty"`
+	State      httpsPhase `json:"state"`
+	Error      string     `json:"error,omitempty"`
+	WWWSkipped bool       `json:"www_skipped"`
 }
 
 func (q *httpsSetup) requests() httpsRequests {
@@ -53,7 +57,7 @@ func (q *httpsSetup) status(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	status := httpsStatus{State: snapshot.phase, Error: snapshot.message}
+	status := httpsStatus{State: snapshot.phase, Error: snapshot.message, WWWSkipped: snapshot.wwwSkipped}
 	if !snapshot.running {
 		info, err := callHelper(toolHelperTimeout, certErr, func(ctx context.Context) (rpc.CertGetResult, error) {
 			return q.sites.h.CertGet(ctx, snapshot.domain)
@@ -204,8 +208,14 @@ func (q *httpsSetup) activate(ctx context.Context, j httpsJob) error {
 		if err := requests.setPhase(ctx, j, httpsIssuing, ""); err != nil {
 			return err
 		}
-		if _, err := q.sites.h.CertIssue(call, rpc.CertIssueArgs{Domain: j.domain, Email: j.email}); err != nil {
+		issued, err := q.sites.h.CertIssue(call, rpc.CertIssueArgs{Domain: j.domain, Email: j.email})
+		if err != nil {
 			return q.finish(ctx, j, certErr(err))
+		}
+		if issued.WWWSkipped {
+			if err := requests.markWWWSkipped(ctx, j); err != nil {
+				return err
+			}
 		}
 	}
 	if err := requests.setPhase(ctx, j, httpsActivating, ""); err != nil {

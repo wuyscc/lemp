@@ -5101,7 +5101,7 @@
      "certificates"
     ],
     "summary": "Issue a Let's Encrypt certificate (HTTP-01)",
-    "description": "The domain needs a site (panel or installer vhost). Runs `certbot certonly --webroot` through the helper, so certbot stays the only ACME client and renews the certificate (its timer; the panel's scheduler also calls `certbot renew`). The certificate is attached to a site by saving it with `ssl: true`. 422 certbot_missing when certbot is not installed (install the certbot package), custom_exists when an uploaded certificate exists for the domain. Runs synchronously and can take a while.",
+    "description": "The domain needs a site (panel or installer vhost). Runs `certbot certonly --webroot` through the helper, so certbot stays the only ACME client and renews the certificate (its timer; the panel's scheduler also calls `certbot renew`). The certificate is attached to a site by saving it with `ssl: true`. 422 certbot_missing when certbot is not installed (install the certbot package), custom_exists when an uploaded certificate exists for the domain. Runs synchronously and can take a while. When the site names www.<domain> but that name has no DNS record, the certificate covers the domain only, www is removed from the site, and `www_skipped` is true.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -5131,7 +5131,7 @@
            "type": "object",
            "properties": {
             "data": {
-             "$ref": "#/components/schemas/Certificate"
+             "$ref": "#/components/schemas/IssuedCertificate"
             }
            }
           }
@@ -11633,12 +11633,17 @@
      "can_activate": {
       "type": "boolean",
       "description": "An installed certificate is current and covers the site hostnames."
+     },
+     "www_skipped": {
+      "type": "boolean",
+      "description": "www.<domain> had no DNS record, so the certificate left it out and the site no longer serves it. Show: \"www.<domain> removed: no DNS record. Add DNS and turn it back on in site settings.\""
      }
     },
     "required": [
      "state",
      "certificate",
-     "can_activate"
+     "can_activate",
+     "www_skipped"
     ]
    },
    "ToolHTTPSSetup": {
@@ -11662,6 +11667,10 @@
      "site_id": {
       "type": "integer",
       "description": "The site ID once the application has been imported."
+     },
+     "www_skipped": {
+      "type": "boolean",
+      "description": "www.<domain> had no DNS record, so the certificate left it out and the site no longer serves it. Show: \"www.<domain> removed: no DNS record. Add DNS and turn it back on in site settings.\""
      }
     },
     "required": [
@@ -11688,6 +11697,25 @@
       "format": "password"
      }
     }
+   },
+   "IssuedCertificate": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/Certificate"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "www_skipped": {
+        "type": "boolean",
+        "description": "www.<domain> had no DNS record, so the certificate left it out and the site no longer serves it. Show: \"www.<domain> removed: no DNS record. Add DNS and turn it back on in site settings.\""
+       }
+      },
+      "required": [
+       "www_skipped"
+      ]
+     }
+    ]
    }
   }
  }

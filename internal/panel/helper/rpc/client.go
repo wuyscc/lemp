@@ -238,8 +238,8 @@ func (c *Client) CertGet(ctx context.Context, domain string) (CertGetResult, err
 	return callResult[CertGetResult](ctx, c, ActionCertGet, DomainArgs{Domain: domain})
 }
 
-func (c *Client) CertIssue(ctx context.Context, args CertIssueArgs) (CertInfo, error) {
-	return callResult[CertInfo](ctx, c, ActionCertIssue, args)
+func (c *Client) CertIssue(ctx context.Context, args CertIssueArgs) (CertIssueResult, error) {
+	return callResult[CertIssueResult](ctx, c, ActionCertIssue, args)
 }
 
 func (c *Client) CertRenew(ctx context.Context, domain string) (CertInfo, error) {

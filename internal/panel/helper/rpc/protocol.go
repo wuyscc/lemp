@@ -605,6 +605,14 @@ type CertInfo struct {
 	NotAfter    time.Time `json:"not_after"`
 }
 
+// CertIssueResult is cert.issue (and cert.renew): the certificate, and
+// WWWSkipped when www.<domain> had no DNS record, so the certificate leaves
+// it out and the vhost no longer serves it.
+type CertIssueResult struct {
+	CertInfo
+	WWWSkipped bool `json:"www_skipped,omitempty"`
+}
+
 type CertGetResult struct {
 	Certificate *CertInfo `json:"certificate"`
 	CoversSite  bool      `json:"covers_site"`

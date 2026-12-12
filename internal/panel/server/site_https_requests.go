@@ -53,7 +53,7 @@ func enqueueHTTPS(ctx context.Context, db interface {
 	}
 	query := `INSERT INTO site_https_setup (site_id, tool_job, domain, email, state, generation) VALUES (?, ?, ?, ?, ?, ?)`
 	if replaceInactive {
-		query += ` ON CONFLICT(site_id) DO UPDATE SET state = excluded.state, email = excluded.email, error = '', generation = excluded.generation
+		query += ` ON CONFLICT(site_id) DO UPDATE SET state = excluded.state, email = excluded.email, error = '', www_skipped = 0, generation = excluded.generation
 			WHERE NOT (` + httpsRunning + `)`
 	}
 	_, err := db.ExecContext(ctx, query, siteID, tool, domain, email, phase, rand.Text())
@@ -62,10 +62,10 @@ func enqueueHTTPS(ctx context.Context, db interface {
 
 func (r httpsRequests) toolStatus(ctx context.Context, tool string) (*toolHTTPSStatus, error) {
 	var status toolHTTPSStatus
-	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(site_id, 0), state, error FROM site_https_setup WHERE tool_job = ?
-		UNION ALL SELECT 0, ?, '' FROM app_site_creations WHERE job_id = ? AND state = ? AND https_email <> ''`,
+	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(site_id, 0), state, error, www_skipped FROM site_https_setup WHERE tool_job = ?
+		UNION ALL SELECT 0, ?, '', 0 FROM app_site_creations WHERE job_id = ? AND state = ? AND https_email <> ''`,
 		tool, httpsWaitingForApp, tool, appCreationPending).
-		Scan(&status.SiteID, &status.State, &status.Error)
+		Scan(&status.SiteID, &status.State, &status.Error, &status.WWWSkipped)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -76,10 +76,11 @@ func (r httpsRequests) toolStatus(ctx context.Context, tool string) (*toolHTTPSS
 }
 
 type httpsSiteSnapshot struct {
-	domain  string
-	phase   httpsPhase
-	message string
-	running bool
+	domain     string
+	phase      httpsPhase
+	message    string
+	running    bool
+	wwwSkipped bool
 }
 
 func (r httpsRequests) siteStatus(ctx context.Context, id int64) (httpsSiteSnapshot, error) {
@@ -87,9 +88,9 @@ func (r httpsRequests) siteStatus(ctx context.Context, id int64) (httpsSiteSnaps
 	var ssl bool
 	// Check the serving flag and request phase in the same snapshot.
 	err := r.db.QueryRowContext(ctx, `SELECT sites.domain, sites.ssl, COALESCE(state, ?),
-		COALESCE(error, ''), COALESCE(`+httpsRunning+`, 0)
+		COALESCE(error, ''), COALESCE(`+httpsRunning+`, 0), COALESCE(www_skipped, 0)
 		FROM sites LEFT JOIN site_https_setup ON sites.id = site_https_setup.site_id
-		WHERE sites.id = ?`, httpsIdle, id).Scan(&status.domain, &ssl, &status.phase, &status.message, &status.running)
+		WHERE sites.id = ?`, httpsIdle, id).Scan(&status.domain, &ssl, &status.phase, &status.message, &status.running, &status.wwwSkipped)
 	if err == nil && !ssl && status.phase == httpsReady {
 		status.phase = httpsIdle
 	}
@@ -104,8 +105,13 @@ func (r httpsRequests) isRunning(ctx context.Context, siteID int64) (bool, error
 }
 
 func (r httpsRequests) clear(ctx context.Context, siteID int64) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE site_https_setup SET state = ?, error = '' WHERE site_id = ?`, httpsIdle, siteID)
+	_, err := r.db.ExecContext(ctx, `UPDATE site_https_setup SET state = ?, error = '', www_skipped = 0 WHERE site_id = ?`, httpsIdle, siteID)
 	return err
+}
+
+// markWWWSkipped records that the certificate left out www.<domain>.
+func (r httpsRequests) markWWWSkipped(ctx context.Context, j httpsJob) error {
+	return checkHTTPSJobWrite(r.db.ExecContext(ctx, `UPDATE site_https_setup SET www_skipped = 1 WHERE `+httpsCurrentJob, j.id, j.generation))
 }
 
 func (r httpsRequests) pending(ctx context.Context) ([]httpsJob, error) {

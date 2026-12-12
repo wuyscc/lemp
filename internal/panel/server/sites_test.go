@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,7 +20,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/core/isolation"
-	"meow/internal/core/resolver"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
@@ -95,12 +95,13 @@ type siteEnv struct {
 	ntf            *monitoring.Notifier
 	clock          time.Time // the fake clock behind bk
 	users          map[string]int
+	dns            map[string]bool // host names that resolve; every other name does not exist
 }
 
 func newSiteEnv(t *testing.T) *siteEnv {
 	t.Helper()
 	base := t.TempDir()
-	se := &siteEnv{nginx: filepath.Join(base, "conf.d"), www: filepath.Join(base, "www"),
+	se := &siteEnv{dns: map[string]bool{}, nginx: filepath.Join(base, "conf.d"), www: filepath.Join(base, "www"),
 		pool83: filepath.Join(base, "83", "pool.d"), pool82: filepath.Join(base, "82", "pool.d")}
 	ht := filepath.Join(base, "lemp-htpasswd")
 	sess := filepath.Join(base, "sessions")
@@ -141,7 +142,7 @@ func newSiteEnv(t *testing.T) *siteEnv {
 		Lookup: lookup,
 	}
 	srv, err := helper.New(helper.Config{Root: base, Units: rpc.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
-		CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme, LookupUser: lookup, Accounts: prov, LookupHost: resolver.Static().LookupHost})
+		CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme, LookupUser: lookup, Accounts: prov, LookupHost: se.lookupHost})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +168,13 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	se.env = e
 	se.tok = loginTok(t, se.app)
 	return se
+}
+
+func (se *siteEnv) lookupHost(_ context.Context, host string) ([]string, error) {
+	if se.dns[host] {
+		return []string{"192.0.2.1"}, nil
+	}
+	return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 }
 
 func (se *siteEnv) req(t *testing.T, method, url string, body any) (int, map[string]any) {

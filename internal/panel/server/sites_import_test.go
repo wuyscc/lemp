@@ -64,6 +64,7 @@ func TestImportableListsInstallerSites(t *testing.T) {
 
 func TestImportAdoptsWithoutRewritingThenFirstSaveRerenders(t *testing.T) {
 	se, conf := importFixture(t)
+	se.dns["www.wp.example.com"] = true
 	orig, _ := os.ReadFile(conf("wp.example.com"))
 
 	// non-importable, unknown, foreign and duplicate domains are refused as a whole

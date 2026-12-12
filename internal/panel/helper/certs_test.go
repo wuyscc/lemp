@@ -24,6 +24,7 @@ import (
 
 	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/sys"
 	"meow/internal/panel/certtest"
@@ -563,5 +564,51 @@ func TestTurningWWWOnNeedsACertificateThatCoversIt(t *testing.T) {
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", WWW: new(true)}), "")
 	if !strings.Contains(readOr(conf, ""), "server_name example.com www.example.com;") {
 		t.Fatal(readOr(conf, ""))
+	}
+}
+
+func TestCertIssueDropsAWWWAliasWithoutDNS(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		lookup func(context.Context, string) ([]string, error)
+		skip   bool
+	}{
+		{"resolves", resolver.AllResolve().LookupHost, false},
+		{"no record", resolver.Static("example.com").LookupHost, true},
+		{"lookup failed", func(context.Context, string) ([]string, error) { return nil, errors.New("no resolver") }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCertFix(t)
+			wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", WWW: new(true)}), "")
+			f.s.cfg.LookupHost = tc.lookup
+			f.fx.calls = nil
+			r := do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "a@example.com"})
+			wantCode(t, r, "")
+			var res rpc.CertIssueResult
+			if err := json.Unmarshal(r.Data, &res); err != nil {
+				t.Fatal(err)
+			}
+			argv := strings.Join(f.acme.Argv[0], " ")
+			conf := readOr(filepath.Join(f.nginx, "example.com.conf"), "")
+			if res.WWWSkipped != tc.skip || strings.Contains(argv, "-d www.example.com") == tc.skip ||
+				strings.Contains(conf, "www.example.com") == tc.skip {
+				t.Fatalf("www_skipped=%v argv=%s\n%s", res.WWWSkipped, argv, conf)
+			}
+			if !tc.skip {
+				if len(f.fx.calls) != 0 {
+					t.Fatalf("nginx touched: %v", f.fx.calls)
+				}
+				return
+			}
+			// The vhost was changed in a serving transaction, and the
+			// certificate covers every name it still serves.
+			if !reflect.DeepEqual(f.fx.calls, nginxOK) {
+				t.Fatalf("calls %v", f.fx.calls)
+			}
+			if !strings.Contains(conf, "server_name example.com;") {
+				t.Fatal(conf)
+			}
+			wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", SSL: true, CheckCertificate: true}), "")
+		})
 	}
 }

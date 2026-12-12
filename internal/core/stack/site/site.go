@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -401,4 +402,30 @@ func ScanImportableAt(domain string, v Vhost, siteBase string, hasPHP func(strin
 		sc.Importable = true
 	}
 	return sc
+}
+
+// DropName removes name from every server_name directive in conf and keeps
+// the rest of the file as it is. A directive that would be left with no name,
+// or that shares its line with a comment or another directive, stays as it is.
+func DropName(conf, name string) string {
+	lines := strings.SplitAfter(conf, "\n")
+	for i, l := range lines {
+		body := strings.TrimRight(l, "\r\n")
+		eol := l[len(body):]
+		trimmed := strings.TrimSpace(body)
+		if strings.Contains(trimmed, "#") || strings.Count(trimmed, ";") != 1 || !strings.HasSuffix(trimmed, ";") {
+			continue
+		}
+		f := strings.Fields(strings.TrimSuffix(trimmed, ";"))
+		if len(f) < 2 || f[0] != "server_name" {
+			continue
+		}
+		keep := slices.DeleteFunc(slices.Clone(f[1:]), func(n string) bool { return n == name })
+		if len(keep) == 0 || len(keep) == len(f)-1 {
+			continue
+		}
+		indent := body[:len(body)-len(strings.TrimLeft(body, " \t"))]
+		lines[i] = indent + "server_name " + strings.Join(keep, " ") + ";" + eol
+	}
+	return strings.Join(lines, "")
 }

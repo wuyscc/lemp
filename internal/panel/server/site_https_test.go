@@ -347,3 +347,64 @@ func TestSiteHTTPSLateCompletionLeavesRetryQueued(t *testing.T) {
 		t.Fatalf("deleted request completion returned %v, want errHTTPSJobGone", err)
 	}
 }
+
+func TestSiteHTTPSDropsAWWWAliasWithoutDNS(t *testing.T) {
+	se := newSiteEnv(t)
+	domain := "nodns.example.com"
+	se.dns["www."+domain] = true
+	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain,
+		"lets_encrypt": map[string]string{"email": "admin@example.com"}})
+	if code != 201 {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	path := "/api/v1/sites/" + fmt.Sprint(out["data"].(map[string]any)["id"])
+	confPath := filepath.Join(se.nginx, domain+".conf")
+	if conf, _ := os.ReadFile(confPath); !strings.Contains(string(conf), "server_name "+domain+" www."+domain+";") {
+		t.Fatalf("new site should serve its resolving www alias:\n%s", conf)
+	}
+	// The www record is gone by the time the certificate is requested.
+	delete(se.dns, "www."+domain)
+	worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+	if err := worker.processJobs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, out = se.req(t, "GET", path+"/https", nil)
+	status := out["data"].(map[string]any)
+	if status["state"] != "ready" || status["www_skipped"] != true {
+		t.Fatalf("status %v", status)
+	}
+	if argv := strings.Join(se.acme.Argv[0], " "); strings.Contains(argv, "www.") {
+		t.Fatalf("certificate requested the alias: %s", argv)
+	}
+	conf, _ := os.ReadFile(confPath)
+	if !strings.Contains(string(conf), "server_name "+domain+";") || strings.Contains(string(conf), "www."+domain) ||
+		!strings.Contains(string(conf), "ssl_certificate ") {
+		t.Fatalf("vhost should serve HTTPS without the alias:\n%s", conf)
+	}
+	// A new request starts without the notice.
+	if code, out := se.req(t, "POST", path+"/https", map[string]string{}); code != 202 {
+		t.Fatalf("queue %d %v", code, out)
+	}
+	_, out = se.req(t, "GET", path+"/https", nil)
+	if out["data"].(map[string]any)["www_skipped"] != false {
+		t.Fatalf("notice kept: %v", out)
+	}
+}
+
+func TestCertificateIssueReportsASkippedWWWAlias(t *testing.T) {
+	se := newSiteEnv(t)
+	domain := "issue.example.com"
+	se.dns["www."+domain] = true
+	if code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain}); code != 201 {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	for _, tc := range []struct {
+		resolves, skipped bool
+	}{{true, false}, {false, true}} {
+		se.dns["www."+domain] = tc.resolves
+		code, out := se.req(t, "POST", "/api/v1/certificates", map[string]any{"domain": domain, "email": "a@example.com"})
+		if code != 201 || out["data"].(map[string]any)["www_skipped"] != tc.skipped {
+			t.Fatalf("www resolves=%v: %d %v", tc.resolves, code, out)
+		}
+	}
+}

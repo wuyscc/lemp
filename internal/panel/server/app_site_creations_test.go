@@ -26,6 +26,7 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 			ctx := context.Background()
 			se := newSiteEnv(t)
 			domain := tc.appType + ".example.com"
+			se.dns["www."+domain] = true
 			var args rpc.ToolRunArgs
 			var jobID string
 			var running = true

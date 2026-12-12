@@ -19,6 +19,7 @@ import (
 
 	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/sys"
@@ -230,6 +231,11 @@ func (s *Server) certRenew(ctx context.Context, raw json.RawMessage) (any, error
 // renew a certificate. certbot stays the only ACME client, so renewals (its
 // timer, or the panel's scheduler calling `certbot renew`) never conflict.
 // renew requires a certbot certificate; certbot renews only what is due.
+//
+// An issue covers the www alias the vhost names, unless that name does not
+// exist in DNS: then the alias is dropped from the vhost first, so the
+// certificate still covers every name the vhost serves, and the result says
+// so with WWWSkipped.
 func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool) (any, error) {
 	if err := s.needCerts(domain); err != nil {
 		return nil, err
@@ -245,6 +251,7 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 		return nil, err
 	}
 	var args []string
+	var wwwSkipped bool
 	if renew {
 		if !ok {
 			return nil, errf(rpc.CodeNotFound, "no certificate installed")
@@ -268,9 +275,16 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 			return nil, err
 		}
 		if alias := "www." + domain; vhost.HasName(alias) {
-			args = append(args, "-d", alias)
-			if ok && !certificateCovers(info, alias) {
-				args = append(args, "--expand")
+			if s.resolver().Lookup(ctx, alias).Status == resolver.NotFound {
+				if err := s.dropVhostName(ctx, domain, alias); err != nil {
+					return nil, err
+				}
+				wwwSkipped = true
+			} else {
+				args = append(args, "-d", alias)
+				if ok && !certificateCovers(info, alias) {
+					args = append(args, "--expand")
+				}
 			}
 		}
 		if email == "" {
@@ -296,7 +310,24 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 	if !ok {
 		return nil, errf(rpc.CodeIO, "certbot did not produce a certificate")
 	}
-	return info, nil
+	return rpc.CertIssueResult{CertInfo: info, WWWSkipped: wwwSkipped}, nil
+}
+
+// dropVhostName removes name from the server_name of domain's vhost in a
+// serving transaction (nginx -t, reload, rollback), which takes the
+// configuration lock. It runs before certbot, which must not run under that
+// lock (ADR 0001, rule B).
+func (s *Server) dropVhostName(ctx context.Context, domain, name string) error {
+	conf, err := s.readVhost(domain)
+	if err != nil {
+		return err
+	}
+	next := site.DropName(conf, name)
+	if next == conf {
+		return nil
+	}
+	step := s.put(s.cfg.NginxDir, domain+".conf", next, 0o644, -1)
+	return (helperTxn{s: s}).transactServing(ctx, site.ServingChange{Nginx: []txn.Step{step}})
 }
 
 // certbot runs certbot with argv, bounded by ACMETimeout. Its output is

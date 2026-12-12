@@ -161,3 +161,14 @@ func TestValidRelDocRootAndAbsBaseDir(t *testing.T) {
 		}
 	}
 }
+
+func TestDropName(t *testing.T) {
+	conf := "# meow-lemp: php 8.3\nserver {\n    listen 80;\n    server_name a.com www.a.com;\n}\nserver {\n\tserver_name www.a.com a.com;\r\n    server_name www.a.com;\n    server_name a.com www.a.com; # x\n}\n"
+	want := "# meow-lemp: php 8.3\nserver {\n    listen 80;\n    server_name a.com;\n}\nserver {\n\tserver_name a.com;\r\n    server_name www.a.com;\n    server_name a.com www.a.com; # x\n}\n"
+	if got := DropName(conf, "www.a.com"); got != want {
+		t.Fatalf("got\n%q\nwant\n%q", got, want)
+	}
+	if got := DropName(conf, "b.com"); got != conf {
+		t.Fatalf("absent name changed the file:\n%s", got)
+	}
+}

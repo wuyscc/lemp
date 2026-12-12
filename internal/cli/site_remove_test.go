@@ -82,7 +82,7 @@ func TestSiteRemoveDeleteDBFailureKeepsTheSiteRemoved(t *testing.T) {
 	}
 	h := testHost(root, map[string]string{"MEOW_REMOVE": "yes"}, false, r)
 	code, out, errs := runWith(h, "site", "remove", "a.example.com", "--delete-db")
-	if code == 0 || !strings.Contains(out+errs, "a.example.com is removed, but database shop_db and user shop_user were not dropped") {
+	if code == 0 || !strings.Contains(out+errs, "a.example.com is removed, but database shop_db or user shop_user may be only partly dropped") {
 		t.Fatalf("code=%d out=%q err=%q", code, out, errs)
 	}
 	if _, ok, _ := isolation.RegistryAt(root).Get("a.example.com"); ok {

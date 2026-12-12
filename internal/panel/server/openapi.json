@@ -2671,7 +2671,7 @@
              "properties": {
               "database_warning": {
                "type": "string",
-               "description": "Present when delete_database was set and the database was not dropped: why. The site is removed regardless; the database stays on the Databases page."
+               "description": "Present when delete_database was set and the database was not dropped: why. The site is removed regardless; the database or user may remain, and the Databases page may list a database that no longer exists until you select Refresh."
               }
              }
             }

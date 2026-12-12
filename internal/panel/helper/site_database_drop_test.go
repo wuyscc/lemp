@@ -102,7 +102,7 @@ func TestSiteRemoveRefusesToDropADatabaseMeowDoesNotOwn(t *testing.T) {
 	res := decode[rpc.SiteRemoveResult](t, do(f.s, rpc.ActionSiteRemove, rpc.SiteRemoveArgs{
 		Domain: "a.example.com", HostID: hostID, DeleteDatabase: true,
 	}))
-	want := "Database shop_db and user shop_user were not dropped: object not managed by the panel."
+	want := "Database shop_db or user shop_user may be only partly dropped: object not managed by the panel. The Databases page may list a database that no longer exists until you select Refresh."
 	if res.Database != nil || res.DatabaseWarning != want {
 		t.Fatalf("result = %+v", res)
 	}
@@ -125,7 +125,7 @@ func TestSiteRemoveReportsAFailedDropAsAWarning(t *testing.T) {
 	res := decode[rpc.SiteRemoveResult](t, do(f.s, rpc.ActionSiteRemove, rpc.SiteRemoveArgs{
 		Domain: "a.example.com", HostID: hostID, DeleteDatabase: true,
 	}))
-	if res.Database != nil || !strings.HasPrefix(res.DatabaseWarning, "Database shop_db and user shop_user were not dropped: ") {
+	if res.Database != nil || !strings.HasPrefix(res.DatabaseWarning, "Database shop_db or user shop_user may be only partly dropped: ") {
 		t.Fatalf("result = %+v", res)
 	}
 	if _, ok, _ := isolation.RegistryAt(f.root).Get("a.example.com"); ok {

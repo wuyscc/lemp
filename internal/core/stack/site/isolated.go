@@ -523,7 +523,7 @@ type Retired struct {
 }
 
 // DatabaseKeptError is a database drop that failed after the site was
-// removed. The removal stands; the database and account remain.
+// removed. The removal stands; the database or account may remain.
 type DatabaseKeptError struct {
 	Domain, Name, User string // Name and User are empty when the lookup failed
 	Err                error
@@ -533,7 +533,7 @@ func (e *DatabaseKeptError) Error() string {
 	if e.Name == "" {
 		return fmt.Sprintf("%s is removed, but its database was not dropped: %v", e.Domain, e.Err)
 	}
-	return fmt.Sprintf("%s is removed, but database %s and user %s were not dropped: %v", e.Domain, e.Name, e.User, e.Err)
+	return fmt.Sprintf("%s is removed, but database %s or user %s may be only partly dropped: %v", e.Domain, e.Name, e.User, e.Err)
 }
 
 func (e *DatabaseKeptError) Unwrap() error { return e.Err }

@@ -1379,7 +1379,7 @@ func TestSiteDeleteReportsAFailedDatabaseDropAsAWarning(t *testing.T) {
 		t.Fatalf("delete: %d %v", code, out)
 	}
 	warning, _ := out["data"].(map[string]any)["database_warning"].(string)
-	if !strings.Contains(warning, "not dropped") {
+	if !strings.Contains(warning, "only partly dropped") {
 		t.Errorf("database_warning = %q", warning)
 	}
 	if code, _ := se.req(t, "GET", "/api/v1/sites/"+id, nil); code != 404 {

@@ -85,7 +85,7 @@ folder at `/meow/<domain>/`, select the folder checkbox in the panel's delete
 dialog or pass `--delete-files`. Site removal also keeps the database and
 database user created with the site unless you select the database checkbox
 or pass `--delete-db`; they are dropped after the site is removed, and if the
-drop fails the site stays removed and the database stays on the Databases page.
+drop fails the site stays removed and the database or user may remain, and the Databases page may list a database that no longer exists until you select Refresh.
 Other databases and backups are always kept.
 
 ```sh

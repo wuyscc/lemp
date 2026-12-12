@@ -296,9 +296,9 @@ func siteRemoveResult(ctx context.Context, retired site.Retired) rpc.SiteRemoveR
 		}
 		what := "The database created with the site"
 		if kept.Name != "" {
-			what = "Database " + kept.Name + " and user " + kept.User
+			what = "Database " + kept.Name + " or user " + kept.User
 		}
-		out.DatabaseWarning = what + " were not dropped: " + reason + "."
+		out.DatabaseWarning = what + " may be only partly dropped: " + reason + ". The Databases page may list a database that no longer exists until you select Refresh."
 	}
 	return out
 }

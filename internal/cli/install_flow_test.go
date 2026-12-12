@@ -380,7 +380,7 @@ func TestPrepareInstallWordPressAdminChoice(t *testing.T) {
 			var out bytes.Buffer
 			env := cliEnv{getenv: func(key string) string { return settings[key] }, ui: ui.New(ui.Options{Out: &out})}
 			env.prompter = &ui.Prompter{UI: env.ui, Getenv: env.getenv}
-			plan, err := env.prepareInstallExtras([]string{"wp"}, "mariadb", false, panelDNSReview{})
+			plan, err := env.prepareInstallExtras([]string{"wp"}, nil, "mariadb", false, panelDNSReview{})
 			if err != nil {
 				t.Fatal(err)
 			}

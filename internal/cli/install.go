@@ -13,10 +13,7 @@ import (
 
 	"meow/internal/core/buildinfo"
 	"meow/internal/core/stack"
-	"meow/internal/core/stack/panel"
 	"meow/internal/core/stack/php"
-	"meow/internal/core/stack/site"
-	"meow/internal/core/stack/wp"
 	"meow/internal/core/state"
 	"meow/internal/core/ui"
 	"meow/internal/core/versions"
@@ -64,7 +61,7 @@ A flag that is set wins over its variable.
 			case resume:
 				return e.resumeInstall()
 			case extrasOnly:
-				return e.installExtrasOnly(false)
+				return e.installExtrasOnly(nil)
 			default:
 				upgrade, _ := cmd.Flags().GetBool("upgrade-packages")
 				return e.runInstallInteractive(upgrade)
@@ -316,7 +313,7 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections
 	if err != nil {
 		return preparedInstallPlan{}, err
 	}
-	extras, err := e.prepareInstallExtras(selected, dbEngine, profile == "custom" || edits.panel, edits.checkPanelDNS)
+	extras, err := e.prepareInstallExtras(selected, nil, dbEngine, profile == "custom" || edits.panel, edits.checkPanelDNS)
 	if err != nil {
 		return preparedInstallPlan{}, err
 	}
@@ -438,97 +435,12 @@ func (p preparedInstallPlan) review(u *ui.UI) {
 	}
 }
 
-type preparedInstallExtra struct {
-	name, siteDomain string
-	wordPressAdmin   *wp.AdminOptions
-	laravelScheduler bool
-	panel            *preparedPanel
-}
-
-func (extra preparedInstallExtra) domain() string {
-	if extra.panel != nil {
-		return extra.panel.Domain
-	}
-	return extra.siteDomain
-}
-
-type preparedInstallExtras []preparedInstallExtra
-
-func (p preparedInstallExtras) hasPanel() bool {
-	return slices.ContainsFunc(p, func(extra preparedInstallExtra) bool { return extra.panel != nil })
-}
-
-func (e *cliEnv) prepareInstallExtras(selected []string, dbEngine string, advancedPanel bool, checkPanelDNS panelDNSReview) (preparedInstallExtras, error) {
-	if slices.Contains(selected, "wp") && (dbEngine == "" || dbEngine == "none") {
-		return nil, errors.New("WordPress requires a MariaDB or MySQL database")
-	}
-	choices, err := stack.PrepareExtras(selected, sectionInstallPrompt(e.prompter, installSectionExtras))
-	if err != nil {
-		return nil, err
-	}
-
-	var plan preparedInstallExtras
-	for _, choice := range choices.Choices() {
-		extra := preparedInstallExtra{name: choice.Name}
-		switch choice.Name {
-		case "panel":
-			if checkPanelDNS.lookup == nil {
-				checkPanelDNS.lookup = e.stack.Certbot().CheckDNS
-			}
-			validated := choices
-			opts, err := e.preparePanelWithDomainCheck(e.prompter, panel.InstallOptions{Domain: choice.Domain}, advancedPanel, func(domain string) error {
-				var err error
-				validated, err = choices.WithPanelDomain(choice.Domain, domain)
-				return err
-			}, checkPanelDNS)
-			if err != nil {
-				return nil, err
-			}
-			choices, extra.panel = validated, &opts
-		case "wp":
-			user := e.getenv("MEOW_WP_ADMIN_USER")
-			if user != "" || installExtraYes(e.getenv("MEOW_WP_CORE")) {
-				extra.wordPressAdmin = &wp.AdminOptions{
-					User: user, Email: e.getenv("MEOW_WP_ADMIN_EMAIL"),
-					Title: e.getenv("MEOW_WP_TITLE"), Password: e.getenv("MEOW_WP_ADMIN_PASSWORD"),
-				}
-			}
-		case "laravel":
-			extra.laravelScheduler = installExtraYes(e.getenv("MEOW_LARAVEL_CRON"))
-		}
-		if extra.panel == nil {
-			extra.siteDomain = choice.Domain
-		}
-		plan = append(plan, extra)
-	}
-	return plan, nil
-}
-
-func installExtraYes(value string) bool {
-	return strings.HasPrefix(value, "y") || strings.HasPrefix(value, "Y")
-}
-
-func (p preparedInstallExtras) review(u *ui.UI) {
-	u.Title("Optional apps")
-	if len(p) == 0 {
-		u.Info("None")
-	}
-	for _, extra := range p {
-		if domain := extra.domain(); domain == "" {
-			u.Info("%s", stack.ExtraLabel(extra.name))
-		} else {
-			u.Info("%s on %s", stack.ExtraLabel(extra.name), domain)
-			if extra.panel != nil {
-				reviewPanel(u, *extra.panel)
-			}
-		}
-	}
-}
-
 // installExtrasOnly installs the selected optional apps on an existing stack.
-// recordPending keeps the resume record up to date; only a resume does that,
-// so a plain --extras-only run leaves an existing record alone.
-func (e *cliEnv) installExtrasOnly(recordPending bool) error {
+// A resume passes the recorded apps: they choose the apps, answer what the
+// operator's variables do not, and keep the resume record up to date. A plain
+// --extras-only run passes nil and leaves an existing record alone.
+func (e *cliEnv) installExtrasOnly(resume []state.PendingApp) error {
+	recordPending := resume != nil
 	env, err := e.loadInstalled()
 	if err != nil {
 		return err
@@ -540,11 +452,15 @@ func (e *cliEnv) installExtrasOnly(recordPending bool) error {
 		}
 		defer unlock()
 	}
-	selected, err := stack.SelectExtras(e.prompter, e.getenv)
-	if err != nil {
+	var selected []string
+	if recordPending {
+		for _, app := range resume {
+			selected = append(selected, app.Name)
+		}
+	} else if selected, err = stack.SelectExtras(e.prompter, e.getenv); err != nil {
 		return err
 	}
-	plan, err := e.prepareInstallExtras(selected, env.DB.Engine, true, panelDNSReview{})
+	plan, err := e.prepareInstallExtras(selected, resume, env.DB.Engine, true, panelDNSReview{})
 	if err != nil {
 		return err
 	}
@@ -578,177 +494,6 @@ func (e *cliEnv) installExtrasOnly(recordPending bool) error {
 	}
 	e.ui.Summary(title, "Installed", installed, "Status", "meow status", "Log", e.ui.LogPath())
 	return nil
-}
-
-// extrasMilestones counts the optional apps that report progress; previews
-// only list them.
-func extrasMilestones(plan preparedInstallExtras, dry bool) int {
-	if dry {
-		return 0
-	}
-	return len(plan)
-}
-
-type installExtrasResult struct {
-	completed []string
-	pending   []string
-	panels    []panel.InstallResult
-	handoffs  []func() error
-	// resumable reports that the unfinished apps are recorded for --resume.
-	resumable bool
-}
-
-// pendingAppRecords turns the plan into resume records, keeping the
-// WordPress and Laravel choices but never the WordPress admin password.
-func pendingAppRecords(plan preparedInstallExtras) []state.PendingApp {
-	apps := make([]state.PendingApp, 0, len(plan))
-	for _, extra := range plan {
-		app := state.PendingApp{Name: extra.name, Domain: extra.domain()}
-		switch extra.name {
-		case "wp":
-			app.WordPress = &state.PendingWordPress{}
-			if admin := extra.wordPressAdmin; admin != nil {
-				*app.WordPress = state.PendingWordPress{Core: true, AdminUser: admin.User, AdminEmail: admin.Email, Title: admin.Title}
-			}
-		case "laravel":
-			scheduler := extra.laravelScheduler
-			app.LaravelScheduler = &scheduler
-		}
-		apps = append(apps, app)
-	}
-	return apps
-}
-
-// savePendingApps records the optional apps still to install so that
-// `meow install --resume` can continue them. ctx must hold the install lock.
-// A failed write only costs the shorter recovery command, so it is reported
-// and the install goes on.
-func (e *cliEnv) savePendingApps(ctx context.Context, plan preparedInstallExtras) bool {
-	return e.savePendingRecords(ctx, pendingAppRecords(plan))
-}
-
-// savePendingRecords writes the resume record like savePendingApps.
-func (e *cliEnv) savePendingRecords(ctx context.Context, apps []state.PendingApp) bool {
-	if err := e.state.WritePendingApps(ctx, apps); err != nil {
-		e.ui.Warn("%v", err)
-		return false
-	}
-	return true
-}
-
-type installExtraFailure struct {
-	name, domain string
-	cause        error
-}
-
-func (f *installExtraFailure) Error() string {
-	if f.domain != "" {
-		return fmt.Sprintf("installing %s for %s: %v", stack.ExtraLabel(f.name), f.domain, f.cause)
-	}
-	return fmt.Sprintf("installing %s: %v", stack.ExtraLabel(f.name), f.cause)
-}
-
-func (f *installExtraFailure) Unwrap() error { return f.cause }
-
-// runInstallExtras installs the plan in order. With recordPending it keeps the
-// resume record to the apps still to install, so a failure can be resumed.
-func (e *cliEnv) runInstallExtras(ctx context.Context, plan preparedInstallExtras, phpVersion string, report func(stack.InstallProgress), deferHandoff, recordPending bool) (installExtrasResult, error) {
-	var result installExtrasResult
-	if len(plan) == 0 {
-		e.ui.Info("No optional apps selected")
-		return result, nil
-	}
-	if e.dry {
-		for _, extra := range plan {
-			if domain := extra.domain(); domain != "" {
-				e.ui.Info("Would install %s on %s", stack.ExtraLabel(extra.name), domain)
-			} else {
-				e.ui.Info("Would install %s", stack.ExtraLabel(extra.name))
-			}
-		}
-		return result, nil
-	}
-	for _, extra := range plan {
-		result.pending = append(result.pending, stack.ExtraLabel(extra.name))
-	}
-	result.resumable = recordPending && e.savePendingApps(ctx, plan)
-	for i, extra := range plan {
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		label := result.pending[0]
-		result.pending = result.pending[1:]
-		domain := extra.domain()
-		if domain != "" {
-			label += " for " + domain
-		}
-		event := stack.InstallProgress{ID: "extra:" + extra.name, Name: "Installing " + label, State: stack.InstallRunning}
-		if len(result.pending) > 0 {
-			event.Next = "Install " + result.pending[0]
-		}
-		report(event)
-
-		var err error
-		if extra.panel != nil {
-			manager := e.stack.Panel()
-			if deferHandoff {
-				manager.DeferAdminHandoff = func(handoff func() error) {
-					result.handoffs = append(result.handoffs, handoff)
-				}
-			}
-			manager.InstallActivity = func(detail string) {
-				report(stack.InstallProgress{ID: event.ID, Name: event.Name, Detail: detail, State: stack.InstallRunning})
-			}
-			var access panel.InstallResult
-			access, err = extra.panel.install(ctx, manager, e.ui)
-			result.panels = append(result.panels, access)
-			if err == nil && access.RetryHTTPS() != "" {
-				report(stack.InstallProgress{ID: "extra:panel:https", Name: "Panel HTTPS pending", State: stack.InstallAttention})
-			}
-		} else {
-			err = extra.install(ctx, e.stack, phpVersion)
-		}
-		event.Next = ""
-		if err != nil {
-			event.State = stack.InstallFailed
-			if errors.Is(err, context.Canceled) {
-				event.State = stack.InstallStopped
-			}
-			report(event)
-			return result, &installExtraFailure{name: extra.name, domain: domain, cause: err}
-		}
-		result.completed = append(result.completed, label)
-		event.State = stack.InstallDone
-		report(event)
-		if recordPending {
-			result.resumable = e.savePendingApps(ctx, plan[i+1:]) && result.resumable
-		}
-	}
-	return result, nil
-}
-
-func (extra preparedInstallExtra) install(ctx context.Context, s *stack.Stack, phpVersion string) error {
-	switch extra.name {
-	case "pma":
-		return s.PMA().Install(ctx, extra.siteDomain)
-	case "composer":
-		return s.Composer().Install(ctx, phpVersion)
-	case "certbot":
-		return s.Distro.CertbotInstall(ctx)
-	case "wp":
-		m := s.WP()
-		m.Admin = extra.wordPressAdmin
-		m.SkipCoreInstall = m.Admin == nil
-		_, err := m.Install(ctx, site.AddOptions{Domain: extra.siteDomain, PHP: phpVersion})
-		return err
-	case "laravel":
-		m := s.Laravel()
-		m.Schedule = &extra.laravelScheduler
-		_, err := m.New(ctx, site.AddOptions{Domain: extra.siteDomain, PHP: phpVersion})
-		return err
-	default:
-		return fmt.Errorf("unknown optional app %q", extra.name)
-	}
 }
 
 const nothingToResume = "Nothing to resume: this server is set up. Add optional apps with sudo meow install --extras-only"
@@ -897,9 +642,9 @@ func installFlagPresets(cmd *cobra.Command) (map[string]string, error) {
 	return presets, nil
 }
 
-// resumePendingApps installs the recorded apps by answering the app, domain,
-// and WordPress and Laravel questions from the record, unless a flag or
-// variable already answers them. Apps that are already installed are skipped
+// resumePendingApps installs the recorded apps, answering their domain and
+// WordPress and Laravel choices from the record unless a flag or variable
+// already answers them. Apps that are already installed are skipped
 // and dropped from the record. Other answers, such as passwords, are asked
 // again.
 func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
@@ -928,46 +673,8 @@ func (e *cliEnv) resumePendingApps(apps []state.PendingApp) error {
 		e.ui.Info("%s", nothingToResume)
 		return nil
 	}
-	defer e.withPresets(e.resumePresets(remaining))()
 	e.ui.Info("Continuing with optional apps: %s", pendingAppLabels(remaining))
-	return e.installExtrasOnly(true)
-}
-
-// resumePresets answers the installer questions from the recorded apps. A
-// value that a flag or variable already sets wins over the recorded one.
-func (e *cliEnv) resumePresets(apps []state.PendingApp) map[string]string {
-	presets := map[string]string{}
-	set := func(key, value string) {
-		if value != "" && e.getenv(key) == "" {
-			presets[key] = value
-		}
-	}
-	yesNo := func(yes bool) string {
-		if yes {
-			return "y"
-		}
-		return "n"
-	}
-	names := make([]string, 0, len(apps))
-	for _, app := range apps {
-		names = append(names, app.Name)
-		set("MEOW_"+strings.ToUpper(app.Name)+"_DOMAIN", app.Domain)
-		if wp := app.WordPress; app.Name == "wp" && wp != nil {
-			// A recorded admin name would turn the account back on, so an
-			// env that declines the account keeps none of its details.
-			if core := e.getenv("MEOW_WP_CORE"); core == "" || installExtraYes(core) {
-				set("MEOW_WP_ADMIN_USER", wp.AdminUser)
-				set("MEOW_WP_ADMIN_EMAIL", wp.AdminEmail)
-				set("MEOW_WP_TITLE", wp.Title)
-			}
-			set("MEOW_WP_CORE", yesNo(wp.Core))
-		}
-		if app.Name == "laravel" && app.LaravelScheduler != nil {
-			set("MEOW_LARAVEL_CRON", yesNo(*app.LaravelScheduler))
-		}
-	}
-	presets["MEOW_EXTRAS"] = strings.Join(names, ",")
-	return presets
+	return e.installExtrasOnly(remaining)
 }
 
 type installPHPSelection struct {

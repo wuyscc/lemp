@@ -9612,6 +9612,15 @@
      "www": {
       "type": "boolean",
       "description": "The vhost also serves www.<domain> (its server_name lists it). Returned by GET /sites/{id} and PUT /sites/{id}/www; absent from lists and when the helper cannot read the vhost. A new site serves www only when that name resolves."
+     },
+     "www_dns": {
+      "type": "string",
+      "enum": [
+       "resolves",
+       "missing",
+       "unknown"
+      ],
+      "description": "Whether www.<domain> resolves in DNS, looked up when the site is read (about 2 seconds at most): resolves (has an address), missing (no such name or no address), unknown (the lookup failed). Returned with www; absent for a disabled site and when the helper cannot answer."
      }
     }
    },

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -96,6 +97,8 @@ type siteEnv struct {
 	clock          time.Time // the fake clock behind bk
 	users          map[string]int
 	dns            map[string]bool // host names that resolve; every other name does not exist
+	dnsFail        map[string]bool // host names whose lookup fails without an answer
+	dnsHang        bool            // every lookup waits for its context to end
 }
 
 func newSiteEnv(t *testing.T) *siteEnv {
@@ -170,7 +173,14 @@ func newSiteEnv(t *testing.T) *siteEnv {
 	return se
 }
 
-func (se *siteEnv) lookupHost(_ context.Context, host string) ([]string, error) {
+func (se *siteEnv) lookupHost(ctx context.Context, host string) ([]string, error) {
+	if se.dnsHang {
+		<-ctx.Done()
+		return nil, &net.DNSError{Err: ctx.Err().Error(), Name: host, IsTimeout: true}
+	}
+	if se.dnsFail[host] {
+		return nil, &net.DNSError{Err: "server misbehaving", Name: host, IsTemporary: true}
+	}
 	if se.dns[host] {
 		return []string{"192.0.2.1"}, nil
 	}
@@ -1079,6 +1089,65 @@ func TestSiteWWWToggle(t *testing.T) {
 	}
 	if code, out := se.req(t, "PUT", path+"/www", map[string]any{"enabled": true}); code != 422 {
 		t.Fatalf("disabled site: %d %v", code, out)
+	}
+}
+
+func TestSiteReadReportsWhetherWWWResolves(t *testing.T) {
+	se := newSiteEnv(t)
+	domain := "dns.example.com"
+	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain})
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	path := "/api/v1/sites/" + fmt.Sprint(out["data"].(map[string]any)["id"])
+	wwwDNS := func() any {
+		t.Helper()
+		code, out := se.req(t, "GET", path, nil)
+		if code != 200 {
+			t.Fatalf("GET %d %v", code, out)
+		}
+		return out["data"].(map[string]any)["www_dns"]
+	}
+	if got := wwwDNS(); got != "missing" {
+		t.Fatalf("no record: www_dns %v", got)
+	}
+	se.dns["www."+domain] = true
+	if got := wwwDNS(); got != "resolves" {
+		t.Fatalf("record: www_dns %v", got)
+	}
+	se.dnsFail = map[string]bool{"www." + domain: true}
+	if got := wwwDNS(); got != "unknown" {
+		t.Fatalf("failed lookup: www_dns %v", got)
+	}
+	// A resolver that never answers delays the read by about two seconds,
+	// not the five a certificate check waits.
+	se.dnsHang = true
+	start := time.Now()
+	req := httptest.NewRequest("GET", path, nil)
+	req.Header.Set("Cookie", "lemp_session="+se.tok)
+	res, err := se.app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hung struct {
+		Data struct {
+			WWWDNS string `json:"www_dns"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&hung); err != nil || hung.Data.WWWDNS != "unknown" {
+		t.Fatalf("hanging lookup: %v %+v", err, hung)
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Fatalf("hanging lookup took %v", took)
+	}
+	se.dnsHang = false
+
+	// A disabled site has no vhost and no lookup.
+	if code, out := se.req(t, "PUT", path, map[string]any{"domain": domain, "status": "disabled"}); code != 200 {
+		t.Fatalf("disable %d %v", code, out)
+	}
+	if got := wwwDNS(); got != nil {
+		t.Fatalf("disabled: www_dns %v", got)
 	}
 }
 

@@ -437,7 +437,23 @@ type ScannedSite struct {
 // changes it through VhostArgs.WWW.
 type SiteWWWResult struct {
 	WWW bool `json:"www"`
+	// DNS is whether www.<domain> resolves: WWWDNSResolves, WWWDNSMissing or
+	// WWWDNSUnknown. Empty unless SiteWWWArgs.CheckDNS asked for it.
+	DNS string `json:"dns,omitempty"`
 }
+
+// SiteWWWArgs is site.www. CheckDNS also looks up www.<domain>.
+type SiteWWWArgs struct {
+	Domain   string `json:"domain"`
+	CheckDNS bool   `json:"check_dns,omitempty"`
+}
+
+// What a www.<domain> lookup found (SiteWWWResult.DNS).
+const (
+	WWWDNSResolves = "resolves" // it has an address
+	WWWDNSMissing  = "missing"  // NXDOMAIN or no address
+	WWWDNSUnknown  = "unknown"  // the lookup failed (timeout, no resolver)
+)
 
 type SiteScanResult struct {
 	Sites []ScannedSite `json:"sites"`

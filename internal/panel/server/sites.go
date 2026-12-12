@@ -55,7 +55,8 @@ type Site struct {
 	Ini         map[string]int  `json:"ini"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
-	WWW         *bool           `json:"www,omitempty"` // the vhost also serves www.<domain>; set by GET /sites/:id and PUT /sites/:id/www
+	WWW         *bool           `json:"www,omitempty"`     // the vhost also serves www.<domain>; set by GET /sites/:id and PUT /sites/:id/www
+	WWWDNS      string          `json:"www_dns,omitempty"` // whether www.<domain> resolves: resolves, missing or unknown (same reads as WWW)
 	authHash    string
 	resetEdited bool  // write the vhost over a hand-edited file (set per request, never stored)
 	setWWW      *bool // serve www.<domain> or not (set per request; the vhost is the record)
@@ -223,7 +224,7 @@ func (s *sites) show(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	s.readWWW(st)
+	s.readWWW(c.Context(), st)
 	return api.OK(c, siteDetail{Site: st, Database: s.linkedDatabase(st)})
 }
 
@@ -243,20 +244,22 @@ func (s *sites) linkedDatabase(st *Site) *rpc.SiteDatabaseRef {
 	return ref
 }
 
-// readWWW fills st.WWW from the site's vhost. A disabled site has no vhost.
-// When the helper cannot answer, WWW stays unset rather than failing the read.
-func (s *sites) readWWW(st *Site) {
-	www := false
-	if st.Status == "active" {
-		ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
-		defer cancel()
-		var err error
-		if www, err = s.h.SiteWWW(ctx, st.Domain); err != nil {
-			log.Printf("site %s: read www alias: %v", st.Domain, err)
-			return
-		}
+// readWWW fills st.WWW from the site's vhost and st.WWWDNS from a lookup of
+// www.<domain>. A disabled site has no vhost. When the helper cannot answer,
+// both stay unset rather than failing the read.
+func (s *sites) readWWW(ctx context.Context, st *Site) {
+	if st.Status != "active" {
+		st.WWW = new(false)
+		return
 	}
-	st.WWW = &www
+	ctx, cancel := context.WithTimeout(ctx, toolHelperTimeout)
+	defer cancel()
+	res, err := s.h.SiteWWW(ctx, rpc.SiteWWWArgs{Domain: st.Domain, CheckDNS: true})
+	if err != nil {
+		log.Printf("site %s: read www alias: %v", st.Domain, err)
+		return
+	}
+	st.WWW, st.WWWDNS = &res.WWW, res.DNS
 }
 
 type wwwReq struct {
@@ -287,7 +290,7 @@ func (s *sites) setWWW(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	s.readWWW(st)
+	s.readWWW(c.Context(), st)
 	return api.OK(c, st)
 }
 

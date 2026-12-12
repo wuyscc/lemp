@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/stack/site"
 	"meow/internal/panel/helper/rpc"
 )
@@ -87,10 +89,14 @@ func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error)
 	return out, nil
 }
 
+// wwwDNSTimeout bounds the www.<domain> lookup of a site read, so a slow
+// resolver delays the site page by at most this much.
+const wwwDNSTimeout = 2 * time.Second
+
 // siteWWW reports whether domain's vhost serves www.<domain>. A missing vhost
-// serves nothing.
-func (s *Server) siteWWW(_ context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[rpc.DomainArgs](raw)
+// serves nothing. With CheckDNS it also says whether www.<domain> resolves.
+func (s *Server) siteWWW(ctx context.Context, raw json.RawMessage) (any, error) {
+	a, err := decodeArgs[rpc.SiteWWWArgs](raw)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +107,23 @@ func (s *Server) siteWWW(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rpc.SiteWWWResult{WWW: v.HasName("www." + a.Domain)}, nil
+	out := rpc.SiteWWWResult{WWW: v.HasName("www." + a.Domain)}
+	if a.CheckDNS {
+		ctx, cancel := context.WithTimeout(ctx, wwwDNSTimeout)
+		defer cancel()
+		out.DNS = wwwDNS(s.resolver().Lookup(ctx, "www."+a.Domain).Status)
+	}
+	return out, nil
+}
+
+func wwwDNS(status resolver.Status) string {
+	switch status {
+	case resolver.Found:
+		return rpc.WWWDNSResolves
+	case resolver.NotFound:
+		return rpc.WWWDNSMissing
+	}
+	return rpc.WWWDNSUnknown
 }
 
 func (s *Server) scanAppSite(a rpc.SiteScanArgs) (rpc.SiteScanResult, error) {

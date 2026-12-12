@@ -41,8 +41,16 @@
 	let savingWWW = $state(false);
 	let wwwError = $state('');
 	let wwwNotice = $state('');
-	let dnsHint = $derived(wwwDNSHint(site.domain, site.www_dns));
-	let certNote = $derived(wwwCertificateNote(site.domain, site.www ?? false, site.ssl, !!certificate));
+	// The PUT /sites/:id/www reply carries www and www_dns, so a toggle applies
+	// them here instead of reloading the site (and its DNS lookup) again.
+	let wwwLocal = $state<Pick<Site, 'www' | 'www_dns'> | null>(null);
+	$effect.pre(() => {
+		void site;
+		wwwLocal = null;
+	});
+	let www = $derived(wwwLocal ? wwwLocal.www : site.www);
+	let dnsHint = $derived(wwwDNSHint(site.domain, wwwLocal ? wwwLocal.www_dns : site.www_dns));
+	let certNote = $derived(wwwCertificateNote(site.domain, www ?? false, site.ssl, certificate?.names));
 	let skipped = $derived(wwwSkippedMessage(site.domain, tls?.www_skipped));
 	const DOT = { ok: 'bg-ok', warn: 'bg-primary', muted: 'bg-muted-foreground' } as const;
 
@@ -112,7 +120,8 @@
 		try {
 			const next = await setSiteWww(site.id, enabled);
 			wwwNotice = next.www_notice ?? '';
-			await saved();
+			if (next.imported !== site.imported) await saved();
+			wwwLocal = { www: next.www, www_dns: next.www_dns };
 			toast.success(`www.${site.domain} ${enabled ? 'included' : 'left out'}`);
 		} catch (error) {
 			wwwError = requestError(error, true);
@@ -152,7 +161,7 @@
 				<p id="network-www-desc" class="text-xs leading-relaxed text-muted-foreground">
 					{#if site.status === 'disabled'}
 						Enable this site in General to change www.
-					{:else if site.www === undefined}
+					{:else if www === undefined}
 						Could not read the site’s vhost. Reload to try again.
 					{:else}
 						Serve the site at www.{site.domain} as well as {site.domain}.
@@ -161,13 +170,13 @@
 			</div>
 			<Switch
 				id="network-www"
-				bind:checked={() => site.www ?? false, (v) => void setWWW(v)}
-				disabled={savingWWW || site.status !== 'active' || site.www === undefined}
-				aria-describedby={site.status === 'active' && site.www !== undefined ? 'network-www-desc network-www-dns' : 'network-www-desc'}
+				bind:checked={() => www ?? false, (v) => void setWWW(v)}
+				disabled={savingWWW || site.status !== 'active' || www === undefined}
+				aria-describedby={site.status === 'active' && www !== undefined ? 'network-www-desc network-www-dns' : 'network-www-desc'}
 				class="mt-0.5"
 			/>
 		</div>
-		{#if site.status === 'active' && site.www !== undefined}
+		{#if site.status === 'active' && www !== undefined}
 			<p id="network-www-dns" class="flex items-center gap-2 text-xs">
 				<span class="size-1.5 shrink-0 {DOT[dnsHint.tone]}" aria-hidden="true"></span>
 				<span class={dnsHint.tone === 'muted' ? 'text-muted-foreground' : ''}>{dnsHint.text}</span>

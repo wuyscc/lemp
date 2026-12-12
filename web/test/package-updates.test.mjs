@@ -58,7 +58,8 @@ test('upgrade command, label and confirm text name exactly what runs', () => {
 
 	const system = m.upgradeConfirm('system', 1);
 	assert.equal(system.command, 'meow packages upgrade --yes --system');
-	assert.match(system.lines[0], /every upgradable package on the server: 1 at the last check/);
+	assert.ok(system.lines.some((l) => /other services .*may restart.*kernel update needs a reboot/.test(l)));
+	assert.match(system.lines[0], /installs the available package updates on the server: 1 at the last check.*held back/);
 });
 
 test('versionDiff splits at the last separator before the first difference', () => {

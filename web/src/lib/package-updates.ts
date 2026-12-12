@@ -41,14 +41,16 @@ export const upgradeLabel = (n: number) => `Upgrade ${plural(n, 'package')}`;
 export function upgradeConfirm(scope: PackageScope, n: number) {
 	const what = scope === 'lemp'
 		? `This upgrades the ${plural(n, 'LEMP package')} listed here.`
-		: `This upgrades every upgradable package on the server: ${n} at the last check.`;
+		: `This installs the available package updates on the server: ${n} at the last check. Packages that need new dependencies or removals are held back.`;
 	return {
 		title: scope === 'lemp' ? 'Upgrade LEMP packages' : 'Upgrade system packages',
 		command: `meow packages upgrade --yes${scope === 'system' ? ' --system' : ''}`,
 		lines: [
 			`${what} The list is refreshed first, so a newer release published since the check is included.`,
 			'No packages are removed and your configuration files are kept.',
-			'nginx and PHP-FPM reload and the database may restart, so sites can pause for a few seconds.',
+			scope === 'lemp'
+				? 'nginx and PHP-FPM reload and the database may restart, so sites can pause for a few seconds.'
+				: 'nginx, PHP-FPM, the database and other services (such as sshd or cron) may restart, so sites can pause for a few seconds. A kernel update needs a reboot to take effect.',
 			'The upgrade keeps running on the server if you close this page.'
 		]
 	};

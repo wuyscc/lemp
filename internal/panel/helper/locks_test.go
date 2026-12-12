@@ -58,6 +58,8 @@ func TestLockDecisionForEveryAction(t *testing.T) {
 		rpc.ActionSiteIdentity:        readOnly,
 		rpc.ActionSiteWWW:             readOnly,
 		rpc.ActionSiteLinkedDatabase:  readOnly,
+		rpc.ActionTimezoneGet:         readOnly,
+		rpc.ActionTimezoneSet:         hostWide,
 		rpc.ActionSiteScan:            readOnly,
 
 		rpc.ActionPHPWriteIni:   hostWide,

@@ -57,8 +57,14 @@ func (s *Server) timezoneSet(ctx context.Context, raw json.RawMessage) (any, err
 	if _, err := s.run(ctx, rpc.CodeExecFailed, "timedatectl", "set-timezone", "--", a.Zone); err != nil {
 		return nil, err
 	}
+	// Never restart nginx while another process is still writing its config.
+	lockCtx, unlock, he := s.lock(ctx, configLock, "")
+	if he != nil {
+		return nil, he
+	}
+	defer unlock()
 	// Best effort: a running service keeps the zone it started with.
-	_, _ = s.run(ctx, rpc.CodeExecFailed, "systemctl", "try-restart", "nginx")
+	_, _ = s.run(lockCtx, rpc.CodeExecFailed, "systemctl", "try-restart", "nginx")
 	info.Zone = a.Zone
 	return info, nil
 }

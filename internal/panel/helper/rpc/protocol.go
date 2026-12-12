@@ -35,6 +35,7 @@ const (
 	ActionSiteCreate    = "site.create"
 	ActionSiteDatabase  = "site.database"
 	ActionSiteIdentity  = "site.identity"
+	ActionSiteWWW       = "site.www"
 	ActionSiteRemove    = "site.remove"
 	ActionSiteServing   = "site.serving"
 	ActionSiteScan      = "site.scan"
@@ -401,6 +402,13 @@ type ScannedSite struct {
 	HTTPSPort  int    `json:"https_port"`
 	Importable bool   `json:"importable"`
 	Reason     string `json:"reason,omitempty"`
+}
+
+// SiteWWWResult is site.www: whether the site's vhost serves www.<domain>
+// (its server_name lists it). The vhost is the source of truth; site.serving
+// changes it through VhostArgs.WWW.
+type SiteWWWResult struct {
+	WWW bool `json:"www"`
 }
 
 type SiteScanResult struct {

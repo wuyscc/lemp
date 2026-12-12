@@ -2496,6 +2496,79 @@
     "description": "Removes the vhost, PHP pool and system account. Use delete_files to permanently remove the site folder. Database resources and backups are retained."
    }
   },
+  "/sites/{id}/www": {
+   "put": {
+    "tags": [
+     "sites"
+    ],
+    "summary": "Turn the www alias on or off",
+    "description": "Sets whether the active site's vhost also serves www.<domain>, re-rendering and reloading it; the vhost is the record. 422 no_site for a disabled site; 422 cert_unusable when HTTPS is on and the certificate does not cover www.<domain> (a new certificate is needed: turn HTTPS off, turn www on, then set up HTTPS again).",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SiteWWWRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Site"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
   "/sites/{id}/https": {
    "get": {
     "tags": [
@@ -9327,6 +9400,10 @@
       "minimum": 1,
       "maximum": 65535,
       "default": 443
+     },
+     "www": {
+      "type": "boolean",
+      "description": "The vhost also serves www.<domain> (its server_name lists it). Returned by GET /sites/{id} and PUT /sites/{id}/www; absent from lists and when the helper cannot read the vhost. A new site serves www only when that name resolves."
      }
     }
    },
@@ -11716,6 +11793,18 @@
       ]
      }
     ]
+   },
+   "SiteWWWRequest": {
+    "type": "object",
+    "required": [
+     "enabled"
+    ],
+    "properties": {
+     "enabled": {
+      "type": "boolean",
+      "description": "Serve www.<domain> as well as the domain."
+     }
+    }
    }
   }
  }

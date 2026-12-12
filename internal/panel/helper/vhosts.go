@@ -87,6 +87,23 @@ func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error)
 	return out, nil
 }
 
+// siteWWW reports whether domain's vhost serves www.<domain>. A missing vhost
+// serves nothing.
+func (s *Server) siteWWW(_ context.Context, raw json.RawMessage) (any, error) {
+	a, err := decodeArgs[rpc.DomainArgs](raw)
+	if err != nil {
+		return nil, err
+	}
+	if !rpc.ValidDomain(a.Domain) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+	}
+	v, _, err := s.existing(a.Domain)
+	if err != nil {
+		return nil, err
+	}
+	return rpc.SiteWWWResult{WWW: v.HasName("www." + a.Domain)}, nil
+}
+
 func (s *Server) scanAppSite(a rpc.SiteScanArgs) (rpc.SiteScanResult, error) {
 	out := rpc.SiteScanResult{Sites: []rpc.ScannedSite{}}
 	if !rpc.ValidDomain(a.Domain) || !isolation.ValidCreationKey(a.CreationKey) {

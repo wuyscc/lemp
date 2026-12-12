@@ -56,6 +56,7 @@ func TestLockDecisionForEveryAction(t *testing.T) {
 		rpc.ActionNginxSnippetList:    readOnly,
 		rpc.ActionNginxSnippetPreview: readOnly,
 		rpc.ActionSiteIdentity:        readOnly,
+		rpc.ActionSiteWWW:             readOnly,
 		rpc.ActionSiteScan:            readOnly,
 
 		rpc.ActionPHPWriteIni:   hostWide,

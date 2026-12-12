@@ -1016,3 +1016,61 @@ func TestSiteChooserCanReachBeyondFirstHundred(t *testing.T) {
 		}
 	}
 }
+
+func TestSiteWWWToggle(t *testing.T) {
+	se := newSiteEnv(t)
+	domain := "toggle.example.com"
+	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain})
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	path := "/api/v1/sites/" + fmt.Sprint(out["data"].(map[string]any)["id"])
+	conf := filepath.Join(se.nginx, domain+".conf")
+	www := func(want bool) {
+		t.Helper()
+		code, out := se.req(t, "GET", path, nil)
+		if code != 200 || out["data"].(map[string]any)["www"] != want {
+			t.Fatalf("GET www: %d %v, want %v", code, out, want)
+		}
+		vhost, _ := os.ReadFile(conf)
+		if strings.Contains(string(vhost), "www."+domain) != want {
+			t.Fatalf("vhost www want %v:\n%s", want, vhost)
+		}
+	}
+	// No www record when the site was created: the site serves the domain only.
+	www(false)
+	for _, enabled := range []bool{true, false, true} {
+		code, out := se.req(t, "PUT", path+"/www", map[string]any{"enabled": enabled})
+		if code != 200 || out["data"].(map[string]any)["www"] != enabled {
+			t.Fatalf("PUT www=%v: %d %v", enabled, code, out)
+		}
+		www(enabled)
+	}
+	if code, out := se.req(t, "PUT", path+"/www", map[string]any{}); code != 422 {
+		t.Fatalf("missing enabled: %d %v", code, out)
+	}
+
+	// With HTTPS on a certificate without www, turning www on needs a new certificate.
+	if code, out := se.req(t, "PUT", path+"/www", map[string]any{"enabled": false}); code != 200 {
+		t.Fatalf("PUT www=false: %d %v", code, out)
+	}
+	if code, out := se.req(t, "POST", "/api/v1/certificates", map[string]any{"domain": domain, "email": "a@example.com"}); code != 201 {
+		t.Fatalf("issue %d %v", code, out)
+	}
+	if code, out := se.req(t, "PUT", path, map[string]any{"domain": domain, "ssl": true}); code != 200 {
+		t.Fatalf("enable HTTPS %d %v", code, out)
+	}
+	code, out = se.req(t, "PUT", path+"/www", map[string]any{"enabled": true})
+	if ec, msg, _ := errOf(out); code != 422 || ec != rpc.CodeCertUnusable || !strings.Contains(msg, "new certificate") {
+		t.Fatalf("www on over HTTPS: %d %v", code, out)
+	}
+	www(false)
+
+	// A disabled site has no vhost to change.
+	if code, out := se.req(t, "PUT", path, map[string]any{"domain": domain, "status": "disabled"}); code != 200 {
+		t.Fatalf("disable %d %v", code, out)
+	}
+	if code, out := se.req(t, "PUT", path+"/www", map[string]any{"enabled": true}); code != 422 {
+		t.Fatalf("disabled site: %d %v", code, out)
+	}
+}

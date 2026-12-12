@@ -148,6 +148,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Post("/sites/:id/https", https.queue)
 	v1.Delete("/sites/:id/https", https.disable)
 	v1.Put("/sites/:id", st.update)
+	v1.Put("/sites/:id/www", st.setWWW)
 	v1.Delete("/sites/:id", st.remove)
 	fm := &fileMgr{sites: st, h: h}
 	v1.Get("/sites/:id/files", fm.list)

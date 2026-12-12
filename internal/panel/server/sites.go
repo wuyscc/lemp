@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"path"
 	"regexp"
 	"strconv"
@@ -54,8 +55,10 @@ type Site struct {
 	Ini         map[string]int  `json:"ini"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
+	WWW         *bool           `json:"www,omitempty"` // the vhost also serves www.<domain>; set by GET /sites/:id and PUT /sites/:id/www
 	authHash    string
-	resetEdited bool // write the vhost over a hand-edited file (set per request, never stored)
+	resetEdited bool  // write the vhost over a hand-edited file (set per request, never stored)
+	setWWW      *bool // serve www.<domain> or not (set per request; the vhost is the record)
 }
 
 type siteAuth struct {
@@ -209,6 +212,55 @@ func (s *sites) show(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	s.readWWW(st)
+	return api.OK(c, st)
+}
+
+// readWWW fills st.WWW from the site's vhost. A disabled site has no vhost.
+// When the helper cannot answer, WWW stays unset rather than failing the read.
+func (s *sites) readWWW(st *Site) {
+	www := false
+	if st.Status == "active" {
+		ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
+		defer cancel()
+		var err error
+		if www, err = s.h.SiteWWW(ctx, st.Domain); err != nil {
+			log.Printf("site %s: read www alias: %v", st.Domain, err)
+			return
+		}
+	}
+	st.WWW = &www
+}
+
+type wwwReq struct {
+	Enabled *bool `json:"enabled" validate:"required"`
+}
+
+// setWWW turns the www.<domain> alias of an active site on or off.
+func (s *sites) setWWW(c fiber.Ctx) error {
+	in, err := api.Bind[wwwReq](c)
+	if err != nil {
+		return err
+	}
+	st, err := mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
+		current, err := s.get(c.Params("id"))
+		if err != nil {
+			return nil, err
+		}
+		if current.Status != "active" {
+			return nil, api.Err(fiber.StatusUnprocessableEntity, "no_site", "Enable the site before changing www.")
+		}
+		next := *current
+		next.Imported, next.setWWW = false, in.Enabled
+		if err := s.saveSiteChange(ctx, current, &next); err != nil {
+			return nil, err
+		}
+		return s.get(c.Params("id"))
+	})
+	if err != nil {
+		return err
+	}
+	s.readWWW(st)
 	return api.OK(c, st)
 }
 
@@ -511,7 +563,7 @@ func poolArgs(st *Site, php string) rpc.PoolArgs {
 // vhostArgs is what the helper needs to render a site's vhost.
 func vhostArgs(st *Site, php string, adopt bool) rpc.VhostArgs {
 	a := rpc.VhostArgs{Domain: st.Domain, PHP: php, Root: st.Root, Redirects: st.Redirects, SSL: st.SSL, Adopt: adopt,
-		ResetEdited: st.resetEdited, HTTPPort: st.HTTPPort, HTTPSPort: st.HTTPSPort, AppType: st.AppType, Snippets: snippetNames(st.Snippets)}
+		ResetEdited: st.resetEdited, HTTPPort: st.HTTPPort, HTTPSPort: st.HTTPSPort, AppType: st.AppType, Snippets: snippetNames(st.Snippets), WWW: st.setWWW}
 	if st.BasicAuth != nil {
 		a.BasicAuth = &rpc.BasicAuth{User: st.BasicAuth.User, Hash: st.authHash}
 	}

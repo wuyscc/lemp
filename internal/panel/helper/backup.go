@@ -61,6 +61,8 @@ var longRunning = map[string]bool{rpc.ActionBackupRun: true, rpc.ActionBackupRes
 var networkOnly = map[string]bool{rpc.ActionPackageStatus: true, rpc.ActionPackageCheck: true, rpc.ActionPHPPackages: true, rpc.ActionPHPLegacy: true, rpc.ActionBackupRemoteList: true, rpc.ActionBackupRemoteDelete: true, rpc.ActionBackupTargetTest: true,
 	// Public certificate metadata is read from atomically replaced files.
 	rpc.ActionCertGet: true,
+	// The vhost a site.www read parses is replaced atomically.
+	rpc.ActionSiteWWW: true,
 	// tools.* keep their own state (toolState) and must answer while a job runs.
 	rpc.ActionToolsRun: true, rpc.ActionToolsStatus: true, rpc.ActionToolsList: true}
 

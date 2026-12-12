@@ -94,6 +94,12 @@ func (c *Client) SiteIdentity(ctx context.Context, args SiteIdentityArgs) (strin
 	return callResult[string](ctx, c, ActionSiteIdentity, args)
 }
 
+// SiteWWW reports whether the site's vhost serves www.<domain>.
+func (c *Client) SiteWWW(ctx context.Context, domain string) (bool, error) {
+	res, err := callResult[SiteWWWResult](ctx, c, ActionSiteWWW, DomainArgs{Domain: domain})
+	return res.WWW, err
+}
+
 func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) error {
 	return c.Call(ctx, ActionSiteRemove, a, nil)
 }

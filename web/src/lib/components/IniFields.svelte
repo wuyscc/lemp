@@ -8,12 +8,15 @@
 		ini = $bindable(),
 		errors,
 		current = {},
+		showInherited = false,
 		limits,
 		prefix
 	}: {
 		ini: IniForm;
 		errors?: Partial<Record<string, string[]>>;
 		current?: Record<string, string>;
+		/** Show the inherited value as a line under each field and mark overrides (per-site form). */
+		showInherited?: boolean;
 		limits: PhpInfo['ini_limits'];
 		prefix: string;
 	} = $props();
@@ -24,8 +27,14 @@
 	{#each keys as k (k)}
 		{@const unit = iniUnit(k, limits[k])}
 		{@const err = errors?.[k]?.[0]}
+		{@const overridden = showInherited && ini[k] != null}
 		<div class="grid content-start gap-1.5">
-			<label for="{prefix}-{k}" class="font-mono text-xs font-medium">{k}</label>
+			<div class="flex items-baseline justify-between gap-2">
+				<label for="{prefix}-{k}" class="font-mono text-xs font-medium">{k}</label>
+				{#if showInherited}
+					<span class="text-[10px] tracking-[0.14em] uppercase {overridden ? 'text-primary' : 'text-muted-foreground'}">{overridden ? 'Overridden' : 'Inherited'}</span>
+				{/if}
+			</div>
 			<div class="flex h-9 items-stretch border bg-background focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50 {err ? 'border-destructive' : ''}">
 				<input
 					id="{prefix}-{k}"
@@ -48,7 +57,10 @@
 				{/if}
 			</div>
 			<p id="{prefix}-{k}-hint" class="text-xs text-muted-foreground">
-				{iniRange(k, limits[k])}{#if current[k] == null} · current value unavailable{/if}
+				{#if showInherited}
+					Inherited: <span class="font-mono text-foreground">{current[k] == null ? 'unavailable' : iniPlaceholder(current[k]) + (unit ? ' ' + unit : '')}</span> ·
+				{/if}
+				{iniRange(k, limits[k])}{#if !showInherited && current[k] == null} · current value unavailable{/if}
 			</p>
 			{#if err}<p id="{prefix}-{k}-err" class="text-xs text-destructive">{err}</p>{/if}
 		</div>

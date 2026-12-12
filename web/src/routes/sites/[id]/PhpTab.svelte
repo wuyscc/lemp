@@ -85,11 +85,8 @@
 		</FieldSet>
 		<FieldSet class="gap-3">
 			<FieldLegend variant="label" class="mb-2 font-semibold data-[variant=label]:text-sm">Per-site overrides</FieldLegend>
-			<p class="text-xs text-muted-foreground">Leave a field blank to inherit the PHP version setting.</p>
-			<IniFields current={{
-				...php.versions.find((v) => v.version === site.php_version)?.current_ini,
-				...Object.fromEntries(Object.entries(site.ini).map(([k, v]) => [k, `${v}${php.ini_limits[k]?.unit ?? ''}`]))
-			}} bind:ini={$form.ini} errors={$errors.ini as never} limits={php.ini_limits} prefix="p-ini" />
+			<p class="text-xs text-muted-foreground">Values this site uses unless overridden here. Leave a field blank to inherit the PHP {site.php_version || ''} setting.</p>
+			<IniFields showInherited current={php.versions.find((v) => v.version === site.php_version)?.current_ini ?? {}} bind:ini={$form.ini} errors={$errors.ini as never} limits={php.ini_limits} prefix="p-ini" />
 		</FieldSet>
 	</div>
 	{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}

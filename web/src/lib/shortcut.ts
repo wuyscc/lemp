@@ -54,7 +54,11 @@ export function detectMac(): boolean {
 	return isMacPlatform(nav.userAgentData?.platform || nav.platform);
 }
 
-/** Formats "mod+k" into display parts. Unknown keys are shown upper-cased. */
+/**
+ * Formats "mod+k" into display parts. Single-character keys are upper-cased;
+ * other unknown keys (F5, ...) pass through. A literal '+' key cannot be
+ * expressed because '+' is the separator.
+ */
 export function formatShortcut(keys: string, mac: boolean): ShortcutLabel {
 	const table = mac ? MAC_KEYS : OTHER_KEYS;
 	const parts = keys

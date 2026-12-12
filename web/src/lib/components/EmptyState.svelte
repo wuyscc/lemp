@@ -20,11 +20,11 @@
 	} = $props();
 </script>
 
-<div role="status" class="flex flex-col items-center gap-3 border border-dashed bg-card px-4 py-10 text-center">
+<div class="flex flex-col items-center gap-3 border border-dashed bg-card px-4 py-10 text-center">
 	{#if Icon}
 		<Icon class="size-6 text-muted-foreground" />
 	{/if}
-	<div role="heading" aria-level={level} class="text-sm font-semibold">{title}</div>
+	<svelte:element this={`h${level}`} class="text-sm font-semibold">{title}</svelte:element>
 	{#if description}
 		<p class="max-w-prose text-sm text-muted-foreground">{description}</p>
 	{/if}

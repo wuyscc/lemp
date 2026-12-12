@@ -15,7 +15,6 @@
 
 <kbd
 	class="inline-flex h-5 min-w-5 items-center justify-center gap-1 border bg-muted px-1.5 font-mono text-[11px] leading-none text-muted-foreground {className}"
-	aria-label={label.parts.join(' ')}
 >
 	{label.text}
 </kbd>

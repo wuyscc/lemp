@@ -112,6 +112,7 @@ func (s *Server) siteManager(versions []state.PHP) *site.Manager {
 		Isolation:    &host,
 		Accounts:     s.accounts(),
 		Lookup:       s.cfg.LookupUser,
+		Resolver:     s.resolver(),
 	}
 }
 

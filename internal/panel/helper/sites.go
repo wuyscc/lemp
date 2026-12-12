@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
@@ -66,15 +67,16 @@ func sockPath(p *state.PHP, id string) string {
 func poolFile(domain string) string { return filepath.Base(site.IsolatedPoolFile("", domain)) }
 
 // renderVhost renders conf.d/<domain>.conf. prev is the vhost being replaced
-// (zero if none): its installer type and www alias are kept. certDir is the
-// directory of the certificate to serve over HTTPS ("" = HTTP only).
+// (zero if none): its installer type is kept, and its www alias unless a.WWW
+// says otherwise. certDir is the directory of the certificate to serve over
+// HTTPS ("" = HTTP only).
 func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string, php *state.PHP, e isolation.Entry, paths isolation.Paths) (string, error) {
 	docRoot := paths.Code
 	if a.Root != "" {
 		docRoot = path.Join(paths.Code, a.Root)
 	}
 	names := a.Domain
-	if prev.HasName("www." + a.Domain) {
+	if wantsWWW(a, prev) {
 		names += " www." + a.Domain
 	}
 	redirects := make([]site.PanelVhostRedirect, len(a.Redirects))
@@ -114,6 +116,15 @@ func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string, p
 		return "", errf(rpc.CodeInternal, err.Error())
 	}
 	return out, nil
+}
+
+// wantsWWW reports whether the vhost rendered from a serves www.<domain>:
+// as a.WWW says, else as prev does.
+func wantsWWW(a rpc.VhostArgs, prev site.Vhost) bool {
+	if a.WWW != nil {
+		return *a.WWW
+	}
+	return prev.HasName("www." + a.Domain)
 }
 
 func (s *Server) renderPool(a rpc.PoolArgs, p *state.PHP, e isolation.Entry, paths isolation.Paths) (string, error) {
@@ -163,6 +174,17 @@ func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostCha
 	if err := s.checkSiteListeners(ctx, a); err != nil {
 		return vhostChange{}, err
 	}
+	e, paths, err := s.registeredSite(a.Domain)
+	if err != nil {
+		return vhostChange{}, err
+	}
+	alias := "www." + a.Domain
+	detect := a.WWW == nil && !exists
+	if detect {
+		// A new vhost names www only when it resolves.
+		found := s.resolver().Resolves(ctx, alias)
+		a.WWW = &found
+	}
 	certDir := ""
 	if a.SSL {
 		if s.cfg.CertDir == "" {
@@ -175,16 +197,23 @@ func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostCha
 		if !ok {
 			return vhostChange{}, errf(rpc.CodeNoCert, "ssl needs an installed certificate")
 		}
+		if wantsWWW(a, prev) && !prev.HasName(alias) && !certificateCovers(info, alias) {
+			if !detect {
+				return vhostChange{}, errf(rpc.CodeCertUnusable, "The certificate does not cover "+alias+", so serving it needs a new certificate. Turn HTTPS off, turn www on, then set up HTTPS again.")
+			}
+			// Detection never names a host the certificate cannot serve.
+			a.WWW = new(false)
+		}
+		next := site.Vhost{Names: []string{a.Domain}}
+		if wantsWWW(a, prev) {
+			next.Names = append(next.Names, alias)
+		}
 		if a.CheckCertificate {
-			if problem := siteCertificate(a.Domain, prev, info).CheckActivation(time.Now()); problem != nil {
+			if problem := siteCertificate(a.Domain, next, info).CheckActivation(time.Now()); problem != nil {
 				return vhostChange{}, problem
 			}
 		}
 		certDir = dir
-	}
-	e, paths, err := s.registeredSite(a.Domain)
-	if err != nil {
-		return vhostChange{}, err
 	}
 	conf, err := s.renderVhost(a, prev, certDir, php, e, paths)
 	if err != nil {
@@ -457,4 +486,8 @@ func (s *Server) fixNginxLabels(ctx context.Context) {
 	if _, err := s.cfg.Runner.Run(ctx, s.cmd("restorecon", "-F", "/run/nginx.pid")); err != nil {
 		log.Printf("helper: restorecon /run/nginx.pid: %v", err)
 	}
+}
+
+func (s *Server) resolver() resolver.Resolver {
+	return resolver.Resolver{LookupHost: s.cfg.LookupHost}
 }

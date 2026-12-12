@@ -41,6 +41,8 @@ func (s *Server) newStack(out io.Writer) *stack.Stack {
 		Creds:     s.cfg.CredsStore,
 		OwnedFile: s.cfg.OwnedFile,
 		Accounts:  s.accounts(),
+
+		LookupHost: s.cfg.LookupHost,
 	})
 }
 

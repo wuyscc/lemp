@@ -19,6 +19,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
@@ -140,7 +141,7 @@ func newSiteEnv(t *testing.T) *siteEnv {
 		Lookup: lookup,
 	}
 	srv, err := helper.New(helper.Config{Root: base, Units: rpc.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
-		CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme, LookupUser: lookup, Accounts: prov})
+		CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme, LookupUser: lookup, Accounts: prov, LookupHost: resolver.Static().LookupHost})
 	if err != nil {
 		t.Fatal(err)
 	}

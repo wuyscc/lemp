@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -141,7 +142,7 @@ func TestSSLSuccessAndHook(t *testing.T) {
 	e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
 	e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, nil)
 
-	if err := e.mgr.SSL(context.Background(), Options{Domain: "Example.COM", WWW: true}); err != nil {
+	if err := e.mgr.SSL(context.Background(), Options{Domain: "Example.COM", WWW: new(true)}); err != nil {
 		t.Fatalf("SSL failed: %v", err)
 	}
 	if !e.distro.installed {
@@ -441,5 +442,47 @@ func TestReloadHookWithoutFlockOrLockDirStillReloads(t *testing.T) {
 	}
 	if got, code := runHook(t, lockDir(t), "", 0); got != "systemctl reload nginx\n" || code != 0 {
 		t.Fatalf("without flock the hook ran %q (exit %d)", got, code)
+	}
+}
+
+func TestSSLIncludesWWWWhenTheSiteNamesItAndItResolves(t *testing.T) {
+	const vhostWithWWW = "server {\n    server_name example.com www.example.com;\n}\n"
+	for _, tc := range []struct {
+		name     string
+		vhost    string
+		resolves bool
+		www      *bool
+		want     string
+	}{
+		{"auto, named and resolves", vhostWithWWW, true, nil, " -d www.example.com"},
+		{"auto, named but no record", vhostWithWWW, false, nil, ""},
+		{"auto, not named", "server {\n    server_name example.com;\n}\n", true, nil, ""},
+		{"--www=false", vhostWithWWW, true, new(false), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t, false, map[string]string{"MEOW_SSL_EMAIL": "a@example.com"})
+			if err := os.WriteFile(e.mgr.Layout.Vhost("example.com"), []byte(tc.vhost), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			e.mgr.LookupHost = func(_ context.Context, host string) ([]string, error) {
+				if host == "www.example.com" && !tc.resolves {
+					return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+				}
+				return []string{"1.2.3.4"}, nil
+			}
+			cmd := "certbot --nginx -d example.com" + tc.want + " --redirect --non-interactive --agree-tos -m a@example.com"
+			e.runner.On(cmd, sys.Result{}, nil)
+			e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
+			e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, nil)
+			if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com", WWW: tc.www}); err != nil {
+				t.Fatalf("SSL failed: %v", err)
+			}
+			if !slices.Contains(e.runner.Lines(), cmd) {
+				t.Fatalf("certbot run %v, want %q", e.runner.Lines(), cmd)
+			}
+			if warned := strings.Contains(e.errOut.String()+e.out.String(), "www.example.com does not resolve"); warned != (tc.name == "auto, named but no record") {
+				t.Fatalf("warning shown %v: %s%s", warned, e.out, e.errOut)
+			}
+		})
 	}
 }

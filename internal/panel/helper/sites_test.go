@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
@@ -161,6 +162,8 @@ func newSiteFix(t *testing.T) *siteFix {
 		WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(),
 		PHP:    []state.PHP{{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3", PoolDir: f.pool, IniDir: f.ini, SockDir: "/run/php"}},
 		Runner: f.fx,
+
+		LookupHost: resolver.Static().LookupHost,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -715,5 +718,39 @@ func TestSocketPathLength(t *testing.T) {
 	_, err = New(Config{Runner: &fakeExec{}, PHP: []state.PHP{{Ver: "8.3", SockDir: "/" + strings.Repeat("s", 40)}}})
 	if err == nil {
 		t.Fatal("accepted sock_dir that overflows the unix socket path")
+	}
+}
+
+func vhostNames(t *testing.T, f *siteFix, domain string) []string {
+	t.Helper()
+	return site.Parse(readOr(filepath.Join(f.nginx, domain+".conf"), "")).Names
+}
+
+func TestVhostWWWAlias(t *testing.T) {
+	f := newSiteFix(t)
+	f.s.cfg.LookupHost = resolver.Static("www.example.com").LookupHost
+	// A new vhost serves www only when it resolves.
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), "")
+	if got := vhostNames(t, f, "example.com"); !reflect.DeepEqual(got, []string{"example.com", "www.example.com"}) {
+		t.Fatalf("resolving www: %v", got)
+	}
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "other.example.com"}), "")
+	if got := vhostNames(t, f, "other.example.com"); !reflect.DeepEqual(got, []string{"other.example.com"}) {
+		t.Fatalf("missing www record: %v", got)
+	}
+	// WWW sets it; nil keeps what the vhost does.
+	for _, step := range []struct {
+		www  *bool
+		want []string
+	}{
+		{new(false), []string{"example.com"}},
+		{nil, []string{"example.com"}},
+		{new(true), []string{"example.com", "www.example.com"}},
+		{nil, []string{"example.com", "www.example.com"}},
+	} {
+		wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", WWW: step.www}), "")
+		if got := vhostNames(t, f, "example.com"); !reflect.DeepEqual(got, step.want) {
+			t.Fatalf("www=%v: %v, want %v", step.www, got, step.want)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/resolver"
 	"meow/internal/core/sys"
 )
 
@@ -41,6 +42,8 @@ func (opts TestEnvOptions) Host() Host {
 		Geteuid:  func() int { return 0 },
 		ForceTTY: &tty,
 		NumCPU:   func() int { return numCPU },
+		// Every name resolves, so new sites keep their www alias offline.
+		LookupHost: resolver.AllResolve().LookupHost,
 	}
 }
 

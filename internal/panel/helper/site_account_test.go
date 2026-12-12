@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
@@ -89,6 +90,7 @@ func newIsoFixture(t *testing.T, enabled bool) *isoFixture {
 		Runner:      runner,
 		LookupUser:  lookup,
 		Accounts:    prov,
+		LookupHost:  resolver.Static().LookupHost,
 	}
 	s, err := New(cfg)
 	if err != nil {

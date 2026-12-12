@@ -38,6 +38,8 @@ type Host struct {
 	NumCPU   func() int
 	LookPath func(string) (string, error)
 	Lookup   func(string) (int, int, error)
+	// LookupHost replaces the system resolver (tests inject fakes).
+	LookupHost func(ctx context.Context, host string) ([]string, error)
 	// StderrIsTerminal reports whether the error stream is a terminal, which
 	// allows a coloured "meow:" prefix on errors.
 	StderrIsTerminal func(io.Writer) bool
@@ -177,6 +179,7 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 		Creds:        creds,
 		LookPath:     h.LookPath,
 		Lookup:       h.Lookup,
+		LookupHost:   h.LookupHost,
 		Getenv:       getenv,
 		NumCPU:       h.NumCPU,
 		DryRun:       dry,

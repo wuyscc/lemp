@@ -79,3 +79,10 @@ func Static(hosts ...string) Resolver {
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}}
 }
+
+// AllResolve returns a resolver for which every name resolves to 192.0.2.1.
+func AllResolve() Resolver {
+	return Resolver{LookupHost: func(context.Context, string) ([]string, error) {
+		return []string{"192.0.2.1"}, nil
+	}}
+}

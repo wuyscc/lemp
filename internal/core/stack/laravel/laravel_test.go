@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/composer"
 	"meow/internal/core/stack/db"
@@ -135,6 +136,7 @@ func setupLaravel(t *testing.T, env map[string]string) (*Manager, string) {
 			PHPService: fakeDistro{}.PHPFPMService,
 		},
 	}
+	sMgr.Resolver = resolver.AllResolve()
 
 	compBin := filepath.Join(dir, "composer")
 	_ = os.WriteFile(compBin, []byte("#!/bin/sh\n"), 0o755)

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/sys"
 )
 
@@ -484,5 +485,39 @@ func TestAddUsesCustomAccounts(t *testing.T) {
 	}
 	if stub.provisioned != 1 {
 		t.Errorf("provisioned = %d, want 1", stub.provisioned)
+	}
+}
+
+func TestAddNamesWWWOnlyWhenItResolves(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		resolver resolver.Resolver
+		www      *bool
+		panel    bool
+		want     bool
+	}{
+		{"auto, www resolves", resolver.AllResolve(), nil, false, true},
+		{"auto, no www record", resolver.Static(isoDomain), nil, false, false},
+		{"auto, no www record, panel install", resolver.Static(isoDomain), nil, true, false},
+		{"--www without a record", resolver.Static(isoDomain), new(true), false, true},
+		{"--no-www with a record", resolver.AllResolve(), new(false), true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			te := newTestEnv(t, false)
+			enableIsolation(t, te)
+			te.mgr.Resolver = tc.resolver
+			opts := AddOptions{Domain: isoDomain, WWW: tc.www}
+			if tc.panel {
+				opts.PanelCreationKey = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+			}
+			res, err := te.mgr.Add(context.Background(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := Parse(readFile(t, res.Vhost))
+			if v.HasName("www."+isoDomain) != tc.want || !v.HasName(isoDomain) {
+				t.Fatalf("server_name %v, want www=%v", v.Names, tc.want)
+			}
+		})
 	}
 }

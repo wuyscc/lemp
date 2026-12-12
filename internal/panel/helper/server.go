@@ -64,6 +64,9 @@ type Config struct {
 	LookupUser func(name string) (uid, gid int, err error)
 	Accounts   isolation.Accounts // nil = isolation.Remote
 	Timeout    time.Duration      // per-request action timeout; default 60s
+	// LookupHost replaces the system resolver for the www alias checks (tests
+	// inject fakes).
+	LookupHost func(ctx context.Context, host string) ([]string, error)
 
 	// OpenTarget and ProbeHostKey connect to remote backup targets; nil uses the
 	// real network (tests inject fakes).

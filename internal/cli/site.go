@@ -26,10 +26,13 @@ func newSiteCmd(h Host) *cobra.Command {
 		Short: "create a site and nginx vhost",
 		Long: `Create DOMAIN with its own system user, site folder, PHP-FPM pool and nginx
 vhost, then reload nginx and PHP-FPM. Pass --db to also create a database and
-user for it. Run it with sudo; use --dry-run to see the changes first.`,
+user for it. The vhost also answers on www.DOMAIN when that name resolves;
+--www or --no-www decides instead. Run it with sudo; use --dry-run to see the
+changes first.`,
 		Example: `  meow site add example.com
   meow site add example.com --type static
-  meow site add shop.example.com --php 8.3 --db`,
+  meow site add shop.example.com --php 8.3 --db
+  meow site add example.com --no-www`,
 		Args: cobra.ExactArgs(1),
 	}
 	typ := add.Flags().String("type", "php", "site type: php, static, wordpress, or laravel")
@@ -38,9 +41,19 @@ user for it. Run it with sudo; use --dry-run to see the changes first.`,
 	siteUser := add.Flags().String("user", "", "system user (default: generated)")
 	dbName := add.Flags().String("db-name", "", "database name (default: generated)")
 	dbUser := add.Flags().String("db-user", "", "database login (default: generated)")
+	withWWW := add.Flags().Bool("www", false, "also serve www.DOMAIN (default: when it resolves)")
+	noWWW := add.Flags().Bool("no-www", false, "serve DOMAIN only, without www.DOMAIN")
+	add.MarkFlagsMutuallyExclusive("www", "no-www")
 	add.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
+		}
+		var www *bool
+		switch {
+		case *withWWW:
+			www = withWWW
+		case *noWWW:
+			www = new(bool)
 		}
 		_, err := e.stack.Site().Add(e.ctx, site.AddOptions{
 			Domain:  args[0],
@@ -49,6 +62,7 @@ user for it. Run it with sudo; use --dry-run to see the changes first.`,
 			DB:      *withDB,
 			DBNames: db.SiteOptions{Name: *dbName, User: *dbUser},
 			User:    *siteUser,
+			WWW:     www,
 		})
 		return err
 	})

@@ -15,6 +15,7 @@ import (
 
 	"meow/internal/core/distro"
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/composer"
@@ -52,6 +53,9 @@ type Options struct {
 	OwnedFile string // optional override for db.OwnedFile when Root == ""
 	Accounts  isolation.Accounts
 	Lookup    func(string) (int, int, error)
+
+	// LookupHost replaces the system resolver (tests inject fakes).
+	LookupHost func(ctx context.Context, host string) ([]string, error)
 
 	// Optional configuration overrides (typically from CLI environment).
 	PMAVersion   string
@@ -303,6 +307,8 @@ func (s *Stack) Certbot() *certbot.Manager {
 		Email:    s.opts.SSLEmail,
 		Yes:      s.opts.Yes,
 		Root:     s.opts.Root,
+
+		LookupHost: s.opts.LookupHost,
 	}
 }
 
@@ -355,6 +361,7 @@ func (s *Stack) Site() *site.Manager {
 		Creds:    creds,
 		Accounts: s.opts.Accounts,
 		Lookup:   s.opts.Lookup,
+		Resolver: resolver.Resolver{LookupHost: s.opts.LookupHost},
 	}
 	// Without a distro there is no PHP-FPM service to name.
 	if s.Distro != nil {

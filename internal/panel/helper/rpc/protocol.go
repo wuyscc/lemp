@@ -269,6 +269,11 @@ type VhostArgs struct {
 	PreviousAppOrigin string     `json:"previous_app_origin,omitempty"`
 	CheckCertificate  bool       `json:"check_certificate,omitempty"`
 	Adopt             bool       `json:"adopt,omitempty"`
+	// WWW sets whether the vhost also serves www.<domain>. Nil keeps what the
+	// current vhost does; a new vhost then serves www only when that name
+	// resolves. Adding www to an HTTPS vhost whose certificate does not cover
+	// it is CodeCertUnusable.
+	WWW *bool `json:"www,omitempty"`
 	// ResetEdited re-renders a vhost whose file carries the user-edited mark,
 	// discarding the hand edits (the user chose "reset to template").
 	ResetEdited bool `json:"reset_edited,omitempty"`

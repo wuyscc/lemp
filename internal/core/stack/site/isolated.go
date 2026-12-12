@@ -356,19 +356,20 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 	vhosts := m.vhosts()
 	accessLog := filepath.Join(paths.NginxLogs, "access.log")
 	errorLog := filepath.Join(paths.NginxLogs, "error.log")
+	names := m.serverNames(ctx, s.Domain, opts.WWW)
 	var config string
 	var err error
 	if opts.PanelCreationKey != "" {
 		config, err = RenderPanelVhost(PanelVhostData{
 			Header: Header(siteType, s.PHP, paths.Code), Domain: s.Domain,
-			Names: s.Domain + " www." + s.Domain, AppType: siteType,
+			Names: names, AppType: siteType,
 			DocRoot: s.DocRoot, Sock: sock, AccessLog: accessLog, ErrorLog: errorLog,
 			Include: filepath.Join(paths.NginxConf, "*.conf"),
 			Snippet: vhosts.Snippet(), DisableIPv6: !nginx.HasIPv6(),
 		})
 	} else {
 		var body string
-		body, err = m.renderVhost(siteType, s.Domain, s.DocRoot, sock, "", accessLog, errorLog,
+		body, err = m.renderVhost(siteType, s.Domain, names, s.DocRoot, sock, "", accessLog, errorLog,
 			"    include "+paths.NginxConf+"/*.conf;\n")
 		config = installHeader(siteType, s.PHP, s.Base) + body
 	}

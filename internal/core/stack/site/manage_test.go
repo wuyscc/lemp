@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/php"
@@ -133,6 +134,7 @@ func newTestEnv(t *testing.T, dryRun bool) *testEnv {
 			Txn:    tx,
 		},
 	}
+	te.mgr.Resolver = resolver.AllResolve()
 	return te
 }
 

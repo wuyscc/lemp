@@ -543,3 +543,25 @@ func TestCertIssueReplacesOnlyTheLegacyReloadHook(t *testing.T) {
 	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "admin@example.org"}))
 	assertFile(t, hook, custom, 0o755)
 }
+
+func TestTurningWWWOnNeedsACertificateThatCoversIt(t *testing.T) {
+	f := newCertFix(t)
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com"}))
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", SSL: true}), "")
+	conf := filepath.Join(f.nginx, "example.com.conf")
+	before := readOr(conf, "")
+
+	r := do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", SSL: true, WWW: new(true)})
+	wantCode(t, r, rpc.CodeCertUnusable)
+	if !strings.Contains(r.Error.Message, "www.example.com") || !strings.Contains(r.Error.Message, "new certificate") {
+		t.Fatalf("message %q", r.Error.Message)
+	}
+	if readOr(conf, "") != before {
+		t.Fatal("vhost changed")
+	}
+	// Over HTTP the alias needs no certificate.
+	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", WWW: new(true)}), "")
+	if !strings.Contains(readOr(conf, ""), "server_name example.com www.example.com;") {
+		t.Fatal(readOr(conf, ""))
+	}
+}

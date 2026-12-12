@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
@@ -175,6 +176,7 @@ func setupWP(t *testing.T, env map[string]string) (*Manager, *fakeHTTP, *fakeRun
 			PHPService: fakeDistro{}.PHPFPMService,
 		},
 	}
+	sMgr.Resolver = resolver.AllResolve()
 
 	wpTgz, wpSha1 := makeWPTarGz(t)
 	phar := []byte("wp-cli-phar\n")

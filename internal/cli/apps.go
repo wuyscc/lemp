@@ -194,16 +194,17 @@ this server. Run it with sudo.`,
 		GroupID: groupApps,
 		Args:    cobra.ExactArgs(1),
 	}
-	www := cmd.Flags().Bool("www", false, "also include www.DOMAIN")
+	www := cmd.Flags().Bool("www", false, "also include www.DOMAIN (default: when the site names it and it resolves)")
 	cmd.Flags().Bool("dry-run", false, "preview changes without modifying the system")
 	cmd.RunE = cliRun(h, func(e *cliEnv, args []string) error {
 		if _, err := e.loadInstalled(); err != nil {
 			return err
 		}
-		return e.stack.Certbot().SSL(e.ctx, certbot.Options{
-			Domain: args[0],
-			WWW:    *www,
-		})
+		opts := certbot.Options{Domain: args[0]}
+		if cmd.Flags().Changed("www") {
+			opts.WWW = www
+		}
+		return e.stack.Certbot().SSL(e.ctx, opts)
 	})
 	return cmd
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/resolver"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/panel/helper/rpc"
@@ -58,6 +59,7 @@ func newTestServer(t *testing.T, roots ...string) (*Server, *fakeExec) {
 		Units:       []string{"nginx", "php8.3-fpm", "mariadb"},
 		Roots:       roots,
 		Runner:      fx,
+		LookupHost:  resolver.Static().LookupHost,
 	})
 	if err != nil {
 		t.Fatal(err)

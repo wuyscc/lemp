@@ -76,7 +76,7 @@ type Distro interface {
 // Options configures a certificate request.
 type Options struct {
 	Domain string
-	WWW    bool
+	WWW    *bool  // also cover www.<domain>; nil does when the vhost names it and it resolves
 	Email  string // explicit contact, collected before installation
 }
 
@@ -198,8 +198,9 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 	if emailArg == "" {
 		emailArg = "you@example.com"
 	}
+	www := m.includeWWW(ctx, u, conf, domain, opts.WWW)
 	args := []string{"--nginx", "-d", domain}
-	if opts.WWW {
+	if www {
 		args = append(args, "-d", "www."+domain)
 	}
 	args = append(args, "--redirect", "--non-interactive", "--agree-tos", "-m", emailArg)
@@ -213,7 +214,7 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 		if err := m.dnsCheck(ctx, domain); err != nil {
 			return err
 		}
-		if opts.WWW {
+		if www {
 			if err := m.dnsCheck(ctx, "www."+domain); err != nil {
 				return err
 			}
@@ -266,6 +267,24 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 	}
 	u.OK("HTTPS is live: https://%s/", domain)
 	return nil
+}
+
+// includeWWW decides whether the certificate covers www.<domain>: as www says,
+// or, when www is nil, when the vhost at conf names it and it resolves.
+func (m *Manager) includeWWW(ctx context.Context, u *ui.UI, conf, domain string, www *bool) bool {
+	if www != nil {
+		return *www
+	}
+	alias := "www." + domain
+	b, err := os.ReadFile(conf)
+	if err != nil || !site.Parse(string(b)).HasName(alias) {
+		return false
+	}
+	if !m.resolver().Resolves(ctx, alias) {
+		u.Warn("%s does not resolve, so the certificate covers %s only. Pass --www to include it anyway.", alias, domain)
+		return false
+	}
+	return true
 }
 
 // requestCertificate runs certbot's nginx plugin, which edits and reloads the

@@ -2,8 +2,10 @@
 	import { onMount } from 'svelte';
 	import { navigating } from '$app/state';
 	import { Popover } from 'bits-ui';
-	import { ChevronDown, RefreshCw } from '@lucide/svelte';
+	import { Check, ChevronDown, Copy, RefreshCw } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { releaseHeadline, updateCommand } from '#lib/release-status.js';
+	import { relativeTime } from '#lib/package-updates.js';
 	import { getReleaseStatus, checkRelease, type ReleaseStatus } from '#lib/api/system.js';
 
 	const interval = 12 * 60 * 60 * 1000;
@@ -77,11 +79,24 @@
 		};
 	});
 
-	const statusText = $derived(release?.status === 'update_available' ? 'Update available'
-		: release?.status === 'up_to_date' ? 'Up to date'
-		: release?.status === 'ahead' ? 'Running a newer version'
-		: release?.status === 'development' ? 'Development build'
-		: '');
+	const headline = $derived(releaseHeadline(release, failed));
+	let now = $state(Date.now());
+	$effect(() => {
+		if (!open) return;
+		now = Date.now();
+		const t = setInterval(() => (now = Date.now()), 30_000);
+		return () => clearInterval(t);
+	});
+	let copied = $state(false);
+	async function copyCommand() {
+		try {
+			await navigator.clipboard.writeText(updateCommand);
+			copied = true;
+			setTimeout(() => (copied = false), 2000);
+		} catch {
+			copied = false;
+		}
+	}
 </script>
 
 <Popover.Root bind:open>
@@ -97,27 +112,30 @@
 	</Popover.Trigger>
 	<Popover.Portal>
 		<Popover.Content align="start" sideOffset={8} aria-label="Meow release status"
-			class="z-50 grid w-80 max-w-[calc(100vw-1rem)] gap-3 border bg-popover p-4 text-sm text-popover-foreground shadow-md">
-			<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5" aria-live="polite">
-				<dt class="text-muted-foreground">Installed version</dt>
-				<dd class="wrap-anywhere font-mono">{release?.current ?? (loading ? 'Loading…' : 'Unavailable')}</dd>
-				<dt class="text-muted-foreground">Release status</dt>
-				<dd class:text-primary={release?.status === 'update_available'}>{statusText || 'Waiting for a check'}</dd>
-				<dt class="text-muted-foreground">Last successful check</dt>
-				<dd>{#if release?.checked_at}<time datetime={release.checked_at}>{new Date(release.checked_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</time>{:else}—{/if}</dd>
-				{#if release?.status === 'update_available'}
-					<dt class="text-muted-foreground">Latest release</dt>
-					<dd class="font-mono">{release.latest}</dd>
-				{/if}
-			</dl>
+			class="z-50 grid w-80 min-w-64 max-w-[calc(100vw-1rem)] gap-3 border bg-popover p-4 text-sm text-popover-foreground shadow-md">
+			<div class="grid gap-1" aria-live="polite">
+				<p class="flex items-center gap-2 font-medium {headline.tone === 'update' ? 'text-primary' : headline.tone === 'error' ? 'text-destructive' : ''}">
+					<span class="size-2 shrink-0 {headline.tone === 'ok' ? 'bg-ok' : headline.tone === 'update' ? 'bg-primary' : headline.tone === 'error' ? 'bg-destructive' : 'bg-muted-foreground'}" aria-hidden="true"></span>
+					{headline.text}
+				</p>
+				<p class="font-mono text-xs text-muted-foreground">{release?.current ?? (loading ? 'Loading…' : 'Version unavailable')}</p>
+				<p class="whitespace-nowrap text-xs text-muted-foreground">
+					{#if release?.checked_at}Checked <time datetime={release.checked_at} title={new Date(release.checked_at).toLocaleString()}>{relativeTime(release.checked_at, now)}</time>{:else}Not checked yet{/if}
+				</p>
+			</div>
 			{#if release?.status === 'update_available'}
-				<div class="grid gap-1 text-xs">
-					{#if release.release_url}<a class="text-primary underline underline-offset-4" href={release.release_url} target="_blank" rel="noreferrer">Release notes</a>{/if}
-					<code>sudo meow update</code>
+				<div class="grid gap-2">
+					<div class="flex items-center justify-between gap-2 border bg-muted px-2 py-1.5">
+						<code class="font-mono text-xs">{updateCommand}</code>
+						<button type="button" class="inline-flex size-7 shrink-0 items-center justify-center text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+							aria-label={copied ? 'Copied' : 'Copy update command'} title={copied ? 'Copied' : 'Copy'} onclick={copyCommand}>
+							{#if copied}<Check class="size-3.5" />{:else}<Copy class="size-3.5" />{/if}
+						</button>
+					</div>
+					{#if release.release_url}<a class="text-xs text-primary underline underline-offset-4" href={release.release_url} target="_blank" rel="noreferrer">Release notes</a>{/if}
 				</div>
 			{/if}
-			{#if failed}<p role="status" class="text-xs text-destructive">Could not check for updates. Try again below.</p>{/if}
-			<Button variant="outline" class="justify-self-start" disabled={loading || checking} onclick={() => check('force')}>
+			<Button variant="outline" class="w-full" disabled={loading || checking} onclick={() => check('force')}>
 				<RefreshCw class={checking ? 'motion-safe:animate-spin' : undefined} />{checking ? 'Checking…' : 'Check for updates'}
 			</Button>
 		</Popover.Content>

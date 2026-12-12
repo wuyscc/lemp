@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { Input } from '#lib/components/ui/input/index.js';
-	import Field from './Field.svelte';
+	import { RotateCcw } from '@lucide/svelte';
 	import type { IniForm } from '#lib/schemas/php.js';
 	import type { PhpInfo } from '#lib/api/php.js';
+	import { iniPlaceholder, iniRange, iniUnit } from '#lib/php-ini.js';
 
 	let {
 		ini = $bindable(),
@@ -18,24 +18,39 @@
 		prefix: string;
 	} = $props();
 	const keys = $derived(Object.keys(limits));
-	const unit = (k: string) => limits[k]?.unit === 'M' ? 'MB'
-		: k === 'max_execution_time' ? 'seconds'
-		: limits[k]?.unit;
-	const range = (k: string) => limits[k] ? `${limits[k].min}–${limits[k].max}${unit(k) ? ' ' + unit(k) : ''}` : '';
 </script>
 
-<div class="grid max-w-[38rem] gap-x-5 gap-y-4 sm:grid-cols-2 [&_[data-slot=field-label]]:tracking-normal [&_[data-slot=field-label]]:normal-case">
-	{#each keys as k}
-		<Field id="{prefix}-{k}" label={k} error={errors?.[k]} hint={`Current: ${current[k] ?? 'unavailable'}. ${range(k)}`}>
-			<Input
-				id="{prefix}-{k}"
-				type="number"
-				class="w-full max-w-36 tabular-nums"
-				inputmode="numeric"
-				bind:value={ini[k]}
-				aria-invalid={errors?.[k] ? 'true' : undefined}
-				aria-describedby="{prefix}-{k}-hint{errors?.[k] ? ` ${prefix}-${k}-err` : ''}"
-			/>
-		</Field>
+<div class="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+	{#each keys as k (k)}
+		{@const unit = iniUnit(k, limits[k])}
+		{@const err = errors?.[k]?.[0]}
+		<div class="grid content-start gap-1.5">
+			<label for="{prefix}-{k}" class="font-mono text-xs font-medium">{k}</label>
+			<div class="flex h-9 items-stretch border bg-background focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/50 {err ? 'border-destructive' : ''}">
+				<input
+					id="{prefix}-{k}"
+					type="number"
+					inputmode="numeric"
+					bind:value={ini[k]}
+					placeholder={iniPlaceholder(current[k])}
+					aria-invalid={err ? 'true' : undefined}
+					aria-describedby="{prefix}-{k}-hint{err ? ` ${prefix}-${k}-err` : ''}"
+					class="min-w-0 flex-1 bg-transparent px-2.5 text-sm tabular-nums outline-none placeholder:text-muted-foreground/60 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+				/>
+				{#if ini[k] != null}
+					<button type="button" aria-label="Reset {k} to default" title="Reset to default" onclick={() => (ini[k] = null)}
+						class="flex w-8 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+						<RotateCcw class="size-3.5" aria-hidden="true" />
+					</button>
+				{/if}
+				{#if unit}
+					<span class="flex min-w-9 shrink-0 items-center justify-center border-l bg-muted/40 px-2 text-xs text-muted-foreground" aria-hidden="true">{unit}</span>
+				{/if}
+			</div>
+			<p id="{prefix}-{k}-hint" class="text-xs text-muted-foreground">
+				{iniRange(k, limits[k])}{#if current[k] == null} · current value unavailable{/if}
+			</p>
+			{#if err}<p id="{prefix}-{k}-err" class="text-xs text-destructive">{err}</p>{/if}
+		</div>
 	{/each}
 </div>

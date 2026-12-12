@@ -5,7 +5,7 @@
 	import PageRequest from '#lib/components/PageRequest.svelte';
 	import NetworkTab from './NetworkTab.svelte';
 	import { goto, invalidateAll } from '$app/navigation';
-	import { ChevronLeft, TriangleAlert } from '@lucide/svelte';
+	import { ChevronLeft, ExternalLink, TriangleAlert } from '@lucide/svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
 	import GeneralTab from './GeneralTab.svelte';
@@ -13,7 +13,7 @@
 	import AccessTab from './AccessTab.svelte';
 	import SnippetsTab from './SnippetsTab.svelte';
 	import FileBrowser from '#lib/components/FileBrowser.svelte';
-	import type { Site } from '#lib/api/sites.js';
+	import { siteURL, type Site } from '#lib/api/sites.js';
 
 	import type { PageData } from './$types';
 
@@ -42,9 +42,13 @@
 <a href="/sites" class="mb-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ChevronLeft class="size-3.5" />Sites</a>
 <div class="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2">
 	<h1 class="min-w-0 wrap-anywhere text-2xl font-semibold tracking-tight sm:text-3xl">{data.site.domain}</h1>
-	<div class="flex flex-wrap items-center gap-3 text-xs">
-		<StatusBadge status={data.site.status} />
-		<span class="text-muted-foreground">{data.site.php_version ? 'PHP ' + data.site.php_version : 'Static site'}</span>
+	<div class="flex flex-wrap items-center gap-2 text-xs">
+		<span class="inline-flex h-6 items-center border bg-muted px-2"><StatusBadge status={data.site.status} /></span>
+		<span class="inline-flex h-6 items-center border px-2 font-medium {data.site.php_version ? 'border-primary/50 bg-primary/10 text-primary' : 'text-muted-foreground'}">{data.site.php_version ? 'PHP ' + data.site.php_version : 'Static site'}</span>
+		<a href={siteURL(data.site)} target="_blank" rel="noopener noreferrer"
+			class="inline-flex h-6 items-center gap-1 border px-2 text-muted-foreground hover:bg-accent hover:text-foreground">
+			<ExternalLink class="size-3" aria-hidden="true" />Open site
+		</a>
 	</div>
 </div>
 

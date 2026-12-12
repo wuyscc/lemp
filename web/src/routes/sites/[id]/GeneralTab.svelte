@@ -4,14 +4,14 @@
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { Save, Trash2 } from '@lucide/svelte';
+	import { ExternalLink, Save, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Field as UIField, FieldContent, FieldDescription, FieldLabel } from '#lib/components/ui/field/index.js';
 	import Field from '#lib/components/Field.svelte';
 	import type { SiteRules } from '#lib/api/rules.js';
 	import { generalSchema, siteBody, siteFormError } from '#lib/schemas/sites.js';
-	import { updateSite, type Site } from '#lib/api/sites.js';
+	import { siteURL, updateSite, type Site } from '#lib/api/sites.js';
 	import { enableWWWMessage } from '#lib/www.js';
 	import { toast } from '#lib/toast.js';
 
@@ -46,7 +46,13 @@
 
 <form method="POST" use:enhance novalidate class="grid gap-4 xl:grid-cols-2">
 	<Field id="g-domain" label="Domain" hint="The domain cannot be changed.">
-		<Input id="g-domain" value={site.domain} readonly aria-describedby="g-domain-hint" />
+		<div class="flex gap-2">
+			<Input id="g-domain" value={site.domain} readonly aria-describedby="g-domain-hint" />
+			<a href={siteURL(site)} target="_blank" rel="noopener noreferrer"
+				class="inline-flex shrink-0 items-center gap-1.5 border px-3 text-xs font-medium uppercase tracking-[0.14em] hover:bg-accent">
+				<ExternalLink class="size-3.5" aria-hidden="true" />Open
+			</a>
+		</div>
 	</Field>
 	<div class="grid gap-4 sm:grid-cols-2">
 		<Field id="g-user" label="System user">

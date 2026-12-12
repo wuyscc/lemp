@@ -325,12 +325,12 @@
 			class="inline-flex size-8 shrink-0 items-center justify-center border bg-card hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
 			<MoreHorizontal class="size-4" aria-hidden="true" />
 		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end">
-			<DropdownMenu.Item disabled={!!toggling[site.id]} onSelect={() => toggleStatus(site)}>
+		<DropdownMenu.Content align="end" class="w-auto min-w-44">
+			<DropdownMenu.Item class="whitespace-nowrap" disabled={!!toggling[site.id]} onSelect={() => toggleStatus(site)}>
 				<Power class="size-4" />{toggling[site.id] ? 'Saving…' : site.status === 'active' ? 'Disable site' : 'Enable site'}
 			</DropdownMenu.Item>
 			<DropdownMenu.Separator />
-			<DropdownMenu.Item variant="destructive" onSelect={() => (toDelete = site)}>
+			<DropdownMenu.Item class="whitespace-nowrap" variant="destructive" onSelect={() => (toDelete = site)}>
 				<Trash2 class="size-4" />Delete site
 			</DropdownMenu.Item>
 		</DropdownMenu.Content>

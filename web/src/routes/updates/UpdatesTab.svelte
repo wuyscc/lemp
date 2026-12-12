@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { ArrowRight, ArrowUpCircle, Check, Copy, PackageCheck, PackageSearch, RefreshCw } from '@lucide/svelte';
+	import { ArrowRight, ArrowUpCircle, PackageCheck, PackageSearch, RefreshCw } from '@lucide/svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -11,6 +11,7 @@
 		checkPackages, checkSystemPackages, startPackageUpgrade, type PackageScope, type PackageStatus
 	} from '#lib/api/system.js';
 	import { requestError } from '#lib/errors.js';
+	import CopyCommand from '#lib/components/CopyCommand.svelte';
 	import { toast } from '#lib/toast.js';
 	import {
 		relativeTime, upgradeCommand, upgradeConfirm, upgradeLabel, updatesSummary, versionDiff
@@ -23,7 +24,6 @@
 	let confirmOpen = $state(false);
 	let starting = $state(false);
 	let startError = $state('');
-	let copied = $state(false);
 
 	let checked = $state<PackageStatus | null>(null);
 	const status = $derived(checked ?? initial);
@@ -71,16 +71,6 @@
 			}
 		} finally {
 			starting = false;
-		}
-	}
-
-	async function copy() {
-		try {
-			await navigator.clipboard.writeText(command);
-			copied = true;
-			setTimeout(() => (copied = false), 2000);
-		} catch {
-			toast.error('Could not copy. Select the command and copy it manually.');
 		}
 	}
 </script>
@@ -148,12 +138,7 @@
 	{/if}
 
 	<footer class="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3">
-		<div class="flex min-w-0 items-center border bg-background">
-			<code class="overflow-x-auto px-2 py-1.5 text-xs whitespace-nowrap"><span class="text-muted-foreground select-none" aria-hidden="true">$ </span>{command}</code>
-			<Button variant="ghost" size="icon-sm" class="shrink-0 rounded-none border-l" aria-label={copied ? 'Copied' : 'Copy command'} onclick={copy}>
-				{#if copied}<Check />{:else}<Copy />{/if}
-			</Button>
-		</div>
+		<CopyCommand {command} />
 		{#if count > 0}
 			<Button disabled={checking || starting} onclick={() => { startError = ''; confirmOpen = true; }}>
 				<ArrowUpCircle />{upgradeLabel(count)}

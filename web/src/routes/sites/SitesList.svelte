@@ -36,6 +36,8 @@
 	import LoadingPlaceholder from '#lib/components/LoadingPlaceholder.svelte';
 	import RetryMessage from '#lib/components/RetryMessage.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
+	import EmptyState from '#lib/components/EmptyState.svelte';
+	import { sitesEmpty } from '#lib/sites-empty.js';
 
 	import type { PageData } from './$types';
 
@@ -281,13 +283,14 @@
 		});
 	});
 
+	const empty = $derived(sitesEmpty(data.sites.length, data.meta.total, params.get('q'), params.get('status')));
 	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 </script>
 
 <svelte:head><title>Sites · meow</title></svelte:head>
 
 <PageHeader title="Sites" subtitle="Manage sites, PHP versions, and certificates.">
-	<Button onclick={openCreate} class="text-xs"><Plus />Add site</Button>
+	{#if empty.kind !== 'empty'}<Button onclick={openCreate} class="text-xs"><Plus />Add site</Button>{/if}
 </PageHeader>
 
 {#if importable}<ImportSites candidates={importable} />{/if}
@@ -355,18 +358,38 @@
 	</ToggleGroup.Root>
 </form>
 
-{#if data.sites.length === 0}
-	<div class="max-w-xl border bg-card p-5">
-		{#if data.meta.total > 0}
-			<p class="text-sm">No sites on this page.</p>
-			<Button variant="outline" class="mt-3" onclick={() => go({ page: null })}>First page</Button>
-		{:else if params.get('q') || params.get('status')}
-			<p class="text-sm">No sites match your filters.</p>
-			<Button variant="outline" class="mt-3" onclick={() => { q = ''; go({ q: null, status: null }); }}>Clear filters</Button>
-		{:else}
-			<p class="text-sm">No sites yet.</p>
-			<Button onclick={openCreate} class="mt-4 h-9 text-[11px] tracking-[0.14em] uppercase"><Plus />Add site</Button>
-		{/if}
+{#snippet emptyState()}
+	{#if empty.kind === 'page'}
+		<EmptyState level={2} title="No sites on this page" description="This page is past the last site.">
+			{#snippet actions()}<Button variant="outline" onclick={() => go({ page: null })}>Back to first page</Button>{/snippet}
+		</EmptyState>
+	{:else if empty.kind === 'filtered'}
+		<EmptyState level={2} title="No sites match" description={empty.description}>
+			{#snippet actions()}<Button variant="outline" onclick={() => { q = ''; go({ q: null, status: null }); }}>Clear filters</Button>{/snippet}
+		</EmptyState>
+	{:else}
+		<EmptyState level={2} title="No sites yet" description="Add a site to serve it with nginx, PHP and HTTPS." hint="meow site add example.com">
+			{#snippet actions()}<Button onclick={openCreate}><Plus />Add site</Button>{/snippet}
+		</EmptyState>
+	{/if}
+{/snippet}
+
+{#if data.sites.length === 0 && view === 'cards'}
+	{@render emptyState()}
+{:else if data.sites.length === 0}
+	<div class="border bg-card">
+		<Table.Root class="max-md:block">
+			<Table.Header class="max-md:sr-only">
+				<Table.Row>
+					{#each cols as [f, label]}
+						<SortHeader field={f} {label} {sort} ontoggle={toggleSort} />
+					{/each}
+					<Table.Head>Certificate</Table.Head>
+					<Table.Head><span class="sr-only">Actions</span></Table.Head>
+				</Table.Row>
+			</Table.Header>
+		</Table.Root>
+		<div class="border-t">{@render emptyState()}</div>
 	</div>
 {:else}
 	{#if view === 'cards'}

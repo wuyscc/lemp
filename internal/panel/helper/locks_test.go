@@ -2,6 +2,7 @@ package helper
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +22,75 @@ func TestLockDecisionForEveryAction(t *testing.T) {
 		if strings.TrimSpace(string(d.site)) == "" {
 			t.Errorf("action %q has no site lock decision; declare takesSiteLock if it changes one site, else the reason it does not", action)
 		}
+	}
+}
+
+// TestActionPolicyFollowsADR0001 runs representative actions through Handle,
+// with the deadline serveConn gives them, and checks the policy their
+// declarations give them against the wait table in docs/adr/0001-locking.md:
+// which locks they hold when their handler runs, their deadline, and how
+// long they would wait for the site and config locks.
+func TestActionPolicyFollowsADR0001(t *testing.T) {
+	const domain = "a.com"
+	for _, c := range []struct {
+		action   string
+		site     bool          // Handle holds the site lock, taken before s.mu
+		mutex    bool          // the handler runs under s.mu
+		deadline time.Duration // serveConn's timeout for it
+		siteWait time.Duration // min(deadline, cfg.Timeout) - 5s
+	}{
+		// Long-running: no s.mu, the backup budget, but the site lock it takes
+		// itself still waits within the default budget.
+		{rpc.ActionBackupRestore, false, false, 2 * time.Hour, 55 * time.Second},
+		// Network-only: no s.mu and the default budget.
+		{rpc.ActionToolsStatus, false, false, time.Minute, 55 * time.Second},
+		{rpc.ActionPackageCheck, false, false, 4 * time.Minute, 55 * time.Second},
+		// Site-locked: the site lock, then s.mu. cert.issue's ACME deadline
+		// does not stretch the site wait.
+		{rpc.ActionCertIssue, true, true, 150*time.Second + time.Minute, 55 * time.Second},
+		{rpc.ActionNginxWriteVhost, true, true, time.Minute, 55 * time.Second},
+		// Default: s.mu only.
+		{rpc.ActionFSList, false, true, time.Minute, 55 * time.Second},
+	} {
+		t.Run(c.action, func(t *testing.T) {
+			s, _ := newTestServer(t) // Timeout 60s, ACMETimeout 150s, BackupTimeout 2h
+			var (
+				deadline           time.Duration
+				siteWait, cfgWait  time.Duration
+				holder             string
+				mutexHeld, mutexOK bool
+			)
+			d := s.actions[c.action]
+			d.run = func(ctx context.Context, _ json.RawMessage) (any, error) {
+				dl, _ := ctx.Deadline()
+				deadline = time.Until(dl)
+				siteWait, cfgWait = s.lockWait(ctx, siteLock), s.lockWait(ctx, configLock)
+				holder = siteHolder(t, s.cfg.Root, domain)
+				if mutexOK = s.mu.TryLock(); mutexOK {
+					s.mu.Unlock()
+				}
+				mutexHeld = !mutexOK
+				return struct{}{}, nil
+			}
+			s.actions[c.action] = d
+
+			wantCode(t, doFor(s, s.timeout(c.action), c.action, rpc.DomainArgs{Domain: domain}), "")
+			if got := deadline.Round(time.Second); got != c.deadline {
+				t.Errorf("deadline %v, want %v", got, c.deadline)
+			}
+			if mutexHeld != c.mutex {
+				t.Errorf("handler ran under s.mu: %v, want %v", mutexHeld, c.mutex)
+			}
+			if want := "panel: " + c.action + " " + domain; (holder == want) != c.site || (!c.site && holder != "") {
+				t.Errorf("site lock held by %q during the handler, want held: %v", holder, c.site)
+			}
+			if got := siteWait.Round(time.Second); got != c.siteWait {
+				t.Errorf("site wait %v, want %v", got, c.siteWait)
+			}
+			if cfgWait != mutexLockWait {
+				t.Errorf("config wait %v, want %v", cfgWait, mutexLockWait)
+			}
+		})
 	}
 }
 
@@ -44,13 +114,6 @@ func TestLockWaitFollowsTheWaitTable(t *testing.T) {
 	}
 	if got := within(siteLock, 2*time.Second); got != 0 {
 		t.Fatalf("site, 2s deadline: %v, want 0", got)
-	}
-	// cert.issue/renew and backup.restore get long deadlines for their work;
-	// the site wait stays within the default budget.
-	for _, action := range []string{rpc.ActionCertIssue, rpc.ActionBackupRestore} {
-		if got := within(siteLock, s.timeout(action)); got != 55*time.Second {
-			t.Fatalf("site, %s deadline %v: %v, want 55s", action, s.timeout(action), got)
-		}
 	}
 
 	// Config and site DB: min(20s, deadline - 5s).

@@ -517,14 +517,6 @@ func TestCertUploadNotLogged(t *testing.T) {
 	}
 }
 
-func TestACMETimeouts(t *testing.T) {
-	f := newCertFix(t)
-	if f.s.timeout(rpc.ActionCertIssue) != 150*time.Second+60*time.Second || f.s.timeout(rpc.ActionCertRenew) != f.s.timeout(rpc.ActionCertIssue) ||
-		f.s.timeout(rpc.ActionCertUpload) != 60*time.Second {
-		t.Fatal("timeouts")
-	}
-}
-
 func TestCertIssueReplacesOnlyTheLegacyReloadHook(t *testing.T) {
 	f := newCertFix(t)
 	hook := filepath.Join(f.le, "renewal-hooks", "deploy", "meow-lemp-nginx.sh")

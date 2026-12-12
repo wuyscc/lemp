@@ -301,16 +301,6 @@ func TestBackupRunTimeout(t *testing.T) {
 	}
 }
 
-func TestBackupTimeoutsLongerThanDefault(t *testing.T) {
-	f := newBkFix(t)
-	if f.s.timeout(rpc.ActionBackupRun) <= f.s.timeout(rpc.ActionFSList) || f.s.timeout(rpc.ActionBackupRestore) <= f.s.timeout(rpc.ActionFSList) {
-		t.Fatal("backup timeouts not extended")
-	}
-	if f.s.timeout(rpc.ActionBackupList) != f.s.cfg.Timeout {
-		t.Fatal("list should use the default")
-	}
-}
-
 // craft writes a hand-made archive with the given entries into the backup dir
 // and returns its id.
 type ent struct {

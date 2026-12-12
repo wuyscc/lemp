@@ -48,6 +48,51 @@ func (d *databaseRegistry) deleteDBUser(id string) error {
 	})
 }
 
+// siteDatabaseHost is the host of the account created with a site database.
+const siteDatabaseHost = "localhost"
+
+// removeSiteWithDatabase runs a site removal that may drop the site's
+// database and forgets the dropped registry rows before any other registry
+// change can see them. The caller holds sites.mu; the registry lock is taken
+// here, so the order is always sites.mu then registry.mu. A nil registry (a
+// server built without one) only runs remove.
+func (d *databaseRegistry) removeSiteWithDatabase(ctx context.Context, remove func(context.Context) (rpc.SiteRemoveResult, error)) (rpc.SiteRemoveResult, error) {
+	if d == nil {
+		return remove(ctx)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	result, err := remove(ctx)
+	if err == nil && result.Database != nil {
+		d.forgetSiteDatabase(ctx, *result.Database)
+	}
+	return result, err
+}
+
+// forgetSiteDatabase removes the registry rows of a site database the helper
+// dropped; their grants cascade. The ownership ledger no longer holds either
+// object, so a sync would not bring them back. A failed write is only logged:
+// the rows then show objects that are gone. The caller holds d.mu.
+func (d *databaseRegistry) forgetSiteDatabase(ctx context.Context, ref rpc.SiteDatabaseRef) {
+	err := func() error {
+		tx, err := d.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := (registryDeletion{registryObject: registryObject{kind: registryDatabase, name: ref.Name}}).removeByName(ctx, tx); err != nil {
+			return err
+		}
+		if err := (registryDeletion{registryObject: registryObject{kind: registryUser, name: ref.User, host: siteDatabaseHost}}).removeByName(ctx, tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}()
+	if err != nil {
+		log.Printf("database registry: forget site database %s and user %s: %v", ref.Name, ref.User, err)
+	}
+}
+
 type registryDeletionState string
 
 const (
@@ -100,6 +145,19 @@ func (x registryDeletion) removeRow(ctx context.Context, registry interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }) error {
 	_, err := registry.ExecContext(ctx, "DELETE FROM "+x.table()+" WHERE id = ?", x.id)
+	return err
+}
+
+// removeByName deletes the row of the object's name (and host, for an
+// account) without needing its panel ID.
+func (x registryDeletion) removeByName(ctx context.Context, registry interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}) error {
+	if x.kind == registryDatabase {
+		_, err := registry.ExecContext(ctx, "DELETE FROM databases WHERE name = ?", x.name)
+		return err
+	}
+	_, err := registry.ExecContext(ctx, "DELETE FROM db_users WHERE name = ? AND host = ?", x.name, x.host)
 	return err
 }
 

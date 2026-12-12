@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net"
 	"reflect"
@@ -217,5 +219,65 @@ func TestRegistryPendingDeletionBlocksGrantChanges(t *testing.T) {
 		if code != 200 || !reflect.DeepEqual(out["data"].(map[string]any)["grants"], account["grants"]) {
 			t.Fatalf("unexpected grants for %s after sync: %d %v", account["name"], code, out)
 		}
+	}
+}
+
+func TestRemoveSiteWithDatabaseForgetsOnlyTheDroppedRows(t *testing.T) {
+	de := newDBEnv(t)
+	if _, err := de.db.Exec(`INSERT INTO databases (id, name, charset, collation, created_at) VALUES (1, 'site_db', 'utf8mb4', 'utf8mb4_bin', 0), (2, 'other_db', 'utf8mb4', 'utf8mb4_bin', 0);
+		INSERT INTO db_users (id, name, host, created_at, updated_at) VALUES (1, 'site_user', 'localhost', 0, 0), (2, 'site_user', '127.0.0.1', 0, 0);
+		INSERT INTO db_grants (database_id, user_id, privileges) VALUES (1, 1, 'all'), (2, 2, 'read_only')`); err != nil {
+		t.Fatal(err)
+	}
+	reg := &databaseRegistry{db: de.db}
+	count := func(q string) int {
+		var n int
+		if err := de.db.QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	dropped := rpc.SiteRemoveResult{Database: &rpc.SiteDatabaseRef{Name: "site_db", User: "site_user"}}
+
+	failed := errors.New("helper down")
+	if _, err := reg.removeSiteWithDatabase(context.Background(), func(context.Context) (rpc.SiteRemoveResult, error) {
+		if reg.mu.TryLock() {
+			t.Error("registry lock not held while the helper removes the site")
+		}
+		return dropped, failed
+	}); !errors.Is(err, failed) {
+		t.Fatalf("err = %v", err)
+	}
+	if n := count(`SELECT count(*) FROM databases`); n != 2 {
+		t.Fatalf("a failed removal forgot rows: %d databases", n)
+	}
+
+	if _, err := reg.removeSiteWithDatabase(context.Background(), func(context.Context) (rpc.SiteRemoveResult, error) {
+		return dropped, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !reg.mu.TryLock() {
+		t.Fatal("registry lock leaked")
+	}
+	reg.mu.Unlock()
+	if n := count(`SELECT count(*) FROM databases WHERE name = 'site_db'`); n != 0 {
+		t.Error("dropped database row kept")
+	}
+	if n := count(`SELECT count(*) FROM db_users WHERE name = 'site_user' AND host = 'localhost'`); n != 0 {
+		t.Error("dropped site account row kept")
+	}
+	if n := count(`SELECT count(*) FROM db_users WHERE host = '127.0.0.1'`); n != 1 {
+		t.Error("other account of the same name forgotten")
+	}
+	if n := count(`SELECT count(*) FROM db_grants`); n != 1 {
+		t.Errorf("grants = %d, want 1 (cascade)", n)
+	}
+
+	var none *databaseRegistry
+	if _, err := none.removeSiteWithDatabase(context.Background(), func(context.Context) (rpc.SiteRemoveResult, error) {
+		return rpc.SiteRemoveResult{}, nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1,48 +1,39 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { invalidateAll } from '$app/navigation';
-	import { Input } from '#lib/components/ui/input/index.js';
-	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Panel from '#lib/components/Panel.svelte';
 	import Chip from '#lib/components/Chip.svelte';
+	import PasskeysCard from '#lib/components/PasskeysCard.svelte';
+	import { fail2banSummary, firewallSummary } from '#lib/security-summary.js';
 	import TwoFactorCard from '#lib/components/TwoFactorCard.svelte';
 	import { requestError } from '#lib/errors.js';
 	import { stamp } from '#lib/api/backups.js';
-	import { changeFail2ban, revokeSession as apiRevokeSession, type Fail2ban, type Firewall, type SessionInfo, type TotpStatus } from '#lib/api/security.js';
+	import { revokeSession as apiRevokeSession, type Fail2ban, type Firewall, type Passkey, type SessionInfo, type TotpStatus } from '#lib/api/security.js';
 
 	let {
 		totp,
 		sessions,
+		passkeys,
 		fail2ban,
 		firewall
 	}: {
 		totp: TotpStatus;
 		sessions: SessionInfo[];
+		passkeys: Passkey[];
 		fail2ban: Fail2ban | null;
 		firewall: Firewall | null;
 	} = $props();
 
 	let actionError = $state('');
-	let banError = $state('');
-	let banBusy = $state(false);
-	let jail = $state('');
-	let ip = $state('');
 
-	async function change(action: 'ban' | 'unban', name: string, address: string) {
-		if (banBusy) return;
-		banBusy = true;
-		banError = '';
-		try {
-			await changeFail2ban(action, name, address.trim());
-			await invalidateAll();
-		} catch (e) {
-			banError = requestError(e);
-		} finally {
-			banBusy = false;
-		}
-	}
+	const f2b = $derived(fail2banSummary(fail2ban));
+	const fw = $derived(firewallSummary(firewall));
+	const tiles = $derived([
+		{ title: 'Banned IPs', summary: f2b, href: '/security?tab=fail2ban', link: 'Fail2ban', unavailable: fail2ban === null },
+		{ title: 'Firewall', summary: fw, href: '/security?tab=firewall', link: 'Firewall', unavailable: firewall === null }
+	]);
 
 	async function revokeSession(s: SessionInfo) {
 		actionError = '';
@@ -56,6 +47,13 @@
 </script>
 
 <div class="grid gap-6 md:grid-cols-2">
+	{#each tiles as t (t.title)}
+		<Panel title={t.title} href={t.href} linkLabel={t.link}>
+			<p class="text-lg font-semibold {t.unavailable ? 'text-muted-foreground' : ''}">{t.summary.value}</p>
+			<p class="text-xs text-muted-foreground">{t.summary.detail}</p>
+		</Panel>
+	{/each}
+
 	<TwoFactorCard status={totp} />
 
 	<Panel title="Active sessions" count={sessions.length}>
@@ -75,80 +73,5 @@
 		</ul>
 	</Panel>
 
-	<Panel title="fail2ban">
-		{#if fail2ban === null}
-			<p role="alert" class="text-xs text-destructive">Could not read fail2ban status.</p>
-		{:else if !fail2ban.installed}
-			<p class="text-xs text-muted-foreground">fail2ban is not installed.</p>
-		{:else if !fail2ban.running}
-			<p class="text-xs text-muted-foreground">fail2ban is installed but not running.</p>
-		{:else if fail2ban.jails.length === 0}
-			<p class="text-xs text-muted-foreground">No jails configured.</p>
-		{:else}
-			{#if banError}<Alert.Root variant="destructive" class="mb-3">{banError}</Alert.Root>{/if}
-			<div class="mb-4 grid gap-2">
-				<label for="fail2ban-jail" class="text-sm">Jail</label>
-				<NativeSelect id="fail2ban-jail" bind:value={jail}>
-					<option value="">Select a jail</option>
-					{#each fail2ban.jails as j (j.name)}<option value={j.name}>{j.name}</option>{/each}
-				</NativeSelect>
-				<label for="fail2ban-ip" class="text-sm">IP address</label>
-				<Input id="fail2ban-ip" bind:value={ip} spellcheck="false" />
-				<div class="flex gap-2">
-					<Button type="button" size="sm" variant="outline" disabled={banBusy || !jail || !ip.trim()} onclick={() => change('ban', jail, ip)}>Ban IP</Button>
-					<Button type="button" size="sm" variant="outline" disabled={banBusy || !jail || !ip.trim()} onclick={() => change('unban', jail, ip)}>Unban IP</Button>
-				</div>
-			</div>
-			<ul class="grid gap-3 text-sm">
-				{#each fail2ban.jails as j (j.name)}
-					<li>
-						<div class="flex items-center justify-between gap-3">
-							<span class="font-medium">{j.name}</span>
-							<span class="text-xs text-muted-foreground tabular-nums">{j.currently_banned} banned · {j.total_banned} total · {j.currently_failed} failing</span>
-						</div>
-						{#if j.banned_ips.length > 0}
-							<p class="mt-1 flex flex-wrap gap-1">
-								{#each j.banned_ips as address}
-									<Button type="button" size="sm" variant="outline" disabled={banBusy}
-										aria-label={`Unban ${address} from ${j.name}`} onclick={() => change('unban', j.name, address)}>
-										{address}<span aria-hidden="true">×</span>
-									</Button>
-								{/each}
-								{#if j.ips_truncated}<span class="text-xs text-muted-foreground">and more</span>{/if}
-							</p>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-			{#if fail2ban.truncated}<p class="mt-2 text-xs text-muted-foreground">Only the first jails are shown.</p>{/if}
-		{/if}
-	</Panel>
-
-	<Panel title="Firewall">
-		{#if firewall === null}
-			<p role="alert" class="text-xs text-destructive">Could not read firewall status.</p>
-		{:else}
-			<ul class="grid gap-3 text-sm">
-				{#each firewall.backends as b (b.name)}
-					<li>
-						<div class="flex items-center justify-between gap-3">
-							<span class="flex items-center gap-2">
-								<span class="size-1.5 {b.active ? 'bg-ok' : 'bg-muted-foreground'}" aria-hidden="true"></span>
-								{b.name}
-							</span>
-							<span class="text-xs text-muted-foreground">{!b.installed ? 'Not installed' : b.active ? 'Active' : 'Inactive'}{b.name === 'nftables' && b.active ? ` · ${b.rules} rules` : ''}</span>
-						</div>
-						{#if b.ports.length > 0 || b.services.length > 0}
-							<p class="mt-1 flex flex-wrap gap-1">
-								{#each b.services as s}<Chip>{s}</Chip>{/each}
-								{#each b.ports as pt}<Chip>{pt}</Chip>{/each}
-								{#if b.truncated}<span class="text-xs text-muted-foreground">and more</span>{/if}
-							</p>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-			{#if firewall.backends.every((b) => !b.active)}<p class="mt-3 text-xs text-muted-foreground">No active firewall was detected.</p>{/if}
-		{/if}
-	</Panel>
+	<PasskeysCard {passkeys} />
 </div>

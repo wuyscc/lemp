@@ -3,7 +3,6 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PageRequest from '#lib/components/PageRequest.svelte';
-	import PasskeysCard from '#lib/components/PasskeysCard.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import { localTabs } from '#lib/local-tabs.svelte.js';
 	import { tabRequest } from '#lib/tab-request.svelte.js';
@@ -12,9 +11,17 @@
 	import AuditTab from './AuditTab.svelte';
 	import TokensTab from './TokensTab.svelte';
 
+	import Fail2banTab from './Fail2banTab.svelte';
+	import FirewallTab from './FirewallTab.svelte';
+
+	const loadingLabel: Record<string, string> = {
+		fail2ban: 'Loading fail2ban status',
+		firewall: 'Loading firewall status',
+		tokens: 'Loading API tokens'
+	};
 	let { data } = $props();
 	let createTokenOpen = $state(false);
-	const tabs = localTabs(['overview', 'audit', 'tokens'] as const, {
+	const tabs = localTabs(['overview', 'fail2ban', 'firewall', 'audit', 'tokens'] as const, {
 		audit: ['q', 'user', 'method', 'status', 'from', 'to', 'page']
 	});
 	const security = tabRequest(tabs, 'app:security', () => data.revision,
@@ -23,24 +30,27 @@
 
 <svelte:head><title>Security · meow</title></svelte:head>
 
-<PageHeader title="Security" subtitle="Two-factor sign-in, sessions, API tokens, and audit history">
+<PageHeader title="Security" subtitle="Two-factor sign-in, sessions, fail2ban, firewall, API tokens, and audit history">
 	{#if tabs.tab === 'tokens'}
 		<Button onclick={() => (createTokenOpen = true)} class="text-xs"><Plus />Create token</Button>
 	{/if}
 </PageHeader>
 
-<SegTabs manual label="Security" tabs={[{ value: 'overview', label: 'Overview' }, { value: 'audit', label: 'Audit log' }, { value: 'tokens', label: 'API tokens' }]} bind:value={() => tabs.tab, (value) => { createTokenOpen = false; tabs.select(value); }}>
+<SegTabs manual label="Security" tabs={[{ value: 'overview', label: 'Overview' }, { value: 'fail2ban', label: 'Fail2ban' }, { value: 'firewall', label: 'Firewall' }, { value: 'audit', label: 'Audit log' }, { value: 'tokens', label: 'API tokens' }]} bind:value={() => tabs.tab, (value) => { createTokenOpen = false; tabs.select(value); }}>
 	{#if tabs.tab === 'audit'}
 		<AuditTab source={security.source} params={tabs.params} ongo={tabs.update} />
 	{:else}
-		<PageRequest {...security.source} label={tabs.tab === 'tokens' ? 'Loading API tokens' : 'Loading security overview'}
+		<PageRequest {...security.source} label={loadingLabel[tabs.tab] ?? 'Loading security overview'}
 			kind={tabs.tab === 'overview' ? 'cards' : 'table'}>
 			{#snippet children(security)}
 				{#if security.tab === 'overview'}
 					<div class="grid gap-6">
-						<OverviewTab totp={security.totp} sessions={security.sessions} fail2ban={security.fail2ban} firewall={security.firewall} />
-						<PasskeysCard passkeys={security.passkeys} />
+						<OverviewTab totp={security.totp} sessions={security.sessions} passkeys={security.passkeys} fail2ban={security.fail2ban} firewall={security.firewall} />
 					</div>
+				{:else if security.tab === 'fail2ban'}
+					<Fail2banTab fail2ban={security.fail2ban} />
+				{:else if security.tab === 'firewall'}
+					<FirewallTab firewall={security.firewall} />
 				{:else if security.tab === 'tokens'}
 					<TokensTab tokens={security.tokens} bind:createOpen={createTokenOpen} />
 				{/if}

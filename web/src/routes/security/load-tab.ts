@@ -31,13 +31,19 @@ const none = {
 	firewall: null as Firewall | null
 };
 
-export async function loadSecurityTab(tab: 'overview' | 'audit' | 'tokens', p: URLSearchParams, fetch = globalThis.fetch) {
+export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'firewall' | 'audit' | 'tokens', p: URLSearchParams, fetch = globalThis.fetch) {
 	if (tab === 'audit') {
 		const qs = new URLSearchParams({ page: p.get('page') ?? '1', per_page: String(PER_PAGE), sort: '-ts' });
 		if (p.get('q')) qs.set('q', p.get('q')!);
 		for (const k of ['user', 'method', 'status', 'from', 'to']) if (p.get(k)) qs.set(`filter[${k}]`, p.get(k)!);
 		const audit = await listAudit(qs.toString(), fetch);
 		return { ...none, tab, audit: audit.data, meta: audit.meta };
+	}
+	if (tab === 'fail2ban') {
+		return { ...none, tab, fail2ban: await getFail2ban(fetch) };
+	}
+	if (tab === 'firewall') {
+		return { ...none, tab, firewall: await getFirewall(fetch) };
 	}
 	if (tab === 'tokens') {
 		return { ...none, tab, tokens: await listTokens(fetch) };

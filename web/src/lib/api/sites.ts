@@ -29,8 +29,10 @@ export type Site = {
 	www?: boolean;
 	/** Whether www.<domain> resolves in DNS; read with www. */
 	www_dns?: import('../www.js').WWWDNS;
-	/** PUT /sites/:id/www: www is on but its DNS record is missing or could not be checked. */
+	/** PUT /sites/:id/www, or PUT /sites/:id re-enabling the site: www is on but its DNS record is missing or could not be checked. */
 	www_notice?: string;
+	/** PUT /sites/:id re-enabling the site: www.<domain> has no DNS record, so the new vhost left it out. */
+	www_skipped?: boolean;
 };
 
 export type ImportableSite = {
@@ -49,7 +51,7 @@ export const listSites = (query: string, f: typeof fetch = fetch) => apiList<Sit
 export const getSite = (id: number | string, f: typeof fetch = fetch) => api<SiteDetail>('GET', `sites/${id}`, undefined, f);
 export type SiteDatabase = { name: string; user: string; password: string };
 export const createSite = (body: unknown, f: typeof fetch = fetch) => api<Site & { database?: SiteDatabase }>('POST', 'sites', body, f);
-export const updateSite = (id: number, body: unknown, f: typeof fetch = fetch) => api<void>('PUT', `sites/${id}`, body, f);
+export const updateSite = (id: number, body: unknown, f: typeof fetch = fetch) => api<Site>('PUT', `sites/${id}`, body, f);
 export type SiteLinkedDatabase = { name: string; user: string };
 export type SiteDetail = Site & { database?: SiteLinkedDatabase | null };
 export type DeleteSiteOptions = { deleteFiles?: boolean; deleteDatabase?: boolean };

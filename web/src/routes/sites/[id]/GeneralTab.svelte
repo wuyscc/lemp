@@ -12,6 +12,8 @@
 	import type { SiteRules } from '#lib/api/rules.js';
 	import { generalSchema, siteBody, siteFormError } from '#lib/schemas/sites.js';
 	import { updateSite, type Site } from '#lib/api/sites.js';
+	import { enableWWWMessage } from '#lib/www.js';
+	import { toast } from '#lib/toast.js';
 
 	let { site, rules, saved, ondelete }: { site: Site; rules: SiteRules; saved: () => Promise<void>; ondelete: () => void } = $props();
 	let formError = $state('');
@@ -27,13 +29,17 @@
 		async onUpdate({ form }) {
 			formError = '';
 			if (!form.valid) return;
+			const reenabling = site.status !== 'active' && form.data.status === 'active';
+			let wwwMessage = '';
 			try {
-				await updateSite(site.id, siteBody(site, { status: form.data.status, root: form.data.root, monitor: form.data.monitor, monitor_path: form.data.monitor_path || '/' }));
+				const next = await updateSite(site.id, siteBody(site, { status: form.data.status, root: form.data.root, monitor: form.data.monitor, monitor_path: form.data.monitor_path || '/' }));
+				if (reenabling) wwwMessage = enableWWWMessage(next);
 			} catch (e) {
 				formError = siteFormError(form, e);
 				return;
 			}
 			await saved();
+			if (wwwMessage) toast.info(wwwMessage);
 		}
 	});
 </script>

@@ -27,6 +27,7 @@ import (
 	"meow/internal/core/svc"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
+	"meow/internal/core/wwwalias"
 )
 
 const defaultHookPath = "/etc/letsencrypt/renewal-hooks/deploy/meow-lemp-nginx.sh"
@@ -269,22 +270,25 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 	return nil
 }
 
-// includeWWW decides whether the certificate covers www.<domain>: as www says,
-// or, when www is nil, when the vhost at conf names it and it resolves.
+// includeWWW decides whether the certificate covers www.<domain> as the www
+// alias rule says, given the vhost at conf. The nginx plugin edits the vhost
+// itself, so a name with no DNS record is left out of the request only, with
+// a warning; the vhost keeps it.
 func (m *Manager) includeWWW(ctx context.Context, u *ui.UI, conf, domain string, www *bool) bool {
-	if www != nil {
-		return *www
+	alias := wwwalias.Name(domain)
+	req := wwwalias.Request{Phase: wwwalias.Certificate, Explicit: www}
+	if www == nil {
+		b, err := os.ReadFile(conf)
+		req.VhostServes = err == nil && site.Parse(string(b)).HasName(alias)
 	}
-	alias := "www." + domain
-	b, err := os.ReadFile(conf)
-	if err != nil || !site.Parse(string(b)).HasName(alias) {
-		return false
+	if req.NeedsDNS() {
+		req.DNS = m.resolver().Lookup(ctx, alias).Status
 	}
-	if !m.resolver().Resolves(ctx, alias) {
+	d := wwwalias.Decide(req)
+	if d.Notice == wwwalias.LeftOut {
 		u.Warn("%s does not resolve, so the certificate covers %s only. Pass --www to include it anyway.", alias, domain)
-		return false
 	}
-	return true
+	return d.Serve
 }
 
 // requestCertificate runs certbot's nginx plugin, which edits and reloads the

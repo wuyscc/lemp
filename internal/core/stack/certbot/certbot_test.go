@@ -445,6 +445,30 @@ func TestReloadHookWithoutFlockOrLockDirStillReloads(t *testing.T) {
 	}
 }
 
+func TestSSLKeepsWWWWhenItsDNSLookupFails(t *testing.T) {
+	e := newTestEnv(t, false, map[string]string{"MEOW_SSL_EMAIL": "a@example.com"})
+	vhost := "server {\n    server_name example.com www.example.com;\n}\n"
+	if err := os.WriteFile(e.mgr.Layout.Vhost("example.com"), []byte(vhost), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.mgr.LookupHost = func(_ context.Context, host string) ([]string, error) {
+		if host == "www.example.com" {
+			return nil, &net.DNSError{Err: "i/o timeout", Name: host, IsTimeout: true}
+		}
+		return []string{"1.2.3.4"}, nil
+	}
+	cmd := "certbot --nginx -d example.com -d www.example.com --redirect --non-interactive --agree-tos -m a@example.com"
+	e.runner.On(cmd, sys.Result{}, nil)
+	e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
+	e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, nil)
+	if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
+		t.Fatalf("SSL failed: %v", err)
+	}
+	if !slices.Contains(e.runner.Lines(), cmd) {
+		t.Fatalf("certbot run %v, want %q", e.runner.Lines(), cmd)
+	}
+}
+
 func TestSSLIncludesWWWWhenTheSiteNamesItAndItResolves(t *testing.T) {
 	const vhostWithWWW = "server {\n    server_name example.com www.example.com;\n}\n"
 	for _, tc := range []struct {

@@ -1,7 +1,8 @@
 import { api } from './client.js';
 import type { PasskeyChallenge, TotpStatus } from './security.js';
 
-export type User = { id: number; username: string; must_change: boolean; totp_enabled: boolean; passkey_count?: number };
+export type Role = 'admin' | 'operator' | 'viewer';
+export type User = { id: number; username: string; must_change: boolean; totp_enabled: boolean; passkey_count?: number; role?: Role };
 export type LoginResult = { mfa_required?: boolean; mfa_token?: string; mfa_methods?: string[] };
 export type TotpSetup = { secret: string; uri: string };
 

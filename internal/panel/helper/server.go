@@ -230,6 +230,8 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionSiteIdentity:        s.siteIdentity,
 		rpc.ActionSiteWWW:             s.siteWWW,
 		rpc.ActionSiteLinkedDatabase:  s.siteLinkedDatabase,
+		rpc.ActionTimezoneGet:         s.timezoneGet,
+		rpc.ActionTimezoneSet:         s.timezoneSet,
 		rpc.ActionSiteRemove:          s.siteRemove,
 		rpc.ActionSiteServing:         s.applySiteServing,
 		rpc.ActionSiteScan:            s.siteScan,

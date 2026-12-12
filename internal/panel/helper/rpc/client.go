@@ -110,6 +110,16 @@ func (c *Client) SiteLinkedDatabase(ctx context.Context, domain string) (*SiteDa
 	return callResult[*SiteDatabaseRef](ctx, c, ActionSiteLinkedDatabase, DomainArgs{Domain: domain})
 }
 
+// Timezone returns the server's timezone and the zone names it accepts.
+func (c *Client) Timezone(ctx context.Context) (TimezoneInfo, error) {
+	return callResult[TimezoneInfo](ctx, c, ActionTimezoneGet, struct{}{})
+}
+
+// SetTimezone changes the server's timezone and returns the new state.
+func (c *Client) SetTimezone(ctx context.Context, zone string) (TimezoneInfo, error) {
+	return callResult[TimezoneInfo](ctx, c, ActionTimezoneSet, TimezoneArgs{Zone: zone})
+}
+
 func (c *Client) SiteScan(ctx context.Context) (SiteScanResult, error) {
 	return callResult[SiteScanResult](ctx, c, ActionSiteScan, SiteScanArgs{})
 }

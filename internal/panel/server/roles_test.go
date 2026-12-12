@@ -95,3 +95,13 @@ func mustReq(t *testing.T, url string) *http.Request {
 	t.Helper()
 	return httptest.NewRequest("GET", url, nil)
 }
+
+func TestOnlyAdminsChangeTheTimezone(t *testing.T) {
+	app := roleApp(t)
+	for role, forbidden := range map[string]bool{"admin": false, "operator": true, "viewer": true} {
+		res, _ := do(t, app, "PUT", "/api/v1/system/timezone", `{"zone":"UTC"}`, roleLogin(t, app, role), true)
+		if (res.StatusCode == 403) != forbidden {
+			t.Fatalf("%s: PUT timezone = %d, forbidden want %v", role, res.StatusCode, forbidden)
+		}
+	}
+}

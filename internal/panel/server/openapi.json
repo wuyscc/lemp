@@ -8418,6 +8418,93 @@
      }
     }
    }
+  },
+  "/system/timezone": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Read the server timezone and the zone names it accepts",
+    "responses": {
+     "200": {
+      "description": "Timezone",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Timezone"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Change the server timezone (admin, session only)",
+    "description": "Sets the host timezone with timedatectl and restarts nginx if it is running so its logs follow. The zone must be one the server lists.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "zone"
+        ],
+        "properties": {
+         "zone": {
+          "type": "string",
+          "example": "Europe/Berlin"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The new timezone",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/Timezone"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -12048,6 +12135,20 @@
      "enabled": {
       "type": "boolean",
       "description": "Serve www.<domain> as well as the domain."
+     }
+    }
+   },
+   "Timezone": {
+    "type": "object",
+    "properties": {
+     "zone": {
+      "type": "string"
+     },
+     "zones": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
      }
     }
    }

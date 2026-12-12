@@ -32,6 +32,11 @@ const (
 	ActionNginxSnippetApply   = "nginx.snippet.apply"
 	ActionNginxSnippetRemove  = "nginx.snippet.remove"
 
+	// ActionTimezoneGet reads the server's timezone and the names it accepts;
+	// ActionTimezoneSet changes it (TimezoneArgs).
+	ActionTimezoneGet = "system.timezone_get"
+	ActionTimezoneSet = "system.timezone_set"
+
 	// ActionSiteLinkedDatabase reads the database created with a site.
 	ActionSiteLinkedDatabase = "site.linked_database"
 
@@ -268,6 +273,17 @@ type SiteRemoveArgs struct {
 type SiteRemoveResult struct {
 	Database        *SiteDatabaseRef `json:"database,omitempty"`
 	DatabaseWarning string           `json:"database_warning,omitempty"`
+}
+
+// TimezoneArgs is the IANA zone name to set, such as "Europe/Berlin".
+type TimezoneArgs struct {
+	Zone string `json:"zone"`
+}
+
+// TimezoneInfo is the server's current zone and every zone name it accepts.
+type TimezoneInfo struct {
+	Zone  string   `json:"zone"`
+	Zones []string `json:"zones"`
 }
 
 // SiteDatabaseRef names the database and account created with a site

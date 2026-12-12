@@ -26,6 +26,10 @@ export type Service = {
 
 export type LogFile = { id: string; label: string; group: 'nginx' | 'sites' | 'php-fpm' | 'database' };
 
+export type Timezone = { zone: string; zones: string[] };
+export const getTimezone = (f: typeof fetch = fetch) => api<Timezone>('GET', 'system/timezone', undefined, f);
+export const setTimezone = (zone: string, f: typeof fetch = fetch) => api<Timezone>('PUT', 'system/timezone', { zone }, f);
+
 export const getMetrics = (f: typeof fetch = fetch) => api<Metrics>('GET', 'system/metrics', undefined, f);
 export const getEnv = (f: typeof fetch = fetch) => api<Env>('GET', 'system/env', undefined, f);
 export const listServices = (f: typeof fetch = fetch) => api<Service[]>('GET', 'services', undefined, f);

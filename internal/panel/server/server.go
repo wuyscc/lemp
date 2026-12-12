@@ -196,6 +196,8 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/php/:version", sessionOnly, st.removePHP)
 	v1.Post("/php/:version/default", sessionOnly, st.setDefaultPHP)
 	v1.Put("/php/:version/ini", st.putIni)
+	v1.Get("/system/timezone", getTimezone(h))
+	v1.Put("/system/timezone", sessionOnly, requireAdmin, setTimezone(h))
 	v1.Get("/system/packages", packageStatus(h, false, false))
 	v1.Post("/system/packages/check", packageStatus(h, false, true))
 	v1.Get("/system/packages/system", packageStatus(h, true, false))

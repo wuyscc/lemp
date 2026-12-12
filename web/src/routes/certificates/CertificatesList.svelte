@@ -9,7 +9,7 @@
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Plus, RefreshCw, Search, Trash2, Upload } from '@lucide/svelte';
+	import { Paperclip, Plus, RefreshCw, Search, Trash2, Upload } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -20,7 +20,8 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import SortHeader from '#lib/components/SortHeader.svelte';
 	import { wwwSkippedMessage } from '#lib/www.js';
-	import { daysText, deleteCert, issueCert, meterValue, renewCert, SOURCE_LABEL, STATUS_LABEL, uploadCert, type Cert } from '#lib/api/certs.js';
+	import { certAccept, readCertFile, type CertFileKind } from '#lib/cert-files.js';
+	import { daysText, deleteCert, issueCert, listCerts, meterValue, renewCert, SOURCE_LABEL, STATUS_LABEL, uploadCert, type Cert } from '#lib/api/certs.js';
 	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
 	import { formError, requestError } from '#lib/errors.js';
@@ -108,7 +109,37 @@
 	function openUpload() {
 		uReset();
 		uploadError = '';
+		fileError = { cert: '', key: '' };
+		replaceExisting = false;
 		uploadOpen = true;
+	}
+
+	// An existing certificate for the chosen domain: offer it before replacing it.
+	let existing = $state<Cert | null>(null);
+	let replaceExisting = $state(false);
+	let lookup = 0;
+	$effect(() => {
+		const domain = $uForm.domain;
+		const n = ++lookup;
+		existing = null;
+		replaceExisting = false;
+		if (!uploadOpen || !domain) return;
+		listCerts(`filter[domain]=${encodeURIComponent(domain)}&per_page=1`)
+			.then((r) => { if (n === lookup) existing = r.data.find((c) => c.domain === domain) ?? null; })
+			.catch(() => { if (n === lookup) existing = null; });
+	});
+	const existingSiteID = $derived(data.sites.items.find((s) => s.domain === existing?.domain)?.id);
+	const blocked = $derived(!!existing && (existing.source === 'acme' || !replaceExisting));
+
+	let fileError = $state<Record<CertFileKind, string>>({ cert: '', key: '' });
+	async function attach(kind: CertFileKind, e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		const r = await readCertFile(kind, file);
+		fileError[kind] = r.error;
+		if (!r.error) $uForm[kind] = r.text;
 	}
 
 	let toRenew = $state<Cert | null>(null);
@@ -276,16 +307,43 @@
 		<Field id="up-domain" label="Domain" error={$uErrors.domain}>
 			<SitePicker id="up-domain" initial={data.sites} byDomain value={$uForm.domain} emptyLabel="Select a site" onpick={(v) => ($uForm.domain = v)} invalid={!!$uErrors.domain} describedby={$uErrors.domain ? 'up-domain-err' : undefined} />
 		</Field>
-		<Field id="up-cert" label="Certificate chain (PEM)" error={$uErrors.cert} hint="Leaf first, then intermediates.">
+		{#if existing}
+			<Alert.Root role="status" variant="notice" class="bg-card">
+				<div class="grid gap-2 text-sm">
+					<p>
+						A {existing.source === 'acme' ? "Let's Encrypt" : 'custom'} certificate for <strong>{existing.domain}</strong> already exists
+						({STATUS_LABEL[existing.status].toLowerCase()}, {daysText(existing)} left).
+					</p>
+					{#if existing.source === 'acme'}
+						<p class="text-xs text-muted-foreground">A Let's Encrypt certificate cannot be replaced by an upload. Use it, or delete it first.</p>
+					{/if}
+					<div class="flex flex-wrap gap-2">
+						<Button type="button" class={btn} onclick={() => { uploadOpen = false; goto(existingSiteID ? `/sites/${existingSiteID}?tab=network` : '/sites'); }}>Use existing certificate</Button>
+						{#if existing.source === 'custom'}
+							<Button type="button" variant={replaceExisting ? 'default' : 'outline'} class={btn} onclick={() => (replaceExisting = !replaceExisting)}>{replaceExisting ? 'Replacing' : 'Replace it'}</Button>
+						{/if}
+					</div>
+				</div>
+			</Alert.Root>
+		{/if}
+		<Field id="up-cert" label="Certificate chain (PEM)" error={$uErrors.cert || fileError.cert} hint="Leaf first, then intermediates.">
+			<label class="mb-1 inline-flex w-fit cursor-pointer items-center gap-1.5 border px-2 py-1 text-xs hover:bg-accent">
+				<Paperclip class="size-3.5" aria-hidden="true" />Attach file
+				<input type="file" class="sr-only" accept={certAccept('cert')} onchange={(e) => attach('cert', e)} />
+			</label>
 			<Textarea id="up-cert" bind:value={$uForm.cert} rows={6} spellcheck="false" autocomplete="off" class="font-mono text-xs" aria-invalid={$uErrors.cert ? 'true' : undefined} aria-describedby="up-cert-hint{$uErrors.cert ? ' up-cert-err' : ''}" />
 		</Field>
-		<Field id="up-key" label="Private key (PEM)" error={$uErrors.key} hint="Unencrypted RSA 2048-8192 or ECDSA P-256/P-384.">
+		<Field id="up-key" label="Private key (PEM)" error={$uErrors.key || fileError.key} hint="Unencrypted RSA 2048-8192 or ECDSA P-256/P-384. The key must match the certificate.">
+			<label class="mb-1 inline-flex w-fit cursor-pointer items-center gap-1.5 border px-2 py-1 text-xs hover:bg-accent">
+				<Paperclip class="size-3.5" aria-hidden="true" />Attach file
+				<input type="file" class="sr-only" accept={certAccept('key')} onchange={(e) => attach('key', e)} />
+			</label>
 			<Textarea id="up-key" bind:value={$uForm.key} rows={6} spellcheck="false" autocomplete="off" class="font-mono text-xs" aria-invalid={$uErrors.key ? 'true' : undefined} aria-describedby="up-key-hint{$uErrors.key ? ' up-key-err' : ''}" />
 		</Field>
 		{#if uploadError}<Alert.Root variant="destructive">{uploadError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (uploadOpen = false)} class={btn}>Cancel</Button>
-			<Button type="submit" disabled={$uSubmitting} class={btn}><Upload />Upload</Button>
+			<Button type="submit" disabled={$uSubmitting || blocked} class={btn}><Upload />Upload</Button>
 		</div>
 	</form>
 </Modal>

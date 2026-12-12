@@ -107,6 +107,9 @@ type siteReq struct {
 	Ini         map[string]int `json:"ini"`
 	// ResetEdited discards hand edits of the site's vhost and renders it from the template again.
 	ResetEdited bool `json:"reset_edited"`
+	// WWW sets whether the vhost also serves www.<domain>. Null keeps what the
+	// vhost does; a new vhost then serves www only when that name resolves.
+	WWW *bool `json:"www"`
 }
 
 type sites struct {
@@ -325,7 +328,7 @@ func wwwNotice(domain, dns string) string {
 func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 	var bad []api.FieldError
 	st := &Site{Domain: in.Domain, Status: in.Status, PHPVersion: in.PHPVersion, Root: in.Root,
-		Monitor: in.Monitor, MonitorPath: in.MonitorPath, resetEdited: in.ResetEdited, Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
+		Monitor: in.Monitor, MonitorPath: in.MonitorPath, resetEdited: in.ResetEdited, setWWW: in.WWW, Redirects: []rpc.Redirect{}, Pool: defaultPool, Ini: map[string]int{}, Snippets: []SiteSnippet{}}
 	if st.Status == "" {
 		st.Status = "active"
 	}

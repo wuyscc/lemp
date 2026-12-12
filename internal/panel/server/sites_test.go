@@ -1092,6 +1092,37 @@ func TestSiteWWWToggle(t *testing.T) {
 	}
 }
 
+func TestSiteCreateChoosesWhetherToServeWWW(t *testing.T) {
+	se := newSiteEnv(t)
+	se.dns["www.resolves.example.com"] = true
+	for _, tc := range []struct {
+		domain string
+		www    any
+		want   bool
+	}{
+		{"auto-missing.example.com", nil, false},
+		{"resolves.example.com", nil, true},
+		{"include.example.com", true, true},
+		{"leave.example.com", false, false},
+	} {
+		body := map[string]any{"domain": tc.domain}
+		if tc.www != nil {
+			body["www"] = tc.www
+		}
+		if tc.domain == "leave.example.com" {
+			se.dns["www.leave.example.com"] = true
+		}
+		code, out := se.req(t, "POST", "/api/v1/sites", body)
+		if code != 201 {
+			t.Fatalf("%s: create %d %v", tc.domain, code, out)
+		}
+		vhost, _ := os.ReadFile(filepath.Join(se.nginx, tc.domain+".conf"))
+		if got := strings.Contains(string(vhost), "www."+tc.domain); got != tc.want {
+			t.Fatalf("%s (www=%v): serves www %v, want %v:\n%s", tc.domain, tc.www, got, tc.want, vhost)
+		}
+	}
+}
+
 func TestSiteReadReportsWhetherWWWResolves(t *testing.T) {
 	se := newSiteEnv(t)
 	domain := "dns.example.com"

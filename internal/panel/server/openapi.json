@@ -9713,6 +9713,13 @@
       "type": "boolean",
       "description": "Discard hand edits of the vhost and render it from the template again"
      },
+     "www": {
+      "type": [
+       "boolean",
+       "null"
+      ],
+      "description": "Serve www.<domain> as well. Null or omitted: a new site serves it only when that name resolves; an update keeps what the vhost does. True with HTTPS on needs a certificate that covers www.<domain> (422 cert_unusable)."
+     },
      "http_port": {
       "type": "integer",
       "minimum": 1,

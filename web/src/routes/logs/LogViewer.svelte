@@ -10,6 +10,7 @@
 	import { ApiError } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
 	import { listLogs, tailLog, type LogFile } from '#lib/api/system.js';
+	import { clockTime, dayOf, filterEntries, humanBytes, looksLikeAccessLog, parseAccessLine, statusClass, type AccessEntry, type StatusClass } from '#lib/access-log.js';
 	import { GROUP_LABEL, LINE_CHOICES, MAX_BUFFER, MAX_QUERY } from '#lib/format.js';
 
 	import type { PageData } from './$types';
@@ -31,6 +32,16 @@
 	let retryCount = $state(0);
 	const key = $derived(JSON.stringify([id, q, lines]));
 	const rows = $derived(result?.key === key ? result.rows : []);
+	// Access logs in the meow_json format get a table with filters; the raw text stays one click away.
+	let mode = $state<'table' | 'raw'>('table');
+	let statusF = $state<StatusClass>('all');
+	let methodF = $state('');
+	const structured = $derived(looksLikeAccessLog(rows));
+	const entries = $derived(structured ? rows.map(parseAccessLine).filter((e): e is AccessEntry => e !== null) : []);
+	const methods = $derived([...new Set(entries.map((e) => e.method).filter(Boolean))].sort());
+	const shownEntries = $derived(filterEntries(entries, statusF, methodF));
+	const showTable = $derived(structured && mode === 'table');
+	const STATUS_TONE: Record<string, string> = { '2xx': 'text-ok', '3xx': 'text-muted-foreground', '4xx': 'text-primary', '5xx': 'text-destructive', other: '' };
 	let loading = $state(false);
 	let error = $state('');
 	let missing = $state(false);
@@ -192,11 +203,66 @@
 		<div class="relative border bg-card">
 			<!-- A scrollable region must be keyboard-focusable. -->
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			{#if structured}
+				<div class="flex flex-wrap items-end gap-3 border-b p-3">
+					<div class="grid gap-1.5">
+						<label for="log-view" class={label}>View</label>
+						<NativeSelect id="log-view" class="w-28" bind:value={mode}>
+							<option value="table">Table</option>
+							<option value="raw">Raw</option>
+						</NativeSelect>
+					</div>
+					{#if showTable}
+						<div class="grid gap-1.5">
+							<label for="log-status" class={label}>Status</label>
+							<NativeSelect id="log-status" class="w-28" bind:value={statusF}>
+								{#each ['all', '2xx', '3xx', '4xx', '5xx'] as s}<option value={s}>{s === 'all' ? 'All' : s}</option>{/each}
+							</NativeSelect>
+						</div>
+						<div class="grid gap-1.5">
+							<label for="log-method" class={label}>Method</label>
+							<NativeSelect id="log-method" class="w-28" bind:value={methodF}>
+								<option value="">All</option>
+								{#each methods as m}<option value={m}>{m}</option>{/each}
+							</NativeSelect>
+						</div>
+					{/if}
+				</div>
+			{/if}
+			{#if showTable}
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<div bind:this={view} tabindex="0" role="region" aria-label="Log output" aria-busy={loading} class="h-[max(16rem,calc(100dvh-22rem))] overflow-auto pb-12">
+					{#if shownEntries.length === 0}
+						<p class="p-3 text-xs text-muted-foreground">No lines match the filters.</p>
+					{:else}
+						<table class="w-full text-xs">
+							<thead class="sticky top-0 bg-card text-left text-muted-foreground">
+								<tr><th class="px-3 py-1.5 font-medium">Time</th><th class="px-2 py-1.5 font-medium">Status</th><th class="px-2 py-1.5 font-medium">Method</th><th class="px-2 py-1.5 font-medium">Host</th><th class="px-2 py-1.5 font-medium">Path</th><th class="px-2 py-1.5 text-right font-medium">Size</th><th class="px-3 py-1.5 text-right font-medium">Time taken</th></tr>
+							</thead>
+							<tbody>
+								{#each shownEntries as e, i (i)}
+									<tr class="border-t align-top" title={`${e.ip} · ${e.agent}${e.referer && e.referer !== '-' ? ' · ' + e.referer : ''}`}>
+										<td class="px-3 py-1 whitespace-nowrap tabular-nums text-muted-foreground" title={e.time}>{#if i === 0 || dayOf(e.time) !== dayOf(shownEntries[i - 1].time)}<span class="mr-1">{dayOf(e.time)}</span>{/if}{clockTime(e.time)}</td>
+										<td class="px-2 py-1 font-medium tabular-nums {STATUS_TONE[statusClass(e.status)]}">{e.status}</td>
+										<td class="px-2 py-1">{e.method}</td>
+										<td class="px-2 py-1 wrap-anywhere">{e.host}</td>
+										<td class="px-2 py-1 font-mono wrap-anywhere">{e.uri}</td>
+										<td class="px-2 py-1 text-right whitespace-nowrap tabular-nums">{humanBytes(e.bytes)}</td>
+										<td class="px-3 py-1 text-right whitespace-nowrap tabular-nums">{(e.seconds * 1000).toFixed(0)} ms</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					{/if}
+				</div>
+			{:else}
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<pre bind:this={view} tabindex="0" aria-label="Log output" aria-busy={loading}
 				class="h-[max(16rem,calc(100dvh-18rem))] overflow-auto p-3 pb-12 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">{#if rows.length === 0}<span class="text-muted-foreground">{q ? 'No matching lines.' : 'The log is empty.'}</span>{:else}{rows.join('\n')}{/if}</pre>
+			{/if}
 			<Button variant="outline" size="icon-sm" aria-label="Scroll to bottom" onclick={toBottom} class="absolute right-3 bottom-3 bg-card"><ArrowDown /></Button>
 		</div>
-		<p class="pt-2 text-xs text-muted-foreground">{rows.length} {rows.length === 1 ? 'line' : 'lines'}{q ? ` matching “${q}”` : ''}{follow && live ? ' · Live' : follow && !error ? ' · Connecting…' : ''}</p>
+		<p class="pt-2 text-xs text-muted-foreground">{showTable ? `${shownEntries.length} of ${rows.length}` : rows.length} {rows.length === 1 ? 'line' : 'lines'}{q ? ` matching “${q}”` : ''}{follow && live ? ' · Live' : follow && !error ? ' · Connecting…' : ''}</p>
 	{:else if !missing && (loading || !error)}
 		{#key key}<LoadingPlaceholder label="Loading log output" kind="log" />{/key}
 	{/if}

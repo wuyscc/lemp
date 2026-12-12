@@ -358,38 +358,42 @@
 	</ToggleGroup.Root>
 </form>
 
-{#snippet emptyState()}
+{#snippet tableHead()}
+	<Table.Header class="max-md:sr-only">
+		<Table.Row>
+			{#each cols as [f, label]}
+				<SortHeader field={f} {label} {sort} ontoggle={toggleSort} />
+			{/each}
+			<Table.Head>Certificate</Table.Head>
+			<Table.Head><span class="sr-only">Actions</span></Table.Head>
+		</Table.Row>
+	</Table.Header>
+{/snippet}
+
+{#snippet emptyState(bare: boolean)}
 	{#if empty.kind === 'page'}
-		<EmptyState level={2} title="No sites on this page" description="This page is past the last site.">
+		<EmptyState level={2} {bare} title="No sites on this page" description="This page is past the last site.">
 			{#snippet actions()}<Button variant="outline" onclick={() => go({ page: null })}>Back to first page</Button>{/snippet}
 		</EmptyState>
 	{:else if empty.kind === 'filtered'}
-		<EmptyState level={2} title="No sites match" description={empty.description}>
+		<EmptyState level={2} {bare} title="No sites match" description={empty.description}>
 			{#snippet actions()}<Button variant="outline" onclick={() => { q = ''; go({ q: null, status: null }); }}>Clear filters</Button>{/snippet}
 		</EmptyState>
 	{:else}
-		<EmptyState level={2} title="No sites yet" description="Add a site to serve it with nginx, PHP and HTTPS." hint="meow site add example.com">
+		<EmptyState level={2} {bare} title="No sites yet" description="Add a site to serve it with nginx, PHP and HTTPS." hint="meow site add example.com">
 			{#snippet actions()}<Button onclick={openCreate}><Plus />Add site</Button>{/snippet}
 		</EmptyState>
 	{/if}
 {/snippet}
 
 {#if data.sites.length === 0 && view === 'cards'}
-	{@render emptyState()}
+	{@render emptyState(false)}
 {:else if data.sites.length === 0}
 	<div class="border bg-card">
 		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					{#each cols as [f, label]}
-						<SortHeader field={f} {label} {sort} ontoggle={toggleSort} />
-					{/each}
-					<Table.Head>Certificate</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
+			{@render tableHead()}
 		</Table.Root>
-		<div class="border-t">{@render emptyState()}</div>
+		<div class="border-t">{@render emptyState(true)}</div>
 	</div>
 {:else}
 	{#if view === 'cards'}
@@ -430,15 +434,7 @@
 	{:else}
 		<div class="border bg-card">
 			<Table.Root class="max-md:block">
-				<Table.Header class="max-md:sr-only">
-					<Table.Row>
-						{#each cols as [f, label]}
-							<SortHeader field={f} {label} {sort} ontoggle={toggleSort} />
-						{/each}
-						<Table.Head>Certificate</Table.Head>
-						<Table.Head><span class="sr-only">Actions</span></Table.Head>
-					</Table.Row>
-				</Table.Header>
+				{@render tableHead()}
 				<Table.Body class="max-md:block">
 					{#each data.sites as s (s.id)}
 						<Table.Row class="max-md:block max-md:p-3">

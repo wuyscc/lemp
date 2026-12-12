@@ -7,6 +7,7 @@
 		description,
 		hint,
 		level = 3,
+		bare = false,
 		actions
 	}: {
 		icon?: Component<{ class?: string }>;
@@ -15,12 +16,14 @@
 		/** A CLI command or other literal text, shown monospace. */
 		hint?: string;
 		level?: 2 | 3 | 4;
+		/** Drop the border and background when the parent already draws a frame. */
+		bare?: boolean;
 		/** One primary action, optionally followed by one secondary link. */
 		actions?: Snippet;
 	} = $props();
 </script>
 
-<div class="flex flex-col items-center gap-3 border border-dashed bg-card px-4 py-10 text-center">
+<div class="flex flex-col items-center gap-3 px-4 py-10 text-center {bare ? '' : 'border border-dashed bg-card'}">
 	{#if Icon}
 		<Icon class="size-6 text-muted-foreground" />
 	{/if}

@@ -32,6 +32,8 @@ The CLI holds the install lock across a fresh `meow install`, `meow install --ex
 
 `meow update` takes the install lock fail fast, before the release install lock, unless it runs with `--check` or as a dry-run. It treats the host as installed when `/etc/meow-lemp` exists; without that directory there is no install to exclude and it takes no install lock. A busy install lock makes the update stop with "an install is in progress (…); run meow update after it finishes".
 
+`meow packages upgrade` (a package upgrade, LEMP or `--system` scope) takes the install lock fail fast too, so an install, a resume, `meow update` or another package upgrade cannot interleave with it. A busy install lock stops it with "an install, update or package upgrade is in progress (…); try again after it finishes", naming the holder. It holds the lock across the metadata refresh, apt or dnf, the service restarts and the package check refresh; a dry-run takes no lock and runs nothing. Following rule B, apt runs first and outside the config lock. Afterwards the database restart takes no lock, and only the nginx and PHP-FPM reloads take the config lock, with the 2m wait.
+
 ## Rules
 
 - **A.** A subprocess never takes a lock its parent holds, because the ctx does not cross exec. This applies to `meow isolation account *`, `meow php ext *` and the certbot renew hook.

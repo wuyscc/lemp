@@ -145,7 +145,29 @@ func (m Manager) modules(ctx context.Context, name string) ([]string, error) {
 	return slices.Compact(modules), nil
 }
 
+// updates lists the pending upgrades of the packages meow manages.
 func (m Manager) updates(ctx context.Context) ([]Update, error) {
+	all, err := m.upgradable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return m.lemp(all), nil
+}
+
+// lemp keeps the meow-managed packages of rows.
+func (m Manager) lemp(rows []Update) []Update {
+	out := []Update{}
+	for _, u := range rows {
+		if m.managed(u.Name) {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// upgradable lists every installed package with a newer candidate in the
+// configured repositories, from the metadata already on the host.
+func (m Manager) upgradable(ctx context.Context) ([]Update, error) {
 	out := []Update{}
 	if m.Env.Family == "rhel" {
 		installed, err := m.installed(ctx)
@@ -161,7 +183,7 @@ func (m Manager) updates(ctx context.Context) ([]Update, error) {
 			return nil, err
 		}
 		for _, p := range packageRows(raw, "") {
-			if v := versions[p.Name]; v != "" && v != p.Version && m.managed(p.Name) {
+			if v := versions[p.Name]; v != "" && v != p.Version {
 				out = append(out, Update{p.Name, v, p.Version})
 			}
 		}
@@ -171,13 +193,15 @@ func (m Manager) updates(ctx context.Context) ([]Update, error) {
 	if err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
 	for line := range strings.SplitSeq(raw, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 6 || fields[3] != "[upgradable" || fields[4] != "from:" {
 			continue
 		}
 		name, _, _ := strings.Cut(fields[0], "/")
-		if ValidName(name) && m.managed(name) {
+		if ValidName(name) && !seen[name] {
+			seen[name] = true
 			out = append(out, Update{name, strings.TrimSuffix(fields[5], "]"), fields[1]})
 		}
 	}
@@ -185,17 +209,8 @@ func (m Manager) updates(ctx context.Context) ([]Update, error) {
 }
 
 func (m Manager) managed(name string) bool {
-	for _, p := range m.Env.PHP {
-		prefix := distro.PHPPackagePrefix(m.Env.Family, p.Ver)
-		if m.Env.Family == "rhel" {
-			prefix = strings.TrimSuffix(prefix, "php-")
-			if name == strings.TrimSuffix(prefix, "-") {
-				return true
-			}
-		}
-		if strings.HasPrefix(name, prefix) {
-			return true
-		}
+	if m.phpVersionOf(name) != "" {
+		return true
 	}
 	name = strings.ToLower(name)
 	if strings.HasPrefix(name, "nginx") || slices.Contains([]string{

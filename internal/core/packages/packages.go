@@ -52,6 +52,9 @@ type Catalog struct {
 type snapshot struct {
 	Status
 	Catalogs map[string][]Package `json:"catalogs"`
+	// System lists every upgradable package, meow-managed or not. It is nil
+	// in a snapshot written before system updates were recorded.
+	System []Update `json:"system"`
 }
 
 type Manager struct {
@@ -86,6 +89,23 @@ func (m Manager) Status() (Status, error) {
 	return out.Status, err
 }
 
+// SystemStatus reports the cached list of every upgradable system package. A
+// snapshot written before system updates were recorded reads as stale.
+func (m Manager) SystemStatus() (Status, error) {
+	out, err := m.read()
+	return out.system(), err
+}
+
+func (s snapshot) system() Status {
+	st := s.Status
+	st.Updates = s.System
+	if st.Updates == nil {
+		st.Updates = []Update{}
+		st.Stale = true
+	}
+	return st
+}
+
 func (m Manager) write(s snapshot) error {
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -97,16 +117,27 @@ func (m Manager) write(s snapshot) error {
 // Refresh serializes metadata refreshes across the CLI, helper and timer.
 // A failed refresh records the failure alongside the previous good snapshot.
 func (m Manager) Refresh(ctx context.Context, force bool) (Status, error) {
+	s, err := m.refresh(ctx, force)
+	return s.Status, err
+}
+
+// RefreshSystem is Refresh reporting every upgradable system package.
+func (m Manager) RefreshSystem(ctx context.Context, force bool) (Status, error) {
+	s, err := m.refresh(ctx, force)
+	return s.system(), err
+}
+
+func (m Manager) refresh(ctx context.Context, force bool) (snapshot, error) {
 	if err := os.MkdirAll(filepath.Dir(m.cachePath()), 0755); err != nil {
-		return Status{}, err
+		return snapshot{}, err
 	}
 	lock, err := os.OpenFile(m.cachePath()+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return Status{}, err
+		return snapshot{}, err
 	}
 	defer lock.Close()
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		s, readErr := m.Status()
+		s, readErr := m.read()
 		if errors.Is(err, unix.EWOULDBLOCK) && readErr == nil {
 			s.Error = "A package check is already running."
 			return s, nil
@@ -114,7 +145,7 @@ func (m Manager) Refresh(ctx context.Context, force bool) (Status, error) {
 		return s, err
 	}
 	previous, _ := m.read()
-	if !force && !previous.Stale && len(previous.Catalogs) == len(m.Env.PHP) {
+	if !force && !previous.Stale && previous.System != nil && len(previous.Catalogs) == len(m.Env.PHP) {
 		current := true
 		for _, p := range m.Env.PHP {
 			if _, ok := previous.Catalogs[p.Ver]; !ok {
@@ -122,32 +153,29 @@ func (m Manager) Refresh(ctx context.Context, force bool) (Status, error) {
 			}
 		}
 		if current {
-			return previous.Status, nil
+			return previous, nil
 		}
 	}
 	next, err := m.collect(ctx)
 	if err != nil {
 		previous.Error = err.Error()
 		previous.Stale = true
-		return previous.Status, m.write(previous)
+		return previous, m.write(previous)
 	}
-	return next.Status, m.write(next)
+	return next, m.write(next)
 }
 
 func (m Manager) collect(ctx context.Context) (snapshot, error) {
-	name, args := "apt-get", []string{"-o", distro.AptLockTimeout, "-o", "APT::Update::Error-Mode=any", "-qq", "update"}
-	if m.Env.Family == "rhel" {
-		name, args = "dnf", []string{"-q", "--refresh", "--setopt=*.skip_if_unavailable=False", "makecache"}
-	}
-	if _, err := m.run(ctx, name, args...); err != nil {
-		return snapshot{}, fmt.Errorf("could not refresh repository metadata: %w", err)
+	if err := m.refreshMetadata(ctx); err != nil {
+		return snapshot{}, err
 	}
 	out := snapshot{Catalogs: make(map[string][]Package)}
-	updates, err := m.updates(ctx)
+	all, err := m.upgradable(ctx)
 	if err != nil {
 		return snapshot{}, fmt.Errorf("could not read package candidates: %w", err)
 	}
-	out.Updates = updates
+	out.System = all
+	out.Updates = m.lemp(all)
 	for _, ver := range m.Env.PHP {
 		pkgs, err := m.available(ctx, ver.Ver)
 		if err != nil {
@@ -157,6 +185,19 @@ func (m Manager) collect(ctx context.Context) (snapshot, error) {
 	}
 	out.CheckedAt = time.Now().UTC()
 	return out, nil
+}
+
+// refreshMetadata downloads current repository metadata, failing when any
+// configured repository is unavailable.
+func (m Manager) refreshMetadata(ctx context.Context) error {
+	name, args := "apt-get", []string{"-o", distro.AptLockTimeout, "-o", "APT::Update::Error-Mode=any", "-qq", "update"}
+	if m.Env.Family == "rhel" {
+		name, args = "dnf", []string{"-q", "--refresh", "--setopt=*.skip_if_unavailable=False", "makecache"}
+	}
+	if _, err := m.run(ctx, name, args...); err != nil {
+		return fmt.Errorf("could not refresh repository metadata: %w", err)
+	}
+	return nil
 }
 
 func (m Manager) run(ctx context.Context, name string, args ...string) (string, error) {

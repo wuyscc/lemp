@@ -1,0 +1,133 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"meow/internal/core/packages"
+	"meow/internal/core/stack"
+)
+
+func newPackagesCmd(h Host) *cobra.Command {
+	root := &cobra.Command{
+		Use:     "packages",
+		Short:   "list and apply package upgrades",
+		GroupID: groupSetup,
+	}
+
+	var listSystem bool
+	list := &cobra.Command{
+		Use:   "list",
+		Short: "list pending package upgrades",
+		Long: `List the pending upgrades of the packages meow manages: nginx, the database
+server, PHP and the tools meow installs. With --system it lists every
+upgradable package on the server. Repository metadata is refreshed first when
+the last check is older than a day. Run it with sudo.`,
+		Example: `  meow packages list
+  meow packages list --system`,
+		Args: cobra.NoArgs,
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
+			env, err := e.loadInstalled()
+			if err != nil {
+				return err
+			}
+			scope := packagesScope(listSystem)
+			m := packages.Manager{Root: e.root, Runner: e.runner, Env: env, Arch: runtime.GOARCH}
+			var report packages.Status
+			if e.dry {
+				report, err = m.Cached(scope)
+			} else {
+				report, err = m.Check(e.ctx, scope, false)
+			}
+			if err != nil {
+				return err
+			}
+			if len(report.Updates) == 0 && report.Error == "" {
+				fmt.Fprintf(e.out, "No %s package updates available.\n", scopeLabel(scope))
+			}
+			if len(report.Updates) > 0 {
+				w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
+				fmt.Fprintln(w, "PACKAGE\tINSTALLED\tCANDIDATE")
+				for _, row := range report.Updates {
+					fmt.Fprintf(w, "%s\t%s\t%s\n", row.Name, row.Installed, row.Candidate)
+				}
+				if err := w.Flush(); err != nil {
+					return err
+				}
+			}
+			if report.Stale && !report.CheckedAt.IsZero() {
+				fmt.Fprintf(e.out, "Cached result from %s\n", report.CheckedAt.Format(time.RFC3339))
+			}
+			if report.Error != "" {
+				return errors.New(report.Error)
+			}
+			return nil
+		}),
+	}
+	list.Flags().BoolVar(&listSystem, "system", false, "list every upgradable package, not only the LEMP ones")
+
+	var upgradeSystem, yes bool
+	upgrade := &cobra.Command{
+		Use:   "upgrade",
+		Short: "upgrade the LEMP packages, or every package with --system",
+		Long: `Refresh repository metadata and upgrade the pending packages meow manages
+(nginx, the database server, PHP and the tools meow installs), then restart the
+database and reload nginx and PHP-FPM when their packages changed. With
+--system it upgrades every installed package, like apt-get upgrade or dnf
+upgrade. It never removes packages and keeps config files you changed. It
+waits for no install or meow update: when one is running it stops. Run it with
+sudo.`,
+		Example: `  meow packages upgrade --dry-run
+  meow packages upgrade
+  meow packages upgrade --system --yes`,
+		Args: cobra.NoArgs,
+		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
+			if _, err := e.loadInstalled(); err != nil {
+				return err
+			}
+			ctx, stop := signal.NotifyContext(e.ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+			defer stop()
+			opts := stack.PackageUpgradeOptions{Scope: packagesScope(upgradeSystem)}
+			if !yes {
+				opts.Confirm = func(pending []packages.Update) (bool, error) {
+					return e.prompter.AskYN("PACKAGES_UPGRADE",
+						fmt.Sprintf("Upgrade %d %s package(s) now?", len(pending), scopeLabel(opts.Scope)), false)
+				}
+			}
+			_, err := e.stack.UpgradePackages(ctx, opts)
+			if errors.Is(err, stack.ErrUpgradeCancelled) {
+				fmt.Fprintln(e.out, "Nothing was upgraded.")
+				return nil
+			}
+			return err
+		}),
+	}
+	upgrade.Flags().BoolVar(&upgradeSystem, "system", false, "upgrade every installed package, not only the LEMP ones")
+	upgrade.Flags().BoolVar(&yes, "yes", false, "upgrade without asking for confirmation")
+	upgrade.Flags().Bool("dry-run", false, "show what would be upgraded without changing anything")
+
+	root.AddCommand(list, upgrade)
+	return root
+}
+
+func packagesScope(system bool) packages.Scope {
+	if system {
+		return packages.ScopeSystem
+	}
+	return packages.ScopeLEMP
+}
+
+func scopeLabel(scope packages.Scope) string {
+	if scope == packages.ScopeSystem {
+		return "system"
+	}
+	return "LEMP"
+}

@@ -119,3 +119,69 @@ func TestDNFMatchesExactVariantsAndReportsManagedCandidates(t *testing.T) {
 		t.Fatalf("removal ran %v, want commands ending in %s and %s", lines, check, erase)
 	}
 }
+
+func TestSystemUpdatesListEveryUpgradablePackage(t *testing.T) {
+	ctx := context.Background()
+	t.Run("apt", func(t *testing.T) {
+		runner := sys.NewFake()
+		m := Manager{Root: t.TempDir(), Runner: runner, Env: &state.Env{Family: "debian", DB: state.DB{Engine: "mariadb"}}}
+		if s, err := m.SystemStatus(); err != nil || !s.Stale || s.Updates == nil {
+			t.Fatalf("empty cache = %+v, %v; want stale with an empty list", s, err)
+		}
+		runner.On("apt list --upgradable", sys.Result{Stdout: []byte(`Listing...
+bash/stable 5.2 amd64 [upgradable from: 5.1]
+libc6/stable 2.36-9 amd64 [upgradable from: 2.36-8]
+libc6/stable 2.36-9 i386 [upgradable from: 2.36-8]
+nginx/stable 1.28.1 amd64 [upgradable from: 1.28.0]
+WARNING: apt does not have a stable CLI interface.
+`)}, nil)
+		want := []Update{{"bash", "5.1", "5.2"}, {"libc6", "2.36-8", "2.36-9"}, {"nginx", "1.28.0", "1.28.1"}}
+		live, err := m.SystemUpdates(ctx)
+		if err != nil || !reflect.DeepEqual(live, want) {
+			t.Fatalf("live = %+v, %v", live, err)
+		}
+		checked, err := m.RefreshSystem(ctx, true)
+		if err != nil || checked.Stale || !reflect.DeepEqual(checked.Updates, want) {
+			t.Fatalf("check = %+v, %v", checked, err)
+		}
+		cached, err := m.SystemStatus()
+		if err != nil || cached.Stale || !reflect.DeepEqual(cached.Updates, want) {
+			t.Fatalf("cached = %+v, %v", cached, err)
+		}
+		if lemp, _ := m.Status(); len(lemp.Updates) != 1 || lemp.Updates[0].Name != "nginx" {
+			t.Fatalf("LEMP list = %+v", lemp.Updates)
+		}
+	})
+	t.Run("dnf", func(t *testing.T) {
+		runner := sys.NewFake()
+		m := Manager{Root: t.TempDir(), Runner: runner, Arch: "x86_64", Env: &state.Env{Family: "rhel", PHP: []state.PHP{{Ver: "8.4"}}}}
+		runner.On("rpm -qa --qf %{NAME}\t%{EVR}\\n", sys.Result{Stdout: []byte("bash\t5.1-1\nkernel\t5.14-1\nphp84-php-fpm\t8.4.15-1\n")}, nil)
+		runner.On("dnf -q -C repoquery --upgrades --latest-limit=1 --archlist=x86_64,noarch --qf %{name}\t%{evr}",
+			sys.Result{Stdout: []byte("bash\t5.2-1\nphp84-php-fpm\t8.4.16-1\nnot-installed\t1.0-1\n")}, nil)
+		live, err := m.SystemUpdates(ctx)
+		want := []Update{{"bash", "5.1-1", "5.2-1"}, {"php84-php-fpm", "8.4.15-1", "8.4.16-1"}}
+		if err != nil || !reflect.DeepEqual(live, want) {
+			t.Fatalf("live = %+v, %v", live, err)
+		}
+		if got := m.UpgradeCmd(ScopeLEMP, live[1:]).String(); got != "dnf upgrade -y php84-php-fpm" {
+			t.Fatalf("LEMP command = %s", got)
+		}
+		if got := m.UpgradeCmd(ScopeSystem, live).String(); got != "dnf upgrade -y" {
+			t.Fatalf("system command = %s", got)
+		}
+		if a := m.Affected(live); a.Nginx || a.DB || !reflect.DeepEqual(a.PHP, []string{"8.4"}) {
+			t.Fatalf("affected = %+v", a)
+		}
+	})
+}
+
+func TestParseScope(t *testing.T) {
+	for _, s := range []string{"lemp", "system"} {
+		if got, err := ParseScope(s); err != nil || string(got) != s {
+			t.Fatalf("ParseScope(%q) = %q, %v", s, got, err)
+		}
+	}
+	if _, err := ParseScope("all"); err == nil {
+		t.Fatal("accepted an unknown scope")
+	}
+}

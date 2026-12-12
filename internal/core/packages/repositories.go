@@ -145,15 +145,6 @@ func (m Manager) modules(ctx context.Context, name string) ([]string, error) {
 	return slices.Compact(modules), nil
 }
 
-// updates lists the pending upgrades of the packages meow manages.
-func (m Manager) updates(ctx context.Context) ([]Update, error) {
-	all, err := m.upgradable(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return m.lemp(all), nil
-}
-
 // lemp keeps the meow-managed packages of rows.
 func (m Manager) lemp(rows []Update) []Update {
 	out := []Update{}

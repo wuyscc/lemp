@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import { FlaskConical, Save } from '@lucide/svelte';
+	import { FilePlus, FileText, FlaskConical, LayoutTemplate, Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { beforeNavigate } from '$app/navigation';
 	import { onDestroy } from 'svelte';
@@ -8,7 +8,9 @@
 	import RetryMessage from '#lib/components/RetryMessage.svelte';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
-	import Panel from '#lib/components/Panel.svelte';
+	import EmptyState from '#lib/components/EmptyState.svelte';
+	import Kbd from '#lib/components/Kbd.svelte';
+	import { isNginxDirty, isSaveShortcut } from '#lib/nginx-files.js';
 	import Chip from '#lib/components/Chip.svelte';
 	import FilesPanel from './FilesPanel.svelte';
 	import TemplatePicker from './TemplatePicker.svelte';
@@ -60,7 +62,9 @@
 	let pendingFile = $state<string | null>(null);
 	let fileError = $state('');
 	let fileRequest = 0;
-	const dirty = $derived(current !== null && text !== current.original);
+	const dirty = $derived(isNginxDirty(current, text));
+	let creating = $state(false);
+	let templatesOpen = $state(false);
 	const passed = $derived(current !== null && tested !== null && tested === text);
 	const tooBig = $derived(!nginxContentSchema.safeParse(text).success);
 
@@ -155,6 +159,15 @@
 		}
 	}
 
+	/** Cmd/Ctrl+S: the gate still applies, so an untested edit is tested first and saved only if nginx accepts it. */
+	async function onkeydown(e: KeyboardEvent) {
+		if (!isSaveShortcut(e)) return;
+		e.preventDefault();
+		if (!current || saving || testing || (!dirty && !current.isNew)) return;
+		if (!passed) await runTest();
+		await save();
+	}
+
 	/** Inserts at the cursor (or the end when the editor was never focused). */
 	function insert(snippet: string) {
 		if (!current || saving) return;
@@ -177,77 +190,90 @@
 
 <PageHeader title="Nginx" subtitle="Edit site and snippet configurations. Test changes before applying them." />
 
-<div class="grid items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)] 2xl:grid-cols-[17rem_minmax(0,1fr)_20rem]">
-	<FilesPanel {files} currentName={pendingFile ?? current?.name ?? null} {listError} onretry={reload} onopen={open} oncreate={create} />
+<div class="grid items-start gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
+	<FilesPanel {files} currentName={pendingFile ?? current?.name ?? null} dirtyName={dirty && current ? current.name : null} {listError} bind:creating onretry={reload} onopen={open} oncreate={create} />
 
-	<div class="min-w-0">
-		<Panel title={pendingFile ?? current?.name ?? 'Editor'}>
-			{#if !current}
-				{#if pendingFile}
+	<section aria-label="Editor" class="flex min-w-0 flex-col border bg-card">
+		{#if !current}
+			{#if pendingFile}
+				<div class="border-b px-4 py-2"><h2 class="font-mono text-sm font-semibold wrap-anywhere">{pendingFile}</h2></div>
+				<div class="p-4">
 					{#if fileError}
 						<RetryMessage message={fileError} retry={() => { if (pendingFile) void open(pendingFile); }} />
 					{:else}
 						{#key pendingFile}<LoadingPlaceholder label={'Loading ' + pendingFile} kind="form" />{/key}
 					{/if}
-				{:else}
-					<p class="text-sm text-muted-foreground">Pick a file from the list, or create one.</p>
-				{/if}
-			{:else}
-				<div class="grid gap-3">
-					{#if current.state}<div><Chip>{STATE_LABEL[current.state] ?? current.state}</Chip></div>{/if}
-					{#if current.state === 'managed'}
-						<Alert.Root role="status" variant="notice">
-							The panel renders this file from the site's settings. Saving your edit marks it as edited by hand: later site saves leave it alone, and new snippets are not added to it. You can reset it to the template on the site's Snippets tab.
-						</Alert.Root>
-					{/if}
-					<div role="group" aria-label="Editor actions" class="sticky top-14 z-[1] -mx-2 flex flex-wrap items-center justify-between gap-2 border-y bg-card px-2 py-2">
-						<span role="status" class="text-xs text-muted-foreground">
-							{#if saving}Saving…
-							{:else if testing}Testing…
-							{:else if testError}Test failed
-							{:else if passed && (dirty || current.isNew)}Test passed. Ready to save.
-							{:else if current.isNew}New file. Test before saving.
-							{:else if dirty}Unsaved changes. Test before saving.
-							{:else}No changes
-							{/if}
-						</span>
-						<span class="flex gap-2">
-							<Button variant="outline" disabled={testing || saving || tooBig} onclick={runTest} class={btn}><FlaskConical />Test</Button>
-							<Button disabled={saving || !passed || (!dirty && !current.isNew)} onclick={save} class={btn}><Save />Save</Button>
-						</span>
-					</div>
-					<label for="ng-editor" class="sr-only">Contents of {current.name}</label>
-					<Textarea
-						id="ng-editor"
-						bind:ref={area}
-						bind:value={text}
-						disabled={saving}
-						oninput={onedit}
-						spellcheck="false"
-						autocomplete="off"
-						wrap="off"
-						class="field-sizing-fixed h-[max(19rem,calc(100dvh-17rem))] resize-none font-mono text-xs leading-relaxed"
-					/>
-					{#if tooBig}<Alert.Root variant="destructive">The file is over {fmtSize(MAX_NGINX_BYTES)}.</Alert.Root>{/if}
-					{#if testError}
-						<Alert.Root variant="destructive" class="gap-1">
-							<Alert.Title>nginx rejected this config</Alert.Title>
-							<pre class="font-mono text-xs break-words whitespace-pre-wrap">{testError}</pre>
-						</Alert.Root>
-					{/if}
-					{#if saveError}
-						<Alert.Root variant="destructive"><pre class="font-mono text-xs break-words whitespace-pre-wrap">{saveError}</pre></Alert.Root>
-					{/if}
-					{#if passed && testOutput && !notice}
-						<pre class="wrap-anywhere whitespace-pre-wrap text-xs text-ok">{testOutput}</pre>
-					{/if}
-					{#if notice}<p role="status" class="text-xs text-ok">{notice}</p>{/if}
-
 				</div>
+			{:else}
+				<EmptyState bare icon={FileText} level={2} title="Open a file to edit it" description="Pick a file from the list. Changes are tested with nginx before they are saved.">
+					{#snippet actions()}
+						<Button onclick={() => (creating = true)} class="text-xs"><FilePlus />New snippet</Button>
+					{/snippet}
+				</EmptyState>
 			{/if}
-		</Panel>
-	</div>
-	<div class="min-w-0 lg:col-start-2 2xl:col-start-auto">
-		<TemplatePicker catalogue={data.catalogue} sites={data.sites} hasCurrent={current !== null && !saving} oninsert={insert} />
-	</div>
+		{:else}
+			<div role="group" aria-label="Editor actions" class="sticky top-14 z-[1] flex flex-wrap items-center justify-between gap-2 border-b bg-card px-3 py-2">
+				<div class="flex min-w-0 items-center gap-2">
+					<h2 class="min-w-0 font-mono text-sm font-semibold wrap-anywhere">{current.name}</h2>
+					{#if dirty}
+						<span class="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"><span class="size-2 rounded-full bg-primary" aria-hidden="true"></span>Unsaved</span>
+					{:else if current.isNew}
+						<Chip>New</Chip>
+					{/if}
+					{#if current.state}<Chip>{STATE_LABEL[current.state] ?? current.state}</Chip>{/if}
+				</div>
+				<span class="flex flex-wrap gap-2">
+					<Button variant="outline" disabled={saving} onclick={() => (templatesOpen = true)} class={btn}><LayoutTemplate />Insert template</Button>
+					<Button variant="outline" disabled={testing || saving || tooBig} onclick={runTest} class={btn}><FlaskConical />Test config</Button>
+					<Button disabled={saving || !passed || (!dirty && !current.isNew)} onclick={save} class={btn}><Save />Save <Kbd keys="mod+s" /></Button>
+				</span>
+			</div>
+			<div class="grid gap-3 p-3">
+				<p role="status" class="text-xs text-muted-foreground">
+					{#if saving}Saving…
+					{:else if testing}Testing…
+					{:else if testError}Test failed
+					{:else if passed && (dirty || current.isNew)}Test passed. Ready to save.
+					{:else if current.isNew}New file. Test before saving.
+					{:else if dirty}Unsaved changes. Test before saving.
+					{:else}No changes
+					{/if}
+				</p>
+				{#if current.state === 'managed'}
+					<Alert.Root role="status" variant="notice">
+						The panel renders this file from the site's settings. Saving your edit marks it as edited by hand: later site saves leave it alone, and new snippets are not added to it. You can reset it to the template on the site's Snippets tab.
+					</Alert.Root>
+				{/if}
+				{#if tooBig}<Alert.Root variant="destructive">The file is over {fmtSize(MAX_NGINX_BYTES)}.</Alert.Root>{/if}
+				{#if testError}
+					<Alert.Root variant="destructive" class="gap-1">
+						<Alert.Title>nginx rejected this config</Alert.Title>
+						<pre class="font-mono text-xs break-words whitespace-pre-wrap">{testError}</pre>
+					</Alert.Root>
+				{/if}
+				{#if saveError}
+					<Alert.Root variant="destructive"><pre class="font-mono text-xs break-words whitespace-pre-wrap">{saveError}</pre></Alert.Root>
+				{/if}
+				<label for="ng-editor" class="sr-only">Contents of {current.name}</label>
+				<Textarea
+					id="ng-editor"
+					bind:ref={area}
+					bind:value={text}
+					disabled={saving}
+					oninput={onedit}
+					{onkeydown}
+					spellcheck="false"
+					autocomplete="off"
+					wrap="off"
+					class="field-sizing-fixed h-[max(19rem,calc(100dvh-18rem))] resize-none font-mono text-xs leading-relaxed"
+				/>
+				{#if passed && testOutput && !notice}
+					<pre class="wrap-anywhere whitespace-pre-wrap text-xs text-ok">{testOutput}</pre>
+				{/if}
+				{#if notice}<p role="status" class="text-xs text-ok">{notice}</p>{/if}
+			</div>
+		{/if}
+	</section>
 </div>
+
+<TemplatePicker catalogue={data.catalogue} sites={data.sites} hasCurrent={current !== null && !saving} bind:open={templatesOpen} oninsert={insert} />

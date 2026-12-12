@@ -2,9 +2,9 @@
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
-	import { onMount } from 'svelte';
-	import { ChevronDown, Eye, TextCursorInput } from '@lucide/svelte';
+	import { Eye, TextCursorInput } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
 	import { requestError } from '#lib/errors.js';
@@ -16,24 +16,17 @@
 		catalogue,
 		sites,
 		hasCurrent,
+		open = $bindable(false),
 		oninsert
 	}: {
 		catalogue: SnippetInfo[];
 		sites: SiteSelectionPage;
 		hasCurrent: boolean;
+		open?: boolean;
 		oninsert: (snippet: string) => void;
 	} = $props();
 
 	const btn = 'text-xs';
-	let expanded = $state(false);
-	onMount(() => {
-		const wide = matchMedia('(min-width: 96rem)');
-		const sync = () => (expanded = wide.matches);
-		sync();
-		wide.addEventListener('change', sync);
-		return () => wide.removeEventListener('change', sync);
-	});
-
 	let pickName = $state('');
 	// svelte-ignore state_referenced_locally
 	let pickDomain = $state(sites.items[0]?.domain ?? 'example.com');
@@ -71,13 +64,9 @@
 	}
 </script>
 
-<details bind:open={expanded} class="group/templates border bg-card">
-	<summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-semibold hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-		Insert a template
-		<ChevronDown class="size-4 text-muted-foreground group-open/templates:rotate-180" aria-hidden="true" />
-	</summary>
-	<div class="grid gap-4 border-t p-4">
-		<div class="grid gap-4 sm:grid-cols-2 2xl:grid-cols-1">
+<Modal bind:open title="Insert a template" description="Render a template for a site, preview it, then insert it at the cursor." wide>
+	<div class="grid gap-4">
+		<div class="grid gap-4 sm:grid-cols-2">
 			<Field id="ng-tpl" label="Template" hint={picked?.description}>
 				<NativeSelect id="ng-tpl" class="w-full" value={pickName} onchange={(e) => pickSnippet(e.currentTarget.value)}>
 					<option value="">Choose…</option>
@@ -100,7 +89,7 @@
 				<div class="grid min-w-0 gap-2">
 					<div class="flex flex-wrap items-center justify-between gap-2">
 						<span class="wrap-anywhere font-mono text-xs text-muted-foreground">{f.name}</span>
-						<Button size="sm" variant="outline" disabled={!hasCurrent} onclick={() => oninsert(f.content)} class={btn}><TextCursorInput />Insert in editor</Button>
+						<Button size="sm" variant="outline" disabled={!hasCurrent} onclick={() => { oninsert(f.content); open = false; }} class={btn}><TextCursorInput />Insert in editor</Button>
 					</div>
 					<pre class="max-h-56 overflow-auto border bg-muted/30 p-3 font-mono text-xs">{f.content}</pre>
 				</div>
@@ -109,4 +98,4 @@
 			{#if !hasCurrent}<p class="text-xs text-muted-foreground">Open or create a file to insert into.</p>{/if}
 		{/if}
 	</div>
-</details>
+</Modal>

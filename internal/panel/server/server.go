@@ -118,8 +118,9 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/security/tokens/:id", sessionOnly, sec.revokeToken)
 	v1.Get("/security/sessions", sessionOnly, sec.listSessions)
 	v1.Delete("/security/sessions/:id", sessionOnly, sec.revokeSession)
-	d := &dbs{registry: databaseRegistry{db: db, env: e, h: h}}
-	st := &sites{db: db, env: e, h: h, registry: &d.registry}
+	records := newSiteRecords(db)
+	d := &dbs{registry: databaseRegistry{db: db, env: e, h: h}, sites: records}
+	st := newSites(db, e, h, &d.registry, records)
 	https := &httpsSetup{sites: st}
 	creations := siteCreations{sites: st}
 	if o.httpsWorker != nil {
@@ -229,7 +230,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Post("/certificates/upload", ce.upload)
 	v1.Post("/certificates/:domain/renew", ce.renew)
 	v1.Delete("/certificates/:domain", ce.remove)
-	v1.Get("/search", search(db))
+	v1.Get("/search", search(db, records))
 	v1.Get("/system/metrics", metrics(sysinfo.New(isolation.Home(""))))
 	sv := &services{env: e, h: h}
 	v1.Get("/services", sv.list)

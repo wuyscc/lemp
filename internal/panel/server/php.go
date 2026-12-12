@@ -115,8 +115,7 @@ func (s *sites) putIni(c fiber.Ctx) error {
 	if in.Ini == nil {
 		in.Ini = map[string]int{}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.records.lock()()
 	if err := callHelperVoid(helperTimeout, nil, func(ctx context.Context) error {
 		return s.h.WriteIni(ctx, rpc.IniArgs{PHP: ver, Ini: in.Ini})
 	}); err != nil {

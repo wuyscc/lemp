@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+
+	"meow/internal/panel/auth"
 )
 
 type httpsPhase string
@@ -83,18 +85,32 @@ type httpsSiteSnapshot struct {
 	wwwSkipped bool
 }
 
-func (r httpsRequests) siteStatus(ctx context.Context, id int64) (httpsSiteSnapshot, error) {
+// siteStatus reads the site's serving flag and its request phase in the
+// same snapshot. A site that is not there (for u) is notFound.
+func (r httpsRequests) siteStatus(ctx context.Context, records *siteRecords, u *auth.User, id int64) (httpsSiteSnapshot, error) {
 	var status httpsSiteSnapshot
-	var ssl bool
-	// Check the serving flag and request phase in the same snapshot.
-	err := r.db.QueryRowContext(ctx, `SELECT sites.domain, sites.ssl, COALESCE(state, ?),
-		COALESCE(error, ''), COALESCE(`+httpsRunning+`, 0), COALESCE(www_skipped, 0)
-		FROM sites LEFT JOIN site_https_setup ON sites.id = site_https_setup.site_id
-		WHERE sites.id = ?`, httpsIdle, id).Scan(&status.domain, &ssl, &status.phase, &status.message, &status.running, &status.wwwSkipped)
-	if err == nil && !ssl && status.phase == httpsReady {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return status, err
+	}
+	defer tx.Rollback()
+	st, err := records.findTx(ctx, tx, u, id)
+	if err != nil {
+		return status, err
+	}
+	status.domain = st.Domain
+	err = tx.QueryRowContext(ctx, `SELECT state, error, `+httpsRunning+`, www_skipped
+		FROM site_https_setup WHERE site_id = ?`, id).Scan(&status.phase, &status.message, &status.running, &status.wwwSkipped)
+	if errors.Is(err, sql.ErrNoRows) {
+		status.phase, err = httpsIdle, nil
+	}
+	if err != nil {
+		return status, err
+	}
+	if !st.SSL && status.phase == httpsReady {
 		status.phase = httpsIdle
 	}
-	return status, err
+	return status, tx.Commit()
 }
 
 func (r httpsRequests) isRunning(ctx context.Context, siteID int64) (bool, error) {

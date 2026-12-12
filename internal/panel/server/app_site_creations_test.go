@@ -76,7 +76,7 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 				}
 			}
 			statusPath := "/api/v1/tools/jobs/" + jobID + "/site"
-			s := &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}
+			s := newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))
 			worker := siteCreations{sites: s}
 			if err := worker.processAppJobs(ctx); err != nil {
 				t.Fatal(err)
@@ -189,7 +189,7 @@ func TestApplicationCreationRecoversAndRegistersManagedSite(t *testing.T) {
 func TestLegacyApplicationHTTPSRequestStillRegistersInstallerSite(t *testing.T) {
 	ctx := context.Background()
 	se, _ := importFixture(t)
-	s := &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}
+	s := newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))
 	jobID, domain := "0123456789abcdef", "wp.example.com"
 	if err := enqueueHTTPS(ctx, s.db, nil, &jobID, domain, "admin@example.com", false); err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestLegacyApplicationHTTPSRequestStillRegistersInstallerSite(t *testing.T) 
 	if err != nil || status == nil || status.SiteID == 0 || status.State != httpsQueued {
 		t.Fatalf("legacy HTTPS request was not linked: %+v, %v", status, err)
 	}
-	st, err := s.get(strconv.FormatInt(status.SiteID, 10))
+	st, err := s.records.find(nil, strconv.FormatInt(status.SiteID, 10))
 	if err != nil || !st.Imported {
 		t.Fatalf("expected an imported installer site: %+v, %v", st, err)
 	}

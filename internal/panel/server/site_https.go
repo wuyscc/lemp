@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
+	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -50,10 +50,7 @@ func (q *httpsSetup) status(c fiber.Ctx) error {
 	if err != nil {
 		return notFound()
 	}
-	snapshot, err := q.requests().siteStatus(c.Context(), id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return notFound()
-	}
+	snapshot, err := q.requests().siteStatus(c.Context(), q.sites.records, actingUser(c), id)
 	if err != nil {
 		return err
 	}
@@ -80,8 +77,9 @@ func (q *httpsSetup) queue(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	err = mutate(&q.sites.mu, func(ctx context.Context) error {
-		st, err := q.activeSite(c.Params("id"))
+	u := actingUser(c)
+	err = q.sites.records.mutate(func(ctx context.Context) error {
+		st, err := q.activeSite(u, c.Params("id"))
 		if err != nil {
 			return err
 		}
@@ -95,8 +93,9 @@ func (q *httpsSetup) queue(c fiber.Ctx) error {
 
 func (q *httpsSetup) disable(c fiber.Ctx) error {
 	requests := q.requests()
-	err := mutate(&q.sites.mu, func(ctx context.Context) error {
-		st, err := q.sites.get(c.Params("id"))
+	u := actingUser(c)
+	err := q.sites.records.mutate(func(ctx context.Context) error {
+		st, err := q.sites.records.find(u, c.Params("id"))
 		if err != nil {
 			return err
 		}
@@ -170,8 +169,8 @@ func (q *httpsSetup) finish(ctx context.Context, j httpsJob, err error) error {
 	return q.requests().setPhase(ctx, j, httpsFailed, message)
 }
 
-func (q *httpsSetup) activeSite(id string) (*Site, error) {
-	st, err := q.sites.get(id)
+func (q *httpsSetup) activeSite(u *auth.User, id string) (*Site, error) {
+	st, err := q.sites.records.find(u, id)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +183,7 @@ func (q *httpsSetup) activeSite(id string) (*Site, error) {
 func (q *httpsSetup) activate(ctx context.Context, j httpsJob) error {
 	requests := q.requests()
 	id := strconv.FormatInt(j.siteID, 10)
-	st, err := q.activeSite(id)
+	st, err := q.activeSite(nil, id)
 	if err != nil {
 		return q.finish(ctx, j, err)
 	}
@@ -221,13 +220,13 @@ func (q *httpsSetup) activate(ctx context.Context, j httpsJob) error {
 	if err := requests.setPhase(ctx, j, httpsActivating, ""); err != nil {
 		return err
 	}
-	err = mutate(&q.sites.mu, func(ctx context.Context) error {
+	err = q.sites.records.mutate(func(ctx context.Context) error {
 		// The site may have been deleted while the worker was checking or
 		// issuing a certificate, and SQLite can reuse both numeric IDs.
 		if err := requests.checkCurrent(ctx, j); err != nil {
 			return err
 		}
-		current, err := q.activeSite(id)
+		current, err := q.activeSite(nil, id)
 		if err != nil {
 			return err
 		}

@@ -84,7 +84,7 @@ func TestSiteHTTPSChecksCustomCertificateBeforeAndDuringActivation(t *testing.T)
 				}
 				return nil, false
 			}
-			worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+			worker := &httpsSetup{sites: newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))}
 			if err := worker.processJobs(context.Background()); err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +128,7 @@ func TestSiteHTTPSSetupAndRetry(t *testing.T) {
 				}
 				return out["data"].(map[string]any)
 			}
-			worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+			worker := &httpsSetup{sites: newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))}
 			run := func() {
 				t.Helper()
 				if err := worker.processJobs(context.Background()); err != nil {
@@ -205,7 +205,7 @@ func TestSiteHTTPSKeepsPendingRequestUntilCompletion(t *testing.T) {
 		t.Fatalf("disable while pending: %d %v", code, out)
 	}
 
-	worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+	worker := &httpsSetup{sites: newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))}
 	if err := worker.processJobs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestSiteHTTPSResumesAfterCompletionWriteFails(t *testing.T) {
 	}
 	runWorker := func() {
 		t.Helper()
-		worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+		worker := &httpsSetup{sites: newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))}
 		if err := worker.processJobs(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +285,7 @@ func TestSiteHTTPSStopsWhenSiteIsRecreatedDuringIssuance(t *testing.T) {
 		replaced = true
 		return rpc.CertInfo{}, true
 	}
-	worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+	worker := &httpsSetup{sites: newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))}
 	if err := worker.processJobs(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestSiteHTTPSLateCompletionLeavesRetryQueued(t *testing.T) {
 	if err := se.db.QueryRow(`SELECT id, generation FROM site_https_setup WHERE site_id = ?`, id).Scan(&old.id, &old.generation); err != nil {
 		t.Fatal(err)
 	}
-	worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+	worker := &httpsSetup{sites: newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))}
 	ctx := context.Background()
 	se.acme.Err, se.acme.Out = errors.New("certbot failed"), certtest.OutUnauthorized
 	if err := worker.processJobs(ctx); err != nil {
@@ -364,7 +364,7 @@ func TestSiteHTTPSDropsAWWWAliasWithoutDNS(t *testing.T) {
 	}
 	// The www record is gone by the time the certificate is requested.
 	delete(se.dns, "www."+domain)
-	worker := &httpsSetup{sites: &sites{db: se.db, env: se.env, h: rpc.NewClientWithCaller(se.h)}}
+	worker := &httpsSetup{sites: newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))}
 	if err := worker.processJobs(context.Background()); err != nil {
 		t.Fatal(err)
 	}

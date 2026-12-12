@@ -12,6 +12,7 @@ import (
 
 	"meow/internal/core/stack/siteschedule"
 	"meow/internal/panel/api"
+	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -127,7 +128,7 @@ func cronID(c fiber.Ctx) (int64, error) {
 }
 
 func (cj *cronJobs) list(c fiber.Ctx) error {
-	st, err := cj.sites.get(c.Params("id"))
+	st, err := cj.sites.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -138,9 +139,9 @@ func (cj *cronJobs) list(c fiber.Ctx) error {
 	return api.OK(c, es)
 }
 
-// siteToWrite is called under sites.mu, shared with settings and removal.
-func (cj *cronJobs) siteToWrite(id string) (*Site, error) {
-	st, err := cj.sites.get(id)
+// siteToWrite is called under the site lock, shared with settings and removal.
+func (cj *cronJobs) siteToWrite(u *auth.User, id string) (*Site, error) {
+	st, err := cj.sites.records.find(u, id)
 	if err != nil {
 		return nil, err
 	}
@@ -156,9 +157,8 @@ func (cj *cronJobs) create(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	cj.sites.mu.Lock()
-	defer cj.sites.mu.Unlock()
-	st, err := cj.siteToWrite(c.Params("id"))
+	defer cj.sites.records.lock()()
+	st, err := cj.siteToWrite(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -209,9 +209,8 @@ func (cj *cronJobs) update(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	cj.sites.mu.Lock()
-	defer cj.sites.mu.Unlock()
-	st, err := cj.siteToWrite(c.Params("id"))
+	defer cj.sites.records.lock()()
+	st, err := cj.siteToWrite(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -246,9 +245,8 @@ func (cj *cronJobs) remove(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	cj.sites.mu.Lock()
-	defer cj.sites.mu.Unlock()
-	st, err := cj.siteToWrite(c.Params("id"))
+	defer cj.sites.records.lock()()
+	st, err := cj.siteToWrite(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}

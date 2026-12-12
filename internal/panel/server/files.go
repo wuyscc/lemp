@@ -55,7 +55,7 @@ func queryPath(c fiber.Ctx, allowEmpty bool) (string, error) {
 }
 
 func (f *fileMgr) list(c fiber.Ctx) error {
-	st, err := f.sites.get(c.Params("id"))
+	st, err := f.sites.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -77,7 +77,7 @@ func (f *fileMgr) list(c fiber.Ctx) error {
 }
 
 func (f *fileMgr) read(c fiber.Ctx) error {
-	st, err := f.sites.get(c.Params("id"))
+	st, err := f.sites.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -95,7 +95,7 @@ func (f *fileMgr) read(c fiber.Ctx) error {
 }
 
 func (f *fileMgr) write(c fiber.Ctx) error {
-	st, err := f.sites.get(c.Params("id"))
+	st, err := f.sites.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,7 @@ func (f *fileMgr) write(c fiber.Ctx) error {
 }
 
 func (f *fileMgr) mkdir(c fiber.Ctx) error {
-	st, err := f.sites.get(c.Params("id"))
+	st, err := f.sites.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func (f *fileMgr) mkdir(c fiber.Ctx) error {
 // remove deletes a file or empty folder; ?recursive=true also deletes a
 // non-empty folder. The site root cannot be addressed (path is required).
 func (f *fileMgr) remove(c fiber.Ctx) error {
-	st, err := f.sites.get(c.Params("id"))
+	st, err := f.sites.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -151,7 +151,7 @@ func (f *fileMgr) remove(c fiber.Ctx) error {
 }
 
 func (f *fileMgr) rename(c fiber.Ctx) error {
-	st, err := f.sites.get(c.Params("id"))
+	st, err := f.sites.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func (f *fileMgr) rename(c fiber.Ctx) error {
 // "" = site root) and overwrite ("true" to replace). The file is capped at
 // rpc.MaxUploadBytes and sent to the helper base64-encoded.
 func (f *fileMgr) upload(c fiber.Ctx) error {
-	st, err := f.sites.get(c.Params("id"))
+	st, err := f.sites.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}

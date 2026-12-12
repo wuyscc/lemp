@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"log"
 	"net"
@@ -26,8 +25,7 @@ func isAppInstall(tool string) bool {
 // installing. Only the data needed to finish registration is persisted.
 func (r siteCreations) startApp(args rpc.ToolRunArgs, https *httpsRequest) (rpc.ToolRunResult, error) {
 	s := r.sites
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.records.lock()()
 
 	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
 	defer cancel()
@@ -115,8 +113,7 @@ func (r siteCreations) processAppJobs(ctx context.Context) error {
 
 func (r siteCreations) recoverApp(ctx context.Context, job siteCreation, summary rpc.ToolJob) error {
 	s := r.sites
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.records.lock()()
 	if summary.ID != "" && summary.Domain == job.domain && summary.Tool == job.tool {
 		switch summary.State {
 		case rpc.ToolRunning:
@@ -194,28 +191,26 @@ func (r siteCreations) linkLegacySite(ctx context.Context, requests httpsRequest
 	}
 	// The helper can forget completed jobs on restart. Recover from the installer
 	// vhost, which is written only after the application hook succeeds.
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.records.lock()()
 	if err := requests.checkCurrent(ctx, j); err != nil {
 		return httpsJob{}, err
 	}
-	var id int64
-	err = s.db.QueryRowContext(ctx, `SELECT id FROM sites WHERE domain = ?`, j.domain).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
+	st, err := s.records.findDomain(nil, j.domain)
+	var ae *api.Error
+	if errors.As(err, &ae) && ae.Status == fiber.StatusNotFound {
 		importCtx, stop := context.WithTimeout(ctx, helperTimeout)
 		defer stop()
-		sites, importErr := s.importScannedLocked(importCtx, []string{j.domain})
+		sites, importErr := s.importScannedLocked(importCtx, nil, []string{j.domain})
 		if importErr != nil {
-			var ae *api.Error
 			if errors.As(importErr, &ae) && ae.Code == "validation_failed" {
 				return httpsJob{}, requests.setPhase(ctx, j, httpsFailed, "The installed site could not be imported. Check the job output and import the site before setting up HTTPS.")
 			}
 			return httpsJob{}, importErr
 		}
-		id, err = sites[0].ID, nil
+		st, err = sites[0], nil
 	}
 	if err != nil {
 		return httpsJob{}, err
 	}
-	return requests.attachInstalled(ctx, j, id)
+	return requests.attachInstalled(ctx, j, st.ID)
 }

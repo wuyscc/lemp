@@ -9,6 +9,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
+	"meow/internal/panel/auth"
 )
 
 const (
@@ -33,10 +34,9 @@ type searchGroup struct {
 }
 
 // Registry only (no helper), so search works while the helper is down.
-// Certificates are not searched: the list needs the helper.
+// Sites come first, from the site records (see siteHits); certificates are
+// not searched: the list needs the helper.
 var searchGroups = []searchGroup{
-	{"site", `SELECT id, domain, status || CASE WHEN php_version = '' THEN ' · static' ELSE ' · PHP ' || php_version END FROM sites WHERE domain LIKE ? ESCAPE '\' ORDER BY domain LIMIT ?`,
-		func(id int64) string { return "/sites/" + strconv.FormatInt(id, 10) }},
 	{"database", `SELECT id, name, charset FROM databases WHERE name LIKE ? ESCAPE '\' ORDER BY name LIMIT ?`,
 		func(int64) string { return "/databases" }},
 	{"db_user", `SELECT id, name, host FROM db_users WHERE name LIKE ? ESCAPE '\' ORDER BY name LIMIT ?`,
@@ -45,14 +45,17 @@ var searchGroups = []searchGroup{
 		func(int64) string { return "/backups" }},
 }
 
-func search(db *sql.DB) fiber.Handler {
+func search(db *sql.DB, records *siteRecords) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		q := strings.TrimSpace(c.Query("q"))
 		if n := utf8.RuneCountInString(q); n < searchMinQ || n > searchMaxQ {
 			return invalid(api.FieldError{Field: "q", Message: "must be 2-64 characters"})
 		}
+		out, err := siteHits(records, actingUser(c), q, min(searchPerGroup, searchTotal))
+		if err != nil {
+			return err
+		}
 		arg := likeArg(q)
-		out := []SearchResult{}
 		for _, g := range searchGroups {
 			if len(out) >= searchTotal {
 				break
@@ -79,4 +82,21 @@ func search(db *sql.DB) fiber.Handler {
 		}
 		return api.OK(c, out)
 	}
+}
+
+// siteHits are the first limit sites, by domain, whose domain contains q.
+func siteHits(records *siteRecords, u *auth.User, q string, limit int) ([]SearchResult, error) {
+	sites, _, err := records.list(u, api.ListQuery{Page: 1, PerPage: limit, Q: q, Sort: api.Sort{Field: "domain"}})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SearchResult, 0, len(sites))
+	for _, st := range sites {
+		sub := st.Status + " · static"
+		if st.PHPVersion != "" {
+			sub = st.Status + " · PHP " + st.PHPVersion
+		}
+		out = append(out, SearchResult{Type: "site", ID: st.ID, Title: st.Domain, Subtitle: sub, Href: "/sites/" + strconv.FormatInt(st.ID, 10)})
+	}
+	return out, nil
 }

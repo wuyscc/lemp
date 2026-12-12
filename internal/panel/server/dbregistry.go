@@ -54,37 +54,27 @@ type dbSite struct {
 	Domain string `json:"domain"`
 }
 
-// linkSites sets Site on the databases that belong to a PHP site. It is best
-// effort: a helper failure leaves the databases unlinked rather than failing
-// the list.
-func (d *databaseRegistry) linkSites(ctx context.Context, list []*Database) {
+// linkSites sets Site on the databases that belong to one of the PHP sites
+// among sites. It is best effort: a helper failure leaves the databases
+// unlinked rather than failing the list.
+func (d *databaseRegistry) linkSites(ctx context.Context, sites []*Site, list []*Database) {
 	if len(list) == 0 || d.h == nil {
 		return
 	}
-	rows, err := d.db.Query(`SELECT id, domain FROM sites WHERE php_version != ''`)
-	if err != nil {
-		return
-	}
-	var all []dbSite
-	for rows.Next() {
-		var s dbSite
-		if rows.Scan(&s.ID, &s.Domain) == nil {
-			all = append(all, s)
-		}
-	}
-	rows.Close()
 	byName := map[string]*Database{}
 	for _, x := range list {
 		byName[x.Name] = x
 	}
-	for _, s := range all {
+	for _, s := range sites {
+		if s.PHPVersion == "" {
+			continue
+		}
 		ref, err := d.h.SiteLinkedDatabase(ctx, s.Domain)
 		if err != nil || ref == nil {
 			continue
 		}
 		if x := byName[ref.Name]; x != nil {
-			site := s
-			x.Site = &site
+			x.Site = &dbSite{ID: s.ID, Domain: s.Domain}
 		}
 	}
 }

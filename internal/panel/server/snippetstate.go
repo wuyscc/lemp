@@ -2,15 +2,14 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
+	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -27,7 +26,7 @@ const (
 // panel's intent and the resolved variables) and the files on disk, which the
 // helper reports through nginx.snippet.list (Applied: the server-block file
 // exists and still carries the snippet header). enable and disable serialize
-// under sites.mu and change both in the orders documented with nginx.snippet.*
+// under the site lock and change both in the orders documented with nginx.snippet.*
 // in helper/protocol.go, using stepPlan/runSteps so failures undo in reverse;
 // list reads both and reports where they disagree (reconcile).
 type snippetState struct {
@@ -126,8 +125,8 @@ func (o *snippetState) catalogue(ctx context.Context, domain string) ([]rpc.Ngin
 }
 
 // list reads both sources for every catalogue entry of siteID and reconciles them.
-func (o *snippetState) list(siteID string) (*siteSnippetList, error) {
-	st, err := o.sites.get(siteID)
+func (o *snippetState) list(u *auth.User, siteID string) (*siteSnippetList, error) {
+	st, err := o.sites.records.find(u, siteID)
 	if err != nil {
 		return nil, err
 	}
@@ -156,8 +155,8 @@ func (o *snippetState) list(siteID string) (*siteSnippetList, error) {
 }
 
 // preview renders a snippet for siteID without writing files.
-func (o *snippetState) preview(siteID, name string, vars map[string]string) (*rpc.NginxSnippetResult, error) {
-	st, err := o.sites.get(siteID)
+func (o *snippetState) preview(u *auth.User, siteID, name string, vars map[string]string) (*rpc.NginxSnippetResult, error) {
+	st, err := o.sites.records.find(u, siteID)
 	if err != nil {
 		return nil, err
 	}
@@ -187,14 +186,6 @@ func (o *snippetState) vhostState(ctx context.Context, domain string) (string, e
 	return out.State, nil
 }
 
-// storeRow writes only the snippets column (the other columns belong to site
-// saves).
-func (o *snippetState) storeRow(id int64, list []SiteSnippet) error {
-	raw, _ := json.Marshal(list)
-	_, err := o.sites.db.Exec(`UPDATE sites SET snippets = ?, updated_at = ? WHERE id = ?`, string(raw), time.Now().Unix(), id)
-	return err
-}
-
 // rerender writes the site's vhost with the given snippet list. It is a
 // no-op (false) when the vhost is not the panel's to re-render.
 func (o *snippetState) rerender(ctx context.Context, st *Site, list []SiteSnippet, state string) (bool, error) {
@@ -212,9 +203,9 @@ func (o *snippetState) rerender(ctx context.Context, st *Site, list []SiteSnippe
 // enable turns a snippet on (or changes its variables). Order: write the
 // snippet files, store the row with the resolved variables, re-render the
 // vhost; a failure undoes the earlier steps in reverse.
-func (o *snippetState) enable(siteID, name string, vars map[string]string, reset bool) (*snippetEnableResult, error) {
-	return mutateResult(&o.sites.mu, func(ctx context.Context) (*snippetEnableResult, error) {
-		st, err := o.sites.get(siteID)
+func (o *snippetState) enable(u *auth.User, siteID, name string, vars map[string]string, reset bool) (*snippetEnableResult, error) {
+	return mutateSites(o.sites.records, func(ctx context.Context) (*snippetEnableResult, error) {
+		st, err := o.sites.records.find(u, siteID)
 		if err != nil {
 			return nil, err
 		}
@@ -255,8 +246,8 @@ func (o *snippetState) enable(siteID, name string, vars map[string]string, reset
 			} else {
 				list = append(list, entry)
 			}
-			return o.storeRow(st.ID, list)
-		}, func(context.Context) error { return o.storeRow(st.ID, prev) })
+			return o.sites.records.setSnippets(st.ID, list)
+		}, func(context.Context) error { return o.sites.records.setSnippets(st.ID, prev) })
 		plan.do(label("re-render vhost"), func() (err error) {
 			if rendered, err = o.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
@@ -280,9 +271,9 @@ func (o *snippetState) enable(siteID, name string, vars map[string]string, reset
 // the row, remove the files; a failure undoes the earlier steps in reverse.
 // A snippet with no row but its file on disk (driftFileWithoutRow) only has
 // its file removed; with neither it is not found.
-func (o *snippetState) disable(siteID, name string, reset bool) (*snippetDisableResult, error) {
-	return mutateResult(&o.sites.mu, func(ctx context.Context) (*snippetDisableResult, error) {
-		st, err := o.sites.get(siteID)
+func (o *snippetState) disable(u *auth.User, siteID, name string, reset bool) (*snippetDisableResult, error) {
+	return mutateSites(o.sites.records, func(ctx context.Context) (*snippetDisableResult, error) {
+		st, err := o.sites.records.find(u, siteID)
 		if err != nil {
 			return nil, err
 		}
@@ -324,8 +315,8 @@ func (o *snippetState) disable(siteID, name string, reset bool) (*snippetDisable
 			}
 			return nil
 		}, restoreVhost)
-		plan.do(label("store row"), func() error { return o.storeRow(st.ID, list) },
-			func(context.Context) error { return o.storeRow(st.ID, prev) })
+		plan.do(label("store row"), func() error { return o.sites.records.setSnippets(st.ID, list) },
+			func(context.Context) error { return o.sites.records.setSnippets(st.ID, prev) })
 		plan.call(label("remove files"), func(ctx context.Context) error { return o.h.NginxSnippetRemove(ctx, removeArgs) }, nil)
 		if err := plan.run(); err != nil {
 			return nil, err
@@ -340,9 +331,9 @@ func (o *snippetState) disable(siteID, name string, reset bool) (*snippetDisable
 }
 
 // resetVhost renders the site's vhost from the template again, discarding hand edits.
-func (o *snippetState) resetVhost(siteID string) error {
-	return mutate(&o.sites.mu, func(ctx context.Context) error {
-		st, err := o.sites.get(siteID)
+func (o *snippetState) resetVhost(u *auth.User, siteID string) error {
+	return o.sites.records.mutate(func(ctx context.Context) error {
+		st, err := o.sites.records.find(u, siteID)
 		if err != nil {
 			return err
 		}
@@ -361,9 +352,9 @@ func (o *snippetState) resetVhost(siteID string) error {
 	})
 }
 
-// saveFile stages, writes, reloads and rolls back an nginx file under sites.mu.
+// saveFile stages, writes, reloads and rolls back an nginx file under the site lock.
 func (o *snippetState) saveFile(name, content string) (*rpc.NginxFileReadResult, error) {
-	return mutateResult(&o.sites.mu, func(ctx context.Context) (*rpc.NginxFileReadResult, error) {
+	return mutateSites(o.sites.records, func(ctx context.Context) (*rpc.NginxFileReadResult, error) {
 		if err := o.h.NginxFileSave(ctx, rpc.NginxFileSaveArgs{Name: name, Content: content}); err != nil {
 			return nil, nginxErr(err)
 		}

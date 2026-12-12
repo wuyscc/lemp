@@ -41,6 +41,7 @@ type grantsReq struct {
 
 type dbs struct {
 	registry databaseRegistry
+	sites    *siteRecords // to link databases to their sites
 }
 
 var (
@@ -86,7 +87,11 @@ func (d *dbs) listDBs(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	d.registry.linkSites(c.Context(), out)
+	if len(out) > 0 {
+		if sites, err := d.sites.all(actingUser(c)); err == nil {
+			d.registry.linkSites(c.Context(), sites, out)
+		}
+	}
 	return api.List(c, out, q, total)
 }
 

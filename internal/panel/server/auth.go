@@ -107,10 +107,16 @@ var viewerMayPost = map[string]bool{
 	"POST /api/v1/auth/password": true,
 }
 
+// actingUser is the user the request runs as, nil when there is none.
+func actingUser(c fiber.Ctx) *auth.User {
+	u, _ := c.Locals(userKey).(*auth.User)
+	return u
+}
+
 // requireAdmin lets only admins through. Put it behind requireAuth on routes
 // that change the server itself or the panel's users.
 func requireAdmin(c fiber.Ctx) error {
-	if u, _ := c.Locals(userKey).(*auth.User); u == nil || u.Role != auth.RoleAdmin {
+	if u := actingUser(c); u == nil || u.Role != auth.RoleAdmin {
 		return api.Err(fiber.StatusForbidden, "forbidden", "this needs an admin")
 	}
 	return c.Next()

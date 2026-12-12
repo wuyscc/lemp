@@ -53,8 +53,8 @@ const siteDatabaseHost = "localhost"
 
 // removeSiteWithDatabase runs a site removal that may drop the site's
 // database and forgets the dropped registry rows before any other registry
-// change can see them. The caller holds sites.mu; the registry lock is taken
-// here, so the order is always sites.mu then registry.mu. A nil registry (a
+// change can see them. The caller holds the site lock; the registry lock is
+// taken here, so the order is always the site lock then registry.mu. A nil registry (a
 // server built without one) only runs remove.
 func (d *databaseRegistry) removeSiteWithDatabase(ctx context.Context, remove func(context.Context) (rpc.SiteRemoveResult, error)) (rpc.SiteRemoveResult, error) {
 	if d == nil {

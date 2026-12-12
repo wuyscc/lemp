@@ -3,15 +3,10 @@ package server
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"path"
 	"regexp"
-	"strconv"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -22,6 +17,7 @@ import (
 	"meow/internal/core/state"
 	"meow/internal/core/wwwalias"
 	"meow/internal/panel/api"
+	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -115,56 +111,20 @@ type siteReq struct {
 }
 
 type sites struct {
+	records *siteRecords // the sites table and the site lock
+	// db holds the tables that hang off a site (cron entries, creations,
+	// HTTPS requests) and the PHP settings; never the sites table itself.
 	db  *sql.DB
 	env *state.Env
 	h   *rpc.Client
-	mu  sync.Mutex // serialises mutations so DB and helper state stay in step
-	// registry is locked after mu while a site removal drops the site's
-	// database, so its registry rows go in step; nil in tests that need none.
+	// registry is locked after the site lock while a site removal drops the
+	// site's database, so its registry rows go in step; nil in tests that
+	// need none.
 	registry *databaseRegistry
 }
 
-const siteCols = `id, domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at, host_id, purge_id`
-
-var siteSort = []string{"domain", "status", "php_version", "created_at", "updated_at"}
-
-func (s *sites) scan(row interface{ Scan(...any) error }) (*Site, error) {
-	var st Site
-	var redirects, user, ini, snips string
-	var created, updated int64
-	err := row.Scan(&st.ID, &st.Domain, &st.User, &st.Dir, &st.Status, &st.PHPVersion, &st.Root, &redirects, &user, &st.authHash,
-		&st.Pool.PM, &st.Pool.MaxChildren, &ini, &st.SSL, &st.Imported, &st.Monitor, &st.MonitorPath, &snips, &st.HTTPPort, &st.HTTPSPort, &st.AppType, &st.AppOrigin, &created, &updated, &st.hostID, &st.purgeID)
-	if err != nil {
-		return nil, err
-	}
-	json.Unmarshal([]byte(redirects), &st.Redirects)
-	json.Unmarshal([]byte(ini), &st.Ini)
-	json.Unmarshal([]byte(snips), &st.Snippets)
-	if st.Snippets == nil {
-		st.Snippets = []SiteSnippet{}
-	}
-	if user != "" {
-		st.BasicAuth = &siteAuth{User: user}
-	}
-	base := st.Dir
-	if base == "" {
-		base = path.Join("/meow", st.Domain)
-	}
-	st.DocRoot = path.Join(base, "public_html", st.Root)
-	st.CreatedAt, st.UpdatedAt = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
-	return &st, nil
-}
-
-func (s *sites) get(id string) (*Site, error) {
-	n, err := strconv.ParseInt(id, 10, 64)
-	if err != nil {
-		return nil, notFound()
-	}
-	st, err := s.scan(s.db.QueryRow(`SELECT `+siteCols+` FROM sites WHERE id = ?`, n))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, notFound()
-	}
-	return st, err
+func newSites(db *sql.DB, env *state.Env, h *rpc.Client, registry *databaseRegistry, records *siteRecords) *sites {
+	return &sites{records: records, db: db, env: env, h: h, registry: registry}
 }
 
 func notFound() error { return api.Err(fiber.StatusNotFound, "not_found", "site not found") }
@@ -174,44 +134,8 @@ func (s *sites) list(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	where, args := []string{"1=1"}, []any{}
-	if q.Q != "" {
-		where = append(where, `domain LIKE ? ESCAPE '\'`)
-		args = append(args, "%"+strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q.Q)+"%")
-	}
-	if v, ok := q.Filter["status"]; ok {
-		where, args = append(where, "status = ?"), append(args, v)
-	}
-	if v, ok := q.Filter["php"]; ok {
-		if v == "none" {
-			v = ""
-		}
-		where, args = append(where, "php_version = ?"), append(args, v)
-	}
-	w := strings.Join(where, " AND ")
-	var total int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sites WHERE `+w, args...).Scan(&total); err != nil {
-		return err
-	}
-	order := q.Sort.Field // allowlisted by ParseList
-	if q.Sort.Desc {
-		order += " DESC"
-	}
-	rows, err := s.db.Query(`SELECT `+siteCols+` FROM sites WHERE `+w+` ORDER BY `+order+`, id LIMIT ? OFFSET ?`,
-		append(args, q.PerPage, q.Offset())...)
+	out, total, err := s.records.list(actingUser(c), q)
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	out := []*Site{}
-	for rows.Next() {
-		st, err := s.scan(rows)
-		if err != nil {
-			return err
-		}
-		out = append(out, st)
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	return api.List(c, out, q, total)
@@ -226,7 +150,7 @@ type siteDetail struct {
 }
 
 func (s *sites) show(c fiber.Ctx) error {
-	st, err := s.get(c.Params("id"))
+	st, err := s.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -281,8 +205,9 @@ func (s *sites) setWWW(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	st, err := mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
-		current, err := s.get(c.Params("id"))
+	u := actingUser(c)
+	st, err := mutateSites(s.records, func(ctx context.Context) (*Site, error) {
+		current, err := s.records.find(u, c.Params("id"))
 		if err != nil {
 			return nil, err
 		}
@@ -301,7 +226,7 @@ func (s *sites) setWWW(c fiber.Ctx) error {
 		if err := s.saveSiteChange(ctx, current, &next); err != nil {
 			return nil, err
 		}
-		return s.get(c.Params("id"))
+		return s.records.find(u, c.Params("id"))
 	})
 	if err != nil {
 		return err
@@ -448,7 +373,7 @@ func (s *sites) create(c fiber.Ctx) error {
 	if in.DB && c.Locals(tokenKey) != nil {
 		return api.Err(fiber.StatusForbidden, "session_required", "Creating a site with database credentials requires a panel session")
 	}
-	st, err := s.createSite(in)
+	st, err := s.createSite(actingUser(c), in)
 	if err != nil {
 		return err
 	}
@@ -463,7 +388,7 @@ func (s *sites) update(c fiber.Ctx) error {
 	if in.DB || in.DBName != "" || in.DBUser != "" {
 		return api.FieldErr("db", "database setup is only available during site creation")
 	}
-	st, reenabled, err := s.updateSite(c.Params("id"), in)
+	st, reenabled, err := s.updateSite(actingUser(c), c.Params("id"), in)
 	if err != nil {
 		return err
 	}
@@ -480,23 +405,20 @@ func (s *sites) update(c fiber.Ctx) error {
 }
 
 // importable lists the installer's vhosts the panel does not manage yet.
+// It checks every record (as the panel), whoever asks: a domain another user
+// owns is not importable either.
 func (s *sites) importable(ctx context.Context) ([]rpc.ScannedSite, error) {
 	res, err := s.h.SiteScan(ctx)
 	if err != nil {
 		return nil, helperErr(err)
 	}
-	rows, err := s.db.Query(`SELECT domain FROM sites`)
+	all, err := s.records.all(nil)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	known := map[string]bool{}
-	for rows.Next() {
-		var d string
-		if err := rows.Scan(&d); err != nil {
-			return nil, err
-		}
-		known[d] = true
+	for _, st := range all {
+		known[st.Domain] = true
 	}
 	out := []rpc.ScannedSite{}
 	for _, c := range res.Sites {
@@ -504,7 +426,7 @@ func (s *sites) importable(ctx context.Context) ([]rpc.ScannedSite, error) {
 			out = append(out, c)
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *sites) listImportable(c fiber.Ctx) error {
@@ -528,20 +450,20 @@ func (s *sites) importSites(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	out, err := s.importScanned(in.Domains)
+	out, err := s.importScanned(actingUser(c), in.Domains)
 	if err != nil {
 		return err
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
 }
 
-func (s *sites) importScanned(domains []string) ([]*Site, error) {
-	return mutateResult(&s.mu, func(ctx context.Context) ([]*Site, error) {
-		return s.importScannedLocked(ctx, domains)
+func (s *sites) importScanned(u *auth.User, domains []string) ([]*Site, error) {
+	return mutateSites(s.records, func(ctx context.Context) ([]*Site, error) {
+		return s.importScannedLocked(ctx, u, domains)
 	})
 }
 
-func (s *sites) importScannedLocked(ctx context.Context, domains []string) ([]*Site, error) {
+func (s *sites) importScannedLocked(ctx context.Context, u *auth.User, domains []string) ([]*Site, error) {
 	cands, err := s.importable(ctx)
 	if err != nil {
 		return nil, err
@@ -567,7 +489,7 @@ func (s *sites) importScannedLocked(ctx context.Context, domains []string) ([]*S
 	}
 	defer tx.Rollback()
 	for _, d := range domains {
-		if _, err := insertSite(ctx, tx, scannedSite(byDomain[d], true)); err != nil {
+		if _, err := s.records.insert(ctx, tx, scannedSite(byDomain[d], true)); err != nil {
 			return nil, err
 		}
 	}
@@ -576,7 +498,7 @@ func (s *sites) importScannedLocked(ctx context.Context, domains []string) ([]*S
 	}
 	out := make([]*Site, 0, len(domains))
 	for _, d := range domains {
-		st, err := s.scan(s.db.QueryRow(`SELECT `+siteCols+` FROM sites WHERE domain = ?`, d))
+		st, err := s.records.findDomain(u, d)
 		if err != nil {
 			return nil, err
 		}
@@ -606,32 +528,11 @@ func (s *sites) remove(c fiber.Ctx) error {
 		}
 		flags[name] = flag == "true"
 	}
-	removal, err := s.deleteSite(c.Params("id"), flags["delete_files"], flags["delete_database"])
+	removal, err := s.deleteSite(actingUser(c), c.Params("id"), flags["delete_files"], flags["delete_database"])
 	if err != nil {
 		return err
 	}
 	return api.OK(c, removal)
-}
-
-func insertSite(ctx context.Context, tx *sql.Tx, st *Site) (int64, error) {
-	now := time.Now().Unix()
-	res, err := tx.ExecContext(ctx, `INSERT INTO sites (domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at, host_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(siteValues(st), now, now, st.hostID)...)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
-}
-
-func siteValues(st *Site) []any {
-	r, _ := json.Marshal(st.Redirects)
-	i, _ := json.Marshal(st.Ini)
-	sn, _ := json.Marshal(st.Snippets)
-	user := ""
-	if st.BasicAuth != nil {
-		user = st.BasicAuth.User
-	}
-	return []any{st.Domain, st.User, st.Dir, st.Status, st.PHPVersion, st.Root, string(r), user, st.authHash, st.Pool.PM, st.Pool.MaxChildren, string(i), st.SSL, st.Imported, st.Monitor, st.MonitorPath, string(sn), st.HTTPPort, st.HTTPSPort, st.AppType, st.AppOrigin}
 }
 
 func poolArgs(st *Site, php string) rpc.PoolArgs {

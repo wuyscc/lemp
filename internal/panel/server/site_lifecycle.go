@@ -4,16 +4,16 @@ import (
 	"context"
 	"errors"
 	"log"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/core/stack/db"
 	"meow/internal/panel/api"
+	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
 )
 
-func (s *sites) createSite(in siteReq) (*Site, error) {
+func (s *sites) createSite(u *auth.User, in siteReq) (*Site, error) {
 	st, err := s.build(in, nil)
 	if err != nil {
 		return nil, err
@@ -31,14 +31,14 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 		}
 		return nil, err
 	}
-	return (siteCreations{sites: s}).createDirect(st, in)
+	return (siteCreations{sites: s}).createDirect(u, st, in)
 }
 
 // updateSite saves in over the site; reenabled says the save turned a
 // disabled site back on, which writes a new vhost.
-func (s *sites) updateSite(id string, in siteReq) (st *Site, reenabled bool, err error) {
-	st, err = mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
-		prev, err := s.get(id)
+func (s *sites) updateSite(u *auth.User, id string, in siteReq) (st *Site, reenabled bool, err error) {
+	st, err = mutateSites(s.records, func(ctx context.Context) (*Site, error) {
+		prev, err := s.records.find(u, id)
 		if err != nil {
 			return nil, err
 		}
@@ -50,13 +50,13 @@ func (s *sites) updateSite(id string, in siteReq) (st *Site, reenabled bool, err
 		if err := s.saveSiteChange(ctx, prev, st); err != nil {
 			return nil, err
 		}
-		return s.get(id)
+		return s.records.find(u, id)
 	})
 	reenabled = reenabled && err == nil && st.Status == "active"
 	return st, reenabled, err
 }
 
-// setSiteHTTPS applies the latest settings while sites.mu is held.
+// setSiteHTTPS applies the latest settings while the site lock is held.
 func (s *sites) setSiteHTTPS(ctx context.Context, current *Site, enabled bool) error {
 	if current.SSL == enabled {
 		return nil
@@ -89,9 +89,7 @@ func (s *sites) saveSiteChange(ctx context.Context, prev, next *Site) error {
 	}
 	servingChanged := s.planTransition(plan, prev, next)
 	plan.do("update site record", func() error {
-		_, err := s.db.ExecContext(ctx, `UPDATE sites SET domain = ?, user = ?, dir = ?, status = ?, php_version = ?, root = ?, redirects = ?, auth_user = ?, auth_hash = ?,
-			pm = ?, max_children = ?, ini = ?, ssl = ?, imported = ?, monitor = ?, monitor_path = ?, snippets = ?, http_port = ?, https_port = ?, app_type = ?, app_origin = ?, updated_at = ? WHERE id = ?`, append(siteValues(next), time.Now().Unix(), prev.ID)...)
-		return siteRecordError(next.Domain, "update", servingChanged, err)
+		return siteRecordError(next.Domain, "update", servingChanged, s.records.update(ctx, prev.ID, next))
 	}, nil)
 	return plan.run()
 }
@@ -120,10 +118,10 @@ type siteRemoval struct {
 // deleteSite removes the site and, with deleteDatabase, then drops the
 // database created with it. A failed drop is a warning, never an error: the
 // objects stay on the Databases page.
-func (s *sites) deleteSite(id string, deleteFiles, deleteDatabase bool) (siteRemoval, error) {
-	return mutateResult(&s.mu, func(ctx context.Context) (siteRemoval, error) {
+func (s *sites) deleteSite(u *auth.User, id string, deleteFiles, deleteDatabase bool) (siteRemoval, error) {
+	return mutateSites(s.records, func(ctx context.Context) (siteRemoval, error) {
 		var removal siteRemoval
-		prev, err := s.get(id)
+		prev, err := s.records.find(u, id)
 		if err != nil {
 			return removal, err
 		}
@@ -144,7 +142,7 @@ func (s *sites) deleteSite(id string, deleteFiles, deleteDatabase bool) (siteRem
 			var result rpc.SiteRemoveResult
 			var err error
 			if deleteDatabase {
-				// Called with sites.mu held: the registry takes its own lock
+				// Called with the site lock held: the registry takes its own lock
 				// inside, in that order.
 				result, err = s.registry.removeSiteWithDatabase(ctx, remove)
 			} else {
@@ -167,7 +165,7 @@ func (s *sites) deleteSite(id string, deleteFiles, deleteDatabase bool) (siteRem
 // never redirect a retry to a replacement site with the same domain and
 // account name, so legacy rows are resolved and pinned before the removal is
 // sent. hostAbsent reports a site the host no longer has, which only a
-// removal that keeps the files can finish. The caller holds s.mu.
+// removal that keeps the files can finish. The caller holds the site lock.
 func (s *sites) pinRemovalIdentity(ctx context.Context, prev *Site, deleteFiles, deleteDatabase bool) (expectedID string, hostAbsent bool, err error) {
 	expectedID = prev.hostID
 	if prev.purgeID != "" {
@@ -190,11 +188,11 @@ func (s *sites) pinRemovalIdentity(ctx context.Context, prev *Site, deleteFiles,
 		}
 	}
 	if deleteFiles {
-		if _, err := s.db.ExecContext(ctx, "UPDATE sites SET purge_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
+		if err := s.records.setPurgeID(ctx, prev.ID, expectedID); err != nil {
 			return "", false, err
 		}
 	} else if expectedID != "" {
-		if _, err := s.db.ExecContext(ctx, "UPDATE sites SET host_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
+		if err := s.records.setHostID(ctx, prev.ID, expectedID); err != nil {
 			return "", false, err
 		}
 	}

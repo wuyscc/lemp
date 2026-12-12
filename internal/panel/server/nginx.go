@@ -147,7 +147,7 @@ func (n *nginxCfg) previewAny(c fiber.Ctx) error {
 // --- per-site snippets ---
 
 func (n *nginxCfg) siteList(c fiber.Ctx) error {
-	out, err := n.snip.list(c.Params("id"))
+	out, err := n.snip.list(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
@@ -172,7 +172,7 @@ func (n *nginxCfg) sitePreview(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	out, err := n.snip.preview(c.Params("id"), name, in.Vars)
+	out, err := n.snip.preview(actingUser(c), c.Params("id"), name, in.Vars)
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (n *nginxCfg) enable(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	out, err := n.snip.enable(c.Params("id"), name, in.Vars, in.Reset)
+	out, err := n.snip.enable(actingUser(c), c.Params("id"), name, in.Vars, in.Reset)
 	if err != nil {
 		return err
 	}
@@ -202,7 +202,7 @@ func (n *nginxCfg) disable(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	out, err := n.snip.disable(c.Params("id"), name, c.Query("reset") == "true")
+	out, err := n.snip.disable(actingUser(c), c.Params("id"), name, c.Query("reset") == "true")
 	if err != nil {
 		return err
 	}
@@ -212,7 +212,7 @@ func (n *nginxCfg) disable(c fiber.Ctx) error {
 // resetVhost renders the site's vhost from the template again, discarding
 // hand edits (the "reset to template" action).
 func (n *nginxCfg) resetVhost(c fiber.Ctx) error {
-	if err := n.snip.resetVhost(c.Params("id")); err != nil {
+	if err := n.snip.resetVhost(actingUser(c), c.Params("id")); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{"warning": "", "warning_message": ""})

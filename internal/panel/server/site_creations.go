@@ -11,6 +11,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/panel/api"
+	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -41,8 +42,8 @@ type appSiteStatus struct {
 	Error  string `json:"error,omitempty"`
 }
 
-func (r siteCreations) createDirect(st *Site, in siteReq) (*Site, error) {
-	return mutateResult(&r.sites.mu, func(ctx context.Context) (*Site, error) {
+func (r siteCreations) createDirect(u *auth.User, st *Site, in siteReq) (*Site, error) {
+	return mutateSites(r.sites.records, func(ctx context.Context) (*Site, error) {
 		attempt := siteCreation{domain: st.Domain, key: rand.Text()}
 		if in.LetsEncrypt != nil {
 			attempt.httpsEmail = in.LetsEncrypt.Email
@@ -59,7 +60,7 @@ func (r siteCreations) createDirect(st *Site, in siteReq) (*Site, error) {
 		if err != nil {
 			return nil, siteRecordError(st.Domain, "creation", true, err)
 		}
-		record, err := r.sites.get(strconv.FormatInt(id, 10))
+		record, err := r.sites.records.find(u, strconv.FormatInt(id, 10))
 		if err == nil {
 			record.Database = st.Database
 		}
@@ -120,14 +121,18 @@ func (r siteCreations) reserve(ctx context.Context, attempt siteCreation) (siteC
 	}
 	defer tx.Rollback()
 	app := attempt.jobID != ""
-	var blocked bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM sites WHERE domain = ?
-		UNION ALL SELECT 1 FROM app_site_creations WHERE domain = ? AND state = ?
-		UNION ALL SELECT 1 FROM site_creations WHERE domain = ? AND ?
-	)`, attempt.domain, attempt.domain, appCreationPending, attempt.domain, app).Scan(&blocked)
+	blocked, err := r.sites.records.taken(ctx, tx, attempt.domain)
 	if err != nil {
 		return siteCreation{}, err
+	}
+	if !blocked {
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM app_site_creations WHERE domain = ? AND state = ?
+			UNION ALL SELECT 1 FROM site_creations WHERE domain = ? AND ?
+		)`, attempt.domain, appCreationPending, attempt.domain, app).Scan(&blocked)
+		if err != nil {
+			return siteCreation{}, err
+		}
 	}
 	if blocked {
 		if app {
@@ -218,7 +223,7 @@ func (r siteCreations) complete(ctx context.Context, attempt siteCreation, st *S
 		}
 		toolJob = &attempt.jobID
 	}
-	id, err := insertSite(ctx, tx, st)
+	id, err := r.sites.records.insert(ctx, tx, st)
 	if err != nil {
 		return 0, err
 	}
@@ -247,12 +252,14 @@ func (r siteCreations) removeSiteRecord(ctx context.Context, st *Site) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM site_creations WHERE domain = (SELECT domain FROM sites WHERE id = ? AND domain = ?)`,
-		st.ID, st.Domain); err != nil {
+	removed, err := r.sites.records.remove(ctx, tx, st)
+	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sites WHERE id = ? AND domain = ?`, st.ID, st.Domain); err != nil {
-		return err
+	if removed {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM site_creations WHERE domain = ?`, st.Domain); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

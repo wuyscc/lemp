@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"meow/internal/panel/helper/rpc"
 )
 
 // TestEveryActionConstantIsDeclared derives the action list from the Action*
@@ -62,6 +65,87 @@ func TestEveryActionConstantIsDeclared(t *testing.T) {
 	for wire := range s.actions {
 		if !wires[wire] {
 			t.Errorf("declaration for %q, which is no rpc.Action* constant", wire)
+		}
+	}
+}
+
+// TestActionPolicyTable pins every action whose policy is not the default:
+// whether Handle takes its site lock, how it runs against s.mu, and the
+// deadline serveConn gives it. The values are written out so that dropping a
+// site lock, a mutex policy or a timeout from a declaration fails here. Every
+// action missing from the table must have the default policy: no site lock
+// in Handle, s.mu held, cfg.Timeout.
+func TestActionPolicyTable(t *testing.T) {
+	type policy struct {
+		siteLock bool
+		mutex    mutexPolicy
+		timeout  time.Duration
+	}
+	const (
+		def    = time.Minute                   // cfg.Timeout in newTestServer
+		acme   = 150*time.Second + time.Minute // cfg.ACMETimeout + cfg.Timeout
+		backup = 2 * time.Hour                 // cfg.BackupTimeout
+		pkg    = 4 * time.Minute               // repository metadata refresh
+	)
+	want := map[string]policy{
+		// Site-locked: Handle takes the site lifecycle lock, then s.mu.
+		rpc.ActionNginxWriteVhost:    {true, holdsMutex, def},
+		rpc.ActionNginxDeleteVhost:   {true, holdsMutex, def},
+		rpc.ActionNginxSnippetApply:  {true, holdsMutex, def},
+		rpc.ActionNginxSnippetRemove: {true, holdsMutex, def},
+		rpc.ActionSiteServing:        {true, holdsMutex, def},
+		rpc.ActionPHPWritePool:       {true, holdsMutex, def},
+		rpc.ActionPHPDeletePool:      {true, holdsMutex, def},
+		rpc.ActionCertIssue:          {true, holdsMutex, acme},
+		rpc.ActionCertRenew:          {true, holdsMutex, acme},
+		rpc.ActionCertUpload:         {true, holdsMutex, def},
+		rpc.ActionCertRemove:         {true, holdsMutex, def},
+		rpc.ActionCronWrite:          {true, holdsMutex, def},
+		rpc.ActionSiteCreate:         {true, holdsMutex, def},
+		rpc.ActionSiteRemove:         {true, holdsMutex, def},
+		rpc.ActionSiteDatabase:       {true, holdsMutex, def},
+
+		// Long-running backups: no s.mu, the backup budget.
+		rpc.ActionBackupRun:     {false, longRunning, backup},
+		rpc.ActionBackupRestore: {false, longRunning, backup},
+		rpc.ActionBackupPush:    {false, longRunning, backup},
+		rpc.ActionBackupPull:    {false, longRunning, backup},
+
+		// Network-only: no s.mu.
+		rpc.ActionPackageStatus:      {false, networkOnly, def},
+		rpc.ActionPackageCheck:       {false, networkOnly, pkg},
+		rpc.ActionPackageSystem:      {false, networkOnly, def},
+		rpc.ActionPackageSystemCheck: {false, networkOnly, pkg},
+		rpc.ActionPHPPackages:        {false, networkOnly, def},
+		rpc.ActionPHPLegacy:          {false, networkOnly, def},
+		rpc.ActionBackupRemoteList:   {false, networkOnly, def},
+		rpc.ActionBackupRemoteDelete: {false, networkOnly, def},
+		rpc.ActionBackupTargetTest:   {false, networkOnly, def},
+		rpc.ActionCertGet:            {false, networkOnly, def},
+		rpc.ActionSiteWWW:            {false, networkOnly, def},
+		rpc.ActionSiteLinkedDatabase: {false, networkOnly, def},
+		rpc.ActionToolsRun:           {false, networkOnly, def},
+		rpc.ActionToolsStatus:        {false, networkOnly, def},
+		rpc.ActionToolsList:          {false, networkOnly, def},
+	}
+	s, _ := newTestServer(t) // Timeout 60s, ACMETimeout 150s, BackupTimeout 2h
+	for action := range want {
+		if _, ok := s.actions[action]; !ok {
+			t.Errorf("table lists %q, which has no declaration", action)
+		}
+	}
+	for action, d := range s.actions {
+		w, listed := want[action]
+		if !listed {
+			w = policy{false, holdsMutex, def}
+		}
+		got := policy{d.site == takesSiteLock, d.mutex, s.timeout(action)}
+		if got != w {
+			what := "the table"
+			if !listed {
+				what = "the default (not in the table)"
+			}
+			t.Errorf("%s: policy %+v, want %s %+v", action, got, what, w)
 		}
 	}
 }

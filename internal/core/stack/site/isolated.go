@@ -3,6 +3,7 @@
 package site
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"strings"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/secrets"
+	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/siteschedule"
 	"meow/internal/core/sys"
@@ -505,40 +508,113 @@ type Retirement struct {
 	DeleteFiles bool
 	Panel       bool // the panel must be allowed to delete the vhost
 	Adopted     bool // the panel record owns an installer vhost
+	// DeleteDatabase drops the database and account created with the site
+	// once the site is retired. Only ledger-owned objects are dropped.
+	DeleteDatabase bool
+}
+
+// Retired reports the database part of a retirement. The site is removed
+// whatever it says.
+type Retired struct {
+	// Database is the database and account that were dropped (no password).
+	Database *db.Provisioned
+	// DatabaseKept is why the drop failed; the objects stay in place.
+	DatabaseKept *DatabaseKeptError
+}
+
+// DatabaseKeptError is a database drop that failed after the site was
+// removed. The removal stands; the database and account remain.
+type DatabaseKeptError struct {
+	Domain, Name, User string // Name and User are empty when the lookup failed
+	Err                error
+}
+
+func (e *DatabaseKeptError) Error() string {
+	if e.Name == "" {
+		return fmt.Sprintf("%s is removed, but its database was not dropped: %v", e.Domain, e.Err)
+	}
+	return fmt.Sprintf("%s is removed, but database %s and user %s were not dropped: %v", e.Domain, e.Name, e.User, e.Err)
+}
+
+func (e *DatabaseKeptError) Unwrap() error { return e.Err }
+
+// DatabaseCreation is the creation identity a site's database credentials
+// are saved under: the panel's creation key, or the registry entry ID for a
+// site the CLI created.
+func DatabaseCreation(e isolation.Entry) string { return cmp.Or(e.CreationKey, e.ID) }
+
+// LinkedDatabase returns the database and account created with the site,
+// without the password. ok is false when the site has none.
+func LinkedDatabase(store *secrets.Store, e isolation.Entry) (db.Provisioned, bool, error) {
+	if store == nil {
+		return db.Provisioned{}, false, nil
+	}
+	p, ok, err := db.ReadSiteCredentials(store, e.Domain, DatabaseCreation(e))
+	p.Pass = ""
+	return p, ok, err
 }
 
 var ErrSiteIdentityChanged = errors.New("site identity has changed")
 
 // Retire removes serving state and then retires the account. A missing
 // registry entry acknowledges a retry after a successful host removal.
-func (m *Manager) Retire(ctx context.Context, domain string, opts Retirement) error {
+func (m *Manager) Retire(ctx context.Context, domain string, opts Retirement) (Retired, error) {
 	reg := isolation.RegistryAt(m.State.Root)
 	if _, ok, err := reg.Get(domain); err != nil || !ok {
-		return err
+		return Retired{}, err
 	}
 	lockCtx, unlock, err := isolation.LockLifecycle(ctx, m.State.Root, domain)
 	if err != nil {
-		return err
+		return Retired{}, err
 	}
 	defer unlock()
 	ctx = lockCtx
 	entry, ok, err := reg.Get(domain)
 	if err != nil || !ok {
-		return err
+		return Retired{}, err
 	}
 	if opts.CreationKey != "" && entry.CreationKey != opts.CreationKey {
-		return nil
+		return Retired{}, nil
 	}
 	if opts.HostID != "" && entry.ID != opts.HostID ||
 		opts.Panel && opts.HostID == "" && opts.User != entry.User {
-		return ErrSiteIdentityChanged
+		return Retired{}, ErrSiteIdentityChanged
 	}
 	return m.retire(ctx, entry, opts)
 }
 
-// remove takes out everything that names the site's user and only then
+// retire retires the site and then, when asked, drops its database: a
+// failed drop never undoes the removal.
+func (m *Manager) retire(ctx context.Context, e isolation.Entry, opts Retirement) (Retired, error) {
+	if err := m.retireSite(ctx, e, opts); err != nil || !opts.DeleteDatabase {
+		return Retired{}, err
+	}
+	return m.dropDatabase(ctx, e), nil
+}
+
+// dropDatabase drops the database and account created with the site, under
+// the site database lock that DropSite takes.
+func (m *Manager) dropDatabase(ctx context.Context, e isolation.Entry) Retired {
+	kept := &DatabaseKeptError{Domain: e.Domain}
+	if m.DB == nil {
+		kept.Err = errors.New("no database server is configured")
+		return Retired{DatabaseKept: kept}
+	}
+	p, ok, err := m.DB.DropSite(ctx, e.Domain, DatabaseCreation(e))
+	switch {
+	case err != nil:
+		kept.Name, kept.User, kept.Err = p.Name, p.User, err
+		return Retired{DatabaseKept: kept}
+	case !ok:
+		return Retired{}
+	}
+	p.Pass = ""
+	return Retired{Database: &p}
+}
+
+// retireSite takes out everything that names the site's user and only then
 // the account: a PHP pool of a missing user stops every site on its version.
-func (m *Manager) retire(ctx context.Context, e isolation.Entry, opts Retirement) error {
+func (m *Manager) retireSite(ctx context.Context, e isolation.Entry, opts Retirement) error {
 	purge := opts.DeleteFiles
 	if purge {
 		if err := isolation.CheckPurge(m.State.Root, e.Domain); err != nil {

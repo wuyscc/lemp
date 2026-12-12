@@ -83,26 +83,33 @@ changes first.`,
 		}),
 	}
 
-	var deleteFiles bool
+	var deleteFiles, deleteDB bool
 	remove := &cobra.Command{
 		Use:   "remove DOMAIN",
 		Short: "remove a site and its nginx vhost",
 		Long: `Remove the nginx vhost, PHP-FPM pool and system user of DOMAIN after you
-confirm. The site folder stays on disk unless you pass --delete-files. Run it
-with sudo.`,
+confirm. The site folder stays on disk unless you pass --delete-files. The
+database created with the site stays too unless you pass --delete-db, which
+drops it and its user once the site is removed; if that drop fails, the site
+stays removed and the database is left for 'meow db'. Run it with sudo.`,
 		Example: `  meow site remove example.com
-  meow site remove example.com --delete-files`,
+  meow site remove example.com --delete-files
+  meow site remove example.com --delete-files --delete-db`,
 		Args: cobra.ExactArgs(1),
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			if _, err := e.loadInstalled(); err != nil {
 				return err
 			}
 			return e.stack.Site().Remove(e.ctx, args[0], site.RemoveOptions{
-				DeleteFiles: deleteFiles,
+				DeleteFiles:    deleteFiles,
+				DeleteDatabase: deleteDB,
 				Confirm: func(d string) (bool, error) {
 					prompt := fmt.Sprintf("Remove site %s and keep its files?", d)
 					if deleteFiles {
 						prompt = fmt.Sprintf("Remove site %s and permanently delete /meow/%s?", d, d)
+					}
+					if deleteDB {
+						prompt = strings.TrimSuffix(prompt, "?") + ", and drop its database?"
 					}
 					return e.prompter.AskYN("REMOVE", prompt, false)
 				},
@@ -111,6 +118,7 @@ with sudo.`,
 	}
 
 	remove.Flags().BoolVar(&deleteFiles, "delete-files", false, "permanently delete the site folder")
+	remove.Flags().BoolVar(&deleteDB, "delete-db", false, "also drop the database and user created with the site")
 	fix := &cobra.Command{
 		Use:   "fix [DOMAIN]",
 		Short: "reset owner and permissions of one site or all sites",

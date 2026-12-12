@@ -253,7 +253,7 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	err = s.siteManager(inventory.versions).Retire(ctx, a.Domain, opts)
+	_, err = s.siteManager(inventory.versions).Retire(ctx, a.Domain, opts)
 	switch {
 	case err == nil:
 		return struct{}{}, nil

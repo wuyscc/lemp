@@ -113,9 +113,11 @@ type Distro interface {
 	SELinuxPath(ctx context.Context, dir, typ string) error
 }
 
-// DBProvisioner provisions a per-site database and user.
+// DBProvisioner provisions a per-site database and user, and drops them
+// again when the site is removed with its database.
 type DBProvisioner interface {
 	Provision(ctx context.Context, domain string, options ...db.SiteOptions) (db.Provisioned, error)
+	DropSite(ctx context.Context, domain, creation string) (db.Provisioned, bool, error)
 }
 
 // Site describes a provisioned site passed to AppHook and returned in AddResult.
@@ -163,7 +165,10 @@ type Entry struct {
 type RemoveOptions struct {
 	Yes         bool
 	DeleteFiles bool
-	Confirm     func(domain string) (bool, error)
+	// DeleteDatabase also drops the database and account created with the
+	// site, after the site is removed.
+	DeleteDatabase bool
+	Confirm        func(domain string) (bool, error)
 }
 
 // FixOptions configures Manager.Fix.
@@ -491,6 +496,9 @@ func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions)
 	if opts.DeleteFiles {
 		what += " and " + filepath.Join(isolation.Home(m.State.Root), d)
 	}
+	if opts.DeleteDatabase {
+		what += " and drop its database"
+	}
 	if m.drySkip(what) {
 		return nil
 	}
@@ -507,7 +515,19 @@ func (m *Manager) Remove(ctx context.Context, domain string, opts RemoveOptions)
 	if !ok || current.ID != iso.ID {
 		return errors.New("site changed while awaiting confirmation")
 	}
-	return m.retire(ctx, current, Retirement{DeleteFiles: opts.DeleteFiles})
+	retired, err := m.retire(ctx, current, Retirement{DeleteFiles: opts.DeleteFiles, DeleteDatabase: opts.DeleteDatabase})
+	if err != nil || !opts.DeleteDatabase {
+		return err
+	}
+	switch {
+	case retired.DatabaseKept != nil:
+		return retired.DatabaseKept
+	case retired.Database != nil:
+		m.ok(fmt.Sprintf("Dropped database %s and user %s", retired.Database.Name, retired.Database.User))
+	default:
+		m.info("%s had no database created with it; nothing to drop", d)
+	}
+	return nil
 }
 
 // Fix re-applies ownership, permissions, and SELinux labels on domain (or all

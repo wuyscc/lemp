@@ -51,6 +51,10 @@ func (fakeDB) Provision(_ context.Context, name string, _ ...db.SiteOptions) (db
 	return db.Provisioned{Name: short, User: short, Pass: "secretpw"}, nil
 }
 
+func (fakeDB) DropSite(context.Context, string, string) (db.Provisioned, bool, error) {
+	return db.Provisioned{}, false, nil
+}
+
 type fakeHTTP struct {
 	routes map[string][]byte
 }

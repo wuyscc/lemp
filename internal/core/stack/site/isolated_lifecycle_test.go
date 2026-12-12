@@ -11,6 +11,7 @@ import (
 
 	"meow/internal/core/isolation"
 	"meow/internal/core/resolver"
+	"meow/internal/core/stack/db"
 	"meow/internal/core/sys"
 )
 
@@ -459,7 +460,7 @@ func TestReleaseRemovesPanelCronAndWorksWithoutVhost(t *testing.T) {
 	panelCron := filepath.Join(te.tmp, "etc/cron.d/lemp-a_example_com")
 	writeTestFile(t, panelCron, "* * * * * "+e.User+" /usr/bin/php\n")
 
-	if err := te.mgr.Retire(context.Background(), isoDomain, Retirement{}); err != nil {
+	if _, err := te.mgr.Retire(context.Background(), isoDomain, Retirement{}); err != nil {
 		t.Fatalf("Release: %v", err)
 	}
 	assertGone(t, te.rotateFile(), panelCron)
@@ -469,7 +470,7 @@ func TestReleaseRemovesPanelCronAndWorksWithoutVhost(t *testing.T) {
 	if _, ok, err := isolation.RegistryAt(te.tmp).Get(isoDomain); err != nil || ok {
 		t.Errorf("registry entry still exists: ok=%v err=%v", ok, err)
 	}
-	if err := te.mgr.Retire(context.Background(), "unknown.example.com", Retirement{}); err != nil {
+	if _, err := te.mgr.Retire(context.Background(), "unknown.example.com", Retirement{}); err != nil {
 		t.Errorf("Release unknown domain: %v", err)
 	}
 }
@@ -519,5 +520,90 @@ func TestAddNamesWWWOnlyWhenItResolves(t *testing.T) {
 				t.Fatalf("server_name %v, want www=%v", v.Names, tc.want)
 			}
 		})
+	}
+}
+
+func TestRemoveWithDatabaseDropsItAfterTheSite(t *testing.T) {
+	te, _, _ := addIsolatedSite(t, AddOptions{})
+	entry, _, _ := isolation.RegistryAt(te.tmp).Get(isoDomain)
+	database := &fakeDB{}
+	te.mgr.DB = database
+
+	if err := te.mgr.Remove(context.Background(), isoDomain, RemoveOptions{Yes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(database.dropped) != 0 {
+		t.Fatalf("dropped without the option: %q", database.dropped)
+	}
+
+	te, _, _ = addIsolatedSite(t, AddOptions{})
+	entry, _, _ = isolation.RegistryAt(te.tmp).Get(isoDomain)
+	te.mgr.DB = database
+	if err := te.mgr.Remove(context.Background(), isoDomain, RemoveOptions{Yes: true, DeleteDatabase: true}); err != nil {
+		t.Fatal(err)
+	}
+	// A CLI site's credentials are saved under its registry entry ID.
+	if want := []string{isoDomain + "/" + entry.ID}; !slices.Equal(database.dropped, want) {
+		t.Errorf("dropped %q, want %q", database.dropped, want)
+	}
+	if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok {
+		t.Error("site still registered")
+	}
+	if !strings.Contains(te.out.String(), "Dropped database shop_db and user shop_user") {
+		t.Errorf("output lacks the drop:\n%s", te.out.String())
+	}
+}
+
+func TestRemoveKeepsTheSiteRemovedWhenTheDatabaseDropFails(t *testing.T) {
+	te, acc, _ := addIsolatedSite(t, AddOptions{})
+	te.mgr.DB = &fakeDB{dropErr: db.ErrNotManaged}
+	err := te.mgr.Remove(context.Background(), isoDomain, RemoveOptions{Yes: true, DeleteDatabase: true})
+	var kept *DatabaseKeptError
+	if !errors.As(err, &kept) || kept.Name != "shop_db" || kept.User != "shop_user" || !errors.Is(err, db.ErrNotManaged) {
+		t.Fatalf("Remove = %v", err)
+	}
+	if _, ok, _ := isolation.RegistryAt(te.tmp).Get(isoDomain); ok || len(acc.uids) != 0 {
+		t.Error("a failed drop undid the removal")
+	}
+}
+
+func TestRetireWithDatabaseUsesThePanelCreationKey(t *testing.T) {
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	e, _, _, err := te.mgr.PrepareForCreation(context.Background(), isoDomain, "", "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := &fakeDB{}
+	te.mgr.DB = database
+
+	retired, err := te.mgr.Retire(context.Background(), isoDomain, Retirement{DeleteDatabase: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retired.Database == nil || *retired.Database != (db.Provisioned{Name: "shop_db", User: "shop_user"}) || retired.DatabaseKept != nil {
+		t.Errorf("retired = %+v", retired)
+	}
+	if want := []string{isoDomain + "/" + e.CreationKey}; !slices.Equal(database.dropped, want) {
+		t.Errorf("dropped %q, want %q", database.dropped, want)
+	}
+}
+
+func TestRetireWithoutADatabaseReportsNone(t *testing.T) {
+	te, _, _ := addIsolatedSite(t, AddOptions{})
+	te.mgr.DB = &fakeDB{missing: true}
+	retired, err := te.mgr.Retire(context.Background(), isoDomain, Retirement{DeleteDatabase: true})
+	if err != nil || retired.Database != nil || retired.DatabaseKept != nil {
+		t.Fatalf("Retire = %+v, %v", retired, err)
+	}
+}
+
+func TestRetireDoesNotDropWhenTheSiteStays(t *testing.T) {
+	te, _, _ := addIsolatedSite(t, AddOptions{})
+	database := &fakeDB{}
+	te.mgr.DB = database
+	_, err := te.mgr.Retire(context.Background(), isoDomain, Retirement{HostID: "0123456789abcdef", DeleteDatabase: true})
+	if !errors.Is(err, ErrSiteIdentityChanged) || len(database.dropped) != 0 {
+		t.Fatalf("Retire = %v, dropped %q", err, database.dropped)
 	}
 }

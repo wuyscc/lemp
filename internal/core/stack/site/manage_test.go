@@ -62,6 +62,19 @@ func (s *fakeSvc) Restart(_ context.Context, svc string) error {
 type fakeDB struct {
 	calls []string
 	opts  db.SiteOptions
+	// dropped records DropSite calls as domain/creation; dropErr fails them
+	// and missing reports no database.
+	dropped []string
+	dropErr error
+	missing bool
+}
+
+func (f *fakeDB) DropSite(_ context.Context, domain, creation string) (db.Provisioned, bool, error) {
+	f.dropped = append(f.dropped, domain+"/"+creation)
+	if f.missing {
+		return db.Provisioned{}, false, nil
+	}
+	return db.Provisioned{Name: "shop_db", User: "shop_user"}, true, f.dropErr
 }
 
 func (f *fakeDB) Provision(_ context.Context, name string, options ...db.SiteOptions) (db.Provisioned, error) {

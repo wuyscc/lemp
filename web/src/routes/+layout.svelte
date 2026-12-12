@@ -4,10 +4,11 @@
 	import { ModeWatcher, userPrefersMode, setMode } from 'mode-watcher';
 	import { navigating, page } from '$app/state';
 	import { goto, invalidateAll } from '$app/navigation';
-	import { Menu, Sun, Moon, Monitor, LogOut, Palette, Search, UserRound, Plus, PanelLeftClose, PanelLeftOpen } from '@lucide/svelte';
+	import { Menu, Sun, Moon, Monitor, LogOut, Palette, Search, Shield, UserRound, Plus, PanelLeftClose, PanelLeftOpen } from '@lucide/svelte';
 	import { Tooltip } from 'bits-ui';
 	import { readPreference, writePreference } from '#lib/preferences.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import Kbd from '#lib/components/Kbd.svelte';
 	import CommandPalette from '#lib/components/CommandPalette.svelte';
 	import ReleaseStatus from './ReleaseStatus.svelte';
 	import MeowLogo from '#lib/components/MeowLogo.svelte';
@@ -47,6 +48,7 @@
 		await invalidateAll();
 		await goto('/login');
 	}
+	const initial = $derived((data.user?.username ?? '?').trim().charAt(0) || '?');
 	const modes = [
 		['light', Sun],
 		['dark', Moon],
@@ -124,8 +126,8 @@
 		</a>
 		<ReleaseStatus />
 		<div class="ml-auto flex items-center gap-1 sm:gap-2">
-			<button class={cell} aria-label="Search" type="button" onclick={() => (searchOpen = true)}>
-				<Search class="size-4" /><span class="hidden sm:inline">Search</span>
+			<button class={cell} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" type="button" onclick={() => (searchOpen = true)}>
+				<Search class="size-4" /><span class="hidden sm:inline">Search</span><Kbd keys="mod+k" class="ml-1 hidden md:inline-flex" />
 			</button>
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger class="inline-flex min-h-9 items-center gap-1.5 bg-primary px-2.5 text-sm font-medium text-primary-foreground hover:opacity-90" aria-label="Add">
@@ -157,12 +159,22 @@
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 				<DropdownMenu.Root>
-					<DropdownMenu.Trigger class={cell} aria-label="Account"><UserRound class="size-4" /></DropdownMenu.Trigger>
-					<DropdownMenu.Content align="end" class="w-44">
-						<DropdownMenu.Label class="truncate" title={data.user.username}>{data.user.username}</DropdownMenu.Label>
+					<DropdownMenu.Trigger class={cell} aria-label="Account menu">
+						<span class="inline-flex size-6 items-center justify-center bg-primary font-mono text-xs font-semibold uppercase text-primary-foreground" aria-hidden="true">{initial}</span>
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" class="w-56">
+						<div class="flex items-center gap-2.5 px-2 py-2">
+							<span class="inline-flex size-8 shrink-0 items-center justify-center bg-primary font-mono text-sm font-semibold uppercase text-primary-foreground" aria-hidden="true">{initial}</span>
+							<div class="min-w-0">
+								<p class="truncate text-sm font-medium" title={data.user.username}>{data.user.username}</p>
+								<p class="text-xs text-muted-foreground">Signed in</p>
+							</div>
+						</div>
 						<DropdownMenu.Separator />
-						<DropdownMenu.Item onSelect={() => goto('/password')}>Account settings</DropdownMenu.Item>
-						<DropdownMenu.Item onSelect={logout}><LogOut class="size-4" />Log out</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => goto('/password')}><UserRound class="size-4" />Account settings</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => goto('/security')}><Shield class="size-4" />Security</DropdownMenu.Item>
+						<DropdownMenu.Separator />
+						<DropdownMenu.Item variant="destructive" onSelect={logout}><LogOut class="size-4" />Log out</DropdownMenu.Item>
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 			</div>
@@ -179,9 +191,9 @@
 			</div>
 			<div class="border-t p-1.5">
 				<button type="button" class="{cell} w-full {collapsed ? 'justify-center' : ''} focus-visible:outline-2 focus-visible:outline-ring"
-					aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+					aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand' : undefined}
 					aria-controls="desktop-sidebar" aria-expanded={!collapsed} onclick={toggleSidebar}>
-					{#if collapsed}<PanelLeftOpen class="size-4" />{:else}<PanelLeftClose class="size-4" />Collapse sidebar{/if}
+					{#if collapsed}<PanelLeftOpen class="size-4" />{:else}<PanelLeftClose class="size-4" />Collapse{/if}
 				</button>
 			</div>
 		</aside>

@@ -81,3 +81,12 @@ func validAppOrigin(v, domain string) bool {
 	port, err := strconv.Atoi(u.Port())
 	return err == nil && port > 0 && port <= 65535 && v == u.Scheme+"://"+domain+":"+strconv.Itoa(port)
 }
+
+// checkDomain answers the invalid-args error every domain-taking action gives
+// for a domain rpc.ValidDomain rejects.
+func checkDomain(domain string) error {
+	if !rpc.ValidDomain(domain) {
+		return errf(rpc.CodeInvalidArgs, "invalid domain")
+	}
+	return nil
+}

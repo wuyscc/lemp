@@ -407,12 +407,11 @@ func (s *Server) serveConn(c net.Conn) {
 	}
 	// Only action, result and the (validated) domain are logged: never
 	// args, which may carry passwords or private keys.
-	var d rpc.DomainArgs
-	json.Unmarshal(req.Args, &d)
-	if !rpc.ValidDomain(d.Domain) {
-		d.Domain = "-"
+	domain, ok := requestDomain(req.Args)
+	if !ok {
+		domain = "-"
 	}
-	log.Printf("helper: uid=%d action=%q domain=%s result=%s", uid, req.Action, d.Domain, code)
+	log.Printf("helper: uid=%d action=%q domain=%s result=%s", uid, req.Action, domain, code)
 	reply(resp)
 }
 
@@ -488,11 +487,20 @@ func (s *Server) lockSite(ctx context.Context, raw json.RawMessage) (context.Con
 // the domain when the args carry a valid one. Other args are never recorded.
 func requestOp(req rpc.Request) string {
 	op := "panel: " + req.Action
-	var d rpc.DomainArgs
-	if json.Unmarshal(req.Args, &d) == nil && rpc.ValidDomain(d.Domain) {
-		op += " " + d.Domain
+	if domain, ok := requestDomain(req.Args); ok {
+		op += " " + domain
 	}
 	return op
+}
+
+// requestDomain returns the valid domain in a request's args, if any. Callers
+// use it for logging and lock naming; it never fails a request.
+func requestDomain(raw json.RawMessage) (string, bool) {
+	var d rpc.DomainArgs
+	if json.Unmarshal(raw, &d) != nil || !rpc.ValidDomain(d.Domain) {
+		return "", false
+	}
+	return d.Domain, true
 }
 
 // decodeArgs strictly decodes exactly one JSON object into T.

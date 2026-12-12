@@ -63,8 +63,8 @@ type snippetPlan struct {
 }
 
 func (s *Server) planSnippet(a rpc.NginxSnippetArgs) (*snippetPlan, error) {
-	if !rpc.ValidDomain(a.Domain) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+	if err := checkDomain(a.Domain); err != nil {
+		return nil, err
 	}
 	if _, ok := snippets.Lookup(a.Name); !ok {
 		return nil, errf(rpc.CodeInvalidArgs, "unknown snippet")
@@ -174,8 +174,8 @@ func (s *Server) nginxSnippetRemove(ctx context.Context, raw json.RawMessage) (a
 	if err != nil {
 		return nil, err
 	}
-	if !rpc.ValidDomain(a.Domain) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+	if err := checkDomain(a.Domain); err != nil {
+		return nil, err
 	}
 	sn, ok := snippets.Lookup(a.Name)
 	if !ok {

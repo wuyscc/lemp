@@ -16,8 +16,8 @@ import (
 const CronDir = siteschedule.Dir
 
 func (s *Server) checkCron(a rpc.CronWriteArgs) error {
-	if !rpc.ValidDomain(a.Domain) {
-		return errf(rpc.CodeInvalidArgs, "invalid domain")
+	if err := checkDomain(a.Domain); err != nil {
+		return err
 	}
 	if a.HostID != "" && !isolation.ValidID(a.HostID) {
 		return errf(rpc.CodeInvalidArgs, "invalid site identity")

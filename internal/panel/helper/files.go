@@ -59,8 +59,8 @@ func mapFSErr(err error) error {
 
 // openSite opens /meow/<domain>/public_html as a jail and returns the site's registry entry.
 func (s *Server) openSite(domain string) (*os.Root, isolation.Entry, error) {
-	if !rpc.ValidDomain(domain) {
-		return nil, isolation.Entry{}, errf(rpc.CodeInvalidArgs, "invalid domain")
+	if err := checkDomain(domain); err != nil {
+		return nil, isolation.Entry{}, err
 	}
 	e, _, err := s.registeredSite(domain)
 	if err != nil {

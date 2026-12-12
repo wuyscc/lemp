@@ -21,6 +21,7 @@ import (
 	"meow/internal/core/isolation"
 	"meow/internal/core/stack/certbot"
 	"meow/internal/core/stack/site"
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/core/wwwalias"
@@ -268,8 +269,6 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 		if err := os.MkdirAll(webroot, 0o755); err != nil {
 			return nil, errf(rpc.CodeIO, err.Error())
 		}
-		args = []string{"certonly", "--webroot", "-w", webroot, "--cert-name", domain, "-d", domain, "--non-interactive",
-			"--agree-tos", "--keep-until-expiring", "--config-dir", s.cfg.LEDir}
 		vhost, _, err := s.existing(domain)
 		if err != nil {
 			return nil, err
@@ -279,26 +278,19 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 		if req.NeedsDNS() {
 			req.DNS = s.resolver().Lookup(ctx, alias).Status
 		}
-		switch d := wwwalias.Decide(req); {
-		case d.Drop:
+		d := wwwalias.Decide(req)
+		if d.Drop {
 			if err := s.dropVhostName(ctx, domain, alias); err != nil {
 				return nil, err
 			}
 			wwwSkipped = d.Notice == wwwalias.LeftOut
-		case d.Serve:
-			args = append(args, "-d", alias)
-			if ok && !certificateCovers(info, alias) {
-				args = append(args, "--expand")
-			}
 		}
-		if email == "" {
-			email = s.stateEmail()
-		}
-		if email != "" {
-			args = append(args, "-m", email)
-		} else {
-			args = append(args, "--register-unsafely-without-email")
-		}
+		args = certbot.Webroot{Dir: webroot, ConfigDir: s.cfg.LEDir}.Args(certbot.Plan{
+			Domain: domain,
+			WWW:    d.Serve,
+			Expand: d.Serve && ok && !certificateCovers(info, alias),
+			Email:  certbot.DefaultEmail(email, s.stateEmail()),
+		})
 	}
 	if err := s.ensureReloadHook(); err != nil {
 		log.Printf("helper: certbot reload hook: %v", err)
@@ -378,16 +370,7 @@ func (s *Server) stateEmail() string {
 	if s.cfg.StateFile == "" {
 		return ""
 	}
-	b, err := os.ReadFile(s.cfg.StateFile)
-	if err != nil {
-		return ""
-	}
-	email := ""
-	for _, l := range strings.Split(string(b), "\n") {
-		if v, ok := strings.CutPrefix(l, "acme_email="); ok {
-			email = strings.TrimSpace(v)
-		}
-	}
+	email := strings.TrimSpace(state.ReadKey(s.cfg.StateFile, "acme_email"))
 	if !rpc.ValidEmail(email) {
 		return ""
 	}

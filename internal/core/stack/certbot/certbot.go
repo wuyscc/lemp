@@ -175,13 +175,7 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 		return fmt.Errorf("No site %s. Create it first: meow site add %s", domain, domain)
 	}
 
-	email := opts.Email
-	if email == "" {
-		email = m.Email
-	}
-	if email == "" {
-		email = m.State.Get("acme_email")
-	}
+	email := DefaultEmail(opts.Email, m.Email, m.State.Get("acme_email"))
 	if !u.DryRun() {
 		if opts.Email == "" && m.Prompter != nil {
 			ans, err := m.Prompter.Ask("SSL_EMAIL", "ACME contact email for Let's Encrypt", email)
@@ -200,14 +194,7 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 		emailArg = "you@example.com"
 	}
 	www := m.includeWWW(ctx, u, conf, domain, opts.WWW)
-	args := []string{"--nginx", "-d", domain}
-	if www {
-		args = append(args, "-d", "www."+domain)
-	}
-	args = append(args, "--redirect", "--non-interactive", "--agree-tos", "-m", emailArg)
-	if m.Staging {
-		args = append(args, "--staging")
-	}
+	args := NginxPlugin{Staging: m.Staging}.Args(Plan{Domain: domain, WWW: www, Email: emailArg})
 
 	u.Title("HTTPS for " + domain)
 

@@ -28,7 +28,7 @@ func TestPendingAppRecordsKeepChoicesWithoutPassword(t *testing.T) {
 	}
 	env := cliEnv{getenv: func(key string) string { return settings[key] }, ui: ui.New(ui.Options{Out: &bytes.Buffer{}})}
 	env.prompter = &ui.Prompter{UI: env.ui, Getenv: env.getenv}
-	plan, err := env.prepareInstallExtras([]string{"wp", "laravel"}, "mariadb", false, panelDNSReview{})
+	plan, err := env.prepareInstallExtras([]string{"wp", "laravel"}, nil, "mariadb", false, panelDNSReview{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestPendingAppRecordsKeepChoicesWithoutPassword(t *testing.T) {
 	}
 }
 
-func TestResumePresetsKeepEnvChoices(t *testing.T) {
+func TestResumeAnswersKeepEnvChoices(t *testing.T) {
 	scheduler := true
 	apps := []state.PendingApp{
 		{Name: "wp", Domain: "blog.example.com", WordPress: &state.PendingWordPress{Core: true, AdminUser: "recorded", AdminEmail: "recorded@example.com", Title: "Recorded"}},
@@ -83,9 +83,7 @@ func TestResumePresetsKeepEnvChoices(t *testing.T) {
 	}
 	env := cliEnv{getenv: func(key string) string { return settings[key] }, ui: ui.New(ui.Options{Out: &bytes.Buffer{}})}
 	env.prompter = &ui.Prompter{UI: env.ui, Getenv: env.getenv}
-	restore := env.withPresets(env.resumePresets(apps))
-	plan, err := env.prepareInstallExtras([]string{"wp", "laravel"}, "mariadb", false, panelDNSReview{})
-	restore()
+	plan, err := env.prepareInstallExtras([]string{"wp", "laravel"}, apps, "mariadb", false, panelDNSReview{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,9 +98,7 @@ func TestResumePresetsKeepEnvChoices(t *testing.T) {
 
 	// With nothing in the env, the recorded choices answer.
 	settings = map[string]string{}
-	restore = env.withPresets(env.resumePresets(apps))
-	plan, err = env.prepareInstallExtras([]string{"wp", "laravel"}, "mariadb", false, panelDNSReview{})
-	restore()
+	plan, err = env.prepareInstallExtras([]string{"wp", "laravel"}, apps, "mariadb", false, panelDNSReview{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,9 +109,7 @@ func TestResumePresetsKeepEnvChoices(t *testing.T) {
 	// Declining the admin account in the env beats a recorded yes.
 	settings = map[string]string{"MEOW_WP_CORE": "n"}
 	apps[0].WordPress = &state.PendingWordPress{Core: true, AdminUser: "recorded"}
-	restore = env.withPresets(env.resumePresets(apps))
-	plan, err = env.prepareInstallExtras([]string{"wp"}, "mariadb", false, panelDNSReview{})
-	restore()
+	plan, err = env.prepareInstallExtras([]string{"wp"}, apps, "mariadb", false, panelDNSReview{})
 	if err != nil || plan[0].wordPressAdmin != nil {
 		t.Fatalf("WordPress admin = %+v, %v; want the env decline", plan[0].wordPressAdmin, err)
 	}

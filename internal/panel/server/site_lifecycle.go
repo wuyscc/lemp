@@ -127,36 +127,9 @@ func (s *sites) deleteSite(id string, deleteFiles, deleteDatabase bool) (siteRem
 		if err != nil {
 			return removal, err
 		}
-		expectedID := prev.hostID
-		hostAbsent := false
-		if prev.purgeID != "" {
-			if !deleteFiles {
-				return removal, api.Err(fiber.StatusConflict, "purge_pending", "File deletion is pending. Select permanently delete site folder to retry.")
-			}
-			expectedID = prev.purgeID
-		} else if deleteFiles || expectedID == "" && (prev.User != "" || deleteDatabase) {
-			// Resolve and pin the identity of legacy panel rows before sending
-			// the removal. A lost reply must never redirect a retry to a
-			// replacement site with the same domain and account name.
-			if expectedID == "" {
-				expectedID, err = s.h.SiteIdentity(ctx, rpc.SiteIdentityArgs{Domain: prev.Domain, User: prev.User})
-				var he *rpc.Error
-				if err != nil {
-					if deleteFiles || !errors.As(err, &he) || he.Code != rpc.CodeNotFound {
-						return removal, helperErr(err)
-					}
-					hostAbsent = true
-				}
-			}
-			if deleteFiles {
-				if _, err := s.db.ExecContext(ctx, "UPDATE sites SET purge_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
-					return removal, err
-				}
-			} else if expectedID != "" {
-				if _, err := s.db.ExecContext(ctx, "UPDATE sites SET host_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
-					return removal, err
-				}
-			}
+		expectedID, hostAbsent, err := s.pinRemovalIdentity(ctx, prev, deleteFiles, deleteDatabase)
+		if err != nil {
+			return removal, err
 		}
 		if hostAbsent && deleteDatabase {
 			removal.DatabaseWarning = "The site was no longer on the server, so its database could not be found. Delete it from the Databases page if it is still there."
@@ -187,6 +160,45 @@ func (s *sites) deleteSite(id string, deleteFiles, deleteDatabase bool) (siteRem
 		}
 		return removal, nil
 	})
+}
+
+// pinRemovalIdentity returns the host identity a removal must name, saving
+// it on the panel record first when it was just resolved. A lost reply must
+// never redirect a retry to a replacement site with the same domain and
+// account name, so legacy rows are resolved and pinned before the removal is
+// sent. hostAbsent reports a site the host no longer has, which only a
+// removal that keeps the files can finish. The caller holds s.mu.
+func (s *sites) pinRemovalIdentity(ctx context.Context, prev *Site, deleteFiles, deleteDatabase bool) (expectedID string, hostAbsent bool, err error) {
+	expectedID = prev.hostID
+	if prev.purgeID != "" {
+		if !deleteFiles {
+			return "", false, api.Err(fiber.StatusConflict, "purge_pending", "File deletion is pending. Select permanently delete site folder to retry.")
+		}
+		return prev.purgeID, false, nil
+	}
+	if !deleteFiles && !(expectedID == "" && (prev.User != "" || deleteDatabase)) {
+		return expectedID, false, nil
+	}
+	if expectedID == "" {
+		expectedID, err = s.h.SiteIdentity(ctx, rpc.SiteIdentityArgs{Domain: prev.Domain, User: prev.User})
+		var he *rpc.Error
+		if err != nil {
+			if deleteFiles || !errors.As(err, &he) || he.Code != rpc.CodeNotFound {
+				return "", false, helperErr(err)
+			}
+			hostAbsent = true
+		}
+	}
+	if deleteFiles {
+		if _, err := s.db.ExecContext(ctx, "UPDATE sites SET purge_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
+			return "", false, err
+		}
+	} else if expectedID != "" {
+		if _, err := s.db.ExecContext(ctx, "UPDATE sites SET host_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
+			return "", false, err
+		}
+	}
+	return expectedID, hostAbsent, nil
 }
 
 // files reports what an active site needs: a vhost and maybe a pool. Imported sites keep

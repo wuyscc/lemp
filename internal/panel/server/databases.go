@@ -86,6 +86,7 @@ func (d *dbs) listDBs(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	d.registry.linkSites(c.Context(), out)
 	return api.List(c, out, q, total)
 }
 

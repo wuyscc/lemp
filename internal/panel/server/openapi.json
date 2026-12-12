@@ -10117,6 +10117,19 @@
        }
       }
      },
+     "site": {
+      "type": "object",
+      "nullable": true,
+      "description": "The site this database was created with, or null.",
+      "properties": {
+       "id": {
+        "type": "integer"
+       },
+       "domain": {
+        "type": "string"
+       }
+      }
+     },
      "created_at": {
       "type": "string",
       "format": "date-time"

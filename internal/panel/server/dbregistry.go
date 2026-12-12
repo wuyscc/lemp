@@ -43,8 +43,50 @@ type Database struct {
 	Charset       string    `json:"charset"`
 	Collation     string    `json:"collation"`
 	Grants        []dbGrant `json:"grants"`
+	Site          *dbSite   `json:"site"`
 	CreatedAt     time.Time `json:"created_at"`
 	deletionState registryDeletionState
+}
+
+// dbSite is the site a database was created with.
+type dbSite struct {
+	ID     int64  `json:"id"`
+	Domain string `json:"domain"`
+}
+
+// linkSites sets Site on the databases that belong to a PHP site. It is best
+// effort: a helper failure leaves the databases unlinked rather than failing
+// the list.
+func (d *databaseRegistry) linkSites(ctx context.Context, list []*Database) {
+	if len(list) == 0 || d.h == nil {
+		return
+	}
+	rows, err := d.db.Query(`SELECT id, domain FROM sites WHERE php_version != ''`)
+	if err != nil {
+		return
+	}
+	var all []dbSite
+	for rows.Next() {
+		var s dbSite
+		if rows.Scan(&s.ID, &s.Domain) == nil {
+			all = append(all, s)
+		}
+	}
+	rows.Close()
+	byName := map[string]*Database{}
+	for _, x := range list {
+		byName[x.Name] = x
+	}
+	for _, s := range all {
+		ref, err := d.h.SiteLinkedDatabase(ctx, s.Domain)
+		if err != nil || ref == nil {
+			continue
+		}
+		if x := byName[ref.Name]; x != nil {
+			site := s
+			x.Site = &site
+		}
+	}
 }
 
 type dbGrant struct {

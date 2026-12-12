@@ -103,6 +103,7 @@
 			<Table.Row>
 				<SortHeader field="name" label="Name" {sort} {ontoggle} />
 				<SortHeader field="charset" label="Charset" {sort} {ontoggle} />
+				<Table.Head>Site</Table.Head>
 				<Table.Head>Users</Table.Head>
 				<SortHeader field="created_at" label="Created" {sort} {ontoggle} />
 				<Table.Head><span class="sr-only">Actions</span></Table.Head>
@@ -113,6 +114,9 @@
 				<Table.Row class="max-md:block max-md:p-3">
 					<Table.Cell class="{td} font-medium">{d.name}</Table.Cell>
 					<Table.Cell class={td}>{d.charset} <span class="text-muted-foreground">{d.collation}</span></Table.Cell>
+					<Table.Cell class={td}>
+						{#if d.site}<a href="/sites/{d.site.id}" class="text-primary underline-offset-4 hover:underline">{d.site.domain}</a>{:else}<span class="text-muted-foreground">—</span>{/if}
+					</Table.Cell>
 					<Table.Cell class={td}>
 						{#if d.grants.length === 0}<span class="text-muted-foreground">none</span>{:else}
 							{d.grants.map((g) => `${g.user}@${g.host} (${privLabel(g.privileges)})`).join(', ')}

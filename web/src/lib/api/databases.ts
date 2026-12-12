@@ -7,6 +7,7 @@ export type Database = {
 	charset: string;
 	collation: string;
 	grants: Grant[];
+	site: { id: number; domain: string } | null;
 	created_at: string;
 };
 export type UserGrant = { database_id: number; database: string; privileges: string };

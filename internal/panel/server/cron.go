@@ -139,7 +139,7 @@ func (cj *cronJobs) list(c fiber.Ctx) error {
 	return api.OK(c, es)
 }
 
-// siteToWrite is called under the site lock, shared with settings and removal.
+// siteToWrite is called under the panel site mutex, shared with settings and removal.
 func (cj *cronJobs) siteToWrite(u *auth.User, id string) (*Site, error) {
 	st, err := cj.sites.records.find(u, id)
 	if err != nil {

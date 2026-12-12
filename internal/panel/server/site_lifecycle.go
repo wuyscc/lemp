@@ -56,7 +56,7 @@ func (s *sites) updateSite(u *auth.User, id string, in siteReq) (st *Site, reena
 	return st, reenabled, err
 }
 
-// setSiteHTTPS applies the latest settings while the site lock is held.
+// setSiteHTTPS applies the latest settings while the panel site mutex is held.
 func (s *sites) setSiteHTTPS(ctx context.Context, current *Site, enabled bool) error {
 	if current.SSL == enabled {
 		return nil
@@ -142,7 +142,7 @@ func (s *sites) deleteSite(u *auth.User, id string, deleteFiles, deleteDatabase 
 			var result rpc.SiteRemoveResult
 			var err error
 			if deleteDatabase {
-				// Called with the site lock held: the registry takes its own lock
+				// Called with the panel site mutex held: the registry takes its own lock
 				// inside, in that order.
 				result, err = s.registry.removeSiteWithDatabase(ctx, remove)
 			} else {
@@ -165,7 +165,7 @@ func (s *sites) deleteSite(u *auth.User, id string, deleteFiles, deleteDatabase 
 // never redirect a retry to a replacement site with the same domain and
 // account name, so legacy rows are resolved and pinned before the removal is
 // sent. hostAbsent reports a site the host no longer has, which only a
-// removal that keeps the files can finish. The caller holds the site lock.
+// removal that keeps the files can finish. The caller holds the panel site mutex.
 func (s *sites) pinRemovalIdentity(ctx context.Context, prev *Site, deleteFiles, deleteDatabase bool) (expectedID string, hostAbsent bool, err error) {
 	expectedID = prev.hostID
 	if prev.purgeID != "" {

@@ -195,7 +195,7 @@ func (r siteCreations) linkLegacySite(ctx context.Context, requests httpsRequest
 	if err := requests.checkCurrent(ctx, j); err != nil {
 		return httpsJob{}, err
 	}
-	st, err := s.records.findDomain(nil, j.domain)
+	st, err := s.records.findDomain(ctx, nil, j.domain)
 	var ae *api.Error
 	if errors.As(err, &ae) && ae.Status == fiber.StatusNotFound {
 		importCtx, stop := context.WithTimeout(ctx, helperTimeout)

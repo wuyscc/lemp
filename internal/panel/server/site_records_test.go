@@ -67,7 +67,7 @@ func TestSiteRecordsFind(t *testing.T) {
 		if err != nil || st.ID != ids["b.example"] || st.Domain != "b.example" {
 			t.Fatalf("%s: find(2) = %+v, %v", name, st, err)
 		}
-		st, err = r.findDomain(u, "a.example")
+		st, err = r.findDomain(context.Background(), u, "a.example")
 		if err != nil || st.ID != ids["a.example"] {
 			t.Fatalf("%s: findDomain = %+v, %v", name, st, err)
 		}
@@ -78,7 +78,7 @@ func TestSiteRecordsFind(t *testing.T) {
 		wantNotFound(t, err)
 		_, err = r.find(u, "99")
 		wantNotFound(t, err)
-		_, err = r.findDomain(u, "c.example")
+		_, err = r.findDomain(context.Background(), u, "c.example")
 		wantNotFound(t, err)
 	}
 }
@@ -120,7 +120,7 @@ func TestSiteRecordsListAndSearch(t *testing.T) {
 	}
 }
 
-// A change under the site lock that fails undoes its record write through
+// A change under the panel site mutex that fails undoes its record write through
 // the step plan, and the lock is held for exactly the change.
 func TestSiteRecordsMutateRollback(t *testing.T) {
 	r, ids := newRecords(t, nil, "a.example")
@@ -128,7 +128,7 @@ func TestSiteRecordsMutateRollback(t *testing.T) {
 	boom := errors.New("boom")
 	err := r.mutate(func(ctx context.Context) error {
 		if r.mu.TryLock() {
-			t.Error("the site lock is not held during the change")
+			t.Error("the panel site mutex is not held during the change")
 		}
 		prev, err := r.find(nil, "1")
 		if err != nil {
@@ -156,7 +156,7 @@ func TestSiteRecordsMutateRollback(t *testing.T) {
 		t.Fatalf("after rollback = %+v, %v; want no snippets", st, err)
 	}
 	if !r.mu.TryLock() {
-		t.Fatal("the site lock is still held after the change")
+		t.Fatal("the panel site mutex is still held after the change")
 	}
 	r.mu.Unlock()
 }

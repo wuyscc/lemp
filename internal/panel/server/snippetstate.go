@@ -26,9 +26,9 @@ const (
 // panel's intent and the resolved variables) and the files on disk, which the
 // helper reports through nginx.snippet.list (Applied: the server-block file
 // exists and still carries the snippet header). enable and disable serialize
-// under the site lock and change both in the orders documented with nginx.snippet.*
-// in helper/protocol.go, using stepPlan/runSteps so failures undo in reverse;
-// list reads both and reports where they disagree (reconcile).
+// under the panel site mutex and change both in the orders documented with
+// nginx.snippet.* in helper/protocol.go, using stepPlan/runSteps so failures
+// undo in reverse; list reads both and reports where they disagree (reconcile).
 type snippetState struct {
 	sites *sites
 	h     *rpc.Client
@@ -352,7 +352,7 @@ func (o *snippetState) resetVhost(u *auth.User, siteID string) error {
 	})
 }
 
-// saveFile stages, writes, reloads and rolls back an nginx file under the site lock.
+// saveFile stages, writes, reloads and rolls back an nginx file under the panel site mutex.
 func (o *snippetState) saveFile(name, content string) (*rpc.NginxFileReadResult, error) {
 	return mutateSites(o.sites.records, func(ctx context.Context) (*rpc.NginxFileReadResult, error) {
 		if err := o.h.NginxFileSave(ctx, rpc.NginxFileSaveArgs{Name: name, Content: content}); err != nil {

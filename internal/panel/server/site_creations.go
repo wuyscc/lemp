@@ -22,7 +22,7 @@ const (
 )
 
 // siteCreations owns reservations, host preparation and recovery, and final
-// registration. It holds the shared site lock across each creation mutation.
+// registration. It holds the panel site mutex across each creation mutation.
 type siteCreations struct {
 	sites *sites
 }

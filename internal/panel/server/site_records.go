@@ -15,16 +15,19 @@ import (
 	"meow/internal/panel/auth"
 )
 
-// siteRecords is the one owner of the panel's sites table and of the site
-// lock. Every read of a site record goes through find, findDomain, list or
-// all, which take the acting user (nil: the panel itself, such as a worker
-// or a re-read inside a change); per-owner access belongs here and nowhere
-// else. Every user sees every site today.
+// siteRecords is the one owner of the panel's sites table and of the panel
+// site mutex. Every read of a site record goes through find, findDomain,
+// list or all, which take the acting user (nil: the panel itself, such as a
+// worker or a re-read inside a change); per-owner access belongs here and
+// nowhere else. Every user sees every site today. The one exception is
+// taken, the uniqueness check, which takes no user.
 //
-// The site lock serialises changes so the record and the host stay in step:
-// a change runs under mutateSites, mutate or lock, and a write runs inside
-// one. insert, remove and taken join a transaction the caller opened, so a
-// site record and the rows that hang off it commit together.
+// The panel site mutex (mu) serialises changes so the record and the host
+// stay in step: a change runs under mutateSites, mutate or lock, and a write
+// runs inside one. It is one process-wide mutex covering all sites, not the
+// per-domain site lifecycle lock the helper and CLI take (docs/adr/0001-locking.md).
+// insert, remove and taken join a transaction the caller opened, so a site
+// record and the rows that hang off it commit together.
 type siteRecords struct {
 	db *sql.DB
 	mu sync.Mutex
@@ -54,8 +57,8 @@ func (r *siteRecords) findTx(ctx context.Context, q rowQuerier, _ *auth.User, id
 }
 
 // findDomain reads the site serving domain, or notFound.
-func (r *siteRecords) findDomain(_ *auth.User, domain string) (*Site, error) {
-	return oneSite(r.db.QueryRow(`SELECT `+siteCols+` FROM sites WHERE domain = ?`, domain))
+func (r *siteRecords) findDomain(ctx context.Context, _ *auth.User, domain string) (*Site, error) {
+	return oneSite(r.db.QueryRowContext(ctx, `SELECT `+siteCols+` FROM sites WHERE domain = ?`, domain))
 }
 
 // rowQuerier is a *sql.DB or a *sql.Tx.
@@ -151,6 +154,7 @@ func scanSite(row interface{ Scan(...any) error }) (*Site, error) {
 }
 
 // taken reports whether a site serves domain, inside the caller's transaction.
+// It is deliberately unfiltered by user: a domain must be unique for everyone.
 func (r *siteRecords) taken(ctx context.Context, tx *sql.Tx, domain string) (bool, error) {
 	var found bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sites WHERE domain = ?)`, domain).Scan(&found)
@@ -218,7 +222,7 @@ func siteValues(st *Site) []any {
 	return []any{st.Domain, st.User, st.Dir, st.Status, st.PHPVersion, st.Root, string(r), user, st.authHash, st.Pool.PM, st.Pool.MaxChildren, string(i), st.SSL, st.Imported, st.Monitor, st.MonitorPath, string(sn), st.HTTPPort, st.HTTPSPort, st.AppType, st.AppOrigin}
 }
 
-// mutateSites runs fn under the site lock with a detached helper timeout
+// mutateSites runs fn under the panel site mutex with a detached helper timeout
 // context (see mutateResult) and returns its result.
 func mutateSites[T any](r *siteRecords, fn func(context.Context) (T, error)) (T, error) {
 	return mutateResult(&r.mu, fn)
@@ -229,7 +233,7 @@ func (r *siteRecords) mutate(fn func(context.Context) error) error {
 	return mutate(&r.mu, fn)
 }
 
-// lock takes the site lock for a change that brings its own context, and
+// lock takes the panel site mutex for a change that brings its own context, and
 // returns the unlock.
 func (r *siteRecords) lock() (unlock func()) {
 	r.mu.Lock()

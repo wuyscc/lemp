@@ -111,13 +111,13 @@ type siteReq struct {
 }
 
 type sites struct {
-	records *siteRecords // the sites table and the site lock
+	records *siteRecords // the sites table and the panel site mutex
 	// db holds the tables that hang off a site (cron entries, creations,
 	// HTTPS requests) and the PHP settings; never the sites table itself.
 	db  *sql.DB
 	env *state.Env
 	h   *rpc.Client
-	// registry is locked after the site lock while a site removal drops the
+	// registry is locked after the panel site mutex while a site removal drops the
 	// site's database, so its registry rows go in step; nil in tests that
 	// need none.
 	registry *databaseRegistry
@@ -490,7 +490,7 @@ func (s *sites) importScannedLocked(ctx context.Context, u *auth.User, domains [
 	}
 	out := make([]*Site, 0, len(domains))
 	for _, d := range domains {
-		st, err := s.records.findDomain(u, d)
+		st, err := s.records.findDomain(ctx, u, d)
 		if err != nil {
 			return nil, err
 		}

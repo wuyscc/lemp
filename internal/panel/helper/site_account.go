@@ -235,19 +235,6 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	if !rpc.ValidDomain(a.Domain) {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
-	if a.HostID != "" && !isolation.ValidID(a.HostID) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid site identity")
-	}
-	if a.CreationKey != "" && (!isolation.ValidCreationKey(a.CreationKey) ||
-		a.HostID != "" || a.User != "" || a.DeleteFiles || a.DeleteDatabase || a.Adopted) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid creation cleanup")
-	}
-	if a.DeleteFiles && a.HostID == "" {
-		return nil, errf(rpc.CodeInvalidArgs, "file deletion requires a site identity")
-	}
-	if a.DeleteDatabase && a.HostID == "" {
-		return nil, errf(rpc.CodeInvalidArgs, "database deletion requires a site identity")
-	}
 	opts := site.Retirement{
 		HostID: a.HostID, User: a.User, CreationKey: a.CreationKey,
 		DeleteFiles: a.DeleteFiles, DeleteDatabase: a.DeleteDatabase, Adopted: a.Adopted,
@@ -271,6 +258,8 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	switch {
 	case err == nil:
 		return siteRemoveResult(ctx, retired), nil
+	case errors.As(err, new(*site.InvalidRetirementError)):
+		return nil, errf(rpc.CodeInvalidArgs, err.Error())
 	case errors.Is(err, site.ErrSiteIdentityChanged):
 		return nil, errf(rpc.CodeSiteIdentityChanged, err.Error())
 	case errors.Is(err, site.ErrConflict):

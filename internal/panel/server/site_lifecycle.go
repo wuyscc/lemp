@@ -127,58 +127,33 @@ func (s *sites) deleteSite(id string, deleteFiles, deleteDatabase bool) (siteRem
 		if err != nil {
 			return removal, err
 		}
-		expectedID := prev.hostID
-		hostAbsent := false
-		if prev.purgeID != "" {
-			if !deleteFiles {
-				return removal, api.Err(fiber.StatusConflict, "purge_pending", "File deletion is pending. Select permanently delete site folder to retry.")
-			}
-			expectedID = prev.purgeID
-		} else if deleteFiles || expectedID == "" && (prev.User != "" || deleteDatabase) {
-			// Resolve and pin the identity of legacy panel rows before sending
-			// the removal. A lost reply must never redirect a retry to a
-			// replacement site with the same domain and account name.
-			if expectedID == "" {
-				expectedID, err = s.h.SiteIdentity(ctx, rpc.SiteIdentityArgs{Domain: prev.Domain, User: prev.User})
-				var he *rpc.Error
-				if err != nil {
-					if deleteFiles || !errors.As(err, &he) || he.Code != rpc.CodeNotFound {
-						return removal, helperErr(err)
-					}
-					hostAbsent = true
-				}
-			}
-			if deleteFiles {
-				if _, err := s.db.ExecContext(ctx, "UPDATE sites SET purge_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
-					return removal, err
-				}
-			} else if expectedID != "" {
-				if _, err := s.db.ExecContext(ctx, "UPDATE sites SET host_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
-					return removal, err
-				}
-			}
+		expectedID, hostAbsent, err := s.pinRemovalIdentity(ctx, prev, deleteFiles, deleteDatabase)
+		if err != nil {
+			return removal, err
 		}
 		if hostAbsent && deleteDatabase {
 			removal.DatabaseWarning = "The site was no longer on the server, so its database could not be found. Delete it from the Databases page if it is still there."
 		}
 		if !hostAbsent {
-			if deleteDatabase && s.registry != nil {
-				// sites.mu, then the registry's: the registry rows of the
-				// dropped objects go before another registry change sees them.
-				s.registry.mu.Lock()
-				defer s.registry.mu.Unlock()
+			remove := func(ctx context.Context) (rpc.SiteRemoveResult, error) {
+				return s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{
+					Domain: prev.Domain, HostID: expectedID, User: prev.User,
+					DeleteFiles: deleteFiles, DeleteDatabase: deleteDatabase, Adopted: prev.Imported,
+				})
 			}
-			result, err := s.h.RemoveSite(ctx, rpc.SiteRemoveArgs{
-				Domain: prev.Domain, HostID: expectedID, User: prev.User,
-				DeleteFiles: deleteFiles, DeleteDatabase: deleteDatabase, Adopted: prev.Imported,
-			})
+			var result rpc.SiteRemoveResult
+			var err error
+			if deleteDatabase {
+				// Called with sites.mu held: the registry takes its own lock
+				// inside, in that order.
+				result, err = s.registry.removeSiteWithDatabase(ctx, remove)
+			} else {
+				result, err = remove(ctx)
+			}
 			if err != nil {
 				return removal, helperErr(err)
 			}
 			removal.DatabaseWarning = result.DatabaseWarning
-			if result.Database != nil {
-				s.forgetDroppedDatabase(ctx, *result.Database)
-			}
 		}
 		if err := (siteCreations{sites: s}).removeSiteRecord(ctx, prev); err != nil {
 			return removal, siteRecordError(prev.Domain, "delete", true, err)
@@ -187,28 +162,43 @@ func (s *sites) deleteSite(id string, deleteFiles, deleteDatabase bool) (siteRem
 	})
 }
 
-// forgetDroppedDatabase removes the database registry rows of a site
-// database the helper dropped; their grants cascade. The ownership ledger no
-// longer holds either object, so a sync would not bring them back. A failed
-// write is only logged: the rows then show objects that are gone.
-func (s *sites) forgetDroppedDatabase(ctx context.Context, ref rpc.SiteDatabaseRef) {
-	err := func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
+// pinRemovalIdentity returns the host identity a removal must name, saving
+// it on the panel record first when it was just resolved. A lost reply must
+// never redirect a retry to a replacement site with the same domain and
+// account name, so legacy rows are resolved and pinned before the removal is
+// sent. hostAbsent reports a site the host no longer has, which only a
+// removal that keeps the files can finish. The caller holds s.mu.
+func (s *sites) pinRemovalIdentity(ctx context.Context, prev *Site, deleteFiles, deleteDatabase bool) (expectedID string, hostAbsent bool, err error) {
+	expectedID = prev.hostID
+	if prev.purgeID != "" {
+		if !deleteFiles {
+			return "", false, api.Err(fiber.StatusConflict, "purge_pending", "File deletion is pending. Select permanently delete site folder to retry.")
 		}
-		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, "DELETE FROM databases WHERE name = ?", ref.Name); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM db_users WHERE name = ? AND host = 'localhost'", ref.User); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}()
-	if err != nil {
-		log.Printf("database registry: forget site database %s and user %s: %v", ref.Name, ref.User, err)
+		return prev.purgeID, false, nil
 	}
+	if !deleteFiles && !(expectedID == "" && (prev.User != "" || deleteDatabase)) {
+		return expectedID, false, nil
+	}
+	if expectedID == "" {
+		expectedID, err = s.h.SiteIdentity(ctx, rpc.SiteIdentityArgs{Domain: prev.Domain, User: prev.User})
+		var he *rpc.Error
+		if err != nil {
+			if deleteFiles || !errors.As(err, &he) || he.Code != rpc.CodeNotFound {
+				return "", false, helperErr(err)
+			}
+			hostAbsent = true
+		}
+	}
+	if deleteFiles {
+		if _, err := s.db.ExecContext(ctx, "UPDATE sites SET purge_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
+			return "", false, err
+		}
+	} else if expectedID != "" {
+		if _, err := s.db.ExecContext(ctx, "UPDATE sites SET host_id = ? WHERE id = ?", expectedID, prev.ID); err != nil {
+			return "", false, err
+		}
+	}
+	return expectedID, hostAbsent, nil
 }
 
 // files reports what an active site needs: a vhost and maybe a pool. Imported sites keep

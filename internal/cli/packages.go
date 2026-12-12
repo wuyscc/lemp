@@ -83,8 +83,8 @@ the last check is older than a day. Run it with sudo.`,
 database and reload nginx and PHP-FPM when their packages changed. With
 --system it upgrades every installed package, like apt-get upgrade or dnf
 upgrade. It never removes packages and keeps config files you changed. It
-waits for no install or meow update: when one is running it stops. Run it with
-sudo.`,
+waits for no install or meow update: when one is running it stops with exit
+status 75. Run it with sudo.`,
 		Example: `  meow packages upgrade --dry-run
   meow packages upgrade
   meow packages upgrade --system --yes`,
@@ -106,6 +106,9 @@ sudo.`,
 			if errors.Is(err, stack.ErrUpgradeCancelled) {
 				fmt.Fprintln(e.out, "Nothing was upgraded.")
 				return nil
+			}
+			if _, busy := errors.AsType[stack.UpgradeInProgressError](err); busy {
+				return &exitCodeError{err, stack.ExitInstallBusy}
 			}
 			return err
 		}),
@@ -131,3 +134,11 @@ func scopeLabel(scope packages.Scope) string {
 	}
 	return "LEMP"
 }
+
+// exitCodeError makes RunWith exit with code instead of 1.
+type exitCodeError struct {
+	error
+	code int
+}
+
+func (e *exitCodeError) Unwrap() error { return e.error }

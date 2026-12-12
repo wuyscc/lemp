@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"meow/internal/core/hostlock"
 	"meow/internal/core/packages"
@@ -23,6 +24,11 @@ type PackageUpgradeOptions struct {
 // ErrUpgradeCancelled is returned when Confirm declines the upgrade.
 var ErrUpgradeCancelled = errors.New("package upgrade cancelled")
 
+// ExitInstallBusy is the exit status of meow packages upgrade when the
+// install lock is held (EX_TEMPFAIL), so the panel helper, which runs the
+// command in a host unit, can report the job as busy.
+const ExitInstallBusy = 75
+
 // UpgradeInProgressError reports a busy install lock: an install, a resume,
 // meow update or another package upgrade holds it.
 type UpgradeInProgressError struct{ *hostlock.BusyError }
@@ -36,8 +42,8 @@ func (e UpgradeInProgressError) Unwrap() error { return e.BusyError }
 // UpgradePackages applies the pending package upgrades of opts.Scope (a
 // Package upgrade, see GLOSSARY.md). It takes the install lock fail fast, so
 // no install or meow update interleaves, refreshes repository metadata, runs
-// apt or dnf, and only then restarts the database and reloads nginx and the
-// affected PHP-FPM services; the reloads hold the config lock, apt never
+// apt or dnf (which outlive a cancelled ctx), and only then restarts the
+// database (EL only) and reloads nginx and the affected PHP-FPM services; the reloads hold the config lock, apt never
 // does (ADR 0001 rule B). It refreshes the package check last. A dry run
 // reports the cached list and the command, and runs nothing.
 //
@@ -95,17 +101,22 @@ func (s *Stack) UpgradePackages(ctx context.Context, opts PackageUpgradeOptions)
 			return nil, ErrUpgradeCancelled
 		}
 	}
-	if err := pm.Upgrade(ctx, u, opts.Scope, pending); err != nil {
+	// apt and dnf handle SIGINT, SIGTERM and SIGHUP themselves; a cancelled
+	// ctx would SIGKILL them mid-dpkg. The lock token survives (rule C).
+	upgraded, err := pm.Upgrade(context.WithoutCancel(ctx), u, opts.Scope, pending)
+	if err != nil {
 		s.refreshPackageCheck(ctx)
 		return nil, err
 	}
-	restartErr := s.restartUpgraded(ctx, pm.Affected(pending))
+	restartErr := s.restartUpgraded(ctx, pm.Affected(upgraded))
 	s.refreshPackageCheck(ctx)
 	if restartErr != nil {
-		return pending, fmt.Errorf("packages upgraded, but a service did not restart: %w", restartErr)
+		return upgraded, fmt.Errorf("packages upgraded, but a service did not restart: %w", restartErr)
 	}
-	u.OK("Upgraded %d package(s)", len(pending))
-	return pending, nil
+	if len(upgraded) > 0 {
+		u.OK("Upgraded %d package(s)", len(upgraded))
+	}
+	return upgraded, nil
 }
 
 func (s *Stack) reportPending(scope packages.Scope, pending []packages.Update) {
@@ -126,7 +137,7 @@ func (s *Stack) reportPending(scope packages.Scope, pending []packages.Update) {
 // affectedUnits names the units restartUpgraded acts on, in its order.
 func (s *Stack) affectedUnits(a packages.Affected) []string {
 	var units []string
-	if db := DBServiceUnit(s.Env); a.DB && db != "" {
+	if db := s.dbRestartUnit(a); db != "" {
 		units = append(units, db)
 	}
 	if a.Nginx {
@@ -144,7 +155,17 @@ func (s *Stack) affectedUnits(a packages.Affected) []string {
 	return units
 }
 
-// restartUpgraded restarts the database, outside the config lock since it
+// dbRestartUnit is the database unit to restart after its packages were
+// upgraded. Only EL needs it: Debian's mariadb and mysql maintainer scripts
+// restart the server themselves, and a second restart is another outage.
+func (s *Stack) dbRestartUnit(a packages.Affected) string {
+	if !a.DB || s.Env.Family != "rhel" {
+		return ""
+	}
+	return DBServiceUnit(s.Env)
+}
+
+// restartUpgraded restarts the database (EL only), outside the config lock since it
 // reads no nginx or PHP configuration, then reloads nginx and PHP-FPM under
 // the config lock so no half-written configuration is loaded. A PHP-FPM
 // reload is a graceful restart that runs the new binary and lets running
@@ -154,7 +175,7 @@ func (s *Stack) restartUpgraded(ctx context.Context, a packages.Affected) error 
 		return nil
 	}
 	var errs []error
-	if db := DBServiceUnit(s.Env); a.DB && db != "" {
+	if db := s.dbRestartUnit(a); db != "" {
 		errs = append(errs, s.Svc.Restart(ctx, db))
 	}
 	reload := s.affectedUnits(packages.Affected{Nginx: a.Nginx, PHP: a.PHP})
@@ -175,6 +196,9 @@ func (s *Stack) restartUpgraded(ctx context.Context, a packages.Affected) error 
 // refreshPackageCheck records the post-upgrade package state for the panel
 // and meow update --check-packages. A failure only warns.
 func (s *Stack) refreshPackageCheck(ctx context.Context) {
+	// It runs after an interrupted upgrade too, so it outlives ctx briefly.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
 	status, err := s.packageManager().Refresh(ctx, true)
 	switch {
 	case err != nil:

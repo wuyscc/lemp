@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -183,6 +184,9 @@ func RunWith(args []string, stdout, stderr io.Writer, host Host) int {
 	fmt.Fprintf(stderr, "%s %v\n", prefix, err)
 	if cmd == root && len(args) > 0 { // unknown command or bad root flag: show how to use it
 		fmt.Fprint(stderr, root.UsageString())
+	}
+	if coded, ok := errors.AsType[*exitCodeError](err); ok {
+		return coded.code
 	}
 	return 1
 }

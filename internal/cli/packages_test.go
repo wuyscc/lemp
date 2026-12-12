@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
 
+	"meow/internal/core/hostlock"
+	"meow/internal/core/stack"
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 )
 
@@ -15,11 +19,17 @@ bash/stable 5.2 amd64 [upgradable from: 5.1]
 
 func packagesHost(t *testing.T, env map[string]string) (Host, *sys.Fake) {
 	t.Helper()
+	h, runner, _ := packagesHostRoot(t, env)
+	return h, runner
+}
+
+func packagesHostRoot(t *testing.T, env map[string]string) (Host, *sys.Fake, string) {
+	t.Helper()
 	root := t.TempDir()
 	setupInstalledRoot(t, root)
 	runner := sys.NewFake()
 	runner.On("apt list --upgradable", sys.Result{Stdout: []byte(cliUpgradable)}, nil)
-	return testHost(root, env, false, runner), runner
+	return testHost(root, env, false, runner), runner, root
 }
 
 func TestPackagesListSystemShowsEveryUpgradablePackage(t *testing.T) {
@@ -70,6 +80,24 @@ func TestPackagesUpgradeWithoutConfirmationChangesNothing(t *testing.T) {
 	for _, line := range runner.Lines() {
 		if strings.HasPrefix(line, "env ") {
 			t.Fatalf("unconfirmed upgrade ran %s", line)
+		}
+	}
+}
+
+func TestPackagesUpgradeExitsBusyWhileInstallLockHeld(t *testing.T) {
+	h, runner, root := packagesHostRoot(t, nil)
+	_, release, err := (state.Store{Root: root}).LockInstallResume(hostlock.WithOp(context.Background(), "meow install"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	code, _, errs := runWith(h, "packages", "upgrade", "--yes")
+	if code != stack.ExitInstallBusy || !strings.Contains(errs, `"meow install"`) {
+		t.Fatalf("code=%d err=%q, want %d naming the holder", code, errs, stack.ExitInstallBusy)
+	}
+	for _, line := range runner.Lines() {
+		if strings.HasPrefix(line, "env ") {
+			t.Fatalf("ran %s while the install lock was busy", line)
 		}
 	}
 }

@@ -41,6 +41,12 @@ func (f upgradeFake) Lines() []string { return f.Fake.Lines()[f.base:] }
 
 func upgradeStack(t *testing.T, dry bool) (*Stack, upgradeFake, string) {
 	t.Helper()
+	return upgradeStackWith(t, dry, nil)
+}
+
+// upgradeStackWith lets wrap observe each command before the fake answers it.
+func upgradeStackWith(t *testing.T, dry bool, wrap func(context.Context, sys.Cmd)) (*Stack, upgradeFake, string) {
+	t.Helper()
 	root := t.TempDir()
 	for _, dir := range []string{"etc/meow-lemp"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
@@ -50,7 +56,14 @@ func upgradeStack(t *testing.T, dry bool) (*Stack, upgradeFake, string) {
 	if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=debian\nVERSION_ID=12\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	runner := sys.NewFake()
+	fake := sys.NewFake()
+	var runner sys.Runner = fake
+	if wrap != nil {
+		runner = sys.RunnerFunc(func(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+			wrap(ctx, c)
+			return fake.Run(ctx, c)
+		})
+	}
 	stk := New(Options{
 		Root: root, Runner: runner, DryRun: dry,
 		UI: ui.New(ui.Options{Out: io.Discard, Err: io.Discard, Runner: runner, DryRun: dry}),
@@ -59,8 +72,8 @@ func upgradeStack(t *testing.T, dry bool) (*Stack, upgradeFake, string) {
 		t.Fatal(err)
 	}
 	stk.Env = &state.Env{Family: "debian", DB: state.DB{Engine: "mariadb", Service: "mariadb"}, PHP: []state.PHP{{Ver: "8.4"}}}
-	runner.On(aptUpgradable, sys.Result{Stdout: []byte(upgradableList)}, nil)
-	return stk, upgradeFake{runner, len(runner.Lines())}, root
+	fake.On(aptUpgradable, sys.Result{Stdout: []byte(upgradableList)}, nil)
+	return stk, upgradeFake{fake, len(fake.Lines())}, root
 }
 
 func indexOf(t *testing.T, lines []string, want string, from int) int {
@@ -86,8 +99,7 @@ func TestUpgradeLEMPPackagesThenRestartsThenRefreshesCheck(t *testing.T) {
 	lines := runner.Lines()
 	meta := indexOf(t, lines, aptMetadata, 0)
 	apt := indexOf(t, lines, aptLEMPUpgrade, meta)
-	db := indexOf(t, lines, "systemctl restart mariadb", apt)
-	nginx := indexOf(t, lines, "systemctl reload nginx", db)
+	nginx := indexOf(t, lines, "systemctl reload nginx", apt)
 	fpm := indexOf(t, lines, "systemctl reload php8.4-fpm", nginx)
 	indexOf(t, lines, aptMetadata, fpm) // the package check is refreshed last
 	for i, line := range lines {
@@ -96,6 +108,9 @@ func TestUpgradeLEMPPackagesThenRestartsThenRefreshesCheck(t *testing.T) {
 		}
 		if strings.Contains(line, " upgrade -y") {
 			t.Fatalf("LEMP scope ran a full upgrade: %s", line)
+		}
+		if line == "systemctl restart mariadb" {
+			t.Fatal("restarted the database that its Debian maintainer scripts restart")
 		}
 	}
 	status, err := (packages.Manager{Root: root}).Status()
@@ -171,7 +186,7 @@ func TestUpgradePackagesDeclinedChangesNothing(t *testing.T) {
 
 func TestUpgradePackagesReportsRestartFailureAfterUpgrade(t *testing.T) {
 	stk, runner, root := upgradeStack(t, false)
-	runner.On("systemctl restart mariadb", sys.Result{}, errors.New("exit status 1"))
+	runner.On("systemctl reload nginx", sys.Result{}, errors.New("exit status 1"))
 	upgraded, err := stk.UpgradePackages(context.Background(), PackageUpgradeOptions{Scope: packages.ScopeLEMP})
 	if err == nil || len(upgraded) != 3 || !strings.Contains(err.Error(), "did not restart") {
 		t.Fatalf("upgraded = %+v, err = %v", upgraded, err)
@@ -180,5 +195,37 @@ func TestUpgradePackagesReportsRestartFailureAfterUpgrade(t *testing.T) {
 	indexOf(t, lines, "systemctl reload php8.4-fpm", 0) // the other services still reload
 	if status, _ := (packages.Manager{Root: root}).Status(); status.CheckedAt.IsZero() {
 		t.Fatal("package check not refreshed after a restart failure")
+	}
+}
+
+func TestUpgradeRestartsTheDatabaseOnEL(t *testing.T) {
+	stk, runner, _ := upgradeStack(t, false)
+	stk.Env.Family = "rhel"
+	runner.On("rpm -qa --qf %{NAME}\t%{EVR}\\n", sys.Result{Stdout: []byte("mariadb-server\t11.8.1-1\nbash\t5.1-1\n")}, nil)
+	runner.On("dnf -q -C repoquery --upgrades --latest-limit=1 --archlist=x86_64,noarch --qf %{name}\t%{evr}",
+		sys.Result{Stdout: []byte("mariadb-server\t11.8.2-1\nbash\t5.2-1\n")}, nil)
+	if _, err := stk.UpgradePackages(context.Background(), PackageUpgradeOptions{Scope: packages.ScopeLEMP}); err != nil {
+		t.Fatal(err)
+	}
+	lines := runner.Lines()
+	apt := indexOf(t, lines, "dnf upgrade -y --setopt=obsoletes=0 mariadb-server", 0)
+	indexOf(t, lines, "systemctl restart mariadb", apt)
+}
+
+func TestUpgradeKeepsAptRunningWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var aptCtxErr error = errors.New("apt did not run")
+	stk, _, _ := upgradeStackWith(t, false, func(c context.Context, cmd sys.Cmd) {
+		switch {
+		case cmd.Name == "apt": // listing pending upgrades: the operator presses Ctrl-C
+			cancel()
+		case cmd.Name == "env":
+			aptCtxErr = c.Err()
+		}
+	})
+	_, _ = stk.UpgradePackages(ctx, PackageUpgradeOptions{Scope: packages.ScopeLEMP})
+	if aptCtxErr != nil {
+		t.Fatalf("apt-get ran with a cancelled ctx (%v): a signal would SIGKILL it mid-dpkg", aptCtxErr)
 	}
 }

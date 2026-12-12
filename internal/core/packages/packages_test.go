@@ -163,10 +163,10 @@ WARNING: apt does not have a stable CLI interface.
 		if err != nil || !reflect.DeepEqual(live, want) {
 			t.Fatalf("live = %+v, %v", live, err)
 		}
-		if got := m.UpgradeCmd(ScopeLEMP, live[1:]).String(); got != "dnf upgrade -y php84-php-fpm" {
+		if got := m.UpgradeCmd(ScopeLEMP, live[1:]).String(); got != "dnf upgrade -y --setopt=obsoletes=0 php84-php-fpm" {
 			t.Fatalf("LEMP command = %s", got)
 		}
-		if got := m.UpgradeCmd(ScopeSystem, live).String(); got != "dnf upgrade -y" {
+		if got := m.UpgradeCmd(ScopeSystem, live).String(); got != "dnf upgrade -y --setopt=obsoletes=0" {
 			t.Fatalf("system command = %s", got)
 		}
 		if a := m.Affected(live); a.Nginx || a.DB || !reflect.DeepEqual(a.PHP, []string{"8.4"}) {
@@ -183,5 +183,20 @@ func TestParseScope(t *testing.T) {
 	}
 	if _, err := ParseScope("all"); err == nil {
 		t.Fatal("accepted an unknown scope")
+	}
+}
+
+func TestLEMPUpgradeWithoutValidNamesRunsNothing(t *testing.T) {
+	runner := sys.NewFake()
+	u := ui.New(ui.Options{Out: io.Discard, Err: io.Discard, Runner: runner})
+	for _, family := range []string{"debian", "rhel"} {
+		m := Manager{Root: t.TempDir(), Runner: runner, Env: &state.Env{Family: family}}
+		upgraded, err := m.Upgrade(context.Background(), u, ScopeLEMP, []Update{{Name: "-y"}, {Name: "bad name"}})
+		if err != nil || len(upgraded) != 0 {
+			t.Fatalf("%s: upgraded = %+v, %v", family, upgraded, err)
+		}
+	}
+	if lines := runner.Lines(); len(lines) != 0 {
+		t.Fatalf("an upgrade with no valid LEMP names ran %v", lines)
 	}
 }

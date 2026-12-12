@@ -71,20 +71,17 @@ func (m Manager) Pending(ctx context.Context, scope Scope) ([]Update, error) {
 
 // UpgradeCmd is the command that upgrades pending in scope. The LEMP scope
 // names each package and only upgrades ones already installed; the system
-// scope upgrades everything. apt waits for the dpkg lock, removes nothing and
-// keeps changed config files.
+// scope upgrades everything. Neither removes packages: apt gets --no-remove
+// and keeps changed config files, dnf ignores obsoletes, which would replace
+// (remove) an installed package.
 func (m Manager) UpgradeCmd(scope Scope, pending []Update) sys.Cmd {
-	names := make([]string, 0, len(pending))
-	for _, u := range pending {
-		if ValidName(u.Name) {
-			names = append(names, u.Name)
-		}
-	}
+	names := upgradeNames(pending)
 	if m.Env.Family == "rhel" {
-		if scope == ScopeSystem {
-			return sys.Cmd{Name: "dnf", Args: []string{"upgrade", "-y"}}
+		args := []string{"upgrade", "-y", "--setopt=obsoletes=0"}
+		if scope != ScopeSystem {
+			args = append(args, names...)
 		}
-		return sys.Cmd{Name: "dnf", Args: append([]string{"upgrade", "-y"}, names...)}
+		return sys.Cmd{Name: "dnf", Args: args}
 	}
 	args := []string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "-o", distro.AptLockTimeout}
 	if scope == ScopeSystem {
@@ -99,18 +96,37 @@ func (m Manager) UpgradeCmd(scope Scope, pending []Update) sys.Cmd {
 	return sys.Cmd{Name: "env", Args: args}
 }
 
-// Upgrade runs UpgradeCmd for pending through out. It does nothing when
-// nothing is pending, and never restarts services: the caller does that once
-// the package manager has finished.
-func (m Manager) Upgrade(ctx context.Context, out *ui.UI, scope Scope, pending []Update) error {
+// upgradeNames keeps the valid package names of pending.
+func upgradeNames(pending []Update) []string {
+	names := make([]string, 0, len(pending))
+	for _, u := range pending {
+		if ValidName(u.Name) {
+			names = append(names, u.Name)
+		}
+	}
+	return names
+}
+
+// Upgrade runs UpgradeCmd for pending through out and returns the packages it
+// upgraded. The LEMP scope upgrades only validly named packages, and does
+// nothing when none is left: a command without names would upgrade the whole
+// system. It never restarts services: the caller does that once the package
+// manager has finished.
+func (m Manager) Upgrade(ctx context.Context, out *ui.UI, scope Scope, pending []Update) ([]Update, error) {
+	if scope != ScopeSystem {
+		pending = slices.DeleteFunc(slices.Clone(pending), func(u Update) bool { return !ValidName(u.Name) })
+	}
 	if len(pending) == 0 {
-		return nil
+		return nil, nil
 	}
 	desc := fmt.Sprintf("Upgrading %d LEMP package(s)", len(pending))
 	if scope == ScopeSystem {
 		desc = fmt.Sprintf("Upgrading %d system package(s)", len(pending))
 	}
-	return out.RunWithDiagnostics(ctx, desc, m.UpgradeCmd(scope, pending))
+	if err := out.RunWithDiagnostics(ctx, desc, m.UpgradeCmd(scope, pending)); err != nil {
+		return nil, err
+	}
+	return pending, nil
 }
 
 // Affected names the stack services whose packages are in rows.

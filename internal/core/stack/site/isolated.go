@@ -17,7 +17,6 @@ import (
 	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
-	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/siteschedule"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
@@ -346,36 +345,23 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 		return err
 	}
 
-	var sock, poolFile, poolBody string
-	if siteType != "static" {
-		sock = m.isolatedSock(s.PHP, e.ID)
+	serving := m.serving(e, paths, siteType, s.PHP)
+	var poolFile, poolBody string
+	if serving.Sock() != "" {
 		poolFile = m.isolatedPoolFile(s.PHP, s.Domain)
 		var err error
-		poolBody, err = m.isolatedPool(e, paths, sock, nil)
+		poolBody, err = m.isolatedPool(serving, nil)
 		if err != nil {
 			return err
 		}
 	}
 	vhosts := m.vhosts()
-	accessLog := filepath.Join(paths.NginxLogs, "access.log")
-	errorLog := filepath.Join(paths.NginxLogs, "error.log")
-	names := m.serverNames(ctx, s.Domain, opts.WWW)
-	var config string
-	var err error
-	if opts.PanelCreationKey != "" {
-		config, err = RenderPanelVhost(PanelVhostData{
-			Header: Header(siteType, s.PHP, paths.Code), Domain: s.Domain,
-			Names: names, AppType: siteType,
-			DocRoot: s.DocRoot, Sock: sock, AccessLog: accessLog, ErrorLog: errorLog,
-			Include: filepath.Join(paths.NginxConf, "*.conf"),
-			Snippet: vhosts.Snippet(), DisableIPv6: !nginx.HasIPv6(),
-		})
-	} else {
-		var body string
-		body, err = m.renderVhost(siteType, s.Domain, names, s.DocRoot, sock, "", accessLog, errorLog,
-			"    include "+paths.NginxConf+"/*.conf;\n")
-		config = installHeader(siteType, s.PHP, s.Base) + body
+	serving.Names = m.serverNames(ctx, s.Domain, opts.WWW)
+	serving.DocRoot = s.DocRoot
+	if opts.PanelCreationKey == "" {
+		serving.Style = InstallerVhost
 	}
+	config, err := serving.Vhost()
 	if err != nil {
 		return err
 	}
@@ -432,9 +418,13 @@ func (m *Manager) reportWrite(path string, edit txn.Step) txn.Step {
 	}
 }
 
+// PoolName is the PHP-FPM pool file name of an isolated site, in its PHP
+// version's pool directory.
+func PoolName(domain string) string { return "meow-" + domain + ".conf" }
+
 // IsolatedPoolFile returns the PHP-FPM pool config path for an isolated site.
 func IsolatedPoolFile(poolDir, domain string) string {
-	return filepath.Join(poolDir, "meow-"+domain+".conf")
+	return filepath.Join(poolDir, PoolName(domain))
 }
 
 // IsolatedSock returns the PHP-FPM socket path for an isolated site.
@@ -446,8 +436,10 @@ func (m *Manager) isolatedPoolFile(ver, domain string) string {
 	return IsolatedPoolFile(m.poolDir(ver), domain)
 }
 
-func (m *Manager) isolatedSock(ver, id string) string {
-	return IsolatedSock(m.sockDir(ver), ver, id)
+// serving is the CLI's description of an isolated site's serving
+// configuration; fill adds what serves the vhost.
+func (m *Manager) serving(e isolation.Entry, paths isolation.Paths, siteType, phpVer string) Serving {
+	return Serving{Entry: e, Paths: paths, Type: siteType, PHP: phpVer, SockDir: m.sockDir(phpVer), VhostDir: m.Layout.VhostDir()}
 }
 
 func (m *Manager) rotateFile(domain string) string {
@@ -776,7 +768,7 @@ func (m *Manager) fix(ctx context.Context, site Entry) error {
 	if err != nil {
 		return err
 	}
-	body, err := m.isolatedPool(e, paths, m.isolatedSock(site.PHP, e.ID), tuning)
+	body, err := m.isolatedPool(m.serving(e, paths, site.Type, site.PHP), tuning)
 	if err != nil {
 		return err
 	}
@@ -802,13 +794,13 @@ func (e *poolKeptError) Error() string {
 
 func (e *poolKeptError) Unwrap() error { return e.err }
 
-func (m *Manager) isolatedPool(e isolation.Entry, paths isolation.Paths, sock string, tuning *PoolTuning) (string, error) {
-	body, ignored, err := RenderIsolatedPool(e, paths, sock, tuning)
+func (m *Manager) isolatedPool(serving Serving, tuning *PoolTuning) (string, error) {
+	body, ignored, err := serving.Pool(tuning)
 	if err != nil {
 		return "", err
 	}
 	for _, line := range ignored {
-		m.warn("%s: ignored %q", paths.PHPIni, line)
+		m.warn("%s: ignored %q", serving.Paths.PHPIni, line)
 	}
 	return body, nil
 }

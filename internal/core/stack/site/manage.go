@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"meow/internal/core/isolation"
-	"meow/internal/core/render"
 	"meow/internal/core/resolver"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
@@ -24,7 +23,6 @@ import (
 	"meow/internal/core/txn"
 	"meow/internal/core/ui"
 	"meow/internal/core/wwwalias"
-	"meow/templates"
 )
 
 // DomainPattern matches a valid lowercase FQDN with at least two labels
@@ -343,20 +341,6 @@ func (m *Manager) serverNames(ctx context.Context, domain string, www *bool) str
 		m.info("%s does not resolve, so the site serves %s only.", wwwalias.Name(domain), domain)
 	}
 	return o.ServerName
-}
-
-func (m *Manager) renderVhost(siteType, domain, names, docroot, sock, pmaLine, accessLog, errorLog, custom string) (string, error) {
-	return render.FS(templates.FS, "vhost-"+siteType+".conf", map[string]string{
-		"DOMAIN":    domain,
-		"NAMES":     names,
-		"DOCROOT":   docroot,
-		"SOCK":      sock,
-		"PMA":       pmaLine,
-		"SNIPPETS":  m.Layout.Snippets(),
-		"ACCESSLOG": accessLog,
-		"ERRORLOG":  errorLog,
-		"CUSTOM":    custom,
-	})
 }
 
 func (m *Manager) summary(s Site, siteType string, pma bool) {

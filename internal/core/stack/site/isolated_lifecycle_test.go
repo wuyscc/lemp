@@ -279,7 +279,7 @@ func TestFixIsolatedPreservesPanelPoolTuning(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeTestFile(t, paths.PHPIni, "memory_limit = 128M\nupload_max_filesize = 64M\ndate.timezone = UTC\ndisplay_errors = On\n")
-			body, _, err := RenderIsolatedPool(e, paths, te.mgr.isolatedSock("8.2", e.ID), &PoolTuning{
+			body, _, err := te.mgr.serving(e, paths, "php", "8.2").Pool(&PoolTuning{
 				PM: "dynamic", MaxChildren: 12, Ini: []PoolIni{{Key: "memory_limit", Value: "256M"}},
 			})
 			if err != nil {

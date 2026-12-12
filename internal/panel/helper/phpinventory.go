@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"strings"
 
+	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
 )
@@ -39,7 +40,7 @@ func (s *Server) loadPHPInventory() (phpInventory, error) {
 }
 
 func checkPHPSocket(p state.PHP) error {
-	if n := len(sockPath(&p, strings.Repeat("a", rpc.MaxDomainLen))); n > maxSockPath {
+	if n := len(site.IsolatedSock(p.SockDir, p.Ver, strings.Repeat("a", rpc.MaxDomainLen))); n > maxSockPath {
 		return fmt.Errorf("helper: php %s sock_dir %q too long: socket path would be %d bytes (max %d)", p.Ver, p.SockDir, n, maxSockPath)
 	}
 	return nil

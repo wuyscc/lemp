@@ -10,9 +10,6 @@ import (
 	"log"
 	"os"
 	"path"
-	"path/filepath"
-	"sort"
-	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -21,7 +18,6 @@ import (
 
 	"meow/internal/core/isolation"
 	"meow/internal/core/resolver"
-	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/txn"
@@ -41,16 +37,6 @@ var tmplFS embed.FS
 
 var tmpl = template.Must(template.New("").Option("missingkey=error").ParseFS(tmplFS, "templates/*.tmpl"))
 
-// iniPairs renders an allowlisted ini map in stable key order.
-func iniPairs(m map[string]int) []site.PoolIni {
-	out := make([]site.PoolIni, 0, len(m))
-	for k, v := range m {
-		out = append(out, site.PoolIni{Key: k, Value: strconv.Itoa(v) + rpc.IniLimits[k].Unit})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	return out
-}
-
 func render(name string, data any) (string, error) {
 	var b bytes.Buffer
 	if err := tmpl.ExecuteTemplate(&b, name, data); err != nil {
@@ -59,56 +45,34 @@ func render(name string, data any) (string, error) {
 	return b.String(), nil
 }
 
-// sockPath names the socket per version so two pools of one domain (during a
-// version switch) never share a socket.
-func sockPath(p *state.PHP, id string) string {
-	return site.IsolatedSock(p.SockDir, p.Ver, id)
-}
-
-func poolFile(domain string) string { return filepath.Base(site.IsolatedPoolFile("", domain)) }
-
 // renderVhost renders conf.d/<domain>.conf serving server_name names (the
 // www alias rule's ServerName). prev is the vhost being replaced (zero if
 // none): its installer type is kept. certDir is the directory of the
 // certificate to serve over HTTPS ("" = HTTP only).
 func (s *Server) renderVhost(a rpc.VhostArgs, names string, prev site.Vhost, certDir string, php *state.PHP, e isolation.Entry, paths isolation.Paths) (string, error) {
-	docRoot := paths.Code
+	serving := site.Serving{
+		Entry: e, Paths: paths, Names: names, DocRoot: paths.Code, VhostDir: s.cfg.NginxDir,
+		Type:     site.TypeFor(a.PHP, prev),
+		PHP:      a.PHP,
+		HTTPPort: a.HTTPPort, HTTPSPort: a.HTTPSPort, CertDir: certDir,
+	}
 	if a.Root != "" {
-		docRoot = path.Join(paths.Code, a.Root)
+		serving.DocRoot = path.Join(paths.Code, a.Root)
 	}
-	redirects := make([]site.PanelVhostRedirect, len(a.Redirects))
-	for i, r := range a.Redirects {
-		redirects[i] = site.PanelVhostRedirect{From: r.From, To: r.To, Code: r.Code}
-	}
-	snippets, httpSnippets := s.snippetIncludes(a.Domain, a.Snippets)
-	typ := site.TypeFor(a.PHP, prev)
 	if a.PHP != "" && (a.AppType == "wordpress" || a.AppType == "laravel") {
-		typ = a.AppType
-	}
-	data := site.PanelVhostData{
-		HTTPPort:     a.HTTPPort,
-		HTTPSPort:    a.HTTPSPort,
-		AppType:      typ,
-		Header:       site.Header(typ, a.PHP, paths.Code),
-		Domain:       a.Domain,
-		Names:        names,
-		DocRoot:      docRoot,
-		AccessLog:    filepath.Join(paths.NginxLogs, "access.log"),
-		ErrorLog:     filepath.Join(paths.NginxLogs, "error.log"),
-		Include:      filepath.Join(paths.NginxConf, "*.conf"),
-		CertDir:      certDir,
-		BasicAuth:    a.BasicAuth != nil,
-		Htpasswd:     s.cfg.HtpasswdDir + "/" + a.Domain,
-		Redirects:    redirects,
-		Snippet:      s.vhosts().Snippet(),
-		Snippets:     snippets,
-		HTTPSnippets: httpSnippets,
-		DisableIPv6:  !nginx.HasIPv6(),
+		serving.Type = a.AppType
 	}
 	if php != nil {
-		data.Sock = sockPath(php, e.ID)
+		serving.SockDir = php.SockDir
 	}
-	out, err := site.RenderPanelVhost(data)
+	if a.BasicAuth != nil {
+		serving.Htpasswd = s.cfg.HtpasswdDir + "/" + a.Domain
+	}
+	for _, r := range a.Redirects {
+		serving.Redirects = append(serving.Redirects, site.VhostRedirect{From: r.From, To: r.To, Code: r.Code})
+	}
+	serving.Snippets, serving.HTTPSnippets = s.snippetIncludes(a.Domain, a.Snippets)
+	out, err := serving.Vhost()
 	if err != nil {
 		return "", errf(rpc.CodeInternal, err.Error())
 	}
@@ -116,8 +80,9 @@ func (s *Server) renderVhost(a rpc.VhostArgs, names string, prev site.Vhost, cer
 }
 
 func (s *Server) renderPool(a rpc.PoolArgs, p *state.PHP, e isolation.Entry, paths isolation.Paths) (string, error) {
-	tuning := site.PoolTuning{PM: a.PM, MaxChildren: a.MaxChildren, Ini: iniPairs(a.Ini)}
-	body, _, err := site.RenderIsolatedPool(e, paths, sockPath(p, e.ID), &tuning)
+	serving := site.Serving{Entry: e, Paths: paths, PHP: p.Ver, SockDir: p.SockDir}
+	tuning := site.PoolTuning{PM: a.PM, MaxChildren: a.MaxChildren, Ini: site.PoolIniPairs(a.Ini)}
+	body, _, err := serving.Pool(&tuning)
 	if err != nil {
 		return "", errf(rpc.CodeIO, err.Error())
 	}
@@ -285,7 +250,7 @@ func (s *Server) writePoolStep(ctx context.Context, a rpc.PoolArgs) (*state.PHP,
 	if err != nil {
 		return nil, nil, err
 	}
-	return p, s.put(p.PoolDir, poolFile(a.Domain), conf, 0o644, -1), nil
+	return p, s.put(p.PoolDir, site.PoolName(a.Domain), conf, 0o644, -1), nil
 }
 
 func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -300,7 +265,7 @@ func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, erro
 	if !rpc.ValidDomain(a.Domain) || p == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid domain or php version")
 	}
-	change := site.ServingChange{RetiredPool: site.ServingPoolChange{Version: p.Ver, Edit: s.remove(p.PoolDir, poolFile(a.Domain))}}
+	change := site.ServingChange{RetiredPool: site.ServingPoolChange{Version: p.Ver, Edit: s.remove(p.PoolDir, site.PoolName(a.Domain))}}
 	return struct{}{}, (helperTxn{s: s, php: p}).transactServing(ctx, change)
 }
 
@@ -321,7 +286,7 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 	}
 	st := s.remove(p.IniDir, IniFile)
 	if len(a.Ini) > 0 {
-		conf, err := render("php.ini.tmpl", iniPairs(a.Ini))
+		conf, err := render("php.ini.tmpl", site.PoolIniPairs(a.Ini))
 		if err != nil {
 			return nil, err
 		}

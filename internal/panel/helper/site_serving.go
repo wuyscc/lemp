@@ -70,7 +70,7 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 			return nil, err
 		}
 		if p != nil {
-			name := poolFile(a.Domain)
+			name := site.PoolName(a.Domain)
 			if _, err := os.Lstat(filepath.Join(p.PoolDir, name)); err == nil {
 				adapter.sitePHP[p.Ver] = p
 				change.RetiredPool = site.ServingPoolChange{Version: p.Ver, Edit: s.remove(p.PoolDir, name)}

@@ -105,7 +105,7 @@ func TestTemplatesGolden(t *testing.T) {
 				golden(t, layout+"/pool-"+pm+".conf", p)
 			}
 
-			ini, err := render("php.ini.tmpl", iniPairs(map[string]int{"upload_max_filesize": 64, "post_max_size": 72, "max_input_vars": 3000}))
+			ini, err := render("php.ini.tmpl", site.PoolIniPairs(map[string]int{"upload_max_filesize": 64, "post_max_size": 72, "max_input_vars": 3000}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -257,8 +257,8 @@ func TestSiteServingSwitchRestoresPoolAndVhostOnLateReloadFailure(t *testing.T) 
 	oldPHP.Ver, oldPHP.FPMBin, oldPHP.FPMService = "8.2", "/usr/sbin/php-fpm8.2", "php8.2-fpm"
 	oldPHP.PoolDir = t.TempDir()
 	f.s.cfg.PHP = append(f.s.cfg.PHP, oldPHP)
-	oldPool := filepath.Join(oldPHP.PoolDir, poolFile(domain))
-	newPool := filepath.Join(f.pool, poolFile(domain))
+	oldPool := filepath.Join(oldPHP.PoolDir, site.PoolName(domain))
+	newPool := filepath.Join(f.pool, site.PoolName(domain))
 	vhost := filepath.Join(f.nginx, domain+".conf")
 	oldConf := strings.Replace(managedConf, "php=8.3", "php=8.2", 1)
 	if err := os.WriteFile(vhost, []byte(oldConf), 0o644); err != nil {
@@ -669,7 +669,7 @@ func TestSocketPerVersion(t *testing.T) {
 	}
 	e := isolation.Entry{Domain: "example.com", ID: "00112233", User: "s_example_com"}
 	paths, _ := isolation.PathsFor("", "example.com")
-	a, b := sockPath(&s.cfg.PHP[0], e.ID), sockPath(&s.cfg.PHP[1], e.ID)
+	a, b := site.IsolatedSock(s.cfg.PHP[0].SockDir, s.cfg.PHP[0].Ver, e.ID), site.IsolatedSock(s.cfg.PHP[1].SockDir, s.cfg.PHP[1].Ver, e.ID)
 	if a == b || a != "/run/php/meow-00112233-83.sock" {
 		t.Fatalf("%s %s", a, b)
 	}
@@ -677,7 +677,7 @@ func TestSocketPerVersion(t *testing.T) {
 		ver := php.Ver
 		v, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: ver}, "example.com", site.Vhost{}, "", &php, e, paths)
 		p, _ := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1}, &php, e, paths)
-		sock := sockPath(&php, e.ID)
+		sock := site.IsolatedSock(php.SockDir, php.Ver, e.ID)
 		if !strings.Contains(v, "fastcgi_pass unix:"+sock+";") || !strings.Contains(p, "listen = "+sock+"\n") {
 			t.Fatalf("vhost/pool socket mismatch for %s", ver)
 		}
@@ -710,7 +710,7 @@ func TestSocketPathLength(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ph := range append(phps, rhel810.PHP...) {
-		if n := len(sockPath(&ph, "00112233")); n > maxSockPath {
+		if n := len(site.IsolatedSock(ph.SockDir, ph.Ver, "00112233")); n > maxSockPath {
 			t.Errorf("%s: %d bytes", ph.SockDir, n)
 		}
 	}

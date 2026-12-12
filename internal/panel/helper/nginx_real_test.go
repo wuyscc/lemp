@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
@@ -316,15 +317,15 @@ func TestRealNginxCustomSitePorts(t *testing.T) {
 	if err := s.checkSiteListeners(t.Context(), args); err != nil {
 		t.Fatal(err)
 	}
-	conf, err := site.RenderPanelVhost(site.PanelVhostData{
-		Domain: host, Names: host, HTTPPort: args.HTTPPort, HTTPSPort: args.HTTPSPort,
-		CertDir: certDir, DocRoot: docRoot, AccessLog: "off", ErrorLog: "/var/log/nginx/error.log",
-	})
+	conf, err := site.Serving{
+		Entry: isolation.Entry{Domain: host}, Paths: isolation.Paths{NginxLogs: "/var/log/nginx"}, Type: "static",
+		Names: host, HTTPPort: args.HTTPPort, HTTPSPort: args.HTTPSPort, CertDir: certDir, DocRoot: docRoot,
+	}.Vhost()
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The production log format is defined by the installer, outside this template.
-	conf = strings.ReplaceAll(conf, "access_log off meow_json buffer=32k flush=5s;", "access_log off;")
+	conf = strings.ReplaceAll(conf, "access_log /var/log/nginx/access.log meow_json buffer=32k flush=5s;", "access_log off;")
 	name := host + ".conf"
 	adapter := helperTxn{s: s, afterNginxReload: s.verifySitePorts(args)}
 	if err := adapter.transact(t.Context(), []txn.Step{s.put(s.cfg.NginxDir, name, conf, 0o644, -1)}, "nginx"); err != nil {

@@ -25,6 +25,7 @@ import (
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/txn"
+	"meow/internal/core/wwwalias"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -76,8 +77,9 @@ func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string, p
 		docRoot = path.Join(paths.Code, a.Root)
 	}
 	names := a.Domain
-	if wantsWWW(a, prev) {
-		names += " www." + a.Domain
+	alias := wwwalias.Name(a.Domain)
+	if wwwalias.Decide(wwwalias.Request{Phase: wwwalias.Edit, Explicit: a.WWW, VhostServes: prev.HasName(alias)}).Serve {
+		names += " " + alias
 	}
 	redirects := make([]site.PanelVhostRedirect, len(a.Redirects))
 	for i, r := range a.Redirects {
@@ -116,15 +118,6 @@ func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string, p
 		return "", errf(rpc.CodeInternal, err.Error())
 	}
 	return out, nil
-}
-
-// wantsWWW reports whether the vhost rendered from a serves www.<domain>:
-// as a.WWW says, else as prev does.
-func wantsWWW(a rpc.VhostArgs, prev site.Vhost) bool {
-	if a.WWW != nil {
-		return *a.WWW
-	}
-	return prev.HasName("www." + a.Domain)
 }
 
 func (s *Server) renderPool(a rpc.PoolArgs, p *state.PHP, e isolation.Entry, paths isolation.Paths) (string, error) {
@@ -178,44 +171,48 @@ func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostCha
 	if err != nil {
 		return vhostChange{}, err
 	}
-	alias := "www." + a.Domain
-	detect := a.WWW == nil && !exists
-	if detect {
-		// A new vhost names www only when it resolves, or, for a re-enabled
-		// site, when the lookup could not tell.
-		status := s.resolver().Lookup(ctx, alias).Status
-		found := status == resolver.Found || status == resolver.Unknown && a.WWWKeepUnknown
-		a.WWW = &found
+	alias := wwwalias.Name(a.Domain)
+	req := wwwalias.Request{Phase: wwwalias.Edit, Explicit: a.WWW, VhostServes: prev.HasName(alias)}
+	if !exists {
+		req.Phase = wwwalias.NewSite
+		if a.WWWKeepUnknown {
+			req.Phase = wwwalias.ReEnable
+		}
 	}
 	certDir := ""
+	var info rpc.CertInfo
 	if a.SSL {
 		if s.cfg.CertDir == "" {
 			return vhostChange{}, errf(rpc.CodeInvalidArgs, "certificates not configured")
 		}
-		info, dir, ok, err := s.lookupCert(a.Domain)
+		var dir string
+		var ok bool
+		info, dir, ok, err = s.lookupCert(a.Domain)
 		if err != nil {
 			return vhostChange{}, err
 		}
 		if !ok {
 			return vhostChange{}, errf(rpc.CodeNoCert, "ssl needs an installed certificate")
 		}
-		if wantsWWW(a, prev) && !prev.HasName(alias) && !certificateCovers(info, alias) {
-			if !detect {
-				return vhostChange{}, errf(rpc.CodeCertUnusable, "The certificate does not cover "+alias+", so serving it needs a new certificate. Turn HTTPS off, turn www on, then set up HTTPS again.")
-			}
-			// Detection never names a host the certificate cannot serve.
-			a.WWW = new(false)
-		}
+		certDir = dir
+		req.HTTPS, req.CertCovers = true, certificateCovers(info, alias)
+	}
+	if req.NeedsDNS() {
+		req.DNS = s.resolver().Lookup(ctx, alias).Status
+	}
+	decision := wwwalias.Decide(req)
+	if decision.Refuse {
+		return vhostChange{}, errf(rpc.CodeCertUnusable, "The certificate does not cover "+alias+", so serving it needs a new certificate. Turn HTTPS off, turn www on, then set up HTTPS again.")
+	}
+	a.WWW = &decision.Serve
+	if a.SSL && a.CheckCertificate {
 		next := site.Vhost{Names: []string{a.Domain}}
-		if wantsWWW(a, prev) {
+		if decision.Serve {
 			next.Names = append(next.Names, alias)
 		}
-		if a.CheckCertificate {
-			if problem := siteCertificate(a.Domain, next, info).CheckActivation(time.Now()); problem != nil {
-				return vhostChange{}, problem
-			}
+		if problem := siteCertificate(a.Domain, next, info).CheckActivation(time.Now()); problem != nil {
+			return vhostChange{}, problem
 		}
-		certDir = dir
 	}
 	conf, err := s.renderVhost(a, prev, certDir, php, e, paths)
 	if err != nil {

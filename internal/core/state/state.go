@@ -38,8 +38,13 @@ func (s Store) EnvFile() string {
 }
 
 // Get returns the last value for key, or "" when unset or unreadable.
-func (s Store) Get(key string) string {
-	b, err := os.ReadFile(s.File())
+func (s Store) Get(key string) string { return ReadKey(s.File(), key) }
+
+// ReadKey returns the last value for key in the state file at file, or ""
+// when unset or unreadable. The panel helper reads its configured state file
+// through it, so both parse the file the same way.
+func ReadKey(file, key string) string {
+	b, err := os.ReadFile(file)
 	if err != nil {
 		return ""
 	}

@@ -9,7 +9,7 @@
 	import Panel from '#lib/components/Panel.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
 	import { HTTPS_STEP, pendingHTTPS } from '#lib/api/sites.js';
-	import { duration, getToolHTTPS, getToolSite, toolLabel, type ToolHTTPS, type ToolSite, type Tool } from '#lib/api/tools.js';
+	import { duration, getToolHTTPS, getToolSite, jobSubject, PACKAGE_UPGRADE, toolLabel, type ToolHTTPS, type ToolSite, type Tool } from '#lib/api/tools.js';
 	import { createJobPoller } from '#lib/jobs.svelte.js';
 	import { wwwSkippedMessage } from '#lib/www.js';
 
@@ -95,6 +95,9 @@
 		return poller.job ? duration(poller.job.started_at, poller.job.state === 'running' ? null : poller.job.finished_at) : '';
 	});
 
+	const upgrade = $derived(poller.job?.tool === PACKAGE_UPGRADE);
+	const back = $derived(upgrade ? { href: '/updates', label: 'Updates' } : { href: '/tools', label: 'Tools' });
+
 	async function copy() {
 		copyError = '';
 		try {
@@ -109,14 +112,14 @@
 
 <svelte:head><title>{poller.job ? toolLabel(tools, poller.job.tool) : 'Job'} · Tools · meow</title></svelte:head>
 
-<PageHeader title={poller.job ? toolLabel(tools, poller.job.tool) : 'Tool job'} subtitle={poller.job?.domain}>
-	<Button variant="outline" href="/tools" class="h-9 text-[11px] tracking-[0.14em] uppercase"><ArrowLeft />Tools</Button>
+<PageHeader title={poller.job ? toolLabel(tools, poller.job.tool) : 'Tool job'} subtitle={poller.job ? jobSubject(poller.job.tool, poller.job.domain) : undefined}>
+	<Button variant="outline" href={back.href} class="h-9 text-[11px] tracking-[0.14em] uppercase"><ArrowLeft />{back.label}</Button>
 </PageHeader>
 
 {#if poller.result?.kind === 'gone'}
 	<Alert.Root class="justify-items-center gap-4 p-8 text-center text-sm">
-		<p>Installer output is no longer available for this job.</p>
-		<Button variant="outline" href="/tools" class="h-9 text-[11px] tracking-[0.14em] uppercase">Back to Tools</Button>
+		<p>Output is no longer available for this job.</p>
+		<Button variant="outline" href={back.href} class="h-9 text-[11px] tracking-[0.14em] uppercase">Back to {back.label}</Button>
 	</Alert.Root>
 {:else}
 	<Panel title="Output">
@@ -139,7 +142,10 @@
 
 			{#if pollError || copyError}<Alert.Root variant="destructive">{pollError || copyError}</Alert.Root>{/if}
 			{#if poller.result?.kind === 'timeout'}
-				<Alert.Root variant="destructive">The job ran longer than 30 minutes and was stopped.</Alert.Root>
+				<Alert.Root variant="destructive">{upgrade ? 'The panel stopped following the upgrade after 3 hours. It keeps running on the server.' : 'The job ran longer than 30 minutes and was stopped.'}</Alert.Root>
+			{/if}
+			{#if upgrade && poller.job?.error_code === 'busy'}
+				<Alert.Root variant="destructive">An install, <code>meow update</code> or another package upgrade is running, so nothing was upgraded. Try again after it finishes.</Alert.Root>
 			{/if}
 
 			<div class="relative border bg-background">

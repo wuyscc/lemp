@@ -1,6 +1,6 @@
 import {
 	Activity, Archive, Clock, CodeXml, Database, FolderOpen, Globe, LayoutDashboard,
-	Network, ScrollText, Server, Shield, ShieldCheck, Wrench
+	Network, PackageCheck, ScrollText, Server, Shield, ShieldCheck, Wrench
 } from '@lucide/svelte';
 
 export const navGroups = [
@@ -15,6 +15,7 @@ export const navGroups = [
 		{ href: '/php', label: 'PHP', icon: CodeXml },
 		{ href: '/nginx', label: 'Nginx', icon: Network },
 		{ href: '/services', label: 'Services', icon: Server },
+		{ href: '/updates', label: 'Updates', icon: PackageCheck },
 		{ href: '/logs', label: 'Logs', icon: ScrollText }
 	] },
 	{ label: 'Operations', items: [

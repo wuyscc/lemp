@@ -60,5 +60,13 @@ export type PackageStatus = {
 	stale: boolean;
 	error?: string;
 };
-export const getPackageStatus = () => api<PackageStatus>('GET', 'system/packages');
+export const getPackageStatus = (f: typeof fetch = fetch) => api<PackageStatus>('GET', 'system/packages', undefined, f);
 export const checkPackages = () => api<PackageStatus>('POST', 'system/packages/check');
+
+/** lemp: nginx, PHP and database packages; system: every upgradable package. */
+export type PackageScope = 'lemp' | 'system';
+export const getSystemPackageStatus = (f: typeof fetch = fetch) => api<PackageStatus>('GET', 'system/packages/system', undefined, f);
+export const checkSystemPackages = () => api<PackageStatus>('POST', 'system/packages/system/check');
+/** Starts a packages.upgrade tools job; follow it at /tools/jobs/<job>. 409 busy: another tools job is running. */
+export const startPackageUpgrade = (scope: PackageScope) =>
+	api<{ job: string; tool: 'packages.upgrade' }>('POST', 'system/packages/upgrade', { scope });

@@ -9,7 +9,7 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import ToolRunDialog from '#lib/components/ToolRunDialog.svelte';
-	import { duration, GROUPS, toolLabel, type Tool } from '#lib/api/tools.js';
+	import { duration, GROUPS, jobSubject, toolLabel, type Tool } from '#lib/api/tools.js';
 
 	import type { PageData } from './$types';
 
@@ -32,7 +32,7 @@
 
 {#if running}
 	<Alert.Root role="status" variant="notice" layout="bar" class="mb-4 text-sm">
-		<p>{toolLabel(data.tools, running.tool)}{running.domain ? ` (${running.domain})` : ''} is running. Only one tool runs at a time.</p>
+		<p>{toolLabel(data.tools, running.tool)}{running.domain ? ` (${jobSubject(running.tool, running.domain)})` : ''} is running. Only one tool runs at a time.</p>
 		<Button variant="outline" href="/tools/jobs/{running.id}" class="h-9 text-[11px] tracking-[0.14em] uppercase">View job</Button>
 	</Alert.Root>
 {/if}
@@ -75,7 +75,7 @@
 						{#each data.jobs as j (j.id)}
 							<Table.Row>
 								<Table.Cell><a href="/tools/jobs/{j.id}" class="font-medium text-primary underline-offset-4 hover:underline">{toolLabel(data.tools, j.tool)}</a></Table.Cell>
-								<Table.Cell class="text-muted-foreground">{j.domain ?? ''}</Table.Cell>
+								<Table.Cell class="text-muted-foreground">{jobSubject(j.tool, j.domain) ?? ''}</Table.Cell>
 								<Table.Cell><JobStateBadge state={j.state} /></Table.Cell>
 								<Table.Cell class="whitespace-nowrap text-muted-foreground"><time datetime={j.started_at}>{new Date(j.started_at).toLocaleString()}</time></Table.Cell>
 								<Table.Cell class="whitespace-nowrap text-muted-foreground">{duration(j.started_at, j.finished_at)}</Table.Cell>

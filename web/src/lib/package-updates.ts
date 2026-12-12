@@ -1,0 +1,69 @@
+import type { PackageStatus, PackageScope } from '#lib/api/system.js';
+
+export const SCOPES: { value: PackageScope; label: string }[] = [
+	{ value: 'lemp', label: 'LEMP packages' },
+	{ value: 'system', label: 'System packages' }
+];
+
+/** "1 package", "3 packages". */
+export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+/** A past ISO time relative to now: "just now", "5 minutes ago", "3 hours ago", "2 days ago". */
+export function relativeTime(iso: string, now = Date.now()): string {
+	const then = Date.parse(iso);
+	if (Number.isNaN(then)) return 'at an unknown time';
+	const s = Math.max(0, Math.round((now - then) / 1000));
+	if (s < 45) return 'just now';
+	const m = Math.round(s / 60);
+	if (m < 60) return `${plural(m, 'minute')} ago`;
+	const h = Math.round(m / 60);
+	if (h < 24) return `${plural(h, 'hour')} ago`;
+	return `${plural(Math.round(h / 24), 'day')} ago`;
+}
+
+const noun = (scope: PackageScope) => (scope === 'lemp' ? 'LEMP package' : 'system package');
+
+/** One sentence that states the situation for the tab's header. */
+export function updatesSummary(scope: PackageScope, status: PackageStatus): string {
+	if (!status.checked_at) return status.error ? 'The package check failed' : 'No package check has run yet';
+	const n = status.updates.length;
+	if (n === 0) return scope === 'lemp' ? 'LEMP packages are up to date' : 'Every system package is up to date';
+	return `${plural(n, noun(scope))} can be upgraded`;
+}
+
+/** The CLI equivalent shown under the table. */
+export const upgradeCommand = (scope: PackageScope) =>
+	scope === 'lemp' ? 'sudo meow packages upgrade' : 'sudo meow packages upgrade --system';
+
+export const upgradeLabel = (n: number) => `Upgrade ${plural(n, 'package')}`;
+
+/** What the confirm dialog says before it starts the job. */
+export function upgradeConfirm(scope: PackageScope, n: number) {
+	const what = scope === 'lemp'
+		? `This upgrades the ${plural(n, 'LEMP package')} listed here.`
+		: `This upgrades every upgradable package on the server: ${n} at the last check.`;
+	return {
+		title: scope === 'lemp' ? 'Upgrade LEMP packages' : 'Upgrade system packages',
+		command: `meow packages upgrade --yes${scope === 'system' ? ' --system' : ''}`,
+		lines: [
+			`${what} The list is refreshed first, so a newer release published since the check is included.`,
+			'No packages are removed and your configuration files are kept.',
+			'nginx and PHP-FPM reload and the database may restart, so sites can pause for a few seconds.',
+			'The upgrade keeps running on the server if you close this page.'
+		]
+	};
+}
+
+/**
+ * Splits two versions at the last separator before they first differ, so the
+ * changed tail can be emphasised: 1.26.1-1 vs 1.26.2-1 gives "1.26." + "1-1" / "2-1".
+ */
+export function versionDiff(installed: string, candidate: string) {
+	let i = 0;
+	while (i < installed.length && i < candidate.length && installed[i] === candidate[i]) i++;
+	if (i === installed.length && i === candidate.length) return { common: installed, installed: '', candidate: '' };
+	let cut = i;
+	while (cut > 0 && !/[.:\-+~_]/.test(installed[cut - 1])) cut--;
+	return { common: installed.slice(0, cut), installed: installed.slice(cut), candidate: candidate.slice(cut) };
+}
+

@@ -20,6 +20,7 @@ import (
 
 	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
+	"meow/internal/core/resolver"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
@@ -85,7 +86,7 @@ type Manager struct {
 	UI         *ui.UI
 	Prompter   *ui.Prompter
 	HTTP       HTTPDoer
-	LookupHost func(ctx context.Context, host string) ([]string, error) // nil -> net.DefaultResolver.LookupHost
+	LookupHost func(ctx context.Context, host string) ([]string, error) // nil -> the system resolver
 	LookPath   func(file string) (string, error)                        // nil -> exec.LookPath
 	Distro     Distro
 	Layout     nginx.Layout
@@ -115,11 +116,8 @@ func (m *Manager) hookPath() string {
 	return filepath.Join(m.Root, defaultHookPath)
 }
 
-func (m *Manager) lookupHost(ctx context.Context, host string) ([]string, error) {
-	if m.LookupHost != nil {
-		return m.LookupHost(ctx, host)
-	}
-	return net.DefaultResolver.LookupHost(ctx, host)
+func (m *Manager) resolver() resolver.Resolver {
+	return resolver.Resolver{LookupHost: m.LookupHost}
 }
 
 func (m *Manager) lookPath(file string) (string, error) {
@@ -307,21 +305,17 @@ type DNSPreflight struct {
 func (m *Manager) CheckDNS(ctx context.Context, host string) DNSPreflight {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	addrs, err := m.lookupHost(ctx, host)
+	answer := m.resolver().Lookup(ctx, host)
 	var result DNSPreflight
-	if err != nil {
-		var dnsErr *net.DNSError
-		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
-			result.Problems = append(result.Problems, host+" does not resolve yet")
-		} else {
-			result.Unverified = append(result.Unverified, "DNS lookup failed for "+host)
-		}
-		return result
-	}
-	if len(addrs) == 0 {
+	switch answer.Status {
+	case resolver.NotFound:
 		result.Problems = append(result.Problems, host+" does not resolve yet")
 		return result
+	case resolver.Unknown:
+		result.Unverified = append(result.Unverified, "DNS lookup failed for "+host)
+		return result
 	}
+	addrs := answer.Addrs
 
 	type recordFamily struct {
 		name, endpoint string

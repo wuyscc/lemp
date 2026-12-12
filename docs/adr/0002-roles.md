@@ -8,7 +8,7 @@ The panel had several `users` rows but one privilege level. To support more than
 - **The user is read from the database on every request** (`auth.Service.Session`, `TokenAuth`), so a role change applies at once and sessions carry no claims. All three user queries share `userColumns`, so a new user field is added in one place.
 - **Read-only is one rule in `requireAuth`**: a non-writing role may only use GET and HEAD, plus logout and changing its own password. This sits beside the existing "read" API-token scope check.
 - **`requireAdmin`** is the middleware for routes that change the server itself or the panel's users. It is not applied to existing routes yet; it ships with the settings routes.
-- **`sites.owner_id`** records the owning panel user (NULL = admins only). Nothing filters by it yet; the one place to add that later is the site loader every `/sites/:id/*` handler goes through.
+- **`sites.owner_id`** records the owning panel user (NULL = admins only). Nothing filters by it yet; the one place to add that later is the site records module (`siteRecords`, `internal/panel/server/site_records.go`). It owns the `sites` table and the site lock, and each of its reads (by id, by domain, a list or search page, all sites) takes the acting user. In `internal/panel/server` only the backup-job search reads the table around it, joining on the site's domain; the `backups` and `monitoring` packages still query it themselves.
 
 ## Not decided yet
 

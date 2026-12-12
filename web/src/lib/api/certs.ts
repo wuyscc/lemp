@@ -25,8 +25,10 @@ export const meterValue = (days: number) => Math.max(0, Math.min(100, (days / LI
 export const daysText = (c: Cert) => (c.days_left < 0 ? `${-c.days_left}d ago` : `${c.days_left}d`);
 
 export const listCerts = (query: string, f: typeof fetch = fetch) => apiList<Cert>(`certificates?${query}`, f);
+/** POST /certificates result: www_skipped when www.<domain> had no DNS record and was left out. */
+export type IssuedCert = Cert & { www_skipped?: boolean };
 export const issueCert = (body: { domain: string; email: string }, f: typeof fetch = fetch) =>
-	api<void>('POST', 'certificates', body, f);
+	api<IssuedCert>('POST', 'certificates', body, f);
 export const uploadCert = (body: { domain: string; cert: string; key: string }, f: typeof fetch = fetch) =>
 	api<void>('POST', 'certificates/upload', body, f);
 export const renewCert = (domain: string, f: typeof fetch = fetch) =>

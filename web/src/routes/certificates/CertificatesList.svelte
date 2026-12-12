@@ -19,6 +19,7 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import SortHeader from '#lib/components/SortHeader.svelte';
+	import { wwwSkippedMessage } from '#lib/www.js';
 	import { daysText, deleteCert, issueCert, meterValue, renewCert, SOURCE_LABEL, STATUS_LABEL, uploadCert, type Cert } from '#lib/api/certs.js';
 	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
@@ -38,6 +39,7 @@
 	let issueOpen = $state(false);
 	let uploadOpen = $state(false);
 	let issueError = $state('');
+	let skippedNotice = $state('');
 	let uploadError = $state('');
 
 	function go(changes: Record<string, string | null>) {
@@ -62,9 +64,11 @@
 		resetForm: false,
 		async onUpdate({ form }) {
 			issueError = '';
+			skippedNotice = '';
 			if (!form.valid) return;
 			try {
-				await issueCert({ domain: form.data.domain, email: form.data.email });
+				const issued = await issueCert({ domain: form.data.domain, email: form.data.email });
+				skippedNotice = wwwSkippedMessage(form.data.domain, issued?.www_skipped);
 			} catch (e) {
 				issueError = formError(form, e);
 				return;
@@ -148,6 +152,13 @@
 	<Button variant="outline" onclick={openUpload} class="h-9 {btn}"><Upload />Upload</Button>
 	<Button onclick={openIssue} class="h-9 {btn}"><Plus />Issue</Button>
 </PageHeader>
+
+{#if skippedNotice}
+	<Alert.Root variant="notice" layout="bar" role="status" class="mb-4 text-sm">
+		<p>{skippedNotice}</p>
+		<Button variant="outline" size="sm" onclick={() => (skippedNotice = '')}>Dismiss</Button>
+	</Alert.Root>
+{/if}
 
 <form
 	role="search"

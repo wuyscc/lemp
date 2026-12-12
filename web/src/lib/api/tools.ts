@@ -71,7 +71,7 @@ export const listToolJobs = (f: typeof fetch = fetch) => api<ToolJob[]>('GET', '
 export const getToolJob = (id: string, offset: number, f: typeof fetch = fetch) =>
 	api<ToolJobStatus>('GET', `tools/jobs/${id}?offset=${offset}`, undefined, f);
 
-export type ToolHTTPS = { site_id?: number; state: HTTPSSetupState; error?: string };
+export type ToolHTTPS = { site_id?: number; state: HTTPSSetupState; error?: string; www_skipped?: boolean };
 export const getToolHTTPS = (id: string, f: typeof fetch = fetch) =>
 	api<ToolHTTPS | null>('GET', `tools/jobs/${id}/https`, undefined, f);
 

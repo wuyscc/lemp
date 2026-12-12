@@ -11,6 +11,7 @@
 	import { HTTPS_STEP, pendingHTTPS } from '#lib/api/sites.js';
 	import { duration, getToolHTTPS, getToolSite, toolLabel, type ToolHTTPS, type ToolSite, type Tool } from '#lib/api/tools.js';
 	import { createJobPoller } from '#lib/jobs.svelte.js';
+	import { wwwSkippedMessage } from '#lib/www.js';
 
 	let { data } = $props();
 	let tools = $state<Tool[]>([]);
@@ -170,7 +171,10 @@
 
 {#if httpsSetup}
 	<Alert.Root role="status" layout="bar" class="mt-4 text-sm">
-		<p>{httpsSetup.error || HTTPS_STEP[httpsSetup.state] || 'Site installed'}</p>
+		<div class="grid gap-1">
+			<p>{httpsSetup.error || HTTPS_STEP[httpsSetup.state] || 'Site installed'}</p>
+			{#if httpsSetup.www_skipped}<p>{wwwSkippedMessage(poller.job?.domain, true)}</p>{/if}
+		</div>
 		{#if httpsSetup.site_id}
 			<Button variant="outline" size="sm" href="/sites/{httpsSetup.site_id}?tab=network">Open site HTTPS settings</Button>
 		{/if}

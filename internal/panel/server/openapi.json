@@ -2710,7 +2710,7 @@
      "sites"
     ],
     "summary": "Turn the www alias on or off",
-    "description": "Sets whether the active site's vhost also serves www.<domain>, re-rendering and reloading it; the vhost is the record. When the vhost already does what is asked, nothing is written or reloaded. 422 no_site for a disabled site; 422 cert_unusable when HTTPS is on and the certificate does not cover www.<domain> (a new certificate is needed: turn HTTPS off, turn www on, then set up HTTPS again).",
+    "description": "Sets whether the active site's vhost also serves www.<domain>, re-rendering and reloading it; the vhost is the record. When the vhost already does what is asked, nothing is written or reloaded. Turning www on does not depend on DNS: when www.<domain> has no record or the lookup fails, www stays on and www_notice says so. 422 no_site for a disabled site; 422 cert_unusable when HTTPS is on and the certificate does not cover www.<domain> (a new certificate is needed: turn HTTPS off, turn www on, then set up HTTPS again).",
     "parameters": [
      {
       "name": "id",
@@ -9621,6 +9621,10 @@
        "unknown"
       ],
       "description": "Whether www.<domain> resolves in DNS, looked up when the site is read (about 2 seconds at most): resolves (has an address), missing (no such name or no address), unknown (the lookup failed). Returned with www; absent for a disabled site and when the helper cannot answer."
+     },
+     "www_notice": {
+      "type": "string",
+      "description": "PUT /sites/{id}/www only: www was turned on, but www.<domain> has no DNS record or its record could not be checked. www stays on either way."
      }
     }
    },

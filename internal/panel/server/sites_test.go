@@ -1184,6 +1184,45 @@ func TestSiteWWWToggleThatChangesNothingWritesNothing(t *testing.T) {
 	}
 }
 
+func TestTurningWWWOnSaysWhenItsDNSIsMissingOrUnchecked(t *testing.T) {
+	se := newSiteEnv(t)
+	domain := "notice.example.com"
+	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain})
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	path := "/api/v1/sites/" + fmt.Sprint(out["data"].(map[string]any)["id"])
+	for _, tc := range []struct {
+		name, dns, notice string
+		setup             func()
+	}{
+		{"no record", "missing", "no DNS record", func() {}},
+		{"lookup fails", "unknown", "could not be checked", func() { se.dnsFail = map[string]bool{"www." + domain: true} }},
+		{"resolves", "resolves", "", func() { se.dnsFail = nil; se.dns["www."+domain] = true }},
+	} {
+		tc.setup()
+		if code, out := se.req(t, "PUT", path+"/www", map[string]any{"enabled": false}); code != 200 {
+			t.Fatalf("%s: PUT www=false: %d %v", tc.name, code, out)
+		}
+		code, out := se.req(t, "PUT", path+"/www", map[string]any{"enabled": true})
+		if code != 200 {
+			t.Fatalf("%s: PUT www=true: %d %v", tc.name, code, out)
+		}
+		data := out["data"].(map[string]any)
+		notice, _ := data["www_notice"].(string)
+		if data["www"] != true || data["www_dns"] != tc.dns {
+			t.Fatalf("%s: www kept on with dns %s: %v", tc.name, tc.dns, data)
+		}
+		if tc.notice == "" && notice != "" || !strings.Contains(notice, tc.notice) {
+			t.Fatalf("%s: notice %q, want %q", tc.name, notice, tc.notice)
+		}
+		vhost, _ := os.ReadFile(filepath.Join(se.nginx, domain+".conf"))
+		if !strings.Contains(string(vhost), "www."+domain) {
+			t.Fatalf("%s: vhost lost www:\n%s", tc.name, vhost)
+		}
+	}
+}
+
 func TestSiteDeleteWithDatabaseForgetsTheDroppedRegistryRows(t *testing.T) {
 	se := newSiteEnv(t)
 	code, out := se.req(t, "POST", "/api/v1/sites", site("dropdb.example.com"))

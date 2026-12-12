@@ -55,8 +55,9 @@ type Site struct {
 	Ini         map[string]int  `json:"ini"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
-	WWW         *bool           `json:"www,omitempty"`     // the vhost also serves www.<domain>; set by GET /sites/:id and PUT /sites/:id/www
-	WWWDNS      string          `json:"www_dns,omitempty"` // whether www.<domain> resolves: resolves, missing or unknown (same reads as WWW)
+	WWW         *bool           `json:"www,omitempty"`        // the vhost also serves www.<domain>; set by GET /sites/:id and PUT /sites/:id/www
+	WWWDNS      string          `json:"www_dns,omitempty"`    // whether www.<domain> resolves: resolves, missing or unknown (same reads as WWW)
+	WWWNotice   string          `json:"www_notice,omitempty"` // PUT /sites/:id/www: www was turned on but its DNS record is missing or could not be checked
 	authHash    string
 	resetEdited bool  // write the vhost over a hand-edited file (set per request, never stored)
 	setWWW      *bool // serve www.<domain> or not (set per request; the vhost is the record)
@@ -267,7 +268,9 @@ type wwwReq struct {
 }
 
 // setWWW turns the www.<domain> alias of an active site on or off. When the
-// vhost already does what is asked, nothing is written or reloaded.
+// vhost already does what is asked, nothing is written or reloaded. Turning
+// www on never depends on DNS: when www.<domain> has no record, or the lookup
+// fails, www stays on and WWWNotice says so.
 func (s *sites) setWWW(c fiber.Ctx) error {
 	in, err := api.Bind[wwwReq](c)
 	if err != nil {
@@ -299,7 +302,22 @@ func (s *sites) setWWW(c fiber.Ctx) error {
 		return err
 	}
 	s.readWWW(c.Context(), st)
+	if *in.Enabled && st.WWW != nil && *st.WWW {
+		st.WWWNotice = wwwNotice(st.Domain, st.WWWDNS)
+	}
 	return api.OK(c, st)
+}
+
+// wwwNotice says why a www alias that is on may not be reachable yet.
+func wwwNotice(domain, dns string) string {
+	alias := "www." + domain
+	switch dns {
+	case rpc.WWWDNSMissing:
+		return alias + " is on, but it has no DNS record yet. Add the record so visitors can reach it."
+	case rpc.WWWDNSUnknown:
+		return alias + " is on, but its DNS record could not be checked. Make sure the record exists."
+	}
+	return ""
 }
 
 // build validates what tags cannot and turns a request into a Site; prev is

@@ -60,8 +60,8 @@ func (s *Server) needCerts(domain string) error {
 	if s.cfg.CertDir == "" {
 		return errf(rpc.CodeInvalidArgs, "certificates not configured")
 	}
-	if !rpc.ValidDomain(domain) {
-		return errf(rpc.CodeInvalidArgs, "invalid domain")
+	if err := checkDomain(domain); err != nil {
+		return err
 	}
 	return nil
 }
@@ -487,8 +487,8 @@ func (s *Server) certGet(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !rpc.ValidDomain(a.Domain) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+	if err := checkDomain(a.Domain); err != nil {
+		return nil, err
 	}
 	info, _, ok, err := s.lookupCert(a.Domain)
 	if err != nil || !ok {

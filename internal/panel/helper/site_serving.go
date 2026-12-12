@@ -26,8 +26,8 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
-	if !rpc.ValidDomain(a.Domain) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+	if err := checkDomain(a.Domain); err != nil {
+		return nil, err
 	}
 	var vhost vhostChange
 	var nextPHP string

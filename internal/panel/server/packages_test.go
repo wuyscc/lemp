@@ -46,3 +46,54 @@ func TestPackageEndpointsUseCatalogAndExactExtensionJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemPackageEndpointsReportEveryUpgradablePackage(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.on = func(action string, _ any) (any, bool) {
+		switch action {
+		case rpc.ActionPackageSystem, rpc.ActionPackageSystemCheck:
+			return packages.Status{Updates: []packages.Update{{Name: "bash", Installed: "5.1", Candidate: "5.2"}}}, true
+		}
+		return nil, false
+	}
+	for _, tc := range []struct{ method, path, action string }{
+		{"GET", "/api/v1/system/packages/system", rpc.ActionPackageSystem},
+		{"POST", "/api/v1/system/packages/system/check", rpc.ActionPackageSystemCheck},
+	} {
+		code, out := se.req(t, tc.method, tc.path, nil)
+		data, _ := out["data"].(map[string]any)
+		updates, _ := data["updates"].([]any)
+		if code != 200 || len(se.h.calls) != 1 || se.h.calls[0] != tc.action || len(updates) != 1 ||
+			updates[0].(map[string]any)["name"] != "bash" || data["stale"] != false {
+			t.Errorf("%s %s: status=%d output=%v calls=%v", tc.method, tc.path, code, out, se.h.calls)
+		}
+	}
+}
+
+func TestPackageUpgradeStartsHelperJob(t *testing.T) {
+	se := newSiteEnv(t)
+	var scopes []string
+	se.h.on = func(action string, args any) (any, bool) {
+		if action == rpc.ActionPackageUpgrade {
+			scopes = append(scopes, args.(rpc.PackageUpgradeArgs).Scope)
+			return rpc.ToolRunResult{Job: "0123456789abcdef"}, true
+		}
+		return nil, false
+	}
+	code, out := se.req(t, "POST", "/api/v1/system/packages/upgrade", map[string]string{"scope": "system"})
+	data, _ := out["data"].(map[string]any)
+	if code != 202 || data["job"] != "0123456789abcdef" || data["tool"] != rpc.ActionPackageUpgrade || len(scopes) != 1 || scopes[0] != "system" {
+		t.Fatalf("status=%d output=%v scopes=%v", code, out, scopes)
+	}
+	if code, _ := se.req(t, "POST", "/api/v1/system/packages/upgrade", map[string]string{"scope": "all"}); code != 422 || len(se.h.calls) != 0 {
+		t.Fatalf("unknown scope: status=%d calls=%v", code, se.h.calls)
+	}
+	se.h.fail = map[string]error{rpc.ActionPackageUpgrade: &rpc.Error{Code: rpc.CodeBusy, Message: "another tool is still running"}}
+	if code, out := se.req(t, "POST", "/api/v1/system/packages/upgrade", map[string]string{"scope": "lemp"}); code != 409 {
+		t.Fatalf("busy: status=%d output=%v", code, out)
+	}
+	tok, _ := se.newToken(t, "write", 0)
+	if code, out := se.bearerReq(t, tok, "POST", "/api/v1/system/packages/upgrade", `{"scope":"lemp"}`, false); code != 403 {
+		t.Fatalf("bearer token: status=%d output=%v", code, out)
+	}
+}

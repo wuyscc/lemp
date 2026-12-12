@@ -166,6 +166,11 @@ func (c *Client) PHPInstall(ctx context.Context, opts PHPInstallArgs) (ToolRunRe
 	return callResult[ToolRunResult](ctx, c, ActionPHPInstall, opts)
 }
 
+// PackageUpgrade starts a package upgrade job.
+func (c *Client) PackageUpgrade(ctx context.Context, scope string) (ToolRunResult, error) {
+	return callResult[ToolRunResult](ctx, c, ActionPackageUpgrade, PackageUpgradeArgs{Scope: scope})
+}
+
 func (c *Client) PHPRemove(ctx context.Context, ver string, force bool) (ToolRunResult, error) {
 	return callResult[ToolRunResult](ctx, c, ActionPHPRemove, PHPVersionArgs{PHP: ver, Force: force})
 }

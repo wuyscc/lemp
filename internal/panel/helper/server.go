@@ -240,6 +240,9 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionPHPPackages:         s.phpPackages,
 		rpc.ActionPackageStatus:       s.packageStatus,
 		rpc.ActionPackageCheck:        s.packageCheck,
+		rpc.ActionPackageSystem:       s.packageSystem,
+		rpc.ActionPackageSystemCheck:  s.packageSystemCheck,
+		rpc.ActionPackageUpgrade:      s.packageUpgrade,
 		rpc.ActionPHPExtAdd:           s.phpExtAdd,
 		rpc.ActionPHPExtRemove:        s.phpExtRemove,
 		rpc.ActionPHPLegacy:           s.phpLegacy,
@@ -416,7 +419,7 @@ func (s *Server) serveConn(c net.Conn) {
 // timeout bounds one request. certbot runs take longer than the default; they
 // get ACMETimeout for the run plus the default for the rest.
 func (s *Server) timeout(action string) time.Duration {
-	if action == rpc.ActionPackageCheck {
+	if action == rpc.ActionPackageCheck || action == rpc.ActionPackageSystemCheck {
 		return 4 * time.Minute
 	}
 	if longRunning[action] {

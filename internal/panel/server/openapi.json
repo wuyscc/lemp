@@ -1750,6 +1750,168 @@
     }
    }
   },
+  "/system/packages/system": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Read cached updates of every upgradable system package",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PackageStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    },
+    "description": "Same shape as GET /system/packages, listing every upgradable package, not only the LEMP ones. Stale until a check has recorded the system list."
+   }
+  },
+  "/system/packages/system/check": {
+   "post": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Refresh package metadata and report every upgradable system package",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/PackageStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/system/packages/upgrade": {
+   "post": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Start a package upgrade job",
+    "description": "Session only. Upgrades the pending LEMP packages (scope lemp) or every package (scope system) through the helper as a tools job, then restarts the affected services. 202 with the job id (tool packages.upgrade); follow it with GET /tools/jobs/{id}. 409 busy while another job runs; the job itself fails with error_code busy, naming the holder, while an install, meow update or another package upgrade holds the install lock.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "scope"
+        ],
+        "properties": {
+         "scope": {
+          "type": "string",
+          "enum": [
+           "lemp",
+           "system"
+          ]
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Started",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "job": {
+               "type": "string"
+              },
+              "tool": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
   "/system/version": {
    "get": {
     "tags": [

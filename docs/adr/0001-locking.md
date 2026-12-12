@@ -34,6 +34,8 @@ The CLI holds the install lock across a fresh `meow install`, `meow install --ex
 
 `meow packages upgrade` (a package upgrade, LEMP or `--system` scope) takes the install lock fail fast too, so an install, a resume, `meow update` or another package upgrade cannot interleave with it. A busy install lock stops it with "an install, update or package upgrade is in progress (…); try again after it finishes", naming the holder. It holds the lock across the metadata refresh, apt or dnf, the service restarts and the package check refresh; a dry-run takes no lock and runs nothing. Following rule B, apt runs first and outside the config lock. Afterwards the database restart takes no lock, and only the nginx and PHP-FPM reloads take the config lock, with the 2m wait.
 
+The panel starts the same upgrade as the helper job `packages.upgrade`, recorded as `panel job packages.upgrade <scope>` and single-flight with the other tools jobs. The job runs the upgrade in the helper process and takes the install lock itself through the job's ctx, fail fast, so a busy lock fails the job with `error_code` `busy`, naming the holder.
+
 ## Rules
 
 - **A.** A subprocess never takes a lock its parent holds, because the ctx does not cross exec. This applies to `meow isolation account *`, `meow php ext *` and the certbot renew hook.
@@ -44,7 +46,7 @@ The CLI holds the install lock across a fresh `meow install`, `meow install --ex
 
 | Lock | CLI | Helper RPC | Helper job |
 |---|---|---|---|
-| install | fail fast | n/a | n/a |
+| install | fail fast | n/a | fail fast (`packages.upgrade`) |
 | site | 2m | min(deadline, `cfg.Timeout`) − 5s, taken before `mu` | 2m |
 | config | 2m | min(20s, deadline − 5s), under `mu` | 2m |
 | site DB | 2m | min(20s, deadline − 5s), under `mu` | 2m |

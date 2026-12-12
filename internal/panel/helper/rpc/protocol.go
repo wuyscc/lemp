@@ -48,14 +48,20 @@ const (
 	ActionPHPPackages   = "php.packages"
 	ActionPackageStatus = "packages.status"
 	ActionPackageCheck  = "packages.check"
-	ActionPHPExtList    = "php.ext.list"
-	ActionPHPExtAdd     = "php.ext.add"
-	ActionPHPExtRemove  = "php.ext.remove"
-	ActionPHPList       = "php.list"
-	ActionPHPLegacy     = "php.legacy"
-	ActionPHPInstall    = "php.install"
-	ActionPHPRemove     = "php.remove"
-	ActionPHPDefault    = "php.default"
+	// ActionPackageSystem reads the cached list of every upgradable system
+	// package; ActionPackageSystemCheck refreshes it first.
+	ActionPackageSystem      = "packages.system"
+	ActionPackageSystemCheck = "packages.system_check"
+	// ActionPackageUpgrade starts a Package upgrade job (PackageUpgradeArgs).
+	ActionPackageUpgrade = "packages.upgrade"
+	ActionPHPExtList     = "php.ext.list"
+	ActionPHPExtAdd      = "php.ext.add"
+	ActionPHPExtRemove   = "php.ext.remove"
+	ActionPHPList        = "php.list"
+	ActionPHPLegacy      = "php.legacy"
+	ActionPHPInstall     = "php.install"
+	ActionPHPRemove      = "php.remove"
+	ActionPHPDefault     = "php.default"
 
 	ActionDBCreate          = "db.create"
 	ActionDBDrop            = "db.drop"
@@ -978,6 +984,12 @@ type PHPLegacyVersion struct {
 
 type PHPLegacyResult struct {
 	Versions []PHPLegacyVersion `json:"versions"`
+}
+
+// PackageUpgradeArgs selects the scope of a package upgrade: "lemp" or
+// "system".
+type PackageUpgradeArgs struct {
+	Scope string `json:"scope"`
 }
 
 type PHPInstallArgs struct {

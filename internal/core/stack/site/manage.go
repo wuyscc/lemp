@@ -23,6 +23,7 @@ import (
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/core/ui"
+	"meow/internal/core/wwwalias"
 	"meow/templates"
 )
 
@@ -334,17 +335,19 @@ func writeContent(ctx context.Context, hook func(context.Context, Site) error, s
 	return os.WriteFile(filepath.Join(s.DocRoot, "index.php"), []byte("<?php echo 'meow-lemp OK - PHP ' . PHP_VERSION; // delete this test file\n"), 0o644)
 }
 
-// serverNames is a new site's server_name: domain, plus www.<domain> when www
-// says so or, when www is nil, when that name resolves.
+// serverNames is a new site's server_name: domain, plus www.<domain> as the
+// www alias rule decides.
 func (m *Manager) serverNames(ctx context.Context, domain string, www *bool) string {
-	alias := "www." + domain
-	include := false
-	if www != nil {
-		include = *www
-	} else if include = m.Resolver.Resolves(ctx, alias); !include {
+	alias := wwwalias.Name(domain)
+	req := wwwalias.Request{Phase: wwwalias.NewSite, Explicit: www}
+	if req.NeedsDNS() {
+		req.DNS = m.Resolver.Lookup(ctx, alias).Status
+	}
+	d := wwwalias.Decide(req)
+	if www == nil && !d.Serve {
 		m.info("%s does not resolve, so the site serves %s only.", alias, domain)
 	}
-	if include {
+	if d.Serve {
 		return domain + " " + alias
 	}
 	return domain

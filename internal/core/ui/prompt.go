@@ -52,6 +52,9 @@ type Question struct {
 	Selected []string
 	Secret   bool
 	Validate func(string) error
+	// Saved answers the question when no MEOW_<NAME> preset does, as a
+	// recorded answer from an earlier run.
+	Saved string
 	// OnSubmit is called by replaying presenters only for newly submitted answers.
 	OnSubmit func([]string)
 }
@@ -193,6 +196,10 @@ func (p *Prompter) AskQuestion(q Question) (string, error) {
 	if v := p.preset(name); v != "" {
 		p.echo(question, v)
 		return v, nil
+	}
+	if q.Saved != "" {
+		p.echo(question, q.Saved)
+		return q.Saved, nil
 	}
 	if p.Present != nil {
 		answer, err := p.Present(q)

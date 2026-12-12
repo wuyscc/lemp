@@ -13,18 +13,73 @@ import (
 	"meow/internal/core/ui"
 )
 
-// extraPrompts maps each optional extra to its interactive confirmation prompt.
-var extraPrompts = map[string]string{
-	"pma":      "Install phpMyAdmin (web database manager)?",
-	"composer": "Install Composer (PHP package manager)?",
-	"wp":       "Install a WordPress site?",
-	"laravel":  "Install a Laravel site?",
-	"certbot":  "Install Certbot (Let's Encrypt SSL)?",
-	"panel":    "Install meow-panel (web control panel)?",
+// extraSpec is everything the stack knows about one optional app: how it is
+// named and offered, whether it has a domain, which server names that domain
+// brings, and how to tell it is already set up. Install, resume and review
+// read the app from here rather than switching on its name.
+type extraSpec struct {
+	name   string
+	label  string
+	prompt string
+	// domain reports that the app is served on a domain the operator picks.
+	domain bool
+	// www reports that the domain also answers on its www alias.
+	www bool
+	// installed reports whether the app is set up, on domain when it has one.
+	installed func(s *Stack, domain string) (bool, error)
+}
+
+// extraSpecs lists every supported optional app in prompt order.
+var extraSpecs = []extraSpec{
+	{name: "pma", label: "phpMyAdmin", prompt: "Install phpMyAdmin (web database manager)?", domain: true,
+		installed: func(s *Stack, domain string) (bool, error) {
+			return s.PMA().Installed() && s.opts.State.Get(pma.StateKey) == domain, nil
+		}},
+	{name: "composer", label: "Composer", prompt: "Install Composer (PHP package manager)?",
+		installed: func(s *Stack, _ string) (bool, error) { return s.Composer().Installed(), nil }},
+	{name: "wp", label: "WordPress", prompt: "Install a WordPress site?", domain: true, www: true,
+		installed: func(s *Stack, domain string) (bool, error) { return s.siteInstalled(domain, "wordpress") }},
+	{name: "laravel", label: "Laravel", prompt: "Install a Laravel site?", domain: true, www: true,
+		installed: func(s *Stack, domain string) (bool, error) { return s.siteInstalled(domain, "laravel") }},
+	{name: "certbot", label: "Certbot", prompt: "Install Certbot (Let's Encrypt SSL)?",
+		installed: func(s *Stack, _ string) (bool, error) {
+			_, err := s.opts.LookPath("certbot")
+			return err == nil, nil
+		}},
+	{name: "panel", label: "Control panel", prompt: "Install meow-panel (web control panel)?", domain: true,
+		installed: func(s *Stack, domain string) (bool, error) {
+			current, err := s.Panel().Domain()
+			if err != nil {
+				return false, err
+			}
+			return current == domain, nil
+		}},
+}
+
+func extraSpecOf(name string) (extraSpec, bool) {
+	for _, spec := range extraSpecs {
+		if spec.name == name {
+			return spec, true
+		}
+	}
+	return extraSpec{}, false
 }
 
 // AllExtras lists every supported optional extra in prompt order.
-var AllExtras = []string{"pma", "composer", "wp", "laravel", "certbot", "panel"}
+var AllExtras = func() []string {
+	names := make([]string, len(extraSpecs))
+	for i, spec := range extraSpecs {
+		names[i] = spec.name
+	}
+	return names
+}()
+
+// ExtraHasDomain reports whether the optional app is served on a domain the
+// operator chooses.
+func ExtraHasDomain(name string) bool {
+	spec, ok := extraSpecOf(name)
+	return ok && spec.domain
+}
 
 // ParseExtras splits raw on commas (case-insensitive) and validates every entry
 // against AllExtras.
@@ -69,10 +124,8 @@ func SelectExtras(p *ui.Prompter, getenv func(string) string) ([]string, error) 
 			out = append(out, x)
 			continue
 		}
-		prompt := extraPrompts[x]
-		if prompt == "" {
-			prompt = "Install extra: " + x + "?"
-		}
+		spec, _ := extraSpecOf(x)
+		prompt := spec.prompt
 		ok, err := p.AskYN("EXTRA_"+strings.ToUpper(x), prompt, false)
 		if err != nil {
 			return nil, err
@@ -129,7 +182,7 @@ func (e PreparedExtra) serverNames() []string {
 	if e.Domain == "" {
 		return nil
 	}
-	if e.Name == "wp" || e.Name == "laravel" {
+	if spec, _ := extraSpecOf(e.Name); spec.www {
 		return []string{e.Domain, "www." + e.Domain}
 	}
 	return []string{e.Domain}
@@ -141,15 +194,22 @@ func unknownExtra(name string) error {
 
 // PrepareExtras gathers and validates the inputs for all selected extras.
 func PrepareExtras(list []string, p *ui.Prompter) (PreparedExtras, error) {
+	return PrepareExtrasWith(list, nil, p)
+}
+
+// PrepareExtrasWith is PrepareExtras with saved domains, keyed by extra name,
+// that answer the domain question unless the operator's own MEOW_<NAME>_DOMAIN
+// already does. A saved domain is validated like a typed one.
+func PrepareExtrasWith(list []string, saved map[string]string, p *ui.Prompter) (PreparedExtras, error) {
 	choices := make([]PreparedExtra, 0, len(list))
 	serverNames := make(map[string]PreparedExtra)
 	for _, name := range list {
-		if !slices.Contains(AllExtras, name) {
+		spec, ok := extraSpecOf(name)
+		if !ok {
 			return PreparedExtras{}, unknownExtra(name)
 		}
 		choice := PreparedExtra{Name: name}
-		switch name {
-		case "wp", "laravel", "panel", "pma":
+		if spec.domain {
 			if p == nil {
 				return PreparedExtras{}, ui.ErrNoInput
 			}
@@ -166,7 +226,7 @@ func PrepareExtras(list []string, p *ui.Prompter) (PreparedExtras, error) {
 				}
 				return nil
 			}
-			raw, err := p.AskQuestion(ui.Question{Name: upper + "_DOMAIN", Text: ExtraLabel(name) + " domain", Section: name, Validate: validate})
+			raw, err := p.AskQuestion(ui.Question{Name: upper + "_DOMAIN", Text: spec.label + " domain", Section: name, Saved: saved[name], Validate: validate})
 			if err != nil {
 				return PreparedExtras{}, err
 			}
@@ -188,48 +248,20 @@ func PrepareExtras(list []string, p *ui.Prompter) (PreparedExtras, error) {
 
 // ExtraLabel is the operator-facing name of an optional install.
 func ExtraLabel(name string) string {
-	switch name {
-	case "pma":
-		return "phpMyAdmin"
-	case "wp":
-		return "WordPress"
-	case "laravel":
-		return "Laravel"
-	case "panel":
-		return "Control panel"
-	case "composer":
-		return "Composer"
-	case "certbot":
-		return "Certbot"
-	default:
-		return name
+	if spec, ok := extraSpecOf(name); ok {
+		return spec.label
 	}
+	return name
 }
 
 // ExtraInstalled reports whether the optional app name is already set up, on
 // domain for the apps that have one, so a resumed install can skip it.
 func (s *Stack) ExtraInstalled(name, domain string) (bool, error) {
-	switch name {
-	case "pma":
-		return s.PMA().Installed() && s.opts.State.Get(pma.StateKey) == domain, nil
-	case "composer":
-		return s.Composer().Installed(), nil
-	case "certbot":
-		_, err := s.opts.LookPath("certbot")
-		return err == nil, nil
-	case "panel":
-		current, err := s.Panel().Domain()
-		if err != nil {
-			return false, err
-		}
-		return current == domain, nil
-	case "wp":
-		return s.siteInstalled(domain, "wordpress")
-	case "laravel":
-		return s.siteInstalled(domain, "laravel")
-	default:
+	spec, ok := extraSpecOf(name)
+	if !ok {
 		return false, unknownExtra(name)
 	}
+	return spec.installed(s, domain)
 }
 
 // siteInstalled reports whether domain is a finished site of type typ: active

@@ -213,7 +213,7 @@ func TestRealNginxSnippetsAndVhost(t *testing.T) {
 	}
 	liveNginxOK(t)
 	e, paths, _ := s.registeredSite(d)
-	ssl, err := s.renderVhost(rpc.VhostArgs{Domain: d, PHP: "8.3", Root: "public", Snippets: all}, site.Vhost{}, "/etc/nginx/lemp-certs/"+d, &s.cfg.PHP[0], e, paths)
+	ssl, err := s.renderVhost(rpc.VhostArgs{Domain: d, PHP: "8.3", Root: "public", Snippets: all}, d, site.Vhost{}, "/etc/nginx/lemp-certs/"+d, &s.cfg.PHP[0], e, paths)
 	if err != nil {
 		t.Fatal(err)
 	}

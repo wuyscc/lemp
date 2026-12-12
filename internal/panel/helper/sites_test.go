@@ -65,13 +65,13 @@ func TestTemplatesGolden(t *testing.T) {
 			stPaths, _ := isolation.PathsFor("", "static.example.com")
 			v, err := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
 				Redirects: []rpc.Redirect{{From: "/old", To: "/new", Code: 301}, {From: "/blog", To: "https://blog.example.org/a?b=1&c=2", Code: 302}},
-				BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}, site.Vhost{}, "", &s.cfg.PHP[0], exEntry, exPaths)
+				BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}}, "example.com", site.Vhost{}, "", &s.cfg.PHP[0], exEntry, exPaths)
 			if err != nil {
 				t.Fatal(err)
 			}
 			golden(t, layout+"/vhost-php.conf", v)
 
-			v, err = s.renderVhost(rpc.VhostArgs{Domain: "static.example.com", SSL: true}, site.Vhost{}, "/etc/letsencrypt/live/static.example.com", nil, stEntry, stPaths)
+			v, err = s.renderVhost(rpc.VhostArgs{Domain: "static.example.com", SSL: true}, "static.example.com", site.Vhost{}, "/etc/letsencrypt/live/static.example.com", nil, stEntry, stPaths)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,17 +79,17 @@ func TestTemplatesGolden(t *testing.T) {
 
 			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", SSL: true,
 				Redirects: []rpc.Redirect{{From: "/old", To: "/new", Code: 301}}, BasicAuth: &rpc.BasicAuth{User: "admin", Hash: testHash}},
-				site.Vhost{}, "/etc/letsencrypt/live/example.com", &s.cfg.PHP[0], exEntry, exPaths)
+				"example.com", site.Vhost{}, "/etc/letsencrypt/live/example.com", &s.cfg.PHP[0], exEntry, exPaths)
 			if err != nil {
 				t.Fatal(err)
 			}
 			golden(t, layout+"/vhost-php-ssl-auth.conf", v)
 
-			// Replacing an installer vhost keeps its type and www alias; the installer's PHP snippet is included.
+			// Replacing an installer vhost keeps its type; the installer's PHP snippet is included.
 			s.cfg.NginxDir = t.TempDir()
 			os.MkdirAll(filepath.Join(s.cfg.NginxDir, "snippets"), 0o755)
 			os.WriteFile(filepath.Join(s.cfg.NginxDir, "snippets", "meow-php.conf"), []byte("x"), 0o644)
-			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"},
+			v, err = s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"}, "example.com www.example.com",
 				site.Vhost{Meow: true, Type: "wordpress", Names: []string{"example.com", "www.example.com"}}, "", &s.cfg.PHP[0], exEntry, exPaths)
 			if err != nil {
 				t.Fatal(err)
@@ -675,7 +675,7 @@ func TestSocketPerVersion(t *testing.T) {
 	}
 	for _, php := range s.cfg.PHP {
 		ver := php.Ver
-		v, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: ver}, site.Vhost{}, "", &php, e, paths)
+		v, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: ver}, "example.com", site.Vhost{}, "", &php, e, paths)
 		p, _ := s.renderPool(rpc.PoolArgs{Domain: "example.com", PHP: ver, PM: "static", MaxChildren: 1}, &php, e, paths)
 		sock := sockPath(&php, e.ID)
 		if !strings.Contains(v, "fastcgi_pass unix:"+sock+";") || !strings.Contains(p, "listen = "+sock+"\n") {

@@ -338,19 +338,11 @@ func writeContent(ctx context.Context, hook func(context.Context, Site) error, s
 // serverNames is a new site's server_name: domain, plus www.<domain> as the
 // www alias rule decides.
 func (m *Manager) serverNames(ctx context.Context, domain string, www *bool) string {
-	alias := wwwalias.Name(domain)
-	req := wwwalias.Request{Phase: wwwalias.NewSite, Explicit: www}
-	if req.NeedsDNS() {
-		req.DNS = m.Resolver.Lookup(ctx, alias).Status
+	o := wwwalias.Decide(ctx, wwwalias.Facts{Phase: wwwalias.NewSite, Domain: domain, Explicit: www, DNS: m.Resolver})
+	if www == nil && !o.Serve {
+		m.info("%s does not resolve, so the site serves %s only.", wwwalias.Name(domain), domain)
 	}
-	d := wwwalias.Decide(req)
-	if www == nil && !d.Serve {
-		m.info("%s does not resolve, so the site serves %s only.", alias, domain)
-	}
-	if d.Serve {
-		return domain + " " + alias
-	}
-	return domain
+	return o.ServerName
 }
 
 func (m *Manager) renderVhost(siteType, domain, names, docroot, sock, pmaLine, accessLog, errorLog, custom string) (string, error) {

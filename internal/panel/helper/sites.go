@@ -67,19 +67,14 @@ func sockPath(p *state.PHP, id string) string {
 
 func poolFile(domain string) string { return filepath.Base(site.IsolatedPoolFile("", domain)) }
 
-// renderVhost renders conf.d/<domain>.conf. prev is the vhost being replaced
-// (zero if none): its installer type is kept, and its www alias unless a.WWW
-// says otherwise. certDir is the directory of the certificate to serve over
-// HTTPS ("" = HTTP only).
-func (s *Server) renderVhost(a rpc.VhostArgs, prev site.Vhost, certDir string, php *state.PHP, e isolation.Entry, paths isolation.Paths) (string, error) {
+// renderVhost renders conf.d/<domain>.conf serving server_name names (the
+// www alias rule's ServerName). prev is the vhost being replaced (zero if
+// none): its installer type is kept. certDir is the directory of the
+// certificate to serve over HTTPS ("" = HTTP only).
+func (s *Server) renderVhost(a rpc.VhostArgs, names string, prev site.Vhost, certDir string, php *state.PHP, e isolation.Entry, paths isolation.Paths) (string, error) {
 	docRoot := paths.Code
 	if a.Root != "" {
 		docRoot = path.Join(paths.Code, a.Root)
-	}
-	names := a.Domain
-	alias := wwwalias.Name(a.Domain)
-	if wwwalias.Decide(wwwalias.Request{Phase: wwwalias.Edit, Explicit: a.WWW, VhostServes: prev.HasName(alias)}).Serve {
-		names += " " + alias
 	}
 	redirects := make([]site.PanelVhostRedirect, len(a.Redirects))
 	for i, r := range a.Redirects {
@@ -171,12 +166,11 @@ func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostCha
 	if err != nil {
 		return vhostChange{}, err
 	}
-	alias := wwwalias.Name(a.Domain)
-	req := wwwalias.Request{Phase: wwwalias.Edit, Explicit: a.WWW, VhostServes: prev.HasName(alias)}
+	www := wwwalias.Facts{Phase: wwwalias.Edit, Domain: a.Domain, Explicit: a.WWW, VhostNames: prev.Names, DNS: s.resolver()}
 	if !exists {
-		req.Phase = wwwalias.NewSite
+		www.Phase = wwwalias.NewSite
 		if a.WWWKeepUnknown {
-			req.Phase = wwwalias.ReEnable
+			www.Phase = wwwalias.ReEnable
 		}
 	}
 	certDir := ""
@@ -195,26 +189,18 @@ func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostCha
 			return vhostChange{}, errf(rpc.CodeNoCert, "ssl needs an installed certificate")
 		}
 		certDir = dir
-		req.HTTPS, req.CertCovers = true, certificateCovers(info, alias)
+		www.Cert, www.CertNames = true, info.Names
 	}
-	if req.NeedsDNS() {
-		req.DNS = s.resolver().Lookup(ctx, alias).Status
-	}
-	decision := wwwalias.Decide(req)
+	decision := wwwalias.Decide(ctx, www)
 	if decision.Refuse {
-		return vhostChange{}, errf(rpc.CodeCertUnusable, "The certificate does not cover "+alias+", so serving it needs a new certificate. Turn HTTPS off, turn www on, then set up HTTPS again.")
+		return vhostChange{}, errf(rpc.CodeCertUnusable, "The certificate does not cover "+wwwalias.Name(a.Domain)+", so serving it needs a new certificate. Turn HTTPS off, turn www on, then set up HTTPS again.")
 	}
-	a.WWW = &decision.Serve
 	if a.SSL && a.CheckCertificate {
-		next := site.Vhost{Names: []string{a.Domain}}
-		if decision.Serve {
-			next.Names = append(next.Names, alias)
-		}
-		if problem := siteCertificate(a.Domain, next, info).CheckActivation(time.Now()); problem != nil {
+		if problem := siteCertificate(a.Domain, strings.Fields(decision.ServerName), info).CheckActivation(time.Now()); problem != nil {
 			return vhostChange{}, problem
 		}
 	}
-	conf, err := s.renderVhost(a, prev, certDir, php, e, paths)
+	conf, err := s.renderVhost(a, decision.ServerName, prev, certDir, php, e, paths)
 	if err != nil {
 		return vhostChange{}, err
 	}

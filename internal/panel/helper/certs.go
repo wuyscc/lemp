@@ -273,22 +273,18 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 		if err != nil {
 			return nil, err
 		}
-		alias := wwwalias.Name(domain)
-		req := wwwalias.Request{Phase: wwwalias.Certificate, VhostServes: vhost.HasName(alias)}
-		if req.NeedsDNS() {
-			req.DNS = s.resolver().Lookup(ctx, alias).Status
-		}
-		d := wwwalias.Decide(req)
+		d := wwwalias.Decide(ctx, wwwalias.Facts{Phase: wwwalias.Certificate, Domain: domain,
+			VhostNames: vhost.Names, Cert: ok, CertNames: info.Names, DNS: s.resolver()})
 		if d.Drop {
-			if err := s.dropVhostName(ctx, domain, alias); err != nil {
+			if err := s.dropVhostName(ctx, domain, wwwalias.Name(domain)); err != nil {
 				return nil, err
 			}
-			wwwSkipped = d.Notice == wwwalias.LeftOut
+			wwwSkipped = d.Skipped
 		}
 		args = certbot.Webroot{Dir: webroot, ConfigDir: s.cfg.LEDir}.Args(certbot.Plan{
 			Domain: domain,
 			WWW:    d.Serve,
-			Expand: d.Serve && ok && !certificateCovers(info, alias),
+			Expand: d.Expand,
 			Email:  certbot.DefaultEmail(email, s.stateEmail()),
 		})
 	}
@@ -516,15 +512,12 @@ func (s *Server) certGet(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return siteCertificate(a.Domain, vhost, info), nil
+	return siteCertificate(a.Domain, vhost.Names, info), nil
 }
 
-func siteCertificate(domain string, vhost site.Vhost, info rpc.CertInfo) rpc.CertGetResult {
-	alias := wwwalias.Name(domain)
-	return rpc.CertGetResult{
-		Certificate: &info,
-		CoversSite:  wwwalias.CoversSite(certificateCovers(info, domain), vhost.HasName(alias), certificateCovers(info, alias)),
-	}
+// siteCertificate is info as served by a vhost with server_name vhostNames.
+func siteCertificate(domain string, vhostNames []string, info rpc.CertInfo) rpc.CertGetResult {
+	return rpc.CertGetResult{Certificate: &info, CoversSite: wwwalias.CoversSite(domain, vhostNames, info.Names)}
 }
 
 func (s *Server) certList(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -555,14 +548,4 @@ func (s *Server) certList(ctx context.Context, raw json.RawMessage) (any, error)
 		}
 	}
 	return out, nil
-}
-
-func certificateCovers(info rpc.CertInfo, host string) bool {
-	_, rest, _ := strings.Cut(host, ".")
-	for _, name := range info.Names {
-		if strings.EqualFold(name, host) || rest != "" && strings.EqualFold(name, "*."+rest) {
-			return true
-		}
-	}
-	return false
 }

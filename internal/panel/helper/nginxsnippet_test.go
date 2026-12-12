@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/isolation"
+	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
 	"meow/internal/panel/helper/rpc"
 )
@@ -60,7 +60,7 @@ func TestVhostSnippetIncludesGolden(t *testing.T) {
 			e := isolation.Entry{Domain: "example.com", ID: "00112233", User: "s_example_com"}
 			p, _ := isolation.PathsFor("", "example.com")
 			v, err := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public",
-				Snippets: []string{"security-headers", "rate-limit", "gzip"}}, site.Vhost{}, "", &s.cfg.PHP[0], e, p)
+				Snippets: []string{"security-headers", "rate-limit", "gzip"}}, "example.com", site.Vhost{}, "", &s.cfg.PHP[0], e, p)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,8 +73,8 @@ func TestVhostWithoutSnippetsUnchanged(t *testing.T) {
 	s := layoutServer(t, "env.json")
 	e := isolation.Entry{Domain: "example.com", ID: "00112233", User: "s_example_com"}
 	p, _ := isolation.PathsFor("", "example.com")
-	a, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3"}, site.Vhost{}, "", &s.cfg.PHP[0], e, p)
-	b, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Snippets: []string{}}, site.Vhost{}, "", &s.cfg.PHP[0], e, p)
+	a, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3"}, "example.com", site.Vhost{}, "", &s.cfg.PHP[0], e, p)
+	b, _ := s.renderVhost(rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Snippets: []string{}}, "example.com", site.Vhost{}, "", &s.cfg.PHP[0], e, p)
 	if a != b || strings.Contains(a, "snippets/example.com--") {
 		t.Fatal("empty snippet list changed the vhost")
 	}

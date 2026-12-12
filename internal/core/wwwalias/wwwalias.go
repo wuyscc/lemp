@@ -1,11 +1,17 @@
 // Package wwwalias decides whether a site serves, and its certificate covers,
 // www.<domain> (GLOSSARY.md, "www alias"). Every caller (the CLI, the panel
-// helper and the panel server) asks it instead of re-deciding the rule, so a
-// failed DNS lookup means the same thing everywhere. It does no I/O: the
-// caller hands in the DNS answer and what the vhost and certificate say.
+// helper and the panel server) hands it the facts it has and takes back what
+// to serve, so a failed DNS lookup means the same thing everywhere. The module
+// decides when DNS is needed and asks the resolver it is given only then.
 package wwwalias
 
-import "meow/internal/core/resolver"
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"meow/internal/core/resolver"
+)
 
 // Name is the alias of domain.
 func Name(domain string) string { return "www." + domain }
@@ -29,122 +35,137 @@ const (
 	Certificate
 )
 
-// Request is what the decision needs.
-type Request struct {
-	Phase Phase
+// Facts is what the caller knows when it asks.
+type Facts struct {
+	Phase  Phase
+	Domain string
 	// Explicit is the operator's choice; nil asks the rule to decide.
 	Explicit *bool
-	// DNS is the lookup of www.<domain>. Decide reads it only when NeedsDNS
-	// says so, so callers may skip the lookup otherwise.
-	DNS resolver.Status
-	// VhostServes: the vhost being replaced, or certified, names the alias.
-	VhostServes bool
-	// HTTPS: the vhost serves a certificate; CertCovers: that certificate
-	// covers the alias.
-	HTTPS      bool
-	CertCovers bool
+	// VhostNames is the server_name of the vhost being replaced, edited or
+	// certified; nil when there is none.
+	VhostNames []string
+	// Cert: a certificate is in play, with names CertNames. For NewSite,
+	// ReEnable and Edit it is the one the vhost will serve over HTTPS (false:
+	// HTTP only); for Certificate it is the one the request replaces (false:
+	// the site has none).
+	Cert      bool
+	CertNames []string
+	// DNS looks up the alias, only when the rule needs it. The zero value is
+	// the system resolver.
+	DNS resolver.Resolver
 }
 
-// NeedsDNS reports whether Decide reads Request.DNS for r.
-func (r Request) NeedsDNS() bool {
-	switch r.Phase {
+// Outcome is what to do.
+type Outcome struct {
+	// Serve: the vhost serves, and the certificate request names, the alias.
+	Serve bool
+	// ServerName is the vhost's server_name: the domain, then the alias when
+	// it is served.
+	ServerName string
+	// Skipped: detection left the alias out because the name has no DNS
+	// record (out of the vhost, the certificate request, or both).
+	Skipped bool
+	// Drop: Certificate only; the vhost names an alias that has no DNS record
+	// and must lose it before the certificate is requested.
+	Drop bool
+	// Expand: Certificate only; the existing certificate lacks the alias the
+	// request names, so the request widens it.
+	Expand bool
+	// Refuse: the operator asked for an alias an HTTPS vhost's certificate
+	// cannot serve, so the change cannot be made.
+	Refuse bool
+}
+
+// Decide applies the rule to f, looking the alias up through f.DNS only when
+// the phase and the facts leave the answer to DNS.
+func Decide(ctx context.Context, f Facts) Outcome {
+	alias := Name(f.Domain)
+	vhostServes := slices.Contains(f.VhostNames, alias)
+	certCovers := f.Cert && Covers(f.CertNames, alias)
+	var dns resolver.Status
+	if needsDNS(f.Phase, f.Explicit, vhostServes) {
+		dns = f.DNS.Lookup(ctx, alias).Status
+	}
+
+	var o Outcome
+	switch {
+	case f.Phase == Certificate:
+		switch {
+		case f.Explicit != nil:
+			o.Serve = *f.Explicit
+		case !vhostServes:
+		case dns == resolver.NotFound:
+			o.Drop, o.Skipped = true, true
+		default:
+			o.Serve = true
+		}
+		o.Expand = o.Serve && f.Cert && !certCovers
+	case f.Explicit != nil || f.Phase == Edit:
+		o.Serve = vhostServes
+		if f.Explicit != nil {
+			o.Serve = *f.Explicit
+		}
+		o.Refuse = o.Serve && f.Cert && !vhostServes && !certCovers
+	default:
+		o.Serve = dns == resolver.Found || dns == resolver.Unknown && f.Phase == ReEnable
+		o.Skipped = dns == resolver.NotFound
+		if o.Serve && f.Cert && !certCovers {
+			// Detection never names a host the certificate cannot serve.
+			o.Serve = false
+		}
+	}
+	o.ServerName = f.Domain
+	if o.Serve {
+		o.ServerName += " " + alias
+	}
+	return o
+}
+
+// needsDNS reports whether the rule reads the lookup of the alias.
+func needsDNS(p Phase, explicit *bool, vhostServes bool) bool {
+	switch p {
 	case NewSite, ReEnable:
-		return r.Explicit == nil
+		return explicit == nil
 	case Certificate:
-		return r.Explicit == nil && r.VhostServes
+		return explicit == nil && vhostServes
 	}
 	return false
 }
 
-// Notice is what the operator should hear about the outcome.
-type Notice int
-
-const (
-	NoNotice Notice = iota
-	// LeftOut: the name has no DNS record, so the alias was left out (of the
-	// vhost, the certificate, or both).
-	LeftOut
-	// NoRecord: the alias is served but the name has no DNS record yet.
-	NoRecord
-	// Unchecked: the alias is served but its DNS record could not be checked.
-	Unchecked
-)
-
-// Text is the sentence for a served alias that may not be reachable, "" for
-// any other notice: the wording of LeftOut depends on what was left out.
-func (n Notice) Text(domain string) string {
+// Report is what to tell the operator once a write has settled the alias:
+// serves is what the vhost now names, dns a fresh lookup of the alias, and
+// explicit the choice the write carried (nil: the rule decided). A served
+// alias gets a notice when it may not be reachable; one the rule left out
+// for want of a DNS record is skipped.
+func Report(domain string, serves bool, explicit *bool, dns resolver.Status) (notice string, skipped bool) {
 	alias := Name(domain)
-	switch n {
-	case NoRecord:
-		return alias + " is on, but it has no DNS record yet. Add the record so visitors can reach it."
-	case Unchecked:
-		return alias + " is on, but its DNS record could not be checked. Make sure the record exists."
-	}
-	return ""
-}
-
-// Reachability is the notice for an alias that is served, from its lookup.
-func Reachability(dns resolver.Status) Notice {
-	switch dns {
-	case resolver.NotFound:
-		return NoRecord
-	case resolver.Unknown:
-		return Unchecked
-	}
-	return NoNotice
-}
-
-// Decision is the outcome.
-type Decision struct {
-	// Serve: the vhost serves, and the certificate request names, the alias.
-	Serve bool
-	// Drop: Certificate only; the vhost names an alias that has no DNS record
-	// and must lose it before the certificate is requested.
-	Drop bool
-	// Refuse: the operator asked for an alias an HTTPS vhost's certificate
-	// cannot serve, so the change cannot be made.
-	Refuse bool
-	Notice Notice
-}
-
-// Decide applies the rule.
-func Decide(r Request) Decision {
-	if r.Phase == Certificate {
-		if r.Explicit != nil {
-			return Decision{Serve: *r.Explicit}
-		}
-		if !r.VhostServes {
-			return Decision{}
-		}
-		if r.DNS == resolver.NotFound {
-			return Decision{Drop: true, Notice: LeftOut}
-		}
-		return Decision{Serve: true}
-	}
-
-	var d Decision
 	switch {
-	case r.Explicit != nil:
-		d.Serve = *r.Explicit
-	case r.Phase == Edit:
-		d.Serve = r.VhostServes
-	default:
-		d.Serve = r.DNS == resolver.Found || r.DNS == resolver.Unknown && r.Phase == ReEnable
-		if r.DNS == resolver.NotFound {
-			d.Notice = LeftOut
-		}
-		if d.Serve && r.HTTPS && !r.CertCovers {
-			// Detection never names a host the certificate cannot serve.
-			d.Serve = false
-		}
-		return d
+	case !serves:
+		return "", explicit == nil && dns == resolver.NotFound
+	case dns == resolver.NotFound:
+		return alias + " is on, but it has no DNS record yet. Add the record so visitors can reach it.", false
+	case dns == resolver.Unknown:
+		return alias + " is on, but its DNS record could not be checked. Make sure the record exists.", false
 	}
-	d.Refuse = d.Serve && r.HTTPS && !r.VhostServes && !r.CertCovers
-	return d
+	return "", false
 }
 
-// CoversSite reports whether a certificate serves a vhost: it covers the
-// domain, and the alias when the vhost names it.
-func CoversSite(coversDomain, vhostServesAlias, coversAlias bool) bool {
-	return coversDomain && (!vhostServesAlias || coversAlias)
+// Covers reports whether a certificate with names covers host, exactly or by
+// a one-label wildcard, ignoring case.
+func Covers(names []string, host string) bool {
+	_, rest, _ := strings.Cut(host, ".")
+	for _, name := range names {
+		if strings.EqualFold(name, host) || rest != "" && strings.EqualFold(name, "*."+rest) {
+			return true
+		}
+	}
+	return false
+}
+
+// CoversSite reports whether a certificate with certNames serves a vhost
+// with vhostNames for domain: it covers the domain, and the alias when the
+// vhost names it.
+func CoversSite(domain string, vhostNames, certNames []string) bool {
+	alias := Name(domain)
+	return Covers(certNames, domain) && (!slices.Contains(vhostNames, alias) || Covers(certNames, alias))
 }

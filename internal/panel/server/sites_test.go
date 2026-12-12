@@ -1063,6 +1063,11 @@ func TestSiteWWWToggle(t *testing.T) {
 		}
 		www(enabled)
 	}
+	// A save that says nothing about www keeps what the vhost serves.
+	if code, out := se.req(t, "PUT", path, map[string]any{"domain": domain}); code != 200 {
+		t.Fatalf("plain save %d %v", code, out)
+	}
+	www(true)
 	if code, out := se.req(t, "PUT", path+"/www", map[string]any{}); code != 422 {
 		t.Fatalf("missing enabled: %d %v", code, out)
 	}

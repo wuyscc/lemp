@@ -8,7 +8,7 @@ import "meow/internal/core/wwwalias"
 // NginxPlugin is `meow ssl`, Webroot is the panel helper.
 type Plan struct {
 	Domain string
-	// WWW: the request names www.<domain> too (wwwalias.Decision.Serve).
+	// WWW: the request names www.<domain> too (wwwalias.Outcome.Serve).
 	WWW bool
 	// Expand: a certificate for Domain exists and lacks www.<domain>, so the
 	// request widens it instead of failing.

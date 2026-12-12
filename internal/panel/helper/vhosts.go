@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"meow/internal/core/isolation"
-	"meow/internal/core/resolver"
 	"meow/internal/core/stack/site"
 	"meow/internal/core/wwwalias"
 	"meow/internal/panel/helper/rpc"
@@ -112,19 +111,9 @@ func (s *Server) siteWWW(ctx context.Context, raw json.RawMessage) (any, error) 
 	if a.CheckDNS {
 		ctx, cancel := context.WithTimeout(ctx, wwwDNSTimeout)
 		defer cancel()
-		out.DNS = wwwDNS(s.resolver().Lookup(ctx, wwwalias.Name(a.Domain)).Status)
+		out.DNS = rpc.WWWDNSOf(s.resolver().Lookup(ctx, wwwalias.Name(a.Domain)).Status)
 	}
 	return out, nil
-}
-
-func wwwDNS(status resolver.Status) string {
-	switch status {
-	case resolver.Found:
-		return rpc.WWWDNSResolves
-	case resolver.NotFound:
-		return rpc.WWWDNSMissing
-	}
-	return rpc.WWWDNSUnknown
 }
 
 func (s *Server) scanAppSite(a rpc.SiteScanArgs) (rpc.SiteScanResult, error) {

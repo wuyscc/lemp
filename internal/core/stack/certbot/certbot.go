@@ -262,20 +262,15 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 // itself, so a name with no DNS record is left out of the request only, with
 // a warning; the vhost keeps it.
 func (m *Manager) includeWWW(ctx context.Context, u *ui.UI, conf, domain string, www *bool) bool {
-	alias := wwwalias.Name(domain)
-	req := wwwalias.Request{Phase: wwwalias.Certificate, Explicit: www}
-	if www == nil {
-		b, err := os.ReadFile(conf)
-		req.VhostServes = err == nil && site.Parse(string(b)).HasName(alias)
+	f := wwwalias.Facts{Phase: wwwalias.Certificate, Domain: domain, Explicit: www, DNS: m.resolver()}
+	if b, err := os.ReadFile(conf); err == nil {
+		f.VhostNames = site.Parse(string(b)).Names
 	}
-	if req.NeedsDNS() {
-		req.DNS = m.resolver().Lookup(ctx, alias).Status
+	o := wwwalias.Decide(ctx, f)
+	if o.Skipped {
+		u.Warn("%s does not resolve, so the certificate covers %s only. Pass --www to include it anyway.", wwwalias.Name(domain), domain)
 	}
-	d := wwwalias.Decide(req)
-	if d.Notice == wwwalias.LeftOut {
-		u.Warn("%s does not resolve, so the certificate covers %s only. Pass --www to include it anyway.", alias, domain)
-	}
-	return d.Serve
+	return o.Serve
 }
 
 // requestCertificate runs certbot's nginx plugin, which edits and reloads the

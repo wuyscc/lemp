@@ -231,22 +231,19 @@ func (s *sites) setWWW(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	s.readWWW(c.Context(), st)
-	if *in.Enabled && st.WWW != nil && *st.WWW {
-		st.WWWNotice = wwwNotice(st.Domain, st.WWWDNS)
-	}
+	s.reportWWW(c.Context(), st, in.Enabled)
 	return api.OK(c, st)
 }
 
-// wwwNotice says why a www alias that is on may not be reachable yet.
-func wwwNotice(domain, dns string) string {
-	switch dns {
-	case rpc.WWWDNSMissing:
-		return wwwalias.NoRecord.Text(domain)
-	case rpc.WWWDNSUnknown:
-		return wwwalias.Unchecked.Text(domain)
+// reportWWW reads the alias back after a write that carried explicit (nil:
+// the rule decided) and fills what the operator should hear about it:
+// WWWNotice when it is on but may not be reachable, WWWSkipped when the rule
+// left it out for want of a DNS record.
+func (s *sites) reportWWW(ctx context.Context, st *Site, explicit *bool) {
+	s.readWWW(ctx, st)
+	if st.WWW != nil {
+		st.WWWNotice, st.WWWSkipped = wwwalias.Report(st.Domain, *st.WWW, explicit, rpc.WWWDNSStatus(st.WWWDNS))
 	}
-	return ""
 }
 
 // build validates what tags cannot and turns a request into a Site; prev is
@@ -394,12 +391,7 @@ func (s *sites) update(c fiber.Ctx) error {
 	}
 	if reenabled {
 		// The new vhost detected www from DNS; say when that left it out.
-		s.readWWW(c.Context(), st)
-		if st.WWW != nil && *st.WWW {
-			st.WWWNotice = wwwNotice(st.Domain, st.WWWDNS)
-		} else if st.WWW != nil && in.WWW == nil && st.WWWDNS == rpc.WWWDNSMissing {
-			st.WWWSkipped = true
-		}
+		s.reportWWW(c.Context(), st, in.WWW)
 	}
 	return api.OK(c, st)
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"meow/internal/core/resolver"
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/siteschedule"
 )
@@ -475,6 +476,29 @@ const (
 	WWWDNSMissing  = "missing"  // NXDOMAIN or no address
 	WWWDNSUnknown  = "unknown"  // the lookup failed (timeout, no resolver)
 )
+
+// WWWDNSOf is the SiteWWWResult.DNS for a lookup status.
+func WWWDNSOf(status resolver.Status) string {
+	switch status {
+	case resolver.Found:
+		return WWWDNSResolves
+	case resolver.NotFound:
+		return WWWDNSMissing
+	}
+	return WWWDNSUnknown
+}
+
+// WWWDNSStatus is the lookup status a SiteWWWResult.DNS names; anything but
+// WWWDNSResolves or WWWDNSMissing says nothing about the record.
+func WWWDNSStatus(dns string) resolver.Status {
+	switch dns {
+	case WWWDNSResolves:
+		return resolver.Found
+	case WWWDNSMissing:
+		return resolver.NotFound
+	}
+	return resolver.Unknown
+}
 
 type SiteScanResult struct {
 	Sites []ScannedSite `json:"sites"`

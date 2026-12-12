@@ -40,11 +40,26 @@ export type ImportableSite = {
 };
 
 export const listSites = (query: string, f: typeof fetch = fetch) => apiList<Site>(`sites?${query}`, f);
-export const getSite = (id: number | string, f: typeof fetch = fetch) => api<Site>('GET', `sites/${id}`, undefined, f);
+export const getSite = (id: number | string, f: typeof fetch = fetch) => api<SiteDetail>('GET', `sites/${id}`, undefined, f);
 export type SiteDatabase = { name: string; user: string; password: string };
 export const createSite = (body: unknown, f: typeof fetch = fetch) => api<Site & { database?: SiteDatabase }>('POST', 'sites', body, f);
 export const updateSite = (id: number, body: unknown, f: typeof fetch = fetch) => api<void>('PUT', `sites/${id}`, body, f);
-export const deleteSite = (id: number, deleteFiles = false, f: typeof fetch = fetch) => api<void>('DELETE', `sites/${id}${deleteFiles ? '?delete_files=true' : ''}`, undefined, f);
+export type SiteLinkedDatabase = { name: string; user: string };
+export type SiteDetail = Site & { database?: SiteLinkedDatabase | null };
+export type DeleteSiteOptions = { deleteFiles?: boolean; deleteDatabase?: boolean };
+export type DeleteSiteResult = { database_warning?: string };
+
+/** Query string for DELETE /sites/:id; only the flags that are on are sent. */
+export function deleteSiteQuery({ deleteFiles, deleteDatabase }: DeleteSiteOptions = {}): string {
+	const parts = [deleteFiles && 'delete_files=true', deleteDatabase && 'delete_database=true'].filter(Boolean);
+	return parts.length ? `?${parts.join('&')}` : '';
+}
+
+/** The warning when the site was removed but dropping its database failed, else ''. */
+export const databaseWarning = (result: DeleteSiteResult | null | undefined): string => result?.database_warning ?? '';
+
+export const deleteSite = (id: number, options: DeleteSiteOptions | boolean = {}, f: typeof fetch = fetch) =>
+	api<DeleteSiteResult | null>('DELETE', `sites/${id}${deleteSiteQuery(typeof options === 'boolean' ? { deleteFiles: options } : options)}`, undefined, f);
 export const listImportableSites = (f: typeof fetch = fetch) => api<ImportableSite[]>('GET', 'sites/importable', undefined, f);
 export const importSites = (domains: string[], f: typeof fetch = fetch) =>
 	api<Site[]>('POST', 'sites/import', { domains }, f);

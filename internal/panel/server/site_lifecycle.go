@@ -34,12 +34,15 @@ func (s *sites) createSite(in siteReq) (*Site, error) {
 	return (siteCreations{sites: s}).createDirect(st, in)
 }
 
-func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
-	return mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
+// updateSite saves in over the site; reenabled says the save turned a
+// disabled site back on, which writes a new vhost.
+func (s *sites) updateSite(id string, in siteReq) (st *Site, reenabled bool, err error) {
+	st, err = mutateResult(&s.mu, func(ctx context.Context) (*Site, error) {
 		prev, err := s.get(id)
 		if err != nil {
 			return nil, err
 		}
+		reenabled = prev.Status != "active"
 		st, err := s.build(in, prev)
 		if err != nil {
 			return nil, err
@@ -49,6 +52,8 @@ func (s *sites) updateSite(id string, in siteReq) (*Site, error) {
 		}
 		return s.get(id)
 	})
+	reenabled = reenabled && err == nil && st.Status == "active"
+	return st, reenabled, err
 }
 
 // setSiteHTTPS applies the latest settings while sites.mu is held.
@@ -239,6 +244,8 @@ func servingTransition(old, next *Site) (rpc.SiteServingArgs, bool) {
 		vhost := vhostArgs(next, php, false)
 		if old != nil {
 			vhost.PreviousAppOrigin = old.AppOrigin
+			// Re-enabling writes a new vhost: a failed www lookup keeps www.
+			vhost.WWWKeepUnknown = !wasServing
 		}
 		vhost.CheckCertificate = next.SSL && (old == nil || !old.SSL)
 		a.Vhost = &vhost

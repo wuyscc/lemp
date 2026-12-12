@@ -55,9 +55,10 @@ type Site struct {
 	Ini         map[string]int  `json:"ini"`
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
-	WWW         *bool           `json:"www,omitempty"`        // the vhost also serves www.<domain>; set by GET /sites/:id and PUT /sites/:id/www
-	WWWDNS      string          `json:"www_dns,omitempty"`    // whether www.<domain> resolves: resolves, missing or unknown (same reads as WWW)
-	WWWNotice   string          `json:"www_notice,omitempty"` // PUT /sites/:id/www: www was turned on but its DNS record is missing or could not be checked
+	WWW         *bool           `json:"www,omitempty"`         // the vhost also serves www.<domain>; set by GET /sites/:id and PUT /sites/:id/www
+	WWWDNS      string          `json:"www_dns,omitempty"`     // whether www.<domain> resolves: resolves, missing or unknown (same reads as WWW)
+	WWWSkipped  bool            `json:"www_skipped,omitempty"` // PUT /sites/:id re-enabling the site: www.<domain> has no DNS record, so the new vhost left it out
+	WWWNotice   string          `json:"www_notice,omitempty"`  // PUT /sites/:id/www: www was turned on but its DNS record is missing or could not be checked
 	authHash    string
 	resetEdited bool  // write the vhost over a hand-edited file (set per request, never stored)
 	setWWW      *bool // serve www.<domain> or not (set per request; the vhost is the record)
@@ -458,9 +459,18 @@ func (s *sites) update(c fiber.Ctx) error {
 	if in.DB || in.DBName != "" || in.DBUser != "" {
 		return api.FieldErr("db", "database setup is only available during site creation")
 	}
-	st, err := s.updateSite(c.Params("id"), in)
+	st, reenabled, err := s.updateSite(c.Params("id"), in)
 	if err != nil {
 		return err
+	}
+	if reenabled {
+		// The new vhost detected www from DNS; say when that left it out.
+		s.readWWW(c.Context(), st)
+		if st.WWW != nil && *st.WWW {
+			st.WWWNotice = wwwNotice(st.Domain, st.WWWDNS)
+		} else if st.WWW != nil && in.WWW == nil && st.WWWDNS == rpc.WWWDNSMissing {
+			st.WWWSkipped = true
+		}
 	}
 	return api.OK(c, st)
 }

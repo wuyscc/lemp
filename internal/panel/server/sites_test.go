@@ -1123,6 +1123,66 @@ func TestSiteCreateChoosesWhetherToServeWWW(t *testing.T) {
 	}
 }
 
+func TestReenablingASiteKeepsWWWUnlessItHasNoRecord(t *testing.T) {
+	se := newSiteEnv(t)
+	domain := "reenable.example.com"
+	alias := "www." + domain
+	se.dns[alias] = true
+	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain})
+	if code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	path := "/api/v1/sites/" + fmt.Sprint(out["data"].(map[string]any)["id"])
+	conf := filepath.Join(se.nginx, domain+".conf")
+	reenable := func() map[string]any {
+		t.Helper()
+		if code, out := se.req(t, "PUT", path, map[string]any{"domain": domain, "status": "disabled"}); code != 200 {
+			t.Fatalf("disable %d %v", code, out)
+		}
+		code, out := se.req(t, "PUT", path, map[string]any{"domain": domain, "status": "active"})
+		if code != 200 {
+			t.Fatalf("enable %d %v", code, out)
+		}
+		return out["data"].(map[string]any)
+	}
+	served := func() bool {
+		vhost, _ := os.ReadFile(conf)
+		return strings.Contains(string(vhost), alias)
+	}
+
+	// The lookup fails: www is kept, and the response says DNS was not checked.
+	se.dnsFail = map[string]bool{alias: true}
+	data := reenable()
+	notice, _ := data["www_notice"].(string)
+	if !served() || data["www"] != true || data["www_skipped"] != nil || !strings.Contains(notice, "could not be checked") {
+		t.Fatalf("unknown lookup: served %v, %v", served(), data)
+	}
+
+	// No record: www is left out, and the response says so.
+	se.dnsFail = nil
+	delete(se.dns, alias)
+	data = reenable()
+	if served() || data["www"] != false || data["www_skipped"] != true || data["www_notice"] != nil {
+		t.Fatalf("no record: served %v, %v", served(), data)
+	}
+
+	// A plain save of an active site says nothing about www.
+	code, out = se.req(t, "PUT", path, map[string]any{"domain": domain})
+	if data := out["data"].(map[string]any); code != 200 || data["www_skipped"] != nil || data["www"] != nil {
+		t.Fatalf("plain save %d %v", code, out)
+	}
+
+	// A new site still serves www only when it resolves: a failed lookup leaves it out.
+	fresh := "fresh.example.com"
+	se.dnsFail = map[string]bool{"www." + fresh: true}
+	if code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": fresh}); code != 201 {
+		t.Fatalf("create %d %v", code, out)
+	}
+	if vhost, _ := os.ReadFile(filepath.Join(se.nginx, fresh+".conf")); strings.Contains(string(vhost), "www."+fresh) {
+		t.Fatalf("new site with failed lookup serves www:\n%s", vhost)
+	}
+}
+
 func TestSiteReadReportsWhetherWWWResolves(t *testing.T) {
 	se := newSiteEnv(t)
 	domain := "dns.example.com"

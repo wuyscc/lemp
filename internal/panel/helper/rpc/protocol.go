@@ -303,6 +303,11 @@ type VhostArgs struct {
 	// resolves. Adding www to an HTTPS vhost whose certificate does not cover
 	// it is CodeCertUnusable.
 	WWW *bool `json:"www,omitempty"`
+	// WWWKeepUnknown: when a new vhost detects www and the lookup fails
+	// without an answer, keep www. The panel sets it when it re-enables a
+	// site, whose earlier vhost may have served www; a missing record still
+	// leaves www out.
+	WWWKeepUnknown bool `json:"www_keep_unknown,omitempty"`
 	// ResetEdited re-renders a vhost whose file carries the user-edited mark,
 	// discarding the hand edits (the user chose "reset to template").
 	ResetEdited bool `json:"reset_edited,omitempty"`

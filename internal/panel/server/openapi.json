@@ -9624,7 +9624,11 @@
      },
      "www_notice": {
       "type": "string",
-      "description": "PUT /sites/{id}/www only: www was turned on, but www.<domain> has no DNS record or its record could not be checked. www stays on either way."
+      "description": "PUT /sites/{id}/www turning www on, or PUT /sites/{id} re-enabling the site: www is on, but www.<domain> has no DNS record or its record could not be checked. www stays on either way (a re-enabled site keeps www when the lookup fails)."
+     },
+     "www_skipped": {
+      "type": "boolean",
+      "description": "PUT /sites/{id} re-enabling a disabled site without an explicit www: www.<domain> has no DNS record, so the new vhost left it out. Add the record, then turn www on."
      }
     }
    },

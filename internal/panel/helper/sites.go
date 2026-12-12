@@ -181,8 +181,10 @@ func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostCha
 	alias := "www." + a.Domain
 	detect := a.WWW == nil && !exists
 	if detect {
-		// A new vhost names www only when it resolves.
-		found := s.resolver().Resolves(ctx, alias)
+		// A new vhost names www only when it resolves, or, for a re-enabled
+		// site, when the lookup could not tell.
+		status := s.resolver().Lookup(ctx, alias).Status
+		found := status == resolver.Found || status == resolver.Unknown && a.WWWKeepUnknown
 		a.WWW = &found
 	}
 	certDir := ""

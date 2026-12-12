@@ -25,6 +25,12 @@ export type Site = {
 	ini: Record<string, number>;
 	created_at: string;
 	updated_at: string;
+	/** The vhost also serves www.<domain>. Only on GET /sites/:id and PUT /sites/:id/www. */
+	www?: boolean;
+	/** Whether www.<domain> resolves in DNS; read with www. */
+	www_dns?: import('../www.js').WWWDNS;
+	/** PUT /sites/:id/www: www is on but its DNS record is missing or could not be checked. */
+	www_notice?: string;
 };
 
 export type ImportableSite = {
@@ -60,6 +66,9 @@ export const databaseWarning = (result: DeleteSiteResult | null | undefined): st
 
 export const deleteSite = (id: number, options: DeleteSiteOptions | boolean = {}, f: typeof fetch = fetch) =>
 	api<DeleteSiteResult | null>('DELETE', `sites/${id}${deleteSiteQuery(typeof options === 'boolean' ? { deleteFiles: options } : options)}`, undefined, f);
+/** Turns the www.<domain> alias of an active site on or off; returns the site with www and www_dns. */
+export const setSiteWww = (id: number, enabled: boolean, f: typeof fetch = fetch) =>
+	api<Site>('PUT', `sites/${id}/www`, { enabled }, f);
 export const listImportableSites = (f: typeof fetch = fetch) => api<ImportableSite[]>('GET', 'sites/importable', undefined, f);
 export const importSites = (domains: string[], f: typeof fetch = fetch) =>
 	api<Site[]>('POST', 'sites/import', { domains }, f);
@@ -80,6 +89,8 @@ export type SiteHTTPS = {
 	error?: string;
 	certificate: import('./certs.js').Cert | null;
 	can_activate: boolean;
+	/** The certificate left www.<domain> out because it has no DNS record, and the site no longer serves it. */
+	www_skipped?: boolean;
 };
 
 export const getSiteHTTPS = (id: number, f: typeof fetch = fetch) =>

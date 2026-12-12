@@ -7,13 +7,15 @@
 	import RetryMessage from '#lib/components/RetryMessage.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { wwwCertificateNote, wwwDNSHint, wwwSkippedMessage } from '#lib/www.js';
 	import { SOURCE_LABEL, STATUS_LABEL } from '#lib/api/certs.js';
 	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
 	import { ApiError } from '#lib/api/client.js';
 	import { siteBody } from '#lib/schemas/sites.js';
 	import {
-		disableSiteHTTPS, getSiteHTTPS, HTTPS_STEP, pendingHTTPS, queueSiteHTTPS, siteURL, updateSite,
+		disableSiteHTTPS, getSiteHTTPS, HTTPS_STEP, pendingHTTPS, queueSiteHTTPS, setSiteWww, siteURL, updateSite,
 		type Site, type SiteHTTPS
 	} from '#lib/api/sites.js';
 
@@ -36,6 +38,13 @@
 	let canUseCertificate = $derived(tls?.can_activate ?? false);
 	let certificate = $derived(tls?.certificate);
 	let url = $derived(siteURL(site));
+	let savingWWW = $state(false);
+	let wwwError = $state('');
+	let wwwNotice = $state('');
+	let dnsHint = $derived(wwwDNSHint(site.domain, site.www_dns));
+	let certNote = $derived(wwwCertificateNote(site.domain, site.www ?? false, site.ssl, !!certificate));
+	let skipped = $derived(wwwSkippedMessage(site.domain, tls?.www_skipped));
+	const DOT = { ok: 'bg-ok', warn: 'bg-primary', muted: 'bg-muted-foreground' } as const;
 
 	async function refresh() {
 		clearTimeout(timer);
@@ -96,6 +105,22 @@
 		}
 	}
 
+	async function setWWW(enabled: boolean) {
+		wwwError = '';
+		wwwNotice = '';
+		savingWWW = true;
+		try {
+			const next = await setSiteWww(site.id, enabled);
+			wwwNotice = next.www_notice ?? '';
+			await saved();
+			toast.success(`www.${site.domain} ${enabled ? 'included' : 'left out'}`);
+		} catch (error) {
+			wwwError = requestError(error, true);
+		} finally {
+			savingWWW = false;
+		}
+	}
+
 	async function copyURL() {
 		try {
 			await navigator.clipboard.writeText(url);
@@ -118,6 +143,40 @@
 				<Button variant="outline" size="sm" href={url} target="_blank" rel="noopener noreferrer"><ArrowUpRight />Open site</Button>
 			{/if}
 		</div>
+	</section>
+
+	<section aria-labelledby="www-heading" class="grid gap-3 border p-4">
+		<div class="flex items-start justify-between gap-4">
+			<div class="grid min-w-0 gap-1">
+				<h2 id="www-heading" class="text-sm font-semibold break-all"><label for="network-www">Include www.{site.domain}</label></h2>
+				<p id="network-www-desc" class="text-xs leading-relaxed text-muted-foreground">
+					{#if site.status === 'disabled'}
+						Enable this site in General to change www.
+					{:else if site.www === undefined}
+						Could not read the site’s vhost. Reload to try again.
+					{:else}
+						Serve the site at www.{site.domain} as well as {site.domain}.
+					{/if}
+				</p>
+			</div>
+			<Switch
+				id="network-www"
+				bind:checked={() => site.www ?? false, (v) => void setWWW(v)}
+				disabled={savingWWW || site.status !== 'active' || site.www === undefined}
+				aria-describedby={site.status === 'active' && site.www !== undefined ? 'network-www-desc network-www-dns' : 'network-www-desc'}
+				class="mt-0.5"
+			/>
+		</div>
+		{#if site.status === 'active' && site.www !== undefined}
+			<p id="network-www-dns" class="flex items-center gap-2 text-xs">
+				<span class="size-1.5 shrink-0 {DOT[dnsHint.tone]}" aria-hidden="true"></span>
+				<span class={dnsHint.tone === 'muted' ? 'text-muted-foreground' : ''}>{dnsHint.text}</span>
+				{#if savingWWW}<span role="status" class="text-muted-foreground">Saving…</span>{/if}
+			</p>
+			{#if certNote}<p class="text-xs leading-relaxed text-muted-foreground">{certNote}</p>{/if}
+		{/if}
+		{#if wwwNotice}<Alert.Root variant="notice" role="status" class="text-sm">{wwwNotice}</Alert.Root>{/if}
+		{#if wwwError}<Alert.Root variant="destructive">{wwwError}</Alert.Root>{/if}
 	</section>
 
 	<div class="grid items-start gap-5 xl:grid-cols-2">
@@ -157,6 +216,7 @@
 					<p class="text-sm text-muted-foreground">No certificate installed.</p>
 				{/if}
 
+				{#if skipped}<Alert.Root variant="notice" role="status" class="text-sm">{skipped}</Alert.Root>{/if}
 				{#if tls.error || actionError}<Alert.Root variant="destructive">{actionError || tls.error}</Alert.Root>{/if}
 				{#if site.status === 'disabled'}
 					<p class="text-xs text-muted-foreground">Enable this site in General to set up HTTPS.</p>

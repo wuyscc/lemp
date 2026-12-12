@@ -229,6 +229,7 @@ func New(cfg Config) (*Server, error) {
 		rpc.ActionSiteDatabase:        s.siteDatabase,
 		rpc.ActionSiteIdentity:        s.siteIdentity,
 		rpc.ActionSiteWWW:             s.siteWWW,
+		rpc.ActionSiteLinkedDatabase:  s.siteLinkedDatabase,
 		rpc.ActionSiteRemove:          s.siteRemove,
 		rpc.ActionSiteServing:         s.applySiteServing,
 		rpc.ActionSiteScan:            s.siteScan,

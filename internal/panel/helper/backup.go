@@ -63,6 +63,9 @@ var networkOnly = map[string]bool{rpc.ActionPackageStatus: true, rpc.ActionPacka
 	rpc.ActionCertGet: true,
 	// The vhost a site.www read parses is replaced atomically.
 	rpc.ActionSiteWWW: true,
+	// site.linked_database reads the site registry, the credentials store
+	// and the ownership ledger, each of which is written atomically.
+	rpc.ActionSiteLinkedDatabase: true,
 	// tools.* keep their own state (toolState) and must answer while a job runs.
 	rpc.ActionToolsRun: true, rpc.ActionToolsStatus: true, rpc.ActionToolsList: true}
 

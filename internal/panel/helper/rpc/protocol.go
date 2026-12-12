@@ -32,6 +32,9 @@ const (
 	ActionNginxSnippetApply   = "nginx.snippet.apply"
 	ActionNginxSnippetRemove  = "nginx.snippet.remove"
 
+	// ActionSiteLinkedDatabase reads the database created with a site.
+	ActionSiteLinkedDatabase = "site.linked_database"
+
 	ActionSiteCreate    = "site.create"
 	ActionSiteDatabase  = "site.database"
 	ActionSiteIdentity  = "site.identity"
@@ -240,13 +243,32 @@ type SiteIdentityArgs struct {
 }
 
 // SiteRemoveArgs selects panel retirement or compensation for an unfinished creation.
+// DeleteDatabase, like DeleteFiles, needs HostID: after the site is retired
+// the helper drops the database and account created with it, when the
+// ownership ledger holds both.
 type SiteRemoveArgs struct {
-	Domain      string `json:"domain"`
-	HostID      string `json:"host_id,omitempty"`
-	User        string `json:"user,omitempty"`
-	DeleteFiles bool   `json:"delete_files,omitempty"`
-	Adopted     bool   `json:"adopted,omitempty"`
-	CreationKey string `json:"creation_key,omitempty"`
+	Domain         string `json:"domain"`
+	HostID         string `json:"host_id,omitempty"`
+	User           string `json:"user,omitempty"`
+	DeleteFiles    bool   `json:"delete_files,omitempty"`
+	DeleteDatabase bool   `json:"delete_database,omitempty"`
+	Adopted        bool   `json:"adopted,omitempty"`
+	CreationKey    string `json:"creation_key,omitempty"`
+}
+
+// SiteRemoveResult reports the database part of a removal; the site is
+// removed either way. Database is the database and account that were
+// dropped. DatabaseWarning says why a requested drop failed; they remain.
+type SiteRemoveResult struct {
+	Database        *SiteDatabaseRef `json:"database,omitempty"`
+	DatabaseWarning string           `json:"database_warning,omitempty"`
+}
+
+// SiteDatabaseRef names the database and account created with a site
+// (site.linked_database answers null when there is none).
+type SiteDatabaseRef struct {
+	Name string `json:"name"`
+	User string `json:"user"`
 }
 
 // VhostArgs: the helper renders <nginx>/conf.d/<domain>.conf (the installer's

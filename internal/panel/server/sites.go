@@ -112,6 +112,9 @@ type sites struct {
 	env *state.Env
 	h   *rpc.Client
 	mu  sync.Mutex // serialises mutations so DB and helper state stay in step
+	// registry is locked after mu while a site removal drops the site's
+	// database, so its registry rows go in step; nil in tests that need none.
+	registry *databaseRegistry
 }
 
 const siteCols = `id, domain, user, dir, status, php_version, root, redirects, auth_user, auth_hash, pm, max_children, ini, ssl, imported, monitor, monitor_path, snippets, http_port, https_port, app_type, app_origin, created_at, updated_at, host_id, purge_id`
@@ -207,13 +210,37 @@ func (s *sites) list(c fiber.Ctx) error {
 	return api.List(c, out, q, total)
 }
 
+// siteDetail is GET /sites/:id: the site plus the database created with it.
+type siteDetail struct {
+	*Site
+	// Database is null when the site has none that meow still owns, or when
+	// the helper cannot answer.
+	Database *rpc.SiteDatabaseRef `json:"database"`
+}
+
 func (s *sites) show(c fiber.Ctx) error {
 	st, err := s.get(c.Params("id"))
 	if err != nil {
 		return err
 	}
 	s.readWWW(st)
-	return api.OK(c, st)
+	return api.OK(c, siteDetail{Site: st, Database: s.linkedDatabase(st)})
+}
+
+// linkedDatabase reads the database created with the site. A site that is
+// not on the host has none; a helper failure is logged and reads as none.
+func (s *sites) linkedDatabase(st *Site) *rpc.SiteDatabaseRef {
+	if st.User == "" && st.hostID == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), toolHelperTimeout)
+	defer cancel()
+	ref, err := s.h.SiteLinkedDatabase(ctx, st.Domain)
+	if err != nil {
+		log.Printf("site %s: read linked database: %v", st.Domain, err)
+		return nil
+	}
+	return ref
 }
 
 // readWWW fills st.WWW from the site's vhost. A disabled site has no vhost.
@@ -525,14 +552,19 @@ func scannedSite(c rpc.ScannedSite, imported bool) *Site {
 }
 
 func (s *sites) remove(c fiber.Ctx) error {
-	flag := c.Query("delete_files")
-	if flag != "" && flag != "true" && flag != "false" {
-		return api.Err(fiber.StatusUnprocessableEntity, "invalid_query", "delete_files must be true or false")
+	flags := map[string]bool{}
+	for _, name := range []string{"delete_files", "delete_database"} {
+		flag := c.Query(name)
+		if flag != "" && flag != "true" && flag != "false" {
+			return api.Err(fiber.StatusUnprocessableEntity, "invalid_query", name+" must be true or false")
+		}
+		flags[name] = flag == "true"
 	}
-	if err := s.deleteSite(c.Params("id"), flag == "true"); err != nil {
+	removal, err := s.deleteSite(c.Params("id"), flags["delete_files"], flags["delete_database"])
+	if err != nil {
 		return err
 	}
-	return api.OK(c, fiber.Map{})
+	return api.OK(c, removal)
 }
 
 func insertSite(ctx context.Context, tx *sql.Tx, st *Site) (int64, error) {

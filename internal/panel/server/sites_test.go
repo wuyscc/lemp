@@ -965,11 +965,14 @@ func TestSiteCreateWithDatabase(t *testing.T) {
 	se := newSiteEnv(t)
 	var request rpc.SiteDatabaseArgs
 	se.h.on = func(action string, args any) (any, bool) {
-		if action != rpc.ActionSiteDatabase {
-			return nil, false
+		switch action {
+		case rpc.ActionSiteLinkedDatabase:
+			return &rpc.SiteDatabaseRef{Name: request.DBName, User: request.DBUser}, true
+		case rpc.ActionSiteDatabase:
+			request = args.(rpc.SiteDatabaseArgs)
+			return db.Provisioned{Name: request.DBName, User: request.DBUser, Pass: "my-fake-password"}, true
 		}
-		request = args.(rpc.SiteDatabaseArgs)
-		return db.Provisioned{Name: request.DBName, User: request.DBUser, Pass: "my-fake-password"}, true
+		return nil, false
 	}
 	in := site("database.example.com")
 	in["db"], in["db_name"], in["db_user"] = true, "custom_db", "custom_user"
@@ -985,7 +988,11 @@ func TestSiteCreateWithDatabase(t *testing.T) {
 	}
 	url := fmt.Sprintf("/api/v1/sites/%.0f", row["id"])
 	_, out = se.req(t, "GET", url, nil)
-	if _, ok := out["data"].(map[string]any)["database"]; ok {
+	linked, _ := out["data"].(map[string]any)["database"].(map[string]any)
+	if linked["name"] != "custom_db" || linked["user"] != "custom_user" {
+		t.Fatalf("a subsequent read lacks the database: %v", out["data"])
+	}
+	if _, ok := linked["password"]; ok {
 		t.Fatal("a subsequent read returned the credentials")
 	}
 }
@@ -1072,5 +1079,88 @@ func TestSiteWWWToggle(t *testing.T) {
 	}
 	if code, out := se.req(t, "PUT", path+"/www", map[string]any{"enabled": true}); code != 422 {
 		t.Fatalf("disabled site: %d %v", code, out)
+	}
+}
+
+func TestSiteDeleteWithDatabaseForgetsTheDroppedRegistryRows(t *testing.T) {
+	se := newSiteEnv(t)
+	code, out := se.req(t, "POST", "/api/v1/sites", site("dropdb.example.com"))
+	if code != 201 {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	id := fmt.Sprintf("%.0f", out["data"].(map[string]any)["id"])
+	if _, err := se.db.Exec(`INSERT INTO databases (id, name, charset, collation, created_at) VALUES (1, 'site_db', 'utf8mb4', 'utf8mb4_bin', 0), (2, 'other_db', 'utf8mb4', 'utf8mb4_bin', 0);
+		INSERT INTO db_users (id, name, host, created_at, updated_at) VALUES (1, 'site_user', 'localhost', 0, 0), (2, 'site_user', '127.0.0.1', 0, 0), (3, 'reader', 'localhost', 0, 0);
+		INSERT INTO db_grants (database_id, user_id, privileges) VALUES (1, 1, 'all'), (1, 3, 'read_only'), (2, 3, 'read_only')`); err != nil {
+		t.Fatal(err)
+	}
+	var sent rpc.SiteRemoveArgs
+	se.h.on = func(action string, args any) (any, bool) {
+		if action != rpc.ActionSiteRemove {
+			return nil, false
+		}
+		sent = args.(rpc.SiteRemoveArgs)
+		return rpc.SiteRemoveResult{Database: &rpc.SiteDatabaseRef{Name: "site_db", User: "site_user"}}, true
+	}
+	code, out = se.req(t, "DELETE", "/api/v1/sites/"+id+"?delete_database=true", nil)
+	if code != 200 {
+		t.Fatalf("delete: %d %v", code, out)
+	}
+	if data := out["data"].(map[string]any); len(data) != 0 {
+		t.Errorf("response = %v, want no warning", data)
+	}
+	if !sent.DeleteDatabase || sent.HostID == "" || sent.DeleteFiles {
+		t.Errorf("helper args = %+v", sent)
+	}
+	var rows []string
+	r, err := se.db.Query(`SELECT 'db ' || name FROM databases UNION ALL SELECT 'user ' || name || '@' || host FROM db_users
+		UNION ALL SELECT 'grant ' || database_id || '/' || user_id FROM db_grants ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for r.Next() {
+		var s string
+		r.Scan(&s)
+		rows = append(rows, s)
+	}
+	want := []string{"db other_db", "grant 2/3", "user reader@localhost", "user site_user@127.0.0.1"}
+	if !reflect.DeepEqual(rows, want) {
+		t.Errorf("registry = %q, want %q", rows, want)
+	}
+}
+
+func TestSiteDeleteReportsAFailedDatabaseDropAsAWarning(t *testing.T) {
+	se := newSiteEnv(t)
+	code, out := se.req(t, "POST", "/api/v1/sites", site("keepdb.example.com"))
+	if code != 201 {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	id := fmt.Sprintf("%.0f", out["data"].(map[string]any)["id"])
+	if _, err := se.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES ('site_db', 'utf8mb4', 'utf8mb4_bin', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	// The real helper has no database server here, so the drop fails after
+	// the site is retired.
+	code, out = se.req(t, "DELETE", "/api/v1/sites/"+id+"?delete_database=true", nil)
+	if code != 200 {
+		t.Fatalf("delete: %d %v", code, out)
+	}
+	warning, _ := out["data"].(map[string]any)["database_warning"].(string)
+	if !strings.Contains(warning, "not dropped") {
+		t.Errorf("database_warning = %q", warning)
+	}
+	if code, _ := se.req(t, "GET", "/api/v1/sites/"+id, nil); code != 404 {
+		t.Errorf("site record kept: %d", code)
+	}
+	if _, ok, _ := isolation.RegistryAt(filepath.Dir(se.www)).Get("keepdb.example.com"); ok {
+		t.Error("site still on the host")
+	}
+	var n int
+	if err := se.db.QueryRow(`SELECT count(*) FROM databases WHERE name = 'site_db'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("registry row of the kept database: %d %v", n, err)
+	}
+	if code, _ := se.req(t, "DELETE", "/api/v1/sites/"+id+"?delete_database=maybe", nil); code != 422 {
+		t.Errorf("invalid delete_database: %d", code)
 	}
 }

@@ -118,7 +118,8 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/security/tokens/:id", sessionOnly, sec.revokeToken)
 	v1.Get("/security/sessions", sessionOnly, sec.listSessions)
 	v1.Delete("/security/sessions/:id", sessionOnly, sec.revokeSession)
-	st := &sites{db: db, env: e, h: h}
+	d := &dbs{registry: databaseRegistry{db: db, env: e, h: h}}
+	st := &sites{db: db, env: e, h: h, registry: &d.registry}
 	https := &httpsSetup{sites: st}
 	creations := siteCreations{sites: st}
 	if o.httpsWorker != nil {
@@ -203,7 +204,6 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Get("/php/:version/extensions", st.listExt)
 	v1.Post("/php/:version/extensions", st.addExt)
 	v1.Delete("/php/:version/extensions/:ext", st.deleteExt)
-	d := &dbs{registry: databaseRegistry{db: db, env: e, h: h}}
 	v1.Get("/db-server", d.info)
 	v1.Get("/db-server/live", d.live)
 	v1.Post("/db-server/sync", d.syncRegistry)

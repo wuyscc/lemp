@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -238,25 +239,38 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, errf(rpc.CodeInvalidArgs, "invalid site identity")
 	}
 	if a.CreationKey != "" && (!isolation.ValidCreationKey(a.CreationKey) ||
-		a.HostID != "" || a.User != "" || a.DeleteFiles || a.Adopted) {
+		a.HostID != "" || a.User != "" || a.DeleteFiles || a.DeleteDatabase || a.Adopted) {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid creation cleanup")
 	}
 	if a.DeleteFiles && a.HostID == "" {
 		return nil, errf(rpc.CodeInvalidArgs, "file deletion requires a site identity")
 	}
+	if a.DeleteDatabase && a.HostID == "" {
+		return nil, errf(rpc.CodeInvalidArgs, "database deletion requires a site identity")
+	}
 	opts := site.Retirement{
 		HostID: a.HostID, User: a.User, CreationKey: a.CreationKey,
-		DeleteFiles: a.DeleteFiles, Adopted: a.Adopted,
+		DeleteFiles: a.DeleteFiles, DeleteDatabase: a.DeleteDatabase, Adopted: a.Adopted,
 		Panel: a.CreationKey == "",
 	}
 	inventory, err := s.loadPHPInventory()
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.siteManager(inventory.versions).Retire(ctx, a.Domain, opts)
+	manager := s.siteManager(inventory.versions)
+	if a.DeleteDatabase && s.needDB() == nil && s.cfg.CredsStore != nil {
+		// The drop runs under the site lock and s.mu, so DropSite waits for
+		// the site database lock only within the panel budget and answers
+		// busy naming the holder (-1: fail fast, as dbuser.set_password).
+		server := s.dbServer()
+		server.Creds = s.cfg.CredsStore
+		server.CredsWait = cmp.Or(s.lockWait(ctx, siteDBLock), -1)
+		manager.DB = server
+	}
+	retired, err := manager.Retire(ctx, a.Domain, opts)
 	switch {
 	case err == nil:
-		return struct{}{}, nil
+		return siteRemoveResult(ctx, retired), nil
 	case errors.Is(err, site.ErrSiteIdentityChanged):
 		return nil, errf(rpc.CodeSiteIdentityChanged, err.Error())
 	case errors.Is(err, site.ErrConflict):
@@ -264,4 +278,56 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	default:
 		return nil, transactionError(ctx, err)
 	}
+}
+
+// siteRemoveResult reports a dropped database, or why the drop failed in
+// the words the protocol uses for that db error (never client output).
+func siteRemoveResult(ctx context.Context, retired site.Retired) rpc.SiteRemoveResult {
+	var out rpc.SiteRemoveResult
+	if p := retired.Database; p != nil {
+		out.Database = &rpc.SiteDatabaseRef{Name: p.Name, User: p.User}
+	}
+	if kept := retired.DatabaseKept; kept != nil {
+		reason := kept.Err.Error()
+		if he, ok := busyError(kept.Err); ok {
+			reason = he.Message
+		} else if de, ok := dbErr(ctx, kept.Err).(*rpc.Error); ok {
+			reason = de.Message
+		}
+		what := "The database created with the site"
+		if kept.Name != "" {
+			what = "Database " + kept.Name + " and user " + kept.User
+		}
+		out.DatabaseWarning = what + " were not dropped: " + reason + "."
+	}
+	return out
+}
+
+// siteLinkedDatabase names the database created with a site while the
+// ownership ledger still holds it; otherwise it answers null.
+func (s *Server) siteLinkedDatabase(ctx context.Context, raw json.RawMessage) (any, error) {
+	a, err := decodeArgs[rpc.DomainArgs](raw)
+	if err != nil {
+		return nil, err
+	}
+	if !rpc.ValidDomain(a.Domain) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+	}
+	if s.needDB() != nil || s.cfg.CredsStore == nil || s.ledger == nil {
+		return nil, nil
+	}
+	entry, _, err := s.registeredSite(a.Domain)
+	if he, ok := err.(*rpc.Error); ok && he.Code == rpc.CodeNotFound {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	p, ok, err := site.LinkedDatabase(s.cfg.CredsStore, entry)
+	if err != nil {
+		return nil, errf(rpc.CodeIO, err.Error())
+	}
+	if !ok || s.ledger.Owns(p.Name, "", "") != nil {
+		return nil, nil
+	}
+	return &rpc.SiteDatabaseRef{Name: p.Name, User: p.User}, nil
 }

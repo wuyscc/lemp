@@ -86,7 +86,8 @@ func (r siteCreations) prepareDirect(ctx context.Context, st *Site, key string, 
 		if reused {
 			return nil
 		}
-		return h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain, CreationKey: key})
+		_, err := h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain, CreationKey: key})
+		return err
 	})
 	if in.DB {
 		plan.call("create site database", func(ctx context.Context) error {

@@ -100,8 +100,14 @@ func (c *Client) SiteWWW(ctx context.Context, domain string) (bool, error) {
 	return res.WWW, err
 }
 
-func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) error {
-	return c.Call(ctx, ActionSiteRemove, a, nil)
+func (c *Client) RemoveSite(ctx context.Context, a SiteRemoveArgs) (SiteRemoveResult, error) {
+	return callResult[SiteRemoveResult](ctx, c, ActionSiteRemove, a)
+}
+
+// SiteLinkedDatabase returns the database created with the site, or nil
+// when it has none that meow still owns.
+func (c *Client) SiteLinkedDatabase(ctx context.Context, domain string) (*SiteDatabaseRef, error) {
+	return callResult[*SiteDatabaseRef](ctx, c, ActionSiteLinkedDatabase, DomainArgs{Domain: domain})
 }
 
 func (c *Client) SiteScan(ctx context.Context) (SiteScanResult, error) {

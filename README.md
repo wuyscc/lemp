@@ -82,11 +82,15 @@ updaters, migration, and restoring the shared SQLite database.
 
 Site removal keeps the folder by default. To permanently delete the site's
 folder at `/meow/<domain>/`, select the folder checkbox in the panel's delete
-dialog or pass `--delete-files`. Site removal keeps databases, database users,
-and backups.
+dialog or pass `--delete-files`. Site removal also keeps the database and
+database user created with the site unless you select the database checkbox
+or pass `--delete-db`; they are dropped after the site is removed, and if the
+drop fails the site stays removed and the database stays on the Databases page.
+Other databases and backups are always kept.
 
 ```sh
 sudo meow site remove example.com --delete-files
+sudo meow site remove example.com --delete-db
 sudo meow site add example.com --db --db-name shop --db-user shop_app
 sudo meow security fail2ban status
 sudo meow security fail2ban ban sshd 192.0.2.10

@@ -2333,7 +2333,39 @@
            "type": "object",
            "properties": {
             "data": {
-             "$ref": "#/components/schemas/Site"
+             "allOf": [
+              {
+               "$ref": "#/components/schemas/Site"
+              },
+              {
+               "type": "object",
+               "properties": {
+                "database": {
+                 "description": "The database and database user created with the site, while meow's ownership ledger still holds the database; null when there is none or the helper cannot answer. Never carries the password.",
+                 "oneOf": [
+                  {
+                   "type": "object",
+                   "properties": {
+                    "name": {
+                     "type": "string"
+                    },
+                    "user": {
+                     "type": "string"
+                    }
+                   },
+                   "required": [
+                    "name",
+                    "user"
+                   ]
+                  },
+                  {
+                   "type": "null"
+                  }
+                 ]
+                }
+               }
+              }
+             ]
             }
            }
           }
@@ -2448,6 +2480,15 @@
        "default": false
       },
       "description": "Permanently delete /meow/<domain>/."
+     },
+     {
+      "name": "delete_database",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "After the site is removed, drop the database and database user created with it (only objects meow owns). A failed drop does not undo the removal; it is reported in database_warning."
      }
     ],
     "responses": {
@@ -2465,7 +2506,12 @@
            "properties": {
             "data": {
              "type": "object",
-             "properties": {}
+             "properties": {
+              "database_warning": {
+               "type": "string",
+               "description": "Present when delete_database was set and the database was not dropped: why. The site is removed regardless; the database stays on the Databases page."
+              }
+             }
             }
            }
           }
@@ -2493,7 +2539,7 @@
       "$ref": "#/components/responses/Conflict"
      }
     },
-    "description": "Removes the vhost, PHP pool and system account. Use delete_files to permanently remove the site folder. Database resources and backups are retained."
+    "description": "Removes the vhost, PHP pool and system account. Use delete_files to permanently remove the site folder and delete_database to drop the database created with the site. Other database resources and backups are retained."
    }
   },
   "/sites/{id}/www": {

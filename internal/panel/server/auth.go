@@ -81,6 +81,9 @@ func requireAuth(a *auth.Service) fiber.Handler {
 			return err
 		}
 		c.Locals(userKey, u)
+		if !u.Role.CanWrite() && c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead && !viewerMayPost[c.Method()+" "+c.Path()] {
+			return api.Err(fiber.StatusForbidden, "forbidden", "your role is read-only")
+		}
 		if u.MustChange && !mustChangeAllowed[c.Method()+" "+c.Path()] {
 			return api.Err(fiber.StatusForbidden, "password_change_required", "change your password first")
 		}
@@ -93,6 +96,22 @@ func requireAuth(a *auth.Service) fiber.Handler {
 func sessionOnly(c fiber.Ctx) error {
 	if c.Locals(tokenKey) != nil {
 		return api.Err(fiber.StatusForbidden, "session_required", "API tokens cannot use this endpoint")
+	}
+	return c.Next()
+}
+
+// viewerMayPost are the state-changing routes a read-only user still needs:
+// leaving, and managing their own account.
+var viewerMayPost = map[string]bool{
+	"POST /api/v1/auth/logout":   true,
+	"POST /api/v1/auth/password": true,
+}
+
+// requireAdmin lets only admins through. Put it behind requireAuth on routes
+// that change the server itself or the panel's users.
+func requireAdmin(c fiber.Ctx) error {
+	if u, _ := c.Locals(userKey).(*auth.User); u == nil || u.Role != auth.RoleAdmin {
+		return api.Err(fiber.StatusForbidden, "forbidden", "this needs an admin")
 	}
 	return c.Next()
 }

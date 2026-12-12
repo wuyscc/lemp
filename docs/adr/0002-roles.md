@@ -1,0 +1,17 @@
+# Panel roles, enforced in one place
+
+The panel had several `users` rows but one privilege level. To support more than one person without rewriting every handler later, users now carry a role and the checks live in the auth middleware, not in handlers.
+
+## Decisions
+
+- **Three roles**: `admin`, `operator`, `viewer` (`users.role`, default `admin`, so existing installs keep working).
+- **The user is read from the database on every request** (`auth.Service.Session`, `TokenAuth`), so a role change applies at once and sessions carry no claims. All three user queries share `userColumns`, so a new user field is added in one place.
+- **Read-only is one rule in `requireAuth`**: a non-writing role may only use GET and HEAD, plus logout and changing its own password. This sits beside the existing "read" API-token scope check.
+- **`requireAdmin`** is the middleware for routes that change the server itself or the panel's users. It is not applied to existing routes yet; it ships with the settings routes.
+- **`sites.owner_id`** records the owning panel user (NULL = admins only). Nothing filters by it yet; the one place to add that later is the site loader every `/sites/:id/*` handler goes through.
+
+## Not decided yet
+
+- Creating users (API, UI, CLI) and the last-admin guard.
+- What an operator may do outside sites (certificates, databases, cron, backups) and whether operators only see sites they own.
+- API token scopes below the owning user's role.

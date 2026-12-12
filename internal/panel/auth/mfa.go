@@ -54,9 +54,8 @@ func (s *Service) issueMFAToken(userID int64, verifiedHash string) (string, erro
 func (s *Service) completeMFA(mfaToken, ip string, verify func(u *User, now int64) error) (string, *User, error) {
 	now := s.now().Unix()
 	var u User
-	err := s.db.QueryRow(`SELECT u.id, u.username, u.must_change, u.totp_enabled,
-		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) FROM mfa_tokens m JOIN users u ON u.id = m.user_id
-		WHERE m.token_hash = ? AND m.expires_at > ?`, tokenHash(mfaToken), now).Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP, &u.PasskeyCount)
+	err := s.db.QueryRow(`SELECT `+userColumns+` FROM mfa_tokens m JOIN users u ON u.id = m.user_id
+		WHERE m.token_hash = ? AND m.expires_at > ?`, tokenHash(mfaToken), now).Scan(u.scanDest()...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, ErrInvalidMFAToken
 	} else if err != nil {
@@ -340,9 +339,7 @@ func (s *Service) RegenerateRecovery(userID int64, ip, code string) ([]string, e
 // Lookup returns the user named username, or ErrNotFound.
 func (s *Service) Lookup(username string) (*User, error) {
 	var u User
-	err := s.db.QueryRow(`SELECT id, username, must_change, totp_enabled,
-		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP, &u.PasskeyCount)
+	err := s.db.QueryRow(`SELECT `+userColumns+` FROM users u WHERE u.username = ?`, username).Scan(u.scanDest()...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

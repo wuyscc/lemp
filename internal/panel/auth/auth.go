@@ -48,6 +48,7 @@ type User struct {
 	MustChange   bool   `json:"must_change"`
 	TOTP         bool   `json:"totp_enabled"`
 	PasskeyCount int    `json:"passkey_count"`
+	Role         Role   `json:"role"`
 }
 
 type Service struct {
@@ -236,9 +237,8 @@ func (s *Service) verifyLogin(username, ip, pw string) (*User, string, int64, st
 	}
 	var u User
 	var hash string
-	err := s.db.QueryRow(`SELECT id, username, hash, must_change, totp_enabled,
-		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = users.id) FROM users WHERE username = ?`, username).
-		Scan(&u.ID, &u.Username, &hash, &u.MustChange, &u.TOTP, &u.PasskeyCount)
+	err := s.db.QueryRow(`SELECT u.hash, `+userColumns+` FROM users u WHERE u.username = ?`, username).
+		Scan(append([]any{&hash}, u.scanDest()...)...)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, key, now, "", err
 	}
@@ -302,9 +302,8 @@ func (s *Service) Session(tok string) (*User, error) {
 	now := s.now().Unix()
 	s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, now)
 	var u User
-	err := s.db.QueryRow(`SELECT u.id, u.username, u.must_change, u.totp_enabled,
-		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash(tok), now).Scan(&u.ID, &u.Username, &u.MustChange, &u.TOTP, &u.PasskeyCount)
+	err := s.db.QueryRow(`SELECT `+userColumns+` FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash(tok), now).Scan(u.scanDest()...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUnauthenticated
 	}

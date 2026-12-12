@@ -122,23 +122,20 @@ func (s *Service) TokenAuth(plain string) (*User, *APIToken, error) {
 	}
 	now := s.now().Unix()
 	var u User
-	var uid int64
 	var id int64
 	var used sql.NullInt64
-	err := s.db.QueryRow(`SELECT t.id, t.last_used_at, u.id, u.username, u.must_change, u.totp_enabled,
-		(SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) FROM api_tokens t
+	err := s.db.QueryRow(`SELECT t.id, t.last_used_at, `+userColumns+` FROM api_tokens t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)`, tokenHash(plain), now).
-		Scan(&id, &used, &uid, &u.Username, &u.MustChange, &u.TOTP, &u.PasskeyCount)
+		Scan(append([]any{&id, &used}, u.scanDest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrUnauthenticated
 	} else if err != nil {
 		return nil, nil, err
 	}
-	u.ID = uid
 	if !used.Valid || used.Int64 <= now-int64(lastUsedEvery/time.Second) {
 		s.db.Exec(`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, now, id)
 	}
-	t, err := s.token(uid, id)
+	t, err := s.token(u.ID, id)
 	return &u, t, err
 }

@@ -3,12 +3,14 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"meow/internal/core/hostlock"
+	"meow/internal/core/stack"
+	"meow/internal/core/sys"
 
 	"meow/internal/core/packages"
 	"meow/internal/core/state"
@@ -86,61 +88,71 @@ func startPackageUpgrade(t *testing.T, s *Server, scope string) string {
 	return job.Job
 }
 
-func TestPackageUpgradeJobUpgradesThenReloads(t *testing.T) {
+func TestPackageUpgradeJobRunsTheCLIInAHostUnit(t *testing.T) {
 	s, fx := newPackageUpgradeServer(t)
 	wantCode(t, do(s, rpc.ActionPackageUpgrade, rpc.PackageUpgradeArgs{Scope: "everything"}), rpc.CodeInvalidArgs)
-	result := waitPackageJob(t, s, startPackageUpgrade(t, s, "lemp"))
-	if result.State != rpc.ToolOK || result.Tool != rpc.ActionPackageUpgrade || result.Domain != "lemp" {
-		t.Fatalf("job = %+v", result)
-	}
-	upgrade, reload := -1, -1
-	for i, c := range fx.calls {
-		switch strings.Join(c, " ") {
-		case "env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install --only-upgrade -y --no-remove -o Dpkg::Options::=--force-confold nginx":
-			upgrade = i
-		case "systemctl reload nginx":
-			reload = i
+	for _, tc := range []struct{ scope, command string }{
+		{"lemp", "/usr/local/bin/meow packages upgrade --yes"},
+		{"system", "/usr/local/bin/meow packages upgrade --yes --system"},
+	} {
+		fx.calls = nil
+		result := waitPackageJob(t, s, startPackageUpgrade(t, s, tc.scope))
+		if result.State != rpc.ToolOK || result.Tool != rpc.ActionPackageUpgrade || result.Domain != tc.scope {
+			t.Fatalf("job = %+v", result)
 		}
-	}
-	if upgrade < 0 || reload < upgrade {
-		t.Fatalf("upgrade at %d, reload at %d: %v", upgrade, reload, fx.calls)
+		if len(fx.calls) != 1 {
+			t.Fatalf("want one host command, got %v", fx.calls)
+		}
+		line := strings.Join(fx.calls[0], " ")
+		if !strings.HasPrefix(line, "systemd-run --wait --pipe --collect --quiet --service-type=exec --unit=meow-pkg-upgrade-") ||
+			strings.Contains(line, "RuntimeMaxSec") || !strings.HasSuffix(line, ".service "+tc.command) {
+			t.Fatalf("unexpected host command: %s", line)
+		}
 	}
 }
 
-func TestPackageUpgradeJobIsBusyWhileInstallLockHeld(t *testing.T) {
-	s, fx := newPackageUpgradeServer(t)
-	_, release, err := s.stateStore().LockInstallResume(hostlock.WithOp(context.Background(), "meow update"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
+func TestPackageUpgradeJobIsBusyWhenTheCLIFindsTheInstallLockHeld(t *testing.T) {
+	s, _ := newPackageUpgradeServer(t)
+	s.cfg.Runner = sys.RunnerFunc(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
+		_, _ = io.WriteString(cmd.Stderr, "meow: an install, update or package upgrade is in progress (\"meow update\" (pid 9, running 3s)); try again after it finishes\n")
+		return sys.Result{}, &sys.ExitError{Cmd: cmd, Code: stack.ExitInstallBusy}
+	})
 	result := waitPackageJob(t, s, startPackageUpgrade(t, s, "system"))
 	if result.State != rpc.ToolFailed || result.ErrorCode != rpc.CodeBusy || !strings.Contains(result.Output, `"meow update"`) {
 		t.Fatalf("job = %+v", result)
 	}
-	for _, c := range fx.calls {
-		if c[0] == "env" || c[0] == "apt" || c[0] == "apt-get" {
-			t.Fatalf("ran %v while the install lock was busy", c)
-		}
-	}
 }
 
-func TestPackageUpgradeJobIsSingleFlight(t *testing.T) {
-	s, fx := newPackageUpgradeServer(t)
-	started, unblock := make(chan struct{}), make(chan struct{})
-	fx.on = func(c call) ([]byte, error, bool) {
-		if c[0] == "env" {
+func TestPackageUpgradeJobLeavesTheUnitRunningWhenItStopsFollowing(t *testing.T) {
+	s, _ := newPackageUpgradeServer(t)
+	var unit string
+	var stopped bool
+	started := make(chan struct{})
+	s.cfg.Runner = sys.RunnerFunc(func(ctx context.Context, cmd sys.Cmd) (sys.Result, error) {
+		switch cmd.Name {
+		case "systemd-run":
+			for _, a := range cmd.Args {
+				if name, ok := strings.CutPrefix(a, "--unit="); ok {
+					unit = name
+				}
+			}
+			_, _ = io.WriteString(cmd.Stdout, "Upgrading 2 LEMP package(s)\n")
 			close(started)
-			<-unblock
+			<-ctx.Done()
+			return sys.Result{}, ctx.Err()
+		case "systemctl":
+			stopped = true
 		}
-		return nil, nil, false
-	}
+		return sys.Result{}, nil
+	})
 	job := startPackageUpgrade(t, s, "lemp")
 	<-started
-	wantCode(t, do(s, rpc.ActionPackageUpgrade, rpc.PackageUpgradeArgs{Scope: "system"}), rpc.CodeBusy)
-	close(unblock)
-	if result := waitPackageJob(t, s, job); result.State != rpc.ToolOK {
-		t.Fatalf("job = %+v", result)
+	wantCode(t, do(s, rpc.ActionPackageUpgrade, rpc.PackageUpgradeArgs{Scope: "system"}), rpc.CodeBusy) // single-flight
+	s.tools.Close()
+	st, err := s.tools.Status(job, 0)
+	if err != nil || st.State != rpc.ToolFailed || stopped || unit == "" ||
+		!strings.Contains(st.Output, "keeps running in "+unit) || !strings.Contains(st.Output, "Upgrading 2 LEMP package(s)") {
+		t.Fatalf("status = %+v, stopped = %v, error = %v", st, stopped, err)
 	}
 }
 

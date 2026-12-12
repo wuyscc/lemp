@@ -32,9 +32,9 @@ The CLI holds the install lock across a fresh `meow install`, `meow install --ex
 
 `meow update` takes the install lock fail fast, before the release install lock, unless it runs with `--check` or as a dry-run. It treats the host as installed when `/etc/meow-lemp` exists; without that directory there is no install to exclude and it takes no install lock. A busy install lock makes the update stop with "an install is in progress (…); run meow update after it finishes".
 
-`meow packages upgrade` (a package upgrade, LEMP or `--system` scope) takes the install lock fail fast too, so an install, a resume, `meow update` or another package upgrade cannot interleave with it. A busy install lock stops it with "an install, update or package upgrade is in progress (…); try again after it finishes", naming the holder. It holds the lock across the metadata refresh, apt or dnf, the service restarts and the package check refresh; a dry-run takes no lock and runs nothing. Following rule B, apt runs first and outside the config lock. Afterwards the database restart takes no lock, and only the nginx and PHP-FPM reloads take the config lock, with the 2m wait.
+`meow packages upgrade` (a package upgrade, LEMP or `--system` scope) takes the install lock fail fast too, so an install, a resume, `meow update` or another package upgrade cannot interleave with it. A busy install lock stops it with "an install, update or package upgrade is in progress (…); try again after it finishes", naming the holder. It holds the lock across the metadata refresh, apt or dnf, the service restarts and the package check refresh; a dry-run takes no lock and runs nothing. Following rule B, apt runs first and outside the config lock. Afterwards the database restart (EL only) takes no lock, and only the nginx and PHP-FPM reloads take the config lock, with the 2m wait.
 
-The panel starts the same upgrade as the helper job `packages.upgrade`, recorded as `panel job packages.upgrade <scope>` and single-flight with the other tools jobs. The job runs the upgrade in the helper process and takes the install lock itself through the job's ctx, fail fast, so a busy lock fails the job with `error_code` `busy`, naming the holder.
+The panel starts the same upgrade as the helper job `packages.upgrade`, recorded as `panel job packages.upgrade <scope>` and single-flight with the other tools jobs. The job runs `meow packages upgrade --yes [--system]` in its own transient unit (`systemd-run --wait --pipe`, unit `meow-pkg-upgrade-<id>`), because the helper's sandbox cannot write where dpkg does and apt must not die with the helper. The CLI takes the install lock itself (rule A) and exits with status 75 when it is busy; the job then fails with `error_code` `busy`, its output naming the holder. A 409 `busy` when starting the job means instead that another tools job is running. When the job stops following (its 3h follow limit or a helper stop) it leaves the unit running and says so; it never stops the unit. Inside, apt and dnf run with a ctx that a signal does not cancel, so Ctrl-C or SIGHUP reaches them as a signal they handle, never as a SIGKILL. The database is restarted only on EL; Debian's maintainer scripts restart it.
 
 ## Rules
 
@@ -46,7 +46,7 @@ The panel starts the same upgrade as the helper job `packages.upgrade`, recorded
 
 | Lock | CLI | Helper RPC | Helper job |
 |---|---|---|---|
-| install | fail fast | n/a | fail fast (`packages.upgrade`) |
+| install | fail fast | n/a | fail fast (`packages.upgrade`, taken by its `meow packages upgrade` unit) |
 | site | 2m | min(deadline, `cfg.Timeout`) − 5s, taken before `mu` | 2m |
 | config | 2m | min(20s, deadline − 5s), under `mu` | 2m |
 | site DB | 2m | min(20s, deadline − 5s), under `mu` | 2m |

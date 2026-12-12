@@ -1838,7 +1838,7 @@
      "system"
     ],
     "summary": "Start a package upgrade job",
-    "description": "Session only. Upgrades the pending LEMP packages (scope lemp) or every package (scope system) through the helper as a tools job, then restarts the affected services. 202 with the job id (tool packages.upgrade); follow it with GET /tools/jobs/{id}. 409 busy while another job runs; the job itself fails with error_code busy, naming the holder, while an install, meow update or another package upgrade holds the install lock.",
+    "description": "Session only. Upgrades the pending LEMP packages (scope lemp) or every package (scope system) as a tools job that runs `meow packages upgrade --yes` in its own host unit, then reloads or restarts the affected services. If the job stops following (helper restart or its 3h limit) the upgrade keeps running in that unit. 202 with the job id (tool packages.upgrade); follow it with GET /tools/jobs/{id}. 409 busy at start means another tools job is running; the job itself fails with error_code busy, naming the holder, while an install, meow update or another package upgrade holds the install lock.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"

@@ -3,11 +3,15 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"runtime"
+	"time"
 
 	"meow/internal/core/packages"
 	"meow/internal/core/stack"
+	"meow/internal/core/sys"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -65,9 +69,13 @@ func (s *Server) checkPackages(ctx context.Context, raw json.RawMessage, scope p
 	return manager.Check(ctx, scope, true)
 }
 
-// packageUpgrade starts a Package upgrade as a single-flight tools job. The
-// job runs the upgrade in process and takes the install lock itself, fail
-// fast, recorded as "panel job packages.upgrade <scope>".
+// packageUpgradeTimeout bounds how long the panel job follows an upgrade. It
+// is not a limit on the upgrade itself: the host unit has no runtime limit,
+// and a job that stops following leaves the unit running.
+const packageUpgradeTimeout = 3 * time.Hour
+
+// packageUpgrade starts a Package upgrade as a single-flight tools job,
+// recorded as "panel job packages.upgrade <scope>".
 func (s *Server) packageUpgrade(_ context.Context, raw json.RawMessage) (any, error) {
 	a, err := decodeArgs[rpc.PackageUpgradeArgs](raw)
 	if err != nil {
@@ -78,7 +86,7 @@ func (s *Server) packageUpgrade(_ context.Context, raw json.RawMessage) (any, er
 		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "scope", Message: "expected lemp or system"}
 	}
 	id, err := s.tools.Start(
-		rpc.ActionPackageUpgrade, string(scope), s.cfg.ToolTimeout, nil,
+		rpc.ActionPackageUpgrade, string(scope), packageUpgradeTimeout, nil,
 		func(ctx context.Context, out io.Writer) error {
 			return s.runPackageUpgrade(ctx, out, scope)
 		},
@@ -90,14 +98,36 @@ func (s *Server) packageUpgrade(_ context.Context, raw json.RawMessage) (any, er
 	return rpc.ToolRunResult{Job: id}, nil
 }
 
+// runPackageUpgrade runs `meow packages upgrade --yes` in its own transient
+// host unit. The helper's sandbox (ProtectSystem=strict) would stop dpkg from
+// writing /usr and /etc, and apt must never be killed mid-dpkg: when the job
+// stops following (timeout or helper shutdown) the unit keeps running in its
+// own cgroup. The CLI takes the install lock itself (ADR 0001 rule A) and
+// exits with stack.ExitInstallBusy when it is held.
 func (s *Server) runPackageUpgrade(ctx context.Context, out io.Writer, scope packages.Scope) error {
-	stk := s.newStack(out)
-	if _, err := stk.LoadAll(); err != nil {
+	id, err := newJobID()
+	if err != nil {
 		return err
 	}
-	_, err := stk.UpgradePackages(ctx, stack.PackageUpgradeOptions{Scope: scope})
-	if busy, ok := busyError(err); ok {
-		return &jobError{error: err, code: busy.Code}
+	unit := "meow-pkg-upgrade-" + id + ".service"
+	args := []string{
+		"--wait", "--pipe", "--collect", "--quiet", "--service-type=exec", "--unit=" + unit,
+		"/usr/local/bin/meow", "packages", "upgrade", "--yes",
+	}
+	if scope == packages.ScopeSystem {
+		args = append(args, "--system")
+	}
+	w := &lineWriter{on: func(line string) {
+		fmt.Fprintln(out, packageURLAuth.ReplaceAllString(line, "://***@"))
+	}}
+	_, err = s.cfg.Runner.Run(ctx, sys.Cmd{Name: "systemd-run", Args: args, Stdout: w, Stderr: w})
+	w.Flush()
+	if ctx.Err() != nil {
+		// Killing the waiting systemd-run client leaves the unit running.
+		return fmt.Errorf("stopped following the package upgrade; it keeps running in %s (journalctl -u %s)", unit, unit)
+	}
+	if ee, ok := errors.AsType[*sys.ExitError](err); ok && ee.Code == stack.ExitInstallBusy {
+		return &jobError{error: errors.New("an install, update or package upgrade is in progress; try again after it finishes"), code: rpc.CodeBusy}
 	}
 	return err
 }

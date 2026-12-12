@@ -513,6 +513,35 @@ type Retirement struct {
 	DeleteDatabase bool
 }
 
+// InvalidRetirementError is a retirement request that breaks the identity
+// rules of Retirement.Validate. Message is safe to show to the requester.
+type InvalidRetirementError struct{ Message string }
+
+func (e *InvalidRetirementError) Error() string { return e.Message }
+
+// Validate rejects a request that could retire or purge a replacement site
+// or compensate for another creation attempt. A creation cleanup names only
+// its key; a panel request that deletes files or the database must pin the
+// site identity it checked.
+func (r Retirement) Validate() error {
+	if r.HostID != "" && !isolation.ValidID(r.HostID) {
+		return &InvalidRetirementError{"invalid site identity"}
+	}
+	if r.CreationKey != "" && (!isolation.ValidCreationKey(r.CreationKey) ||
+		r.HostID != "" || r.User != "" || r.DeleteFiles || r.DeleteDatabase || r.Adopted) {
+		return &InvalidRetirementError{"invalid creation cleanup"}
+	}
+	if r.Panel && r.HostID == "" {
+		if r.DeleteFiles {
+			return &InvalidRetirementError{"file deletion requires a site identity"}
+		}
+		if r.DeleteDatabase {
+			return &InvalidRetirementError{"database deletion requires a site identity"}
+		}
+	}
+	return nil
+}
+
 // Retired reports the database part of a retirement. The site is removed
 // whatever it says.
 type Retired struct {
@@ -559,6 +588,9 @@ var ErrSiteIdentityChanged = errors.New("site identity has changed")
 // Retire removes serving state and then retires the account. A missing
 // registry entry acknowledges a retry after a successful host removal.
 func (m *Manager) Retire(ctx context.Context, domain string, opts Retirement) (Retired, error) {
+	if err := opts.Validate(); err != nil {
+		return Retired{}, err
+	}
 	reg := isolation.RegistryAt(m.State.Root)
 	if _, ok, err := reg.Get(domain); err != nil || !ok {
 		return Retired{}, err

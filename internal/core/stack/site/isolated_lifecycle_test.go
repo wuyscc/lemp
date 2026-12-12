@@ -475,6 +475,35 @@ func TestReleaseRemovesPanelCronAndWorksWithoutVhost(t *testing.T) {
 	}
 }
 
+func TestRetireRejectsIdentityRuleViolations(t *testing.T) {
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	id := "01234567"
+	for _, tc := range []struct {
+		name string
+		opts Retirement
+		want string
+	}{
+		{"bad host id", Retirement{HostID: "nope"}, "invalid site identity"},
+		{"creation key with files", Retirement{CreationKey: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", DeleteFiles: true}, "invalid creation cleanup"},
+		{"creation key with host id", Retirement{CreationKey: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", HostID: id}, "invalid creation cleanup"},
+		{"panel files without identity", Retirement{Panel: true, DeleteFiles: true}, "file deletion requires a site identity"},
+		{"panel database without identity", Retirement{Panel: true, DeleteDatabase: true}, "database deletion requires a site identity"},
+	} {
+		_, err := te.mgr.Retire(context.Background(), isoDomain, tc.opts)
+		var invalid *InvalidRetirementError
+		if !errors.As(err, &invalid) || invalid.Message != tc.want {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+	if err := (Retirement{Panel: true, HostID: id, DeleteFiles: true, DeleteDatabase: true}).Validate(); err != nil {
+		t.Errorf("pinned panel request: %v", err)
+	}
+	if err := (Retirement{DeleteFiles: true}).Validate(); err != nil {
+		t.Errorf("CLI-style request: %v", err)
+	}
+}
+
 func TestAddUsesCustomAccounts(t *testing.T) {
 	te := newTestEnv(t, false)
 	enableIsolation(t, te)
@@ -602,7 +631,7 @@ func TestRetireDoesNotDropWhenTheSiteStays(t *testing.T) {
 	te, _, _ := addIsolatedSite(t, AddOptions{})
 	database := &fakeDB{}
 	te.mgr.DB = database
-	_, err := te.mgr.Retire(context.Background(), isoDomain, Retirement{HostID: "0123456789abcdef", DeleteDatabase: true})
+	_, err := te.mgr.Retire(context.Background(), isoDomain, Retirement{HostID: "01234567", DeleteDatabase: true})
 	if !errors.Is(err, ErrSiteIdentityChanged) || len(database.dropped) != 0 {
 		t.Fatalf("Retire = %v, dropped %q", err, database.dropped)
 	}

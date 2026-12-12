@@ -9,10 +9,12 @@ import (
 	"testing"
 )
 
-// TestEveryActionConstantHasAHandler derives the action list
-// from the Action* constants in rpc/protocol.go, so a constant without a
-// handler fails here instead of answering "unknown action" at run time.
-func TestEveryActionConstantHasAHandler(t *testing.T) {
+// TestEveryActionConstantIsDeclared derives the action list from the Action*
+// constants in rpc/protocol.go: each has exactly one declaration with a
+// handler (a map literal rejects a second one), so a constant without one
+// fails here instead of answering "unknown action" at run time, and no
+// declaration names an action the panel cannot send.
+func TestEveryActionConstantIsDeclared(t *testing.T) {
 	files, err := filepath.Glob("rpc/*.go")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no rpc sources: %v", err)
@@ -50,9 +52,16 @@ func TestEveryActionConstantHasAHandler(t *testing.T) {
 		t.Fatal("found no Action constants in rpc/protocol.go")
 	}
 	s, _ := newTestServer(t)
+	wires := map[string]bool{}
 	for name, wire := range consts {
-		if s.actions[wire] == nil {
-			t.Errorf("rpc.%s (%q) has no handler in Server.actions", name, wire)
+		wires[wire] = true
+		if s.actions[wire].run == nil {
+			t.Errorf("rpc.%s (%q) has no declaration with a handler in Server.declare", name, wire)
+		}
+	}
+	for wire := range s.actions {
+		if !wires[wire] {
+			t.Errorf("declaration for %q, which is no rpc.Action* constant", wire)
 		}
 	}
 }

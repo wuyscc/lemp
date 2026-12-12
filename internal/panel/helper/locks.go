@@ -12,9 +12,10 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-// This file is the helper's lock policy (docs/adr/0001-locking.md): which
-// requests take a site lock, how long a panel request waits for each lock,
-// and how a lock that stays busy is answered.
+// This file is the helper's lock policy (docs/adr/0001-locking.md): how long
+// a panel request waits for each lock, and how a lock that stays busy is
+// answered. Which requests take a site lock or s.mu is each action's
+// declaration (actions_registry.go).
 
 // lockKind names a lock a panel request takes.
 type lockKind int
@@ -36,28 +37,6 @@ const (
 	// mutexLockWait caps the wait for a lock taken under s.mu.
 	mutexLockWait = 20 * time.Second
 )
-
-// domainLocked actions change one site's serving or account state. Handle
-// takes that site's lifecycle lock for them before s.mu, and the code they
-// reach re-enters it through the ctx. TestLockDecisionForEveryAction lists
-// every other action with the reason it takes no site lock here.
-var domainLocked = map[string]bool{
-	rpc.ActionNginxWriteVhost:    true,
-	rpc.ActionNginxDeleteVhost:   true,
-	rpc.ActionNginxSnippetApply:  true,
-	rpc.ActionNginxSnippetRemove: true,
-	rpc.ActionSiteServing:        true,
-	rpc.ActionPHPWritePool:       true,
-	rpc.ActionPHPDeletePool:      true,
-	rpc.ActionCertIssue:          true,
-	rpc.ActionCertRenew:          true,
-	rpc.ActionCertUpload:         true,
-	rpc.ActionCertRemove:         true,
-	rpc.ActionCronWrite:          true,
-	rpc.ActionSiteCreate:         true,
-	rpc.ActionSiteRemove:         true,
-	rpc.ActionSiteDatabase:       true,
-}
 
 // lockWait is how long a panel request waits for a lock of kind.
 //

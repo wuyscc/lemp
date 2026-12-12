@@ -13,132 +13,13 @@ import (
 )
 
 // TestLockDecisionForEveryAction makes each action's site lock an explicit
-// decision: a new action fails here until it is listed, either as taking the
-// site lock in Handle or with the reason it does not.
+// decision: a declaration either takes the site lock in Handle or states the
+// reason it does not.
 func TestLockDecisionForEveryAction(t *testing.T) {
-	const locked = "site lock in Handle"
-	const (
-		readOnly   = "reads only"
-		hostWide   = "changes host-wide config, no one site; transactions take the config lock"
-		dbAccount  = "changes database server objects, not a site; dbuser.set_password takes the site DB lock in the db module"
-		files      = "edits site files as the site user, not its serving or account state"
-		job        = "starts or reads a background job, which takes its own locks with the job waits"
-		backupHost = "backup archives and remotes, not a site's serving state"
-	)
-	decisions := map[string]string{
-		rpc.ActionNginxWriteVhost:    locked,
-		rpc.ActionNginxDeleteVhost:   locked,
-		rpc.ActionNginxSnippetApply:  locked,
-		rpc.ActionNginxSnippetRemove: locked,
-		rpc.ActionSiteServing:        locked,
-		rpc.ActionPHPWritePool:       locked,
-		rpc.ActionPHPDeletePool:      locked,
-		rpc.ActionCertIssue:          locked,
-		rpc.ActionCertRenew:          locked,
-		rpc.ActionCertUpload:         locked,
-		rpc.ActionCertRemove:         locked,
-		rpc.ActionCronWrite:          locked,
-		rpc.ActionSiteCreate:         locked,
-		rpc.ActionSiteRemove:         locked,
-		rpc.ActionSiteDatabase:       locked,
-
-		rpc.ActionBackupRestore: "long-running: takes the site lock itself after resolving the domain from the archive",
-
-		rpc.ActionSvcControl:      "takes the config lock for reload/restart of a config unit",
-		rpc.ActionSvcTest:         "takes the config lock",
-		rpc.ActionNginxTestReload: "takes the config lock",
-		rpc.ActionFSWriteAtomic:   hostWide,
-		rpc.ActionNginxFileSave:   "edits one nginx file in a transaction; no site lock (ADR 0001 follow-up d)",
-		rpc.ActionNginxFileList:   readOnly,
-		rpc.ActionNginxFileRead:   readOnly,
-		rpc.ActionNginxFileTest:   "tests a candidate file without saving it",
-
-		rpc.ActionNginxSnippetList:    readOnly,
-		rpc.ActionNginxSnippetPreview: readOnly,
-		rpc.ActionSiteIdentity:        readOnly,
-		rpc.ActionSiteWWW:             readOnly,
-		rpc.ActionSiteLinkedDatabase:  readOnly,
-		rpc.ActionTimezoneGet:         readOnly,
-		rpc.ActionTimezoneSet:         hostWide,
-		rpc.ActionSiteScan:            readOnly,
-
-		rpc.ActionPHPWriteIni:   hostWide,
-		rpc.ActionPHPExtList:    readOnly,
-		rpc.ActionPHPPackages:   readOnly,
-		rpc.ActionPackageStatus: readOnly,
-		rpc.ActionPackageCheck:  readOnly,
-
-		rpc.ActionPackageSystem:      readOnly,
-		rpc.ActionPackageSystemCheck: "refreshes repository metadata and the package cache leaf lock; changes no site",
-		rpc.ActionPackageUpgrade:     "starts a host-wide job that takes the install lock fail fast, then the config lock only for the nginx/PHP-FPM reloads; no one site",
-		rpc.ActionPHPExtAdd:          job,
-		rpc.ActionPHPExtRemove:       job,
-		rpc.ActionPHPLegacy:          readOnly,
-		rpc.ActionPHPList:            readOnly,
-		rpc.ActionPHPInstall:         job,
-		rpc.ActionPHPRemove:          job,
-		rpc.ActionPHPDefault:         hostWide,
-
-		rpc.ActionDBCreate:          dbAccount,
-		rpc.ActionDBDrop:            dbAccount,
-		rpc.ActionDBUserCreate:      dbAccount,
-		rpc.ActionDBUserSetPassword: dbAccount,
-		rpc.ActionDBUserDrop:        dbAccount,
-		rpc.ActionDBGrantSet:        dbAccount,
-		rpc.ActionDBGrantRevoke:     dbAccount,
-		rpc.ActionDBList:            readOnly,
-		rpc.ActionDBAdopt:           dbAccount,
-
-		rpc.ActionCertGet:  readOnly,
-		rpc.ActionCertList: readOnly,
-		rpc.ActionLogList:  readOnly,
-		rpc.ActionLogTail:  readOnly,
-
-		rpc.ActionFSList:   readOnly,
-		rpc.ActionFSRead:   readOnly,
-		rpc.ActionFSWrite:  files,
-		rpc.ActionFSMkdir:  files,
-		rpc.ActionFSDelete: files,
-		rpc.ActionFSRename: files,
-		rpc.ActionFSUpload: files,
-
-		rpc.ActionBackupRun:          backupHost,
-		rpc.ActionBackupList:         readOnly,
-		rpc.ActionBackupDelete:       backupHost,
-		rpc.ActionBackupPush:         backupHost,
-		rpc.ActionBackupPull:         backupHost,
-		rpc.ActionBackupRemoteList:   readOnly,
-		rpc.ActionBackupRemoteDelete: backupHost,
-		rpc.ActionBackupTargetTest:   readOnly,
-
-		rpc.ActionSecurityFail2ban: readOnly,
-		rpc.ActionFail2banChange:   hostWide,
-		rpc.ActionSecurityFirewall: readOnly,
-
-		rpc.ActionToolsRun:    job,
-		rpc.ActionToolsStatus: readOnly,
-		rpc.ActionToolsList:   readOnly,
-	}
-
 	s, _ := newTestServer(t)
-	for action := range s.actions {
-		reason, ok := decisions[action]
-		if !ok {
-			t.Errorf("action %q has no site lock decision; add it here and to domainLocked if it changes one site", action)
-			continue
-		}
-		if got, want := domainLocked[action], reason == locked; got != want {
-			t.Errorf("%s: domainLocked = %v, but the decision is %q", action, got, reason)
-		}
-	}
-	for action := range decisions {
-		if s.actions[action] == nil {
-			t.Errorf("decision for unknown action %q", action)
-		}
-	}
-	for action := range domainLocked {
-		if s.actions[action] == nil {
-			t.Errorf("domainLocked names unknown action %q", action)
+	for action, d := range s.actions {
+		if strings.TrimSpace(string(d.site)) == "" {
+			t.Errorf("action %q has no site lock decision; declare takesSiteLock if it changes one site, else the reason it does not", action)
 		}
 	}
 }

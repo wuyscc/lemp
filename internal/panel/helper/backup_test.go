@@ -436,13 +436,11 @@ func TestBackupDisabledWithoutDir(t *testing.T) {
 func TestBackupRunDoesNotBlockOtherActions(t *testing.T) {
 	f := newBkFix(t)
 	var n atomic.Int32
-	f.s.actions["test.block"] = func(ctx context.Context, _ json.RawMessage) (any, error) {
+	f.s.actions["test.block"] = actionDecl{run: func(ctx context.Context, _ json.RawMessage) (any, error) {
 		n.Add(1)
 		<-ctx.Done()
 		return struct{}{}, nil
-	}
-	longRunning["test.block"] = true
-	defer delete(longRunning, "test.block")
+	}, site: backupHost, mutex: longRunning, timeout: backupTimeout}
 	ctx, cancel := context.WithCancel(context.Background())
 	go f.s.Handle(ctx, rpc.Request{Action: "test.block"})
 	for n.Load() == 0 {

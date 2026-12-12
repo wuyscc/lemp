@@ -143,17 +143,18 @@ func TestSiteLockUnderTheHelperMutexIsALockOrderError(t *testing.T) {
 		t.Fatalf("site lock under the helper mutex: %v, want ErrLockOrder", err)
 	}
 
-	// An action outside domainLocked that reaches a site lock fails the same way.
+	// An action that holds s.mu and takes no site lock in Handle, but reaches
+	// a site lock, fails the same way.
 	s, _ := newTestServer(t)
 	var got error
-	s.actions["test.site_lock"] = func(ctx context.Context, _ json.RawMessage) (any, error) {
+	s.actions["test.site_lock"] = actionDecl{run: func(ctx context.Context, _ json.RawMessage) (any, error) {
 		_, release, err := isolation.LockLifecycle(ctx, s.cfg.Root, "a.com")
 		if err == nil {
 			release()
 		}
 		got = err
 		return struct{}{}, nil
-	}
+	}, site: readOnly}
 	wantCode(t, do(s, "test.site_lock", nil), "")
 	if !errors.Is(got, hostlock.ErrLockOrder) {
 		t.Fatalf("site lock inside a mutex-holding action: %v, want ErrLockOrder", got)

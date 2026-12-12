@@ -53,22 +53,6 @@ const (
 // scryptWorkFactor is the age scrypt cost (2^N); tests lower it.
 var scryptWorkFactor = 18
 
-// longRunning actions do not hold the action mutex (see Handle).
-var longRunning = map[string]bool{rpc.ActionBackupRun: true, rpc.ActionBackupRestore: true, rpc.ActionBackupPush: true, rpc.ActionBackupPull: true}
-
-// networkOnly actions do not mutate local stack configuration and skip
-// the action mutex (a slow remote must not stall other actions) but keep the default timeout.
-var networkOnly = map[string]bool{rpc.ActionPackageStatus: true, rpc.ActionPackageCheck: true, rpc.ActionPackageSystem: true, rpc.ActionPackageSystemCheck: true, rpc.ActionPHPPackages: true, rpc.ActionPHPLegacy: true, rpc.ActionBackupRemoteList: true, rpc.ActionBackupRemoteDelete: true, rpc.ActionBackupTargetTest: true,
-	// Public certificate metadata is read from atomically replaced files.
-	rpc.ActionCertGet: true,
-	// The vhost a site.www read parses is replaced atomically.
-	rpc.ActionSiteWWW: true,
-	// site.linked_database reads the site registry, the credentials store
-	// and the ownership ledger, each of which is written atomically.
-	rpc.ActionSiteLinkedDatabase: true,
-	// tools.* keep their own state (toolState) and must answer while a job runs.
-	rpc.ActionToolsRun: true, rpc.ActionToolsStatus: true, rpc.ActionToolsList: true}
-
 type backupManifest struct {
 	Version    int       `json:"version"`
 	Domain     string    `json:"domain"`

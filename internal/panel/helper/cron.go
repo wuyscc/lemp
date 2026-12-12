@@ -82,7 +82,7 @@ func (s *Server) cronWrite(ctx context.Context, raw json.RawMessage) (any, error
 	if err := s.checkCron(a); err != nil {
 		return nil, err
 	}
-	// Handle holds the site lock (domainLocked), as site teardown does.
+	// Handle holds the site lock (takesSiteLock), as site teardown does.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

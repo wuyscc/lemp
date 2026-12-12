@@ -113,8 +113,8 @@ type Server struct {
 	units       map[string]bool
 	staticUnits map[string]bool
 	ledger      *db.Ledger
-	actions     map[string]func(context.Context, json.RawMessage) (any, error)
-	mu          sync.Mutex // actions run one at a time
+	actions     map[string]actionDecl // see actions_registry.go
+	mu          sync.Mutex            // actions run one at a time
 	ioTimeout   time.Duration
 
 	backupRunning atomic.Bool // a backup.run or backup.restore is in flight
@@ -208,100 +208,7 @@ func New(cfg Config) (*Server, error) {
 			}
 		}
 	}
-	s.actions = map[string]func(context.Context, json.RawMessage) (any, error){
-		rpc.ActionSvcControl:      s.svcControl,
-		rpc.ActionSvcTest:         s.svcTest,
-		rpc.ActionNginxTestReload: s.nginxTestReload,
-		rpc.ActionFSWriteAtomic:   s.writeAtomic,
-
-		rpc.ActionNginxWriteVhost:  s.writeVhost,
-		rpc.ActionNginxDeleteVhost: s.deleteVhost,
-		rpc.ActionNginxFileList:    s.nginxFileList,
-		rpc.ActionNginxFileRead:    s.nginxFileRead,
-		rpc.ActionNginxFileTest:    s.nginxFileTest,
-		rpc.ActionNginxFileSave:    s.nginxFileSave,
-
-		rpc.ActionNginxSnippetList:    s.nginxSnippetList,
-		rpc.ActionNginxSnippetPreview: s.nginxSnippetPreview,
-		rpc.ActionNginxSnippetApply:   s.nginxSnippetApply,
-		rpc.ActionNginxSnippetRemove:  s.nginxSnippetRemove,
-		rpc.ActionSiteCreate:          s.siteCreate,
-		rpc.ActionSiteDatabase:        s.siteDatabase,
-		rpc.ActionSiteIdentity:        s.siteIdentity,
-		rpc.ActionSiteWWW:             s.siteWWW,
-		rpc.ActionSiteLinkedDatabase:  s.siteLinkedDatabase,
-		rpc.ActionTimezoneGet:         s.timezoneGet,
-		rpc.ActionTimezoneSet:         s.timezoneSet,
-		rpc.ActionSiteRemove:          s.siteRemove,
-		rpc.ActionSiteServing:         s.applySiteServing,
-		rpc.ActionSiteScan:            s.siteScan,
-		rpc.ActionPHPWritePool:        s.writePool,
-		rpc.ActionPHPDeletePool:       s.deletePool,
-		rpc.ActionPHPWriteIni:         s.writeIni,
-		rpc.ActionPHPExtList:          s.phpExtList,
-		rpc.ActionPHPPackages:         s.phpPackages,
-		rpc.ActionPackageStatus:       s.packageStatus,
-		rpc.ActionPackageCheck:        s.packageCheck,
-		rpc.ActionPackageSystem:       s.packageSystem,
-		rpc.ActionPackageSystemCheck:  s.packageSystemCheck,
-		rpc.ActionPackageUpgrade:      s.packageUpgrade,
-		rpc.ActionPHPExtAdd:           s.phpExtAdd,
-		rpc.ActionPHPExtRemove:        s.phpExtRemove,
-		rpc.ActionPHPLegacy:           s.phpLegacy,
-		rpc.ActionPHPList:             s.phpList,
-		rpc.ActionPHPInstall:          s.phpInstall,
-		rpc.ActionPHPRemove:           s.phpRemove,
-		rpc.ActionPHPDefault:          s.phpDefault,
-
-		rpc.ActionDBCreate:          s.dbCreate,
-		rpc.ActionDBDrop:            s.dbDrop,
-		rpc.ActionDBUserCreate:      s.dbUserCreate,
-		rpc.ActionDBUserSetPassword: s.dbUserSetPassword,
-		rpc.ActionDBUserDrop:        s.dbUserDrop,
-		rpc.ActionDBGrantSet:        s.dbGrantSet,
-		rpc.ActionDBGrantRevoke:     s.dbGrantRevoke,
-		rpc.ActionDBList:            s.dbList,
-		rpc.ActionDBAdopt:           s.dbAdopt,
-
-		rpc.ActionCertIssue:  s.certIssue,
-		rpc.ActionCertRenew:  s.certRenew,
-		rpc.ActionCertUpload: s.certUpload,
-		rpc.ActionCertRemove: s.certRemove,
-		rpc.ActionCertGet:    s.certGet,
-		rpc.ActionCertList:   s.certList,
-
-		rpc.ActionLogList: s.logList,
-		rpc.ActionLogTail: s.logTail,
-
-		rpc.ActionFSList:   s.fsList,
-		rpc.ActionFSRead:   s.fsRead,
-		rpc.ActionFSWrite:  s.fsWrite,
-		rpc.ActionFSMkdir:  s.fsMkdir,
-		rpc.ActionFSDelete: s.fsDelete,
-		rpc.ActionFSRename: s.fsRename,
-		rpc.ActionFSUpload: s.fsUpload,
-
-		rpc.ActionCronWrite: s.cronWrite,
-
-		rpc.ActionBackupRun:     s.backupRun,
-		rpc.ActionBackupList:    s.backupList,
-		rpc.ActionBackupDelete:  s.backupDelete,
-		rpc.ActionBackupRestore: s.backupRestore,
-
-		rpc.ActionBackupPush:         s.backupPush,
-		rpc.ActionBackupPull:         s.backupPull,
-		rpc.ActionBackupRemoteList:   s.backupRemoteList,
-		rpc.ActionBackupRemoteDelete: s.backupRemoteDelete,
-		rpc.ActionBackupTargetTest:   s.backupTargetTest,
-
-		rpc.ActionSecurityFail2ban: s.fail2ban,
-		rpc.ActionFail2banChange:   s.fail2banChange,
-		rpc.ActionSecurityFirewall: s.firewall,
-
-		rpc.ActionToolsRun:    s.toolsRun,
-		rpc.ActionToolsStatus: s.toolsStatus,
-		rpc.ActionToolsList:   s.toolsList,
-	}
+	s.actions = s.declare()
 	return s, nil
 }
 
@@ -417,21 +324,6 @@ func (s *Server) serveConn(c net.Conn) {
 	reply(resp)
 }
 
-// timeout bounds one request. certbot runs take longer than the default; they
-// get ACMETimeout for the run plus the default for the rest.
-func (s *Server) timeout(action string) time.Duration {
-	if action == rpc.ActionPackageCheck || action == rpc.ActionPackageSystemCheck {
-		return 4 * time.Minute
-	}
-	if longRunning[action] {
-		return s.cfg.BackupTimeout
-	}
-	if action == rpc.ActionCertIssue || action == rpc.ActionCertRenew {
-		return s.cfg.ACMETimeout + s.cfg.Timeout
-	}
-	return s.cfg.Timeout
-}
-
 // Handle runs one request. Exposed for tests; the socket path is Serve.
 func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 	act, ok := s.actions[req.Action]
@@ -441,7 +333,7 @@ func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 	ctx = hostlock.WithOp(ctx, requestOp(req))
 	// The site lock comes before s.mu in the lock order, so a request waiting
 	// for a busy site does not stall panel actions on other sites.
-	if domainLocked[req.Action] {
+	if act.site == takesSiteLock {
 		lockCtx, release, err := s.lockSite(ctx, req.Args)
 		if err != nil {
 			return rpc.Response{Error: err}
@@ -449,14 +341,13 @@ func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 		defer release()
 		ctx = lockCtx
 	}
-	// Backups run for minutes and are single-flight (backupRunning); they
-	// take s.mu only briefly where they touch shared state.
-	if !longRunning[req.Action] && !networkOnly[req.Action] {
+	// Long-running and network-only actions skip s.mu (see mutexPolicy).
+	if act.mutex == holdsMutex {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		ctx = hostlock.MarkHelperMutex(ctx)
 	}
-	out, err := act(ctx, req.Args)
+	out, err := act.run(ctx, req.Args)
 	if err != nil {
 		var he *rpc.Error
 		if !errors.As(err, &he) {

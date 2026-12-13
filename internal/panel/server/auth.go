@@ -154,6 +154,17 @@ var loginFailures = []struct {
 	{auth.ErrInvalidMFAToken, fiber.StatusUnauthorized, "invalid_mfa_token", "the login expired, sign in again", "invalid mfa token"},
 }
 
+// isLoginOutcome reports whether err is one of loginFailures (a ban, a
+// lockout, a rejected credential) rather than an internal error.
+func isLoginOutcome(err error) bool {
+	for _, f := range loginFailures {
+		if errors.Is(err, f.err) {
+			return true
+		}
+	}
+	return false
+}
+
 // loginErr turns err from a login route into its API error and audits it
 // against actor (nil when unknown). Errors that are not login outcomes are
 // returned unchanged.
@@ -177,7 +188,11 @@ func login(a *auth.Service) fiber.Handler {
 		}
 		res, err := a.Authenticate(in.Username, c.IP(), in.Password)
 		if err != nil {
-			return loginErr(c, attemptedUser(a, in.Username), err)
+			var actor *auth.User
+			if isLoginOutcome(err) { // not for a raw database error: no second query
+				actor = attemptedUser(a, in.Username)
+			}
+			return loginErr(c, actor, err)
 		}
 		if res.MFARequired {
 			e := auditOf(c)
@@ -253,13 +268,11 @@ func loginPasskeyBegin(a *auth.Service) fiber.Handler {
 		}
 		rpID, _ := webauthnRP(c)
 		opts, ctok, err := a.BeginPasskeyLogin(in.MFAToken, rpID)
-		switch {
-		case errors.Is(err, auth.ErrInvalidMFAToken):
-			return api.Err(fiber.StatusUnauthorized, "invalid_mfa_token", "the login expired, sign in again")
-		case errors.Is(err, auth.ErrNotFound):
+		if errors.Is(err, auth.ErrNotFound) {
 			return api.Err(fiber.StatusNotFound, "not_found", "no passkeys registered")
-		case err != nil:
-			return err
+		}
+		if err != nil {
+			return loginErr(c, nil, err)
 		}
 		return api.OK(c, fiber.Map{"options": opts, "challenge_token": ctok})
 	}

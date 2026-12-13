@@ -29,6 +29,9 @@ func TestLoginErrMapsEveryOutcome(t *testing.T) {
 		{fmt.Errorf("wrapped: %w", auth.ErrLocked), 429, "locked", "locked"},
 		{other, 0, "", ""},
 	} {
+		if isLoginOutcome(tc.err) != (tc.status != 0) {
+			t.Errorf("isLoginOutcome(%v) = %v; login only looks up the named user for a login outcome", tc.err, !(tc.status != 0))
+		}
 		app := fiber.New()
 		var got error
 		var detail string
@@ -64,6 +67,7 @@ func TestLoginFailuresAuditFixedDetail(t *testing.T) {
 		{"/api/v1/auth/login", `{"username":"admin","password":"wrong"}`, "auth.login", "admin", "invalid credentials"},
 		{"/api/v1/auth/login", `{"username":"hunter2-typed-here","password":"wrong"}`, "auth.login", "", "invalid credentials"},
 		{"/api/v1/auth/login/2fa", `{"mfa_token":"x","code":"123456"}`, "auth.login.2fa", "", "invalid mfa token"},
+		{"/api/v1/auth/login/passkey/begin", `{"mfa_token":"x"}`, "auth.login.passkey.begin", "", "invalid mfa token"},
 		{"/api/v1/auth/login/passkey/finish", `{"mfa_token":"x","challenge_token":"y","credential":{}}`, "auth.login.passkey.finish", "", "invalid mfa token"},
 	} {
 		if res, _ := do(t, app, "POST", tc.path, tc.body, "", true); res.StatusCode != 401 {

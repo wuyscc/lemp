@@ -3,6 +3,7 @@ package server
 import (
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"path/filepath"
 	"strings"
@@ -214,5 +215,86 @@ func TestAuditDetailIsFixedText(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+// allowlistedSites is every allowlisted(...) call in the package, keyed
+// "file: argument", with how often it appears and why the value is not free
+// user input. A new call site fails TestAllowlistedCallSites until it is
+// listed here, so wrapping a value is a reviewed decision.
+var allowlistedSites = map[string]struct {
+	count int
+	why   string
+}{
+	"php.go: in.Version":         {1, "php.ValidVersion accepted it"},
+	"php.go: ver":                {2, "s.phpVersion found it among the installed versions"},
+	"security.go: t.Scope":       {1, "bound with a oneof=read write validation"},
+	"security.go: ip":            {1, "net.ParseIP accepted it"},
+	"security.go: args.Jail":     {1, "fail2ban.Validate accepted the jail"},
+	"security.go: addr.String()": {1, "the canonical form of the IP fail2ban.Validate parsed"},
+	"packages.go: in.Scope":      {1, "bound with a oneof validation"},
+	"timezone.go: info.Zone":     {1, "the zone the helper set, one it lists"},
+	"users.go: u.Role":           {1, "the role CreateUser stored"},
+	"users.go: string(*in.Role)": {3, "the role SetRole accepted"},
+	"tools.go: id":               {1, "a catalog id"},
+}
+
+// requestAccessors are fiber.Ctx methods that return raw request input.
+var requestAccessors = map[string]bool{
+	"Params": true, "Query": true, "FormValue": true, "Get": true, "Cookies": true,
+	"Body": true, "BodyRaw": true, "Queries": true, "Hostname": true, "Host": true,
+	"OriginalURL": true, "Path": true,
+}
+
+// TestAllowlistedCallSites refuses allowlisted(...) around a request accessor
+// (c.Params, c.Query, ...) and any call site not in allowlistedSites.
+func TestAllowlistedCallSites(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	got := map[string]int{}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "allowlisted" {
+				return true
+			}
+			var b strings.Builder
+			if err := printer.Fprint(&b, fset, call.Args[0]); err != nil {
+				t.Fatal(err)
+			}
+			got[name+": "+b.String()]++
+			ast.Inspect(call.Args[0], func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok {
+					if sel, ok := c.Fun.(*ast.SelectorExpr); ok && requestAccessors[sel.Sel.Name] {
+						t.Errorf("%s: allowlisted around request input %s; validate it into a variable first", fset.Position(call.Pos()), b.String())
+					}
+				}
+				return true
+			})
+			return true
+		})
+	}
+	for k, n := range got {
+		if want, ok := allowlistedSites[k]; !ok || want.count != n {
+			t.Errorf("allowlisted call site %q (x%d) is not in allowlistedSites (or its count changed); list it with why the value is not free input", k, n)
+		}
+	}
+	for k := range allowlistedSites {
+		if got[k] == 0 {
+			t.Errorf("allowlistedSites lists %q but no such call exists; remove it", k)
+		}
 	}
 }

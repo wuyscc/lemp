@@ -103,20 +103,30 @@ func (h *users) update(c fiber.Ctx) error {
 	if in.Role == nil && in.Disabled == nil {
 		return api.FieldErr("role", "send role or disabled")
 	}
-	var detail []string
 	if in.Role != nil {
 		if err := h.a.SetRole(id, *in.Role); err != nil {
 			return userErr(err)
 		}
-		detail = append(detail, "role "+string(*in.Role))
 	}
 	if in.Disabled != nil {
 		if err := h.a.SetDisabled(c.Context(), actingUser(c).ID, id, *in.Disabled); err != nil {
 			return userErr(err)
 		}
-		detail = append(detail, map[bool]string{true: "disabled", false: "enabled"}[*in.Disabled])
 	}
-	auditOf(c).note("user %d: %s", auditID(id), allowlisted(strings.Join(detail, ", "))) // a validated role and fixed words
+	// Only the role SetRole accepted is formatted in; the rest is fixed words.
+	e, uid := auditOf(c), auditID(id)
+	switch {
+	case in.Disabled == nil:
+		e.note("user %d: role %s", uid, allowlisted(string(*in.Role)))
+	case in.Role == nil && *in.Disabled:
+		e.note("user %d: disabled", uid)
+	case in.Role == nil:
+		e.note("user %d: enabled", uid)
+	case *in.Disabled:
+		e.note("user %d: role %s, disabled", uid, allowlisted(string(*in.Role)))
+	default:
+		e.note("user %d: role %s, enabled", uid, allowlisted(string(*in.Role)))
+	}
 	u, err := h.a.User(id)
 	if err != nil {
 		return userErr(err)

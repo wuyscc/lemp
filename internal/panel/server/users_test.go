@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"strconv"
 	"testing"
 
@@ -117,5 +118,34 @@ func TestUserGuards(t *testing.T) {
 	}
 	if res, out := do(t, app, "PATCH", "/api/v1/users/"+self, `{}`, admin, true); res.StatusCode != 422 {
 		t.Fatalf("empty patch: %d %v", res.StatusCode, out)
+	}
+}
+
+// The users.update audit detail is stored history: these texts must not change.
+func TestUserUpdateAuditDetail(t *testing.T) {
+	app, _, db := banApp(t)
+	admin := roleLogin2(t, app, "admin", "secret-password")
+	var opID int
+	if err := db.QueryRow(`SELECT id FROM users WHERE username = 'operator'`).Scan(&opID); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/users/" + strconv.Itoa(opID)
+	for _, tc := range []struct{ body, detail string }{
+		{`{"role":"viewer"}`, "user %d: role viewer"},
+		{`{"role":"operator","disabled":true}`, "user %d: role operator, disabled"},
+		{`{"disabled":false}`, "user %d: enabled"},
+		{`{"disabled":true}`, "user %d: disabled"},
+		{`{"role":"viewer","disabled":false}`, "user %d: role viewer, enabled"},
+	} {
+		if res, out := do(t, app, "PATCH", path, tc.body, admin, true); res.StatusCode != 200 {
+			t.Fatalf("%s: %d %v", tc.body, res.StatusCode, out)
+		}
+		var detail string
+		if err := db.QueryRow(`SELECT detail FROM audit_log WHERE action = 'users.update' ORDER BY id DESC LIMIT 1`).Scan(&detail); err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf(tc.detail, opID); detail != want {
+			t.Errorf("%s: detail %q, want %q", tc.body, detail, want)
+		}
 	}
 }

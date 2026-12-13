@@ -42,11 +42,13 @@ func (s *Service) setPassword(ctx context.Context, username, password string, mu
 	for _, query := range []string{
 		"DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)",
 		"DELETE FROM mfa_tokens WHERE user_id = (SELECT id FROM users WHERE username = ?)",
-		"DELETE FROM login_failures WHERE substr(key, instr(key, '|') + 1) = ?",
 	} {
 		if _, err := tx.ExecContext(ctx, query, username); err != nil {
 			return err
 		}
+	}
+	if err := clearUserLockouts(ctx, tx, username); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

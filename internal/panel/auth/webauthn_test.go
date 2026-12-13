@@ -202,8 +202,8 @@ func TestPasskeyES256RegistrationAndLogin(t *testing.T) {
 	}
 
 	// Password login now requires MFA with method "passkey".
-	_, u, err := s.Login("bob", "1.2.3.4", "pw-pw-pw-pw")
-	if !errors.Is(err, ErrMFARequired) || u.PasskeyCount != 1 {
+	_, u, err := login(s, "bob", "1.2.3.4", "pw-pw-pw-pw")
+	if !errors.Is(err, errMFARequired) || u.PasskeyCount != 1 {
 		t.Fatalf("login: u=%+v err=%v", u, err)
 	}
 	methods, err := s.MFAMethods(uid)
@@ -289,7 +289,7 @@ func TestPasskeyES256RegistrationAndLogin(t *testing.T) {
 		t.Errorf("delete twice: %v", err)
 	}
 	*now = now.Add(time.Minute)
-	if tok, u2, err := s.Login("bob", "1.2.3.4", "pw-pw-pw-pw"); err != nil || tok == "" || u2.PasskeyCount != 0 {
+	if tok, u2, err := login(s, "bob", "1.2.3.4", "pw-pw-pw-pw"); err != nil || tok == "" || u2.PasskeyCount != 0 {
 		t.Errorf("login after delete: tok=%q u=%+v err=%v", tok, u2, err)
 	}
 }

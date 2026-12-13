@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -14,8 +15,8 @@ import (
 	"meow/internal/panel/store"
 )
 
-// banApp serves a panel with an admin and an operator and returns its auth service.
-func banApp(t *testing.T) (*fiber.App, *auth.Service) {
+// banApp serves a panel with an admin and an operator and returns its auth service and database.
+func banApp(t *testing.T) (*fiber.App, *auth.Service, *sql.DB) {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -33,11 +34,11 @@ func banApp(t *testing.T) (*fiber.App, *auth.Service) {
 		t.Fatal(err)
 	}
 	a := auth.New(db)
-	return New(a, e, db, rpc.NewClientWithCaller(&fakeHelper{})), a
+	return New(a, e, db, rpc.NewClientWithCaller(&fakeHelper{})), a, db
 }
 
 func TestLoginBanRefusesAndUnbanLifts(t *testing.T) {
-	app, a := banApp(t)
+	app, a, _ := banApp(t)
 	for i := 0; i < 10; i++ {
 		res, _ := do(t, app, "POST", "/api/v1/auth/login", fmt.Sprintf(`{"username":"nobody%d","password":"x"}`, i), "", true)
 		if res.StatusCode != 401 {
@@ -58,14 +59,15 @@ func TestLoginBanRefusesAndUnbanLifts(t *testing.T) {
 	}
 
 	// An admin session (created past the HTTP guard) can see and lift the ban.
-	adminTok, _, err := a.Login("admin", "198.51.100.1", "secret-password")
+	admin, err := a.Authenticate("admin", "198.51.100.1", "secret-password")
 	if err != nil {
 		t.Fatal(err)
 	}
-	opTok, _, err := a.Login("operator", "198.51.100.2", "secret-password")
+	op, err := a.Authenticate("operator", "198.51.100.2", "secret-password")
 	if err != nil {
 		t.Fatal(err)
 	}
+	adminTok, opTok := admin.SessionToken, op.SessionToken
 	if res, _ := do(t, app, "GET", "/api/v1/security/bans", "", opTok, false); res.StatusCode != 403 {
 		t.Fatalf("operator list bans: %d", res.StatusCode)
 	}

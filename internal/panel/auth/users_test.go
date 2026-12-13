@@ -35,10 +35,10 @@ func TestCreateUser(t *testing.T) {
 	if err != nil || len(gen) < 12 {
 		t.Fatalf("generated password: %q %v", gen, err)
 	}
-	if _, _, err := s.Login("erin", "1.1.1.1", gen); err != nil {
+	if _, _, err := login(s, "erin", "1.1.1.1", gen); err != nil {
 		t.Fatalf("login with generated password: %v", err)
 	}
-	if _, u2, err := s.Login("carol", "1.1.1.1", "a-long-password"); err != nil || !u2.MustChange {
+	if _, u2, err := login(s, "carol", "1.1.1.1", "a-long-password"); err != nil || !u2.MustChange {
 		t.Fatalf("login: %v %+v", err, u2)
 	}
 	list, err := s.ListUsers()
@@ -107,7 +107,7 @@ func TestDisabledUserIsLockedOut(t *testing.T) {
 	ctx := context.Background()
 	admin := mustCreate(t, s, "alice", RoleAdmin)
 	u := mustCreate(t, s, "carol", RoleOperator)
-	sess, _, err := s.Login("carol", "1.1.1.1", "a-long-password")
+	sess, _, err := login(s, "carol", "1.1.1.1", "a-long-password")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,14 +124,14 @@ func TestDisabledUserIsLockedOut(t *testing.T) {
 	if _, _, err := s.TokenAuth(plain); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("token after disable: %v", err)
 	}
-	if _, _, err := s.Login("carol", "1.1.1.2", "a-long-password"); !errors.Is(err, ErrInvalidCredentials) {
+	if _, _, err := login(s, "carol", "1.1.1.2", "a-long-password"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("login while disabled: %v", err)
 	}
 	// Re-enabling allows login again; the revoked token stays revoked.
 	if err := s.SetDisabled(ctx, admin.ID, u.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Login("carol", "1.1.1.3", "a-long-password"); err != nil {
+	if _, _, err := login(s, "carol", "1.1.1.3", "a-long-password"); err != nil {
 		t.Fatalf("login after enable: %v", err)
 	}
 	if _, _, err := s.TokenAuth(plain); !errors.Is(err, ErrUnauthenticated) {
@@ -143,7 +143,7 @@ func TestDeleteUser(t *testing.T) {
 	s, _ := newSvc(t)
 	admin := mustCreate(t, s, "alice", RoleAdmin)
 	u := mustCreate(t, s, "carol", RoleViewer)
-	if _, _, err := s.Login("carol", "1.1.1.1", "a-long-password"); err != nil {
+	if _, _, err := login(s, "carol", "1.1.1.1", "a-long-password"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteUser(admin.ID, u.ID); err != nil {
@@ -162,7 +162,7 @@ func TestResetUserPassword(t *testing.T) {
 	ctx := context.Background()
 	admin := mustCreate(t, s, "alice", RoleAdmin)
 	u := mustCreate(t, s, "carol", RoleViewer)
-	sess, _, err := s.Login("carol", "1.1.1.1", "a-long-password")
+	sess, _, err := login(s, "carol", "1.1.1.1", "a-long-password")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestResetUserPassword(t *testing.T) {
 		t.Fatalf("session survived the reset: %v", err)
 	}
 	*now = now.Add(time.Second)
-	if _, got, err := s.Login("carol", "1.1.1.1", pw); err != nil || !got.MustChange {
+	if _, got, err := login(s, "carol", "1.1.1.1", pw); err != nil || !got.MustChange {
 		t.Fatalf("login with generated password: %v %+v", err, got)
 	}
 	if pw, err := s.ResetUserPassword(ctx, admin.ID, u.ID, "chosen-password"); err != nil || pw != "" {

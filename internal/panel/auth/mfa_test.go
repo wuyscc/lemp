@@ -73,8 +73,8 @@ func TestSetupEnableAndSealedSecret(t *testing.T) {
 func TestLoginWithTOTP(t *testing.T) {
 	s, now, id := newUser(t)
 	secret, _ := enable(t, s, now, id)
-	tok, u, err := s.Login("bob", "1.1.1.1", "pw-pw-pw-pw")
-	if !errors.Is(err, ErrMFARequired) || tok != "" || u == nil {
+	tok, u, err := login(s, "bob", "1.1.1.1", "pw-pw-pw-pw")
+	if !errors.Is(err, errMFARequired) || tok != "" || u == nil {
 		t.Fatalf("login: %q %v %v", tok, u, err)
 	}
 	var sessions int
@@ -139,7 +139,7 @@ func TestCodeFailuresLockOut(t *testing.T) {
 	s, now, id := newUser(t)
 	enable(t, s, now, id)
 	for i := 0; i < 5; i++ {
-		if _, _, err := s.Login("bob", "ip", "pw-pw-pw-pw"); !errors.Is(err, ErrMFARequired) {
+		if _, _, err := login(s, "bob", "ip", "pw-pw-pw-pw"); !errors.Is(err, errMFARequired) {
 			t.Fatalf("login %d: %v", i, err)
 		}
 		mt, _ := s.IssueMFAToken(id)
@@ -148,7 +148,7 @@ func TestCodeFailuresLockOut(t *testing.T) {
 		}
 	}
 	// the password step does not reset the counter: now locked
-	if _, _, err := s.Login("bob", "ip", "pw-pw-pw-pw"); !errors.Is(err, ErrLocked) {
+	if _, _, err := login(s, "bob", "ip", "pw-pw-pw-pw"); !errors.Is(err, ErrLocked) {
 		t.Errorf("want lock, got %v", err)
 	}
 }
@@ -173,15 +173,15 @@ func TestDisableAndRegenerate(t *testing.T) {
 	if st, _ := s.TOTPStatus(id); st.Enabled || st.RecoveryRemaining != 0 {
 		t.Errorf("status %+v", st)
 	}
-	if tok, _, err := s.Login("bob", "ip2", "pw-pw-pw-pw"); err != nil || tok == "" {
+	if tok, _, err := login(s, "bob", "ip2", "pw-pw-pw-pw"); err != nil || tok == "" {
 		t.Errorf("plain login after disable: %v", err)
 	}
 }
 
 func TestSessionsList(t *testing.T) {
 	s, _, id := newUser(t)
-	a, _, _ := s.Login("bob", "1.1.1.1", "pw-pw-pw-pw")
-	s.Login("bob", "2.2.2.2", "pw-pw-pw-pw")
+	a, _, _ := login(s, "bob", "1.1.1.1", "pw-pw-pw-pw")
+	login(s, "bob", "2.2.2.2", "pw-pw-pw-pw")
 	l, _ := s.Sessions(id, a)
 	if len(l) != 2 {
 		t.Fatalf("%+v", l)

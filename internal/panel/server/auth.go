@@ -145,14 +145,41 @@ func setSessionCookie(c fiber.Ctx, value string, maxAge time.Duration) {
 // credential is read or checked.
 func ipBanGuard(a *auth.Service) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if err := a.CheckIPBan(c.IP()); errors.Is(err, auth.ErrIPBanned) {
-			auditActor(c, nil, "ip banned")
-			return api.Err(fiber.StatusTooManyRequests, "ip_banned", "too many failed logins from your address, try again later")
-		} else if err != nil {
-			return err
+		if err := a.CheckIPBan(c.IP()); err != nil {
+			return loginErr(c, nil, err)
 		}
 		return c.Next()
 	}
+}
+
+// loginFailures map the outcomes of a failed login step (ban, password, 2FA
+// code, passkey) to API errors and to the audit detail recorded with them.
+// The detail is fixed text, never user input.
+var loginFailures = []struct {
+	err           error
+	status        int
+	code, message string
+	detail        string
+}{
+	{auth.ErrIPBanned, fiber.StatusTooManyRequests, "ip_banned", "too many failed logins from your address, try again later", "ip banned"},
+	{auth.ErrLocked, fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later", "locked"},
+	{auth.ErrInvalidCredentials, fiber.StatusUnauthorized, "invalid_credentials", "invalid username or password", "invalid credentials"},
+	{auth.ErrInvalidCode, fiber.StatusUnauthorized, "invalid_code", "invalid code", "invalid code"},
+	{auth.ErrInvalidWebAuthn, fiber.StatusUnauthorized, "invalid_passkey", "passkey verification failed", "invalid passkey"},
+	{auth.ErrInvalidMFAToken, fiber.StatusUnauthorized, "invalid_mfa_token", "the login expired, sign in again", "invalid mfa token"},
+}
+
+// loginErr turns err from a login route into its API error and audits it
+// against actor (nil when unknown). Errors that are not login outcomes are
+// returned unchanged.
+func loginErr(c fiber.Ctx, actor *auth.User, err error) error {
+	for _, f := range loginFailures {
+		if errors.Is(err, f.err) {
+			auditActor(c, actor, f.detail)
+			return api.Err(f.status, f.code, f.message)
+		}
+	}
+	return err
 }
 
 func login(a *auth.Service) fiber.Handler {
@@ -162,15 +189,8 @@ func login(a *auth.Service) fiber.Handler {
 			return err
 		}
 		res, err := a.Authenticate(in.Username, c.IP(), in.Password)
-		switch {
-		case errors.Is(err, auth.ErrLocked):
-			auditAttempt(c, a, in.Username, "locked")
-			return api.Err(fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later")
-		case errors.Is(err, auth.ErrInvalidCredentials):
-			auditAttempt(c, a, in.Username, "invalid credentials")
-			return api.Err(fiber.StatusUnauthorized, "invalid_credentials", "invalid username or password")
-		case err != nil:
-			return err
+		if err != nil {
+			return loginErr(c, attemptedUser(a, in.Username), err)
 		}
 		if res.MFARequired {
 			auditActor(c, res.User, "mfa required")
@@ -198,15 +218,8 @@ func login2fa(a *auth.Service) fiber.Handler {
 			return api.FieldErr("code", "send either code or recovery_code")
 		}
 		tok, u, err := a.CompleteMFA(in.MFAToken, c.IP(), in.Code, in.RecoveryCode)
-		switch {
-		case errors.Is(err, auth.ErrInvalidMFAToken):
-			return api.Err(fiber.StatusUnauthorized, "invalid_mfa_token", "the login expired, sign in again")
-		case errors.Is(err, auth.ErrLocked):
-			return api.Err(fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later")
-		case errors.Is(err, auth.ErrInvalidCode):
-			return api.Err(fiber.StatusUnauthorized, "invalid_code", "invalid code")
-		case err != nil:
-			return err
+		if err != nil {
+			return loginErr(c, nil, err)
 		}
 		auditActor(c, u, "")
 		setSessionCookie(c, tok, auth.SessionTTL)
@@ -271,15 +284,8 @@ func loginPasskeyFinish(a *auth.Service) fiber.Handler {
 		}
 		rpID, origin := webauthnRP(c)
 		tok, u, err := a.FinishPasskeyLogin(in.MFAToken, in.ChallengeToken, c.IP(), rpID, origin, in.Credential)
-		switch {
-		case errors.Is(err, auth.ErrInvalidMFAToken):
-			return api.Err(fiber.StatusUnauthorized, "invalid_mfa_token", "the login expired, sign in again")
-		case errors.Is(err, auth.ErrLocked):
-			return api.Err(fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later")
-		case errors.Is(err, auth.ErrInvalidWebAuthn):
-			return api.Err(fiber.StatusUnauthorized, "invalid_passkey", "passkey verification failed")
-		case err != nil:
-			return err
+		if err != nil {
+			return loginErr(c, nil, err)
 		}
 		auditActor(c, u, "")
 		setSessionCookie(c, tok, auth.SessionTTL)

@@ -48,9 +48,10 @@ func (s *Service) issueMFAToken(userID int64, verifiedHash string) (string, erro
 	return tok, nil
 }
 
-// completeMFA runs the shared MFA-completion flow: validates mfaToken, enforces ip|username
-// lockout, invokes verify, records failures on ErrInvalidCode/ErrInvalidWebAuthn, and on
-// success consumes the MFA token, clears failures, and issues a new session.
+// completeMFA runs the shared MFA-completion flow: validates mfaToken, then
+// checks the factor with verify as a login attempt (lockout, failures counted
+// for ErrInvalidCode/ErrInvalidWebAuthn), and on success consumes the MFA
+// token, resets the failure counts and issues a new session.
 func (s *Service) completeMFA(mfaToken, ip string, verify func(u *User, now int64) error) (string, *User, error) {
 	now := s.now().Unix()
 	var u User
@@ -61,16 +62,8 @@ func (s *Service) completeMFA(mfaToken, ip string, verify func(u *User, now int6
 	} else if err != nil {
 		return "", nil, err
 	}
-	key := ip + "|" + u.Username
-	if s.locked(key, now) {
-		return "", nil, ErrLocked
-	}
-	if err := verify(&u, now); err != nil {
-		if errors.Is(err, ErrInvalidCode) || errors.Is(err, ErrInvalidWebAuthn) {
-			if fErr := s.fail(key, now); fErr != nil {
-				return "", nil, fErr
-			}
-		}
+	at := s.newAttempt(ip, u.Username)
+	if err := at.verify(func() error { return verify(&u, at.now) }); err != nil {
 		return "", nil, err
 	}
 	// Consume the challenge and create the session together. A reset can
@@ -91,13 +84,10 @@ func (s *Service) completeMFA(mfaToken, ip string, verify func(u *User, now int6
 	if n != 1 {
 		return "", nil, ErrInvalidMFAToken
 	}
-	if _, err := tx.Exec(`DELETE FROM login_failures WHERE key = ?`, key); err != nil {
+	if err := at.succeeded(tx); err != nil {
 		return "", nil, err
 	}
-	if err := s.clearIPFailures(tx, ip); err != nil {
-		return "", nil, err
-	}
-	tok, err := newSession(tx, u.ID, ip, now, "")
+	tok, err := newSession(tx, u.ID, ip, at.now, "")
 	if err != nil {
 		return "", nil, err
 	}
@@ -264,8 +254,9 @@ func (s *Service) EnableTOTP(userID int64, code string) ([]string, error) {
 	return s.newRecoveryCodes(userID)
 }
 
-// verifySensitive re-checks a user's password and second factor for a sensitive 2FA change,
-// counting failures towards the ip+username lockout.
+// verifySensitive re-checks a user's password and second factor for a sensitive
+// 2FA change as a login attempt: failures count towards the ip+username lockout
+// and the login ban, and success resets both like a completed login.
 func (s *Service) verifySensitive(userID int64, ip, password, code string, recoveryOK bool) error {
 	var username, hash string
 	var totpEnabled bool
@@ -275,35 +266,30 @@ func (s *Service) verifySensitive(userID int64, ip, password, code string, recov
 	if !totpEnabled {
 		return ErrNotEnabled
 	}
-	key := ip + "|" + username
-	now := s.now().Unix()
-	if s.locked(key, now) {
-		return ErrLocked
-	}
-	if password != "" && !VerifyPassword(hash, password) {
-		if err := s.fail(key, now); err != nil {
+	at := s.newAttempt(ip, username)
+	err := at.verify(func() error {
+		if password != "" && !VerifyPassword(hash, password) {
+			return ErrInvalidCredentials
+		}
+		var ok bool
+		var err error
+		if recoveryOK && !isTOTPShape(code) {
+			ok, err = s.useRecovery(userID, code)
+		} else {
+			ok, err = s.checkTOTP(userID, code, true)
+		}
+		if err != nil {
 			return err
 		}
-		return ErrInvalidCredentials
-	}
-	var ok bool
-	var err error
-	if recoveryOK && !isTOTPShape(code) {
-		ok, err = s.useRecovery(userID, code)
-	} else {
-		ok, err = s.checkTOTP(userID, code, true)
-	}
+		if !ok {
+			return ErrInvalidCode
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	if !ok {
-		if err := s.fail(key, now); err != nil {
-			return err
-		}
-		return ErrInvalidCode
-	}
-	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
-	return nil
+	return at.succeeded(s.db)
 }
 
 func isTOTPShape(code string) bool {

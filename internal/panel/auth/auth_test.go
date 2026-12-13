@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +22,22 @@ func newSvc(t *testing.T) (*Service, *time.Time) {
 	s := New(db)
 	s.now = func() time.Time { return now }
 	return s, &now
+}
+
+// errMFARequired is what login returns for a user with a second factor.
+var errMFARequired = errors.New("second factor required")
+
+// login is a password login through Authenticate that returns the session
+// token, or the user and errMFARequired when a second factor is needed.
+func login(s *Service, username, ip, pw string) (string, *User, error) {
+	res, err := s.Authenticate(username, ip, pw)
+	if err != nil {
+		return "", nil, err
+	}
+	if res.MFARequired {
+		return "", res.User, errMFARequired
+	}
+	return res.SessionToken, res.User, nil
 }
 
 func TestHashVerify(t *testing.T) {
@@ -47,7 +64,7 @@ func TestEnsureAdminOnce(t *testing.T) {
 		t.Fatalf("no credentials printed: %q", out.String())
 	}
 	pw := strings.TrimSpace(out.String()[strings.LastIndex(out.String(), " ")+1:])
-	_, u, err := s.Login("admin", "1.1.1.1", pw)
+	_, u, err := login(s, "admin", "1.1.1.1", pw)
 	if err != nil || !u.MustChange {
 		t.Fatalf("login with printed password: %v %+v", err, u)
 	}
@@ -64,7 +81,7 @@ func TestEnsureAdminWith(t *testing.T) {
 		if err := s.EnsureAdminWith(nil, "alice", "s3cr3t-pass", false); err != nil {
 			t.Fatal(err)
 		}
-		_, u, err := s.Login("alice", "1.1.1.1", "s3cr3t-pass")
+		_, u, err := login(s, "alice", "1.1.1.1", "s3cr3t-pass")
 		if err != nil {
 			t.Fatalf("login failed: %v", err)
 		}
@@ -79,7 +96,7 @@ func TestEnsureAdminWith(t *testing.T) {
 		if out.Len() != 0 {
 			t.Fatalf("expected no output on second run, got %q", out.String())
 		}
-		if _, _, err := s.Login("bob", "1.1.1.1", "other"); err != ErrInvalidCredentials {
+		if _, _, err := login(s, "bob", "1.1.1.1", "other"); err != ErrInvalidCredentials {
 			t.Fatalf("second user should not be created, got %v", err)
 		}
 	})
@@ -94,7 +111,7 @@ func TestEnsureAdminWith(t *testing.T) {
 			t.Fatalf("expected username in output, got %q", out.String())
 		}
 		pw := strings.TrimSpace(out.String()[strings.LastIndex(out.String(), " ")+1:])
-		_, u, err := s.Login("rootadmin", "1.1.1.1", pw)
+		_, u, err := login(s, "rootadmin", "1.1.1.1", pw)
 		if err != nil || !u.MustChange {
 			t.Fatalf("login with generated password: %v %+v", err, u)
 		}
@@ -111,7 +128,7 @@ func seed(t *testing.T, s *Service) {
 func TestSessionExpiryAndLogout(t *testing.T) {
 	s, now := newSvc(t)
 	seed(t, s)
-	tok, _, err := s.Login("bob", "ip", "secret-pass")
+	tok, _, err := login(s, "bob", "ip", "secret-pass")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +145,7 @@ func TestSessionExpiryAndLogout(t *testing.T) {
 	if _, err := s.Session(tok); err != ErrUnauthenticated {
 		t.Errorf("expired session: %v", err)
 	}
-	tok2, _, _ := s.Login("bob", "ip", "secret-pass")
+	tok2, _, _ := login(s, "bob", "ip", "secret-pass")
 	s.Logout(tok2)
 	if _, err := s.Session(tok2); err != ErrUnauthenticated {
 		t.Errorf("after logout: %v", err)
@@ -139,25 +156,25 @@ func TestLockout(t *testing.T) {
 	s, now := newSvc(t)
 	seed(t, s)
 	for i := 0; i < 5; i++ {
-		if _, _, err := s.Login("bob", "ip", "bad"); err != ErrInvalidCredentials {
+		if _, _, err := login(s, "bob", "ip", "bad"); err != ErrInvalidCredentials {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 	}
-	if _, _, err := s.Login("bob", "ip", "secret-pass"); err != ErrLocked {
+	if _, _, err := login(s, "bob", "ip", "secret-pass"); err != ErrLocked {
 		t.Errorf("correct password while locked: %v", err)
 	}
-	if _, _, err := s.Login("bob", "other-ip", "secret-pass"); err != nil {
+	if _, _, err := login(s, "bob", "other-ip", "secret-pass"); err != nil {
 		t.Errorf("other ip must not be locked: %v", err)
 	}
 	*now = now.Add(15*time.Minute + time.Second)
-	if _, _, err := s.Login("bob", "ip", "secret-pass"); err != nil {
+	if _, _, err := login(s, "bob", "ip", "secret-pass"); err != nil {
 		t.Errorf("after lock expiry: %v", err)
 	}
 	// success cleared the counter
 	for i := 0; i < 4; i++ {
-		s.Login("bob", "ip", "bad")
+		login(s, "bob", "ip", "bad")
 	}
-	if _, _, err := s.Login("bob", "ip", "secret-pass"); err != nil {
+	if _, _, err := login(s, "bob", "ip", "secret-pass"); err != nil {
 		t.Errorf("4 failures must not lock: %v", err)
 	}
 }
@@ -167,14 +184,14 @@ func TestChangePassword(t *testing.T) {
 	var out bytes.Buffer
 	s.EnsureAdmin(&out)
 	pw := strings.TrimSpace(out.String()[strings.LastIndex(out.String(), " ")+1:])
-	_, u, _ := s.Login("admin", "ip", pw)
+	_, u, _ := login(s, "admin", "ip", pw)
 	if err := s.ChangePassword(u.ID, "", "nope", "new-password-1"); err != ErrInvalidCredentials {
 		t.Errorf("wrong current: %v", err)
 	}
 	if err := s.ChangePassword(u.ID, "", pw, "new-password-1"); err != nil {
 		t.Fatal(err)
 	}
-	_, u, err := s.Login("admin", "ip", "new-password-1")
+	_, u, err := login(s, "admin", "ip", "new-password-1")
 	if err != nil || u.MustChange {
 		t.Errorf("after change: %v %+v", err, u)
 	}
@@ -183,8 +200,8 @@ func TestChangePassword(t *testing.T) {
 func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 	s, _ := newSvc(t)
 	seed(t, s)
-	cur, u, _ := s.Login("bob", "ip", "secret-pass")
-	other, _, _ := s.Login("bob", "ip", "secret-pass")
+	cur, u, _ := login(s, "bob", "ip", "secret-pass")
+	other, _, _ := login(s, "bob", "ip", "secret-pass")
 	if err := s.ChangePassword(u.ID, cur, "secret-pass", "new-password-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +216,7 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 func TestChangeUsername(t *testing.T) {
 	s, _ := newSvc(t)
 	seed(t, s)
-	tok, u, err := s.Login("bob", "ip", "secret-pass")
+	tok, u, err := login(s, "bob", "ip", "secret-pass")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,10 +229,10 @@ func TestChangeUsername(t *testing.T) {
 	if got, err := s.Session(tok); err != nil || got.Username != "alice" {
 		t.Errorf("session after rename: %v %+v", err, got)
 	}
-	if _, _, err := s.Login("bob", "ip", "secret-pass"); err != ErrInvalidCredentials {
+	if _, _, err := login(s, "bob", "ip", "secret-pass"); err != ErrInvalidCredentials {
 		t.Errorf("old username still logs in: %v", err)
 	}
-	if _, u2, err := s.Login("alice", "ip", "secret-pass"); err != nil || u2.ID != u.ID {
+	if _, u2, err := login(s, "alice", "ip", "secret-pass"); err != nil || u2.ID != u.ID {
 		t.Errorf("new username login failed: %v %+v", err, u2)
 	}
 }

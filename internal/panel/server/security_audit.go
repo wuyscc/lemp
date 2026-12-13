@@ -34,11 +34,11 @@ func auditActor(c fiber.Ctx, u *auth.User, detail string) {
 	}
 }
 
-// auditAttempt records a failed login against username only if such a user exists, so a
-// password typed into the username box is never stored.
-func auditAttempt(c fiber.Ctx, a *auth.Service, username, detail string) {
+// attemptedUser is the user a failed login named, nil if there is no such user, so a
+// password typed into the username box is never stored in the audit log.
+func attemptedUser(a *auth.Service, username string) *auth.User {
 	u, _ := a.Lookup(username)
-	auditActor(c, u, detail)
+	return u
 }
 
 // auditLog records every mutating /api/v1 request after the handler ran, so the final status is

@@ -9,7 +9,7 @@ import (
 func TestResetPasswordRevokesSessionsAndPreservesSecondFactor(t *testing.T) {
 	s, _ := newSvc(t)
 	seed(t, s)
-	session, user, err := s.Login("bob", "ip", "secret-pass")
+	session, user, err := login(s, "bob", "ip", "secret-pass")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +37,16 @@ func TestResetPasswordRevokesSessionsAndPreservesSecondFactor(t *testing.T) {
 func TestPasswordResetRejectsInFlightOldLogin(t *testing.T) {
 	s, _ := newSvc(t)
 	seed(t, s)
-	user, _, now, hash, err := s.verifyLogin("bob", "ip", "secret-pass")
+	// The password was checked (hash read) before the reset below.
+	user, err := s.Lookup("bob")
 	if err != nil {
 		t.Fatal(err)
 	}
+	var hash string
+	if err := s.db.QueryRow(`SELECT hash FROM users WHERE id = ?`, user.ID).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	now := s.now().Unix()
 	challenge, err := s.IssueMFAToken(user.ID)
 	if err != nil {
 		t.Fatal(err)

@@ -12,7 +12,7 @@ import (
 func failLogins(t *testing.T, s *Service, ip string, n int) {
 	t.Helper()
 	for i := 0; i < n; i++ {
-		if _, _, err := s.Login(fmt.Sprintf("nobody%d", i), ip, "wrong"); !errors.Is(err, ErrInvalidCredentials) {
+		if _, _, err := login(s, fmt.Sprintf("nobody%d", i), ip, "wrong"); !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatalf("attempt %d: %v", i, err)
 		}
 	}
@@ -79,7 +79,7 @@ func TestSuccessfulLoginClearsIPFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	failLogins(t, s, "203.0.113.7", ipBanThreshold-1)
-	tok, _, err := s.Login("alice", "203.0.113.7", "s3cr3t-pass")
+	tok, _, err := login(s, "alice", "203.0.113.7", "s3cr3t-pass")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestIPWithLiveSessionIsNeverBanned(t *testing.T) {
 	if err := s.EnsureAdminWith(nil, "alice", "s3cr3t-pass", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Login("alice", "10.0.0.5", "s3cr3t-pass"); err != nil {
+	if _, _, err := login(s, "alice", "10.0.0.5", "s3cr3t-pass"); err != nil {
 		t.Fatal(err)
 	}
 	failLogins(t, s, "10.0.0.5", 3*ipBanThreshold)
@@ -111,17 +111,17 @@ func TestIPBanAndUserLockoutAreSeparate(t *testing.T) {
 	}
 	// Locking alice from one IP does not ban it: the lockout stops counting.
 	for i := 0; i < 2*maxFailures; i++ {
-		s.Login("alice", "203.0.113.7", "wrong")
+		login(s, "alice", "203.0.113.7", "wrong")
 	}
 	if err := s.CheckIPBan("203.0.113.7"); err != nil {
 		t.Fatalf("user lockout banned the IP: %v", err)
 	}
-	if _, _, err := s.Login("alice", "203.0.113.7", "s3cr3t-pass"); !errors.Is(err, ErrLocked) {
+	if _, _, err := login(s, "alice", "203.0.113.7", "s3cr3t-pass"); !errors.Is(err, ErrLocked) {
 		t.Fatalf("alice not locked: %v", err)
 	}
 	// Banning another IP leaves alice's login from elsewhere alone.
 	failLogins(t, s, "203.0.113.9", ipBanThreshold)
-	if _, _, err := s.Login("alice", "198.51.100.1", "s3cr3t-pass"); err != nil {
+	if _, _, err := login(s, "alice", "198.51.100.1", "s3cr3t-pass"); err != nil {
 		t.Fatalf("login from another IP: %v", err)
 	}
 }

@@ -21,9 +21,7 @@ import (
 )
 
 const (
-	SessionTTL  = 12 * time.Hour
-	maxFailures = 5
-	lockFor     = 15 * time.Minute
+	SessionTTL = 12 * time.Hour
 
 	argonTime, argonMem, argonThreads, argonKeyLen, saltLen = 1, 64 * 1024, 4, 32, 16
 )
@@ -33,7 +31,6 @@ var (
 	ErrUsernameTaken      = errors.New("username already taken")
 	ErrLocked             = errors.New("too many failed attempts")
 	ErrUnauthenticated    = errors.New("unauthenticated")
-	ErrMFARequired        = errors.New("second factor required")
 	ErrInvalidCode        = errors.New("invalid code")
 	ErrInvalidMFAToken    = errors.New("invalid or expired mfa token")
 	ErrNotFound           = errors.New("not found")
@@ -177,29 +174,6 @@ func (s *Service) HasUsers() (bool, error) {
 	return err == nil, err
 }
 
-// locked reports whether key is locked out.
-func (s *Service) locked(key string, now int64) bool {
-	var locked int64
-	s.db.QueryRow(`SELECT locked_until FROM login_failures WHERE key = ?`, key).Scan(&locked)
-	return locked > now
-}
-
-// fail counts a failed attempt for key ("ip|username") and locks it after maxFailures.
-// A lock that has expired restarts the count. The attempt also counts towards
-// the key's IP login ban (failIP).
-func (s *Service) fail(key string, now int64) error {
-	ip, _, _ := strings.Cut(key, "|") // an IP never contains '|'
-	if err := s.failIP(ip, now); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`INSERT INTO login_failures (key, count, locked_until) VALUES (?, 1, 0)
-		ON CONFLICT(key) DO UPDATE SET
-			count = CASE WHEN locked_until > 0 THEN 1 ELSE count + 1 END,
-			locked_until = CASE WHEN locked_until = 0 AND count + 1 >= ? THEN ? ELSE 0 END`,
-		key, maxFailures, now+int64(lockFor/time.Second))
-	return err
-}
-
 type sqlExecutor interface {
 	Exec(string, ...any) (sql.Result, error)
 }
@@ -235,32 +209,26 @@ type LoginResult struct {
 	MFAMethods   []string
 }
 
-func (s *Service) verifyLogin(username, ip, pw string) (*User, string, int64, string, error) {
-	key := ip + "|" + username
-	now := s.now().Unix()
-	if s.locked(key, now) {
-		return nil, key, now, "", ErrLocked
-	}
+// Authenticate verifies a password login from ip and returns either a new
+// session or, for a user with a second factor, an MFA challenge. A wrong
+// password counts towards the lockout and the login ban. A challenge keeps the
+// failure counts, so code guesses still count towards the lockout (see
+// CompleteMFA); a session resets them.
+func (s *Service) Authenticate(username, ip, pw string) (LoginResult, error) {
+	at := s.newAttempt(ip, username)
 	var u User
 	var hash string
-	err := s.db.QueryRow(`SELECT u.hash, `+userColumns+` FROM users u WHERE u.username = ? AND u.disabled = 0`, username).
-		Scan(append([]any{&hash}, u.scanDest()...)...)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, key, now, "", err
-	}
-	if err != nil || !VerifyPassword(hash, pw) {
-		if err := s.fail(key, now); err != nil {
-			return nil, key, now, "", err
+	err := at.verify(func() error {
+		err := s.db.QueryRow(`SELECT u.hash, `+userColumns+` FROM users u WHERE u.username = ? AND u.disabled = 0`, username).
+			Scan(append([]any{&hash}, u.scanDest()...)...)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
-		return nil, key, now, "", ErrInvalidCredentials
-	}
-	return &u, key, now, hash, nil
-}
-
-// Authenticate verifies credentials and returns a structured LoginResult containing either
-// a new session token and user, or an MFA challenge token and available MFA methods.
-func (s *Service) Authenticate(username, ip, pw string) (LoginResult, error) {
-	u, key, now, hash, err := s.verifyLogin(username, ip, pw)
+		if err != nil || !VerifyPassword(hash, pw) {
+			return ErrInvalidCredentials
+		}
+		return nil
+	})
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -270,39 +238,28 @@ func (s *Service) Authenticate(username, ip, pw string) (LoginResult, error) {
 			return LoginResult{}, err
 		}
 		return LoginResult{
-			User:        u,
+			User:        &u,
 			MFARequired: true,
 			MFAToken:    mt,
 			MFAMethods:  mfaMethodsList(u.TOTP, u.PasskeyCount),
 		}, nil
 	}
-	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
-	s.clearIPFailures(s.db, ip)
-	tok, err := newSession(s.db, u.ID, ip, now, hash)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return LoginResult{SessionToken: tok, User: u}, nil
-}
-
-// Login verifies credentials and returns a new session token. Lockout is tracked per ip+username.
-// If the user has 2FA enabled it returns the user and ErrMFARequired instead (no session, and the
-// failure counter is kept so code guesses still count towards the lockout; see CompleteMFA).
-func (s *Service) Login(username, ip, pw string) (string, *User, error) {
-	u, key, now, hash, err := s.verifyLogin(username, ip, pw)
+	defer tx.Rollback()
+	if err := at.succeeded(tx); err != nil {
+		return LoginResult{}, err
+	}
+	tok, err := newSession(tx, u.ID, ip, at.now, hash)
 	if err != nil {
-		return "", nil, err
+		return LoginResult{}, err
 	}
-	if u.TOTP || u.PasskeyCount > 0 {
-		return "", u, ErrMFARequired
+	if err := tx.Commit(); err != nil {
+		return LoginResult{}, err
 	}
-	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
-	s.clearIPFailures(s.db, ip)
-	tok, err := newSession(s.db, u.ID, ip, now, hash)
-	if err != nil {
-		return "", nil, err
-	}
-	return tok, u, nil
+	return LoginResult{SessionToken: tok, User: &u}, nil
 }
 
 // Session returns the user for a live session token, or ErrUnauthenticated.

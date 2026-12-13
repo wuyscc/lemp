@@ -81,30 +81,25 @@ func requireAuth(a *auth.Service) fiber.Handler {
 			return err
 		}
 		c.Locals(userKey, u)
-		if !u.Role.CanWrite() && c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead && !viewerMayPost[c.Method()+" "+c.Path()] {
+		// requireAuth runs before routing, so it reads the class by the literal path.
+		cls := accessOf(c)
+		if !u.Role.CanWrite() && c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead && cls&viewerWrite == 0 {
 			return api.Err(fiber.StatusForbidden, "forbidden", "your role is read-only")
 		}
-		if u.MustChange && !mustChangeAllowed[c.Method()+" "+c.Path()] {
+		if u.MustChange && cls&duringPasswordChange == 0 {
 			return api.Err(fiber.StatusForbidden, "password_change_required", "change your password first")
 		}
 		return c.Next()
 	}
 }
 
-// sessionOnly rejects API tokens: the routes behind it (passwords, 2FA, token and session
-// management) need a logged-in browser session.
+// sessionOnly rejects API tokens: the routes whose class has session (passwords, 2FA, token
+// and session management) need a logged-in browser session.
 func sessionOnly(c fiber.Ctx) error {
 	if c.Locals(tokenKey) != nil {
 		return api.Err(fiber.StatusForbidden, "session_required", "API tokens cannot use this endpoint")
 	}
 	return c.Next()
-}
-
-// viewerMayPost are the state-changing routes a read-only user still needs:
-// leaving, and managing their own account.
-var viewerMayPost = map[string]bool{
-	"POST /api/v1/auth/logout":   true,
-	"POST /api/v1/auth/password": true,
 }
 
 // actingUser is the user the request runs as, nil when there is none.
@@ -113,23 +108,13 @@ func actingUser(c fiber.Ctx) *auth.User {
 	return u
 }
 
-// requireAdmin lets only admins through. Put it behind requireAuth on routes
-// that change the server itself or the panel's users.
+// requireAdmin lets only admins through. The router puts it behind
+// requireAuth and sessionOnly on routes whose class has admin.
 func requireAdmin(c fiber.Ctx) error {
 	if u := actingUser(c); u == nil || u.Role != auth.RoleAdmin {
 		return api.Err(fiber.StatusForbidden, "forbidden", "this needs an admin")
 	}
 	return c.Next()
-}
-
-// mustChangeAllowed are the only routes a user with must_change may call.
-var mustChangeAllowed = map[string]bool{
-	"GET /api/v1/auth/me":               true,
-	"POST /api/v1/auth/password":        true,
-	"POST /api/v1/auth/logout":          true,
-	"GET /api/v1/system/rules":          true,
-	"GET /api/v1/system/version":        true,
-	"POST /api/v1/system/version/check": true,
 }
 
 func isHTTPSRequest(c fiber.Ctx) bool {

@@ -8,7 +8,10 @@ import (
 	"testing"
 )
 
-var paramRe = regexp.MustCompile(`:([A-Za-z0-9_]+)`)
+var (
+	paramRe     = regexp.MustCompile(`:([A-Za-z0-9_]+)`)
+	specParamRe = regexp.MustCompile(`\{([A-Za-z0-9_]+)\}`)
+)
 
 func loadSpec(t *testing.T) map[string]any {
 	t.Helper()
@@ -101,5 +104,32 @@ func TestOpenAPIServed(t *testing.T) {
 	code, out := se.req(t, "GET", "/api/v1/openapi.json", nil)
 	if code != 200 || out["openapi"] != "3.1.0" {
 		t.Fatalf("code %d, openapi %v", code, out["openapi"])
+	}
+}
+
+// TestOpenAPISecurityMatchesAccess checks the spec's security annotations
+// against routeTable: an operation with "security: []" is exactly a public
+// route, and one limited to the session cookie is a session route. Session
+// routes that keep the document-wide cookie-or-bearer default are not
+// flagged; the spec does not annotate most of them.
+func TestOpenAPISecurityMatchesAccess(t *testing.T) {
+	doc := loadSpec(t)
+	for p, item := range doc["paths"].(map[string]any) {
+		for m, op := range item.(map[string]any) {
+			key := strings.ToUpper(m) + " /api/v1" + specParamRe.ReplaceAllString(p, ":$1")
+			rt, ok := routeTable[key]
+			if !ok {
+				continue // TestOpenAPIMatchesRoutes reports it
+			}
+			sec, annotated := op.(map[string]any)["security"].([]any)
+			if open := annotated && len(sec) == 0; open != (rt.access&public != 0) {
+				t.Errorf("%s: spec security %v, access %v", key, sec, rt.access)
+			}
+			if annotated && len(sec) == 1 {
+				if _, cookie := sec[0].(map[string]any)["cookieAuth"]; cookie && len(sec[0].(map[string]any)) == 1 && rt.access&session == 0 {
+					t.Errorf("%s: spec allows only the cookie, access %v", key, rt.access)
+				}
+			}
+		}
 	}
 }

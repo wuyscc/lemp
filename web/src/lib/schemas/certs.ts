@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { SiteRules } from '#lib/api/rules.js';
 import { acmeEmailSchema, domainSchema } from './sites.js';
 
-// Mirrors helper.ValidEmail / MaxCertPEM / MaxKeyPEM and the issueReq/uploadReq tags in internal/server/certs.go.
+// Mirrors rpc.ValidEmail / MaxCertPEM / MaxKeyPEM (internal/panel/helper/rpc/certs.go) and the issueReq/uploadReq tags in internal/panel/server/certs.go.
 export const MAX_EMAIL = 254;
 export const MAX_CERT_PEM = 32 << 10;
 export const MAX_KEY_PEM = 16 << 10;

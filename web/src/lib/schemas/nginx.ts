@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Mirrors helper.validNginxName and the content cap in internal/helper (nginxfile.go, MaxContentBytes).
+// Mirrors rpc.ValidNginxName and the content cap rpc.MaxContentBytes in internal/panel/helper/rpc.
 export const MAX_NGINX_BYTES = 1 << 20;
 const nginxNameRe = /^(snippets\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.conf$/;
 

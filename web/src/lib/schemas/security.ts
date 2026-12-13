@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Mirrors codeReq, disable2faReq, createTokenReq and login2faReq in internal/server.
+// Mirrors codeReq, disable2faReq, createTokenReq and login2faReq in internal/panel/server.
 export const totpCode = z.string().regex(/^\s*\d{3}\s?\d{3}\s*$/, 'enter the 6-digit code');
 
 export const enableSchema = z.object({ code: totpCode });

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Mirrors helper.ValidFilePath and the file limits in internal/helper/protocol.go.
+// Mirrors rpc.ValidFilePath and the file limits in internal/panel/helper/rpc (validate.go, protocol.go).
 export const MAX_NAME = 200;
 export const MAX_PATH = 1024;
 export const MAX_DEPTH = 32;

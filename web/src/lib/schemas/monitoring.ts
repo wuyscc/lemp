@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { SiteRules } from '#lib/api/rules.js';
 
-// Mirrors channelReq/channelConfig in internal/server/notify.go and MonitorSettings in monitor.go.
+// Mirrors ChannelInput in internal/panel/monitoring/notify.go and Settings in monitor.go.
 const hostRe = /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$/;
 const chatRe = /^(-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/;
 const tokenRe = /^[0-9]{3,15}:[A-Za-z0-9_-]{20,64}$/;

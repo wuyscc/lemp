@@ -51,6 +51,15 @@ Custom setup and **Edit stack settings** offer OS package upgrades before stack
 installation. The default is Skip. Pass `--upgrade-packages` to opt in from a
 script. Upgrades may restart services or leave a reboot pending.
 
+A new install makes the database server listen on 127.0.0.1 only (and turns
+MySQL's X Protocol off), which is all sites on the same server need. Servers
+installed earlier keep their settings on update: MySQL and EL MariaDB listen on
+every interface by default, so the panel's **Databases** page warns when the
+server accepts connections from other hosts and offers **Restrict to this
+server only**. An admin can turn **Remote access** on there; other hosts then
+also need a database user whose allowed host is not `localhost`, and a
+firewall rule for the port, which meow never opens.
+
 Run `meow status` for a text report or `meow status --json` for scripts.
 The compatibility command `meow tui` prints a read-only text report.
 

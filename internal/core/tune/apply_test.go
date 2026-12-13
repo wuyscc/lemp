@@ -9,7 +9,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/php"
@@ -413,5 +415,64 @@ func TestPHPDryRunMissingPoolSucceeds(t *testing.T) {
 	eq(t, "pool not created", e.exists(poolFile), false)
 	if !strings.Contains(e.out.String(), "[dry-run] would restart php8.3-fpm") {
 		t.Errorf("output: %s", e.out.String())
+	}
+}
+
+// hookRunner runs see before each command it passes on.
+type hookRunner struct {
+	sys.Runner
+	see func(context.Context, sys.Cmd)
+}
+
+func (h hookRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+	h.see(ctx, c)
+	return h.Runner.Run(ctx, c)
+}
+
+// Behaviour change: the restart with the restored file used to run after
+// the config lock was released, without a bound, and its failure was
+// dropped. It now runs under the lock, within db.RollbackRestartTimeout,
+// and a failure is reported.
+func TestDBRollbackRestartIsLockedBoundedAndReported(t *testing.T) {
+	e := newEnv(t, "mariadb", false)
+	e.a.Txn.WithLock(e.root)
+	e.write(t, mariaCnf, "old\n")
+	e.f.On(scalarLine, sys.Result{Stdout: []byte("100\n")}, nil)
+	type seen struct {
+		locked   bool
+		deadline time.Time
+	}
+	var restarts []seen
+	r := hookRunner{Runner: e.f, see: func(ctx context.Context, c sys.Cmd) {
+		if c.Name != "systemctl" {
+			return
+		}
+		_, release, err := hostlock.Acquire(context.Background(), hostlock.Config(e.root), hostlock.Options{})
+		if err == nil {
+			release()
+		}
+		d, _ := ctx.Deadline()
+		restarts = append(restarts, seen{locked: errors.Is(err, hostlock.ErrBusy), deadline: d})
+		if len(restarts) == 2 {
+			e.f.On("systemctl restart mariadb", sys.Result{}, errors.New("exit status 1"))
+		}
+	}}
+	e.a.Runner, e.a.Server.Runner = r, r
+	err := e.a.DB(context.Background(), in, plan)
+	if err == nil || !strings.Contains(err.Error(), "Database tuning failed and was rolled back") ||
+		!strings.Contains(err.Error(), "rollback: restart: exit status 1") {
+		t.Fatalf("err = %v", err)
+	}
+	eq(t, "restored", e.read(t, mariaCnf), "old\n")
+	if len(restarts) != 2 {
+		t.Fatalf("restarts = %+v, want 2", restarts)
+	}
+	for i, s := range restarts {
+		if !s.locked {
+			t.Errorf("restart %d ran without the config lock", i+1)
+		}
+	}
+	if d := restarts[1].deadline; d.IsZero() || time.Until(d) > db.RollbackRestartTimeout {
+		t.Errorf("rollback restart is unbounded (deadline %v)", d)
 	}
 }

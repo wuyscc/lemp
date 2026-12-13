@@ -90,42 +90,49 @@ slow_query_log = 1
 long_query_time = 2
 `, in.RAMMB, in.CPUs, role, p.DBPool, redo, ioc, iocm, thr, thr, p.DBConn, p.DBThreadCache, p.DBTables, p.DBTmp, p.DBTmp)
 
-	if err := os.MkdirAll(filepath.Dir(cnf), 0o755); err != nil {
+	// The lock covers the include edit too; ApplyConfig re-enters it and
+	// keeps it through the rollback restart.
+	ctx, release, err := a.Txn.Lock(ctx)
+	if err != nil {
 		return fmt.Errorf("tune database: %w", err)
 	}
-	if err := a.Txn.Begin(ctx, cnf); err != nil {
-		return fmt.Errorf("tune database: snapshot config: %w", err)
-	}
-	if err := sys.WriteFile(cnf, []byte(body), 0o644); err != nil {
-		return fmt.Errorf("tune database: write %s: %w", cnf, errors.Join(err, a.Txn.Rollback()))
-	}
+	defer release()
 	if err := a.D.DBConfInclude(ctx, a.D.DBConfFile(engine)); err != nil {
-		return fmt.Errorf("tune database: %w", errors.Join(err, a.Txn.Rollback()))
+		return fmt.Errorf("tune database: %w", err)
 	}
 
 	a.UI.Info("Restarting %s with the tuned settings", service)
-	want := p.DBPool
-	got := ""
-	if a.quiet(ctx, "systemctl", "restart", service) == nil {
-		got = a.Server.Scalar(ctx, "SELECT @@innodb_buffer_pool_size/1048576")
-		got, _, _ = strings.Cut(got, ".")
-	}
-	// accept the server's chunk rounding (within 10%); anything else means the file was not read
-	if n, ok := atoiDigits(got); ok && n*100 >= want*90 && n*100 <= want*110 {
+	want, got, n := p.DBPool, "", 0
+	err = db.ApplyConfig(ctx, db.ConfigChange{
+		Path: cnf, Body: []byte(body), Txn: a.Txn,
+		Restart: func(ctx context.Context) error {
+			return a.quiet(ctx, "systemctl", "restart", service)
+		},
+		Probe: func(ctx context.Context) (bool, error) {
+			got = a.Server.Scalar(ctx, "SELECT @@innodb_buffer_pool_size/1048576")
+			got, _, _ = strings.Cut(got, ".")
+			var ok bool
+			n, ok = atoiDigits(got)
+			// accept the server's chunk rounding (within 10%); anything else means the file was not read
+			return ok && n*100 >= want*90 && n*100 <= want*110, nil
+		},
+		BeforeRollback: func(ctx context.Context) {
+			shown := got
+			if shown == "" {
+				shown = "unknown"
+			}
+			a.UI.Warn("%s did not take the tuning (buffer pool: '%s', wanted %d MB). Restoring the previous settings.", engine, shown, want)
+			_ = a.quiet(ctx, "journalctl", "-u", service, "-n", "20", "--no-pager")
+		},
+	})
+	rerr, notTaken := db.RolledBack(err)
+	switch {
+	case err == nil:
 		a.UI.OK("InnoDB buffer pool is %d MB", n)
-		if err := a.Txn.Commit(ctx, false); err != nil {
-			return fmt.Errorf("tune database: %w", err)
-		}
 		return nil
+	case !notTaken:
+		return fmt.Errorf("tune database: %w", err)
 	}
-	shown := got
-	if shown == "" {
-		shown = "unknown"
-	}
-	a.UI.Warn("%s did not take the tuning (buffer pool: '%s', wanted %d MB). Restoring the previous settings.", engine, shown, want)
-	_ = a.quiet(ctx, "journalctl", "-u", service, "-n", "20", "--no-pager")
-	rerr := a.Txn.Rollback()
-	_ = a.quiet(context.WithoutCancel(ctx), "systemctl", "restart", service)
 	e := fmt.Errorf("Database tuning failed and was rolled back (details: %s).", a.UI.LogPath())
 	if rerr != nil {
 		e = errors.Join(e, fmt.Errorf("rollback: %w", rerr))

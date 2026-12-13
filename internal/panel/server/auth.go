@@ -323,16 +323,8 @@ func changeUsername(a *auth.Service) fiber.Handler {
 			return err
 		}
 		name := strings.TrimSpace(in.Username)
-		for i := 0; i < len(name); i++ {
-			b := name[i]
-			if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-') {
-				return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
-					Fields: []api.FieldError{{Field: "username", Message: "use letters, digits, ., _, or -"}}}
-			}
-		}
-		if len(name) < 2 {
-			return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
-				Fields: []api.FieldError{{Field: "username", Message: "must be at least 2 characters"}}}
+		if err := usernameErr(name); err != nil {
+			return err
 		}
 		err = a.ChangeUsername(c.Locals(userKey).(*auth.User).ID, in.Current, name)
 		switch {

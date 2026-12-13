@@ -108,6 +108,10 @@ var actionOverrides = map[string]string{
 	"POST /api/v1/security/tokens":               "security.token.create",
 	"DELETE /api/v1/security/sessions/:id":       "security.session.revoke",
 	"DELETE /api/v1/security/bans/:ip":           "security.ban.remove",
+	"POST /api/v1/users":                         "users.create",
+	"PATCH /api/v1/users/:id":                    "users.update",
+	"DELETE /api/v1/users/:id":                   "users.delete",
+	"POST /api/v1/users/:id/password":            "users.password.reset",
 }
 
 // actionLabel turns a method and route pattern into a dotted label such as "sites.files.upload"

@@ -33,7 +33,7 @@ func (s *Service) issueMFAToken(userID int64, verifiedHash string) (string, erro
 	now := s.now().Unix()
 	s.db.Exec(`DELETE FROM mfa_tokens WHERE expires_at <= ?`, now)
 	result, err := s.db.Exec(`INSERT INTO mfa_tokens (token_hash, user_id, expires_at)
-		SELECT ?, id, ? FROM users WHERE id = ? AND (? = '' OR hash = ?)`,
+		SELECT ?, id, ? FROM users WHERE id = ? AND disabled = 0 AND (? = '' OR hash = ?)`,
 		tokenHash(tok), now+int64(MFATokenTTL/time.Second), userID, verifiedHash, verifiedHash)
 	if err != nil {
 		return "", err
@@ -55,7 +55,7 @@ func (s *Service) completeMFA(mfaToken, ip string, verify func(u *User, now int6
 	now := s.now().Unix()
 	var u User
 	err := s.db.QueryRow(`SELECT `+userColumns+` FROM mfa_tokens m JOIN users u ON u.id = m.user_id
-		WHERE m.token_hash = ? AND m.expires_at > ?`, tokenHash(mfaToken), now).Scan(u.scanDest()...)
+		WHERE m.token_hash = ? AND m.expires_at > ? AND u.disabled = 0`, tokenHash(mfaToken), now).Scan(u.scanDest()...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil, ErrInvalidMFAToken
 	} else if err != nil {

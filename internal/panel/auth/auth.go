@@ -49,6 +49,7 @@ type User struct {
 	TOTP         bool   `json:"totp_enabled"`
 	PasskeyCount int    `json:"passkey_count"`
 	Role         Role   `json:"role"`
+	Disabled     bool   `json:"disabled"`
 }
 
 type Service struct {
@@ -209,7 +210,7 @@ func newSession(exec sqlExecutor, userID int64, ip string, now int64, verifiedHa
 		return "", err
 	}
 	result, err := exec.Exec(`INSERT INTO sessions (token_hash, user_id, expires_at, created_at, ip)
-		SELECT ?, id, ?, ?, ? FROM users WHERE id = ? AND (? = '' OR hash = ?)`,
+		SELECT ?, id, ?, ?, ? FROM users WHERE id = ? AND disabled = 0 AND (? = '' OR hash = ?)`,
 		tokenHash(tok), now+int64(SessionTTL/time.Second), now, ip, userID, verifiedHash, verifiedHash)
 	if err != nil {
 		return "", err
@@ -242,7 +243,7 @@ func (s *Service) verifyLogin(username, ip, pw string) (*User, string, int64, st
 	}
 	var u User
 	var hash string
-	err := s.db.QueryRow(`SELECT u.hash, `+userColumns+` FROM users u WHERE u.username = ?`, username).
+	err := s.db.QueryRow(`SELECT u.hash, `+userColumns+` FROM users u WHERE u.username = ? AND u.disabled = 0`, username).
 		Scan(append([]any{&hash}, u.scanDest()...)...)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, key, now, "", err
@@ -310,7 +311,7 @@ func (s *Service) Session(tok string) (*User, error) {
 	s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, now)
 	var u User
 	err := s.db.QueryRow(`SELECT `+userColumns+` FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.token_hash = ? AND s.expires_at > ?`, tokenHash(tok), now).Scan(u.scanDest()...)
+		WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0`, tokenHash(tok), now).Scan(u.scanDest()...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrUnauthenticated
 	}

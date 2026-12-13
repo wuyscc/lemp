@@ -121,6 +121,12 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/security/sessions/:id", sessionOnly, sec.revokeSession)
 	v1.Get("/security/bans", sessionOnly, requireAdmin, sec.listBans)
 	v1.Delete("/security/bans/:ip", sessionOnly, requireAdmin, sec.unban)
+	us := &users{a: a}
+	v1.Get("/users", sessionOnly, requireAdmin, us.list)
+	v1.Post("/users", sessionOnly, requireAdmin, us.create)
+	v1.Patch("/users/:id", sessionOnly, requireAdmin, us.update)
+	v1.Delete("/users/:id", sessionOnly, requireAdmin, us.remove)
+	v1.Post("/users/:id/password", sessionOnly, requireAdmin, us.resetPassword)
 	records := newSiteRecords(db)
 	d := &dbs{registry: databaseRegistry{db: db, env: e, h: h}, sites: records}
 	st := newSites(db, e, h, &d.registry, records)

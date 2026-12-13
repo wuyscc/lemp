@@ -126,7 +126,7 @@ func (s *Service) TokenAuth(plain string) (*User, *APIToken, error) {
 	var used sql.NullInt64
 	err := s.db.QueryRow(`SELECT t.id, t.last_used_at, `+userColumns+` FROM api_tokens t
 		JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)`, tokenHash(plain), now).
+		WHERE t.token_hash = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?) AND u.disabled = 0`, tokenHash(plain), now).
 		Scan(append([]any{&id, &used}, u.scanDest()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrUnauthenticated

@@ -265,8 +265,8 @@ func (s *Service) FinishPasskeyRegistration(userID int64, challengeToken, name, 
 func (s *Service) BeginPasskeyLogin(mfaToken, rpID string) (any, string, error) {
 	now := s.now().Unix()
 	var userID int64
-	err := s.db.QueryRow(`SELECT user_id FROM mfa_tokens WHERE token_hash = ? AND expires_at > ?`,
-		tokenHash(mfaToken), now).Scan(&userID)
+	err := s.db.QueryRow(`SELECT m.user_id FROM mfa_tokens m JOIN users u ON u.id = m.user_id
+		WHERE m.token_hash = ? AND m.expires_at > ? AND u.disabled = 0`, tokenHash(mfaToken), now).Scan(&userID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", ErrInvalidMFAToken
 	} else if err != nil {

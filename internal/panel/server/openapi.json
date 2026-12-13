@@ -63,6 +63,9 @@
   },
   {
    "name": "nginx"
+  },
+  {
+   "name": "users"
   }
  ],
  "paths": {
@@ -8607,6 +8610,326 @@
      }
     }
    }
+  },
+  "/users": {
+   "get": {
+    "tags": [
+     "users"
+    ],
+    "summary": "List panel users (admin, session only)",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/ManagedUser"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "users"
+    ],
+    "summary": "Create a panel user (admin, session only)",
+    "description": "The user must change the password at first login. Without a password one is generated and returned once in `password`.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CreateUserRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "allOf": [
+              {
+               "$ref": "#/components/schemas/ManagedUser"
+              },
+              {
+               "type": "object",
+               "properties": {
+                "password": {
+                 "type": "string",
+                 "description": "Only when generated"
+                }
+               }
+              }
+             ]
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
+  "/users/{id}": {
+   "patch": {
+    "tags": [
+     "users"
+    ],
+    "summary": "Change a user's role or disable them (admin, session only)",
+    "description": "Disabling ends the user's sessions and revokes their API tokens; re-enabling does not restore the tokens. 409 `last_admin` when the change would leave no enabled admin, 409 `own_account` when disabling yourself.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateUserRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ManagedUser"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   },
+   "delete": {
+    "tags": [
+     "users"
+    ],
+    "summary": "Delete a user (admin, session only)",
+    "description": "Removes the user with their sessions, tokens and second factors; sites they owned fall back to admins only. 409 `last_admin` for the last enabled admin, 409 `own_account` for yourself.",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     }
+    }
+   }
+  },
+  "/users/{id}/password": {
+   "post": {
+    "tags": [
+     "users"
+    ],
+    "summary": "Reset another user's password (admin, session only)",
+    "description": "The user must change it at the next login and their sessions end. Without a password one is generated and returned once. 409 `own_account` for yourself (use POST /auth/password).",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "description": "Numeric id",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ResetUserPasswordRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "password": {
+               "type": "string",
+               "description": "Only when generated"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
   }
  },
  "components": {
@@ -8704,7 +9027,7 @@
     }
    },
    "Conflict": {
-    "description": "State conflict (conflict, busy, in_use, exists, not_empty, already_enabled, not_enabled, db_not_installed)",
+    "description": "State conflict (conflict, busy, in_use, exists, not_empty, already_enabled, not_enabled, db_not_installed, last_admin, own_account)",
     "content": {
      "application/json": {
       "schema": {
@@ -8903,6 +9226,19 @@
      },
      "passkey_count": {
       "type": "integer"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "operator",
+       "viewer"
+      ],
+      "description": "admin: everything; operator: sites and their data; viewer: read-only"
+     },
+     "disabled": {
+      "type": "boolean",
+      "description": "A disabled user cannot log in; their sessions and API tokens stop working"
      }
     }
    },
@@ -12278,6 +12614,81 @@
      "strikes": {
       "type": "integer",
       "description": "Bans in a row; each doubles the length, from 1 hour up to 24 hours"
+     }
+    }
+   },
+   "ManagedUser": {
+    "allOf": [
+     {
+      "$ref": "#/components/schemas/User"
+     },
+     {
+      "type": "object",
+      "properties": {
+       "created_at": {
+        "type": "string",
+        "format": "date-time"
+       }
+      }
+     }
+    ]
+   },
+   "CreateUserRequest": {
+    "type": "object",
+    "required": [
+     "username",
+     "role"
+    ],
+    "properties": {
+     "username": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9._-]+$"
+     },
+     "password": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 256,
+      "description": "Leave out to generate one, returned once"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "operator",
+       "viewer"
+      ],
+      "description": "admin: everything; operator: sites and their data; viewer: read-only"
+     }
+    }
+   },
+   "UpdateUserRequest": {
+    "type": "object",
+    "description": "Send role, disabled or both.",
+    "properties": {
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "operator",
+       "viewer"
+      ],
+      "description": "admin: everything; operator: sites and their data; viewer: read-only"
+     },
+     "disabled": {
+      "type": "boolean"
+     }
+    }
+   },
+   "ResetUserPasswordRequest": {
+    "type": "object",
+    "properties": {
+     "password": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 256,
+      "description": "Leave out to generate one"
      }
     }
    }

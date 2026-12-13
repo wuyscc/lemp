@@ -48,7 +48,7 @@ func (s *Service) CheckIPBan(ip string) error {
 }
 
 // failIP counts one failed attempt for ip and bans it once it reaches
-// ipBanThreshold within ipBanWindow. An IP with a live session of an existing
+// ipBanThreshold within ipBanWindow. An IP with a live session of an enabled
 // user is never counted, so an admin mistyping a 2FA code from the address
 // they are logged in from does not lock themselves out.
 func (s *Service) failIP(ip string, now int64) error {
@@ -57,7 +57,7 @@ func (s *Service) failIP(ip string, now int64) error {
 	}
 	var live string
 	err := s.db.QueryRow(`SELECT s.ip FROM sessions s JOIN users u ON u.id = s.user_id
-		WHERE s.ip = ? AND s.expires_at > ? LIMIT 1`, ip, now).Scan(&live)
+		WHERE s.ip = ? AND s.expires_at > ? AND u.disabled = 0 LIMIT 1`, ip, now).Scan(&live)
 	if err == nil {
 		return nil
 	} else if !errors.Is(err, sql.ErrNoRows) {

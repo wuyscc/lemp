@@ -9,6 +9,13 @@ import (
 // ResetPassword is the local administrator recovery path. It ends sessions and
 // outstanding login challenges while preserving second factors and API tokens.
 func (s *Service) ResetPassword(ctx context.Context, username, password string) error {
+	return s.setPassword(ctx, username, password, false)
+}
+
+// setPassword replaces username's password and ends their sessions, login
+// challenges and per-user lockouts. mustChange makes them pick a new one at
+// the next login.
+func (s *Service) setPassword(ctx context.Context, username, password string, mustChange bool) error {
 	if err := paneladmin.ValidatePassword(password); err != nil {
 		return err
 	}
@@ -21,7 +28,7 @@ func (s *Service) ResetPassword(ctx context.Context, username, password string) 
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, "UPDATE users SET hash = ?, must_change = 0 WHERE username = ?", hash, username)
+	result, err := tx.ExecContext(ctx, "UPDATE users SET hash = ?, must_change = ? WHERE username = ?", hash, mustChange, username)
 	if err != nil {
 		return err
 	}

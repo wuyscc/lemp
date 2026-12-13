@@ -18,7 +18,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import type { Meta } from '#lib/api/client.js';
-	import { formError, requestError } from '#lib/errors.js';
+	import { formError } from '#lib/errors.js';
 	import { runAction } from '#lib/run-action.js';
 	import { toast } from '#lib/toast.js';
 	import { restoreSchema } from '#lib/schemas/backups.js';

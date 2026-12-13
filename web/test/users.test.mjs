@@ -36,13 +36,6 @@ test('isLastAdmin flags only the one enabled admin left', () => {
 	assert.equal(users.isLastAdmin(two[0], two), false);
 });
 
-test('isAdmin treats a missing role as admin', () => {
-	assert.equal(users.isAdmin({ role: 'admin' }), true);
-	assert.equal(users.isAdmin({}), true);
-	assert.equal(users.isAdmin({ role: 'viewer' }), false);
-	assert.equal(users.isAdmin(null), true);
-});
-
 test('the create form needs a password only when not generating one', () => {
 	const ok = (v) => schemas.createPanelUserSchema.safeParse(v).success;
 	assert.equal(ok({ username: 'carol', role: 'viewer', generate: true, password: '' }), true);

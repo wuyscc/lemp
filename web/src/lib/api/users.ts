@@ -12,9 +12,6 @@ export const ROLE_HELP: Record<Role, string> = {
 	viewer: 'Read-only'
 };
 
-/** Users from before roles existed carry none and are admins. */
-export const isAdmin = (u: Pick<User, 'role'> | null | undefined) => (u?.role ?? 'admin') === 'admin';
-
 /** Whether removing u's admin rights (demote, disable, delete) would leave no enabled admin. */
 export function isLastAdmin(u: ManagedUser, all: ManagedUser[]): boolean {
 	if (u.role !== 'admin' || u.disabled) return false;

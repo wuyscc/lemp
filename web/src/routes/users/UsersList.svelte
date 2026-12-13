@@ -20,10 +20,10 @@
 	import { stamp } from '#lib/api/backups.js';
 	import { toast } from '#lib/toast.js';
 	import type { Role, User } from '#lib/api/auth.js';
+	import { can } from '#lib/access.js';
 	import {
 		createUser,
 		deleteUser,
-		isAdmin,
 		isLastAdmin,
 		resetUserPassword,
 		ROLE_HELP,
@@ -43,7 +43,7 @@
 	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const refresh = () => invalidate('app:users');
-	const canManage = $derived(isAdmin(me));
+	const canManage = $derived(can(me, 'admin'));
 
 	// A generated password is held here only until its dialog closes.
 	let secret = $state<{ user: string; password: string } | null>(null);

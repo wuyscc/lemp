@@ -6,6 +6,7 @@
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import { localTabs } from '#lib/local-tabs.svelte.js';
 	import { tabRequest } from '#lib/tab-request.svelte.js';
+	import { can } from '#lib/access.js';
 	import { loadSecurityTab } from './load-tab.js';
 	import OverviewTab from './OverviewTab.svelte';
 	import AuditTab from './AuditTab.svelte';
@@ -24,7 +25,7 @@
 	let { data } = $props();
 	let createTokenOpen = $state(false);
 	// Users from before roles existed have none and are admins.
-	const isAdmin = $derived((data.user?.role ?? 'admin') === 'admin');
+	const isAdmin = $derived(can(data.user, 'admin'));
 	const tabList = $derived([
 		{ value: 'overview', label: 'Overview' },
 		{ value: 'fail2ban', label: 'Fail2ban' },

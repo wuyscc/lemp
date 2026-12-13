@@ -3,6 +3,7 @@ import {
 	Network, PackageCheck, ScrollText, Server, Settings, Shield, ShieldCheck, Users, Wrench
 } from '@lucide/svelte';
 import type { Role } from '#lib/api/auth.js';
+import { can } from '#lib/access.js';
 
 export type NavItem = { href: string; label: string; icon: typeof Shield; adminOnly?: boolean };
 export type NavGroup = { label?: string; items: NavItem[] };
@@ -35,9 +36,9 @@ export const navGroups: NavGroup[] = [
 	] }
 ];
 
-/** The navigation a user with role sees; users from before roles have none and are admins. */
+/** The navigation a user with role sees. */
 export function navFor(role: Role | undefined): NavGroup[] {
-	const admin = (role ?? 'admin') === 'admin';
+	const admin = can({ role }, 'admin');
 	return navGroups
 		.map((group) => ({ ...group, items: group.items.filter((item) => admin || !item.adminOnly) }))
 		.filter((group) => group.items.length > 0);

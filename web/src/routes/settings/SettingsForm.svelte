@@ -10,10 +10,11 @@
 	import { toast } from '#lib/toast.js';
 	import { setTimezone, type Timezone } from '#lib/api/system.js';
 	import type { User } from '#lib/api/auth.js';
+	import { can } from '#lib/access.js';
 
 	let { timezone, user }: { timezone: Timezone; user?: User | null } = $props();
 	// Users from before roles existed have none and are admins.
-	const canEdit = $derived((user?.role ?? 'admin') === 'admin');
+	const canEdit = $derived(can(user, 'admin'));
 
 	// svelte-ignore state_referenced_locally
 	let zone = $state(timezone.zone);

@@ -1360,7 +1360,27 @@
     },
     "responses": {
      "200": {
-      "description": "OK"
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
      },
      "401": {
       "$ref": "#/components/responses/Unauthorized"
@@ -1419,7 +1439,27 @@
     },
     "responses": {
      "200": {
-      "description": "OK"
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
      },
      "401": {
       "$ref": "#/components/responses/Unauthorized"
@@ -3998,7 +4038,34 @@
     },
     "responses": {
      "202": {
-      "description": "Job started"
+      "description": "Job started",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "job": {
+               "type": "string"
+              },
+              "version": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
      },
      "401": {
       "$ref": "#/components/responses/Unauthorized"
@@ -4029,7 +4096,34 @@
     ],
     "responses": {
      "202": {
-      "description": "Job started"
+      "description": "Job started",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "job": {
+               "type": "string"
+              },
+              "version": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
      },
      "401": {
       "$ref": "#/components/responses/Unauthorized"
@@ -4060,7 +4154,31 @@
     ],
     "responses": {
      "200": {
-      "description": "OK"
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "version": {
+               "type": "string"
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
      },
      "401": {
       "$ref": "#/components/responses/Unauthorized"
@@ -10141,18 +10259,169 @@
     "type": "object",
     "properties": {
      "site": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+       "max_domain_len": {
+        "type": "integer"
+       },
+       "domain_pattern": {
+        "type": "string"
+       },
+       "root_pattern": {
+        "type": "string"
+       },
+       "url_path_pattern": {
+        "type": "string"
+       },
+       "url_pattern": {
+        "type": "string"
+       },
+       "auth_user_pattern": {
+        "type": "string"
+       },
+       "max_redirects": {
+        "type": "integer"
+       },
+       "monitor_path_pattern": {
+        "type": "string"
+       },
+       "auth_password": {
+        "$ref": "#/components/schemas/Bounds"
+       }
+      }
      },
      "php": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+       "pms": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "children": {
+        "$ref": "#/components/schemas/Bounds"
+       },
+       "ini_limits": {
+        "type": "object",
+        "additionalProperties": {
+         "$ref": "#/components/schemas/IniLimit"
+        }
+       }
+      }
      },
      "backup": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+       "passphrase": {
+        "$ref": "#/components/schemas/Bounds"
+       },
+       "max_cred_len": {
+        "type": "integer"
+       },
+       "max_private_key": {
+        "type": "integer"
+       },
+       "pem_key_start": {
+        "type": "string"
+       },
+       "target": {
+        "type": "object",
+        "description": "Regex sources for remote target fields",
+        "properties": {
+         "endpoint": {
+          "type": "string"
+         },
+         "host": {
+          "type": "string"
+         },
+         "bucket": {
+          "type": "string"
+         },
+         "region": {
+          "type": "string"
+         },
+         "prefix": {
+          "type": "string"
+         },
+         "user": {
+          "type": "string"
+         },
+         "finger": {
+          "type": "string"
+         },
+         "dir_seg": {
+          "type": "string"
+         }
+        }
+       },
+       "error_labels": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        },
+        "description": "Backup run error code to label"
+       },
+       "keep_last": {
+        "$ref": "#/components/schemas/Bounds"
+       },
+       "keep_days": {
+        "$ref": "#/components/schemas/Bounds"
+       },
+       "max_databases": {
+        "type": "integer"
+       }
+      }
      },
      "cron": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+       "max_entries": {
+        "type": "integer"
+       },
+       "specials": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "ranges": {
+        "type": "array",
+        "description": "Inclusive [min, max] of the five schedule fields",
+        "items": {
+         "type": "array",
+         "items": {
+          "type": "integer"
+         },
+         "minItems": 2,
+         "maxItems": 2
+        }
+       },
+       "field_pattern": {
+        "type": "string"
+       },
+       "script_pattern": {
+        "type": "string"
+       }
+      }
      }
     }
+   },
+   "Bounds": {
+    "type": "object",
+    "description": "Inclusive integer range",
+    "properties": {
+     "min": {
+      "type": "integer"
+     },
+     "max": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "min",
+     "max"
+    ]
    },
    "Metrics": {
     "type": "object",
@@ -10310,6 +10579,14 @@
      "domain": {
       "type": "string"
      },
+     "user": {
+      "type": "string",
+      "description": "System user that owns the site's files and runs its PHP pool"
+     },
+     "dir": {
+      "type": "string",
+      "description": "Absolute base directory of the site on the host"
+     },
      "status": {
       "type": "string",
       "enum": [
@@ -10438,6 +10715,11 @@
      "domain": {
       "type": "string",
       "description": "Lowercase domain name; cannot change on update"
+     },
+     "user": {
+      "type": "string",
+      "maxLength": 32,
+      "description": "System user for a new site (empty lets the host choose one); ignored on update"
      },
      "status": {
       "type": "string",
@@ -10765,6 +11047,14 @@
      "fpm_service": {
       "type": "string"
      },
+     "active": {
+      "type": "boolean",
+      "description": "The FPM service is running"
+     },
+     "default": {
+      "type": "boolean",
+      "description": "The version new sites get"
+     },
      "current_ini": {
       "type": "object",
       "additionalProperties": {
@@ -10785,6 +11075,13 @@
       "items": {
        "$ref": "#/components/schemas/PHPVersion"
       }
+     },
+     "available_versions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Supported PHP versions that are not installed yet"
      },
      "ini_limits": {
       "type": "object",
@@ -11692,6 +11989,14 @@
      "domain": {
       "type": "string"
      },
+     "user": {
+      "type": "string",
+      "description": "System user of the installer's site, when it has one"
+     },
+     "dir": {
+      "type": "string",
+      "description": "Base directory of the installer's site, when known"
+     },
      "type": {
       "type": "string",
       "enum": [
@@ -11889,9 +12194,6 @@
       "description": "An installed PHP version"
      },
      "db": {
-      "type": "boolean"
-     },
-     "pma": {
       "type": "boolean"
      },
      "admin": {

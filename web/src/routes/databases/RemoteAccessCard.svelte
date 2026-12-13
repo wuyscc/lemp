@@ -85,24 +85,28 @@
 		{:else}
 			{@const view = remoteAccessView(ra)}
 			<div class="grid gap-3">
-				<div class="flex items-start justify-between gap-4">
-					<p id="db-remote-desc" class="text-xs leading-relaxed text-muted-foreground">{remoteAccessIntro(ra)}</p>
+				<div class="grid gap-2">
 					{#if canEdit}
-						<Switch
-							id="db-remote"
-							aria-label="Remote access"
-							aria-describedby="db-remote-desc db-remote-status"
-							bind:checked={() => ra?.enabled ?? false, toggle}
-							disabled={busy || ra.setting === 'custom'}
-							class="mt-0.5"
-						/>
+						<div class="flex items-center gap-2.5">
+							<Switch
+								id="db-remote"
+								aria-label="Remote access"
+								aria-describedby="db-remote-desc db-remote-status"
+								bind:checked={() => ra?.enabled ?? false, toggle}
+								disabled={busy || ra.setting === 'custom'}
+							/>
+							<label for="db-remote" class="text-xs font-medium">Accept connections from other hosts</label>
+						</div>
 					{/if}
+					<p id="db-remote-desc" class="max-w-prose text-xs leading-relaxed text-muted-foreground">{remoteAccessIntro(ra)}</p>
 				</div>
 
 				<Alert.Root id="db-remote-status" variant={view.tone === 'ok' ? 'success' : view.tone === 'warn' ? 'destructive' : 'default'} role="status">
 					{#if view.tone === 'ok'}<ShieldCheck />{:else if view.tone === 'warn'}<TriangleAlert />{:else}<Globe />{/if}
-					<p class="text-xs">{view.status}</p>
-					{#each view.notes as note (note)}<p class="text-xs text-foreground">{note}</p>{/each}
+					<Alert.Description class="grid max-w-prose gap-1.5 [&_p:not(:last-child)]:mb-0">
+						<p>{view.status}</p>
+						{#each view.notes as note (note)}<p class="text-foreground">{note}</p>{/each}
+					</Alert.Description>
 				</Alert.Root>
 
 				{#if ra.enabled}

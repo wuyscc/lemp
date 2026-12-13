@@ -3,4 +3,4 @@
 	let { data } = $props();
 </script>
 
-<DatabaseRegistry registry={data.registry} />
+<DatabaseRegistry registry={data.registry} user={data.user} />

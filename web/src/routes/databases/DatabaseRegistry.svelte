@@ -17,10 +17,12 @@
 	import { tabRequest } from '#lib/tab-request.svelte.js';
 	import DatabasesTab from './DatabasesTab.svelte';
 	import UsersTab from './UsersTab.svelte';
+	import RemoteAccessCard from './RemoteAccessCard.svelte';
+	import type { User } from '#lib/api/auth.js';
 	import { loadDatabaseTab } from './load-tab.js';
 	import type { LayoutData } from './$types';
 
-	let { registry }: { registry: LayoutData['registry'] } = $props();
+	let { registry, user }: { registry: LayoutData['registry']; user?: User | null } = $props();
 	const filterKeys = ['q', 'sort', 'page'];
 	const tabs = localTabs(['databases', 'users'] as const, { databases: filterKeys, users: filterKeys });
 	const params = $derived(tabs.params);
@@ -44,6 +46,7 @@
 		}))
 	}));
 	const engine = $derived(inventory.value?.info.engine);
+	const remoteAccess = $derived(inventory.value?.info.remote_access ?? null);
 	const syncing = $derived(!inventory.result);
 	$effect(() => {
 		if (!engine || syncing || !page.url.searchParams.has('add')) return;
@@ -67,6 +70,7 @@
 {#if engine === ''}
 	<EmptyState level={2} title="No database server installed" description="Install MariaDB or MySQL on this host to create databases and users from the panel." hint="sudo apt install mariadb-server" />
 {:else}
+	{#if remoteAccess}<RemoteAccessCard access={remoteAccess} {user} />{/if}
 	<SegTabs manual tabs={[{ value: 'databases', label: 'Databases' }, { value: 'users', label: 'Users' }]} label="Databases and users" bind:value={() => tabs.tab, pick}>
 		<form role="search" class="mb-4 flex flex-wrap items-end gap-3"
 			onsubmit={(e) => { e.preventDefault(); tabs.update({ q: q.trim() || null }); }}>

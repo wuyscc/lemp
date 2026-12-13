@@ -35,6 +35,26 @@ export type DbServer = {
 	name_pattern: string;
 	/** Regex source a password must match. */
 	password_pattern: string;
+	/** null: no database server, or the helper could not say. */
+	remote_access?: RemoteAccess | null;
+};
+
+/** Which interfaces the database server listens on (GET /db-server). */
+export type RemoteAccess = {
+	/** The panel's switch: its option file says remote. */
+	enabled: boolean;
+	/** What the running server reports; "*" (MySQL) or "" (MariaDB) mean every interface. */
+	bind_address: string;
+	port: number;
+	/** The server accepts TCP connections on an interface other than loopback. */
+	listening_public: boolean;
+	setting: 'unset' | 'local' | 'remote' | 'custom';
+	/** false: the server could not be asked. */
+	server_reachable: boolean;
+	x_plugin: boolean;
+	x_port?: number;
+	file: string;
+	firewall: { active: boolean; backend?: string; port_rule: boolean };
 };
 
 export type LiveDatabase = { name: string; charset: string; collation: string; registered: boolean; adoptable: boolean };
@@ -67,6 +87,9 @@ export const adoptDbObject = (
 	body: { type: 'database'; name: string } | { type: 'user'; name: string; host: string },
 	f: typeof fetch = fetch
 ) => api<void>('POST', 'db-server/adopt', body, f);
+
+export const setRemoteAccess = (enabled: boolean, f: typeof fetch = fetch) =>
+	api<RemoteAccess>('PUT', 'db-server/remote-access', { enabled }, f);
 
 export const listDatabases = (query: string, f: typeof fetch = fetch) => apiList<Database>(`databases?${query}`, f);
 export const createDatabase = (body: { name: string; charset: string; collation: string }, f: typeof fetch = fetch) =>

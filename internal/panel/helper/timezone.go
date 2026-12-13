@@ -19,9 +19,7 @@ func (s *Server) timezoneInfo(ctx context.Context) (rpc.TimezoneInfo, error) {
 		return rpc.TimezoneInfo{}, err
 	}
 	info := rpc.TimezoneInfo{Zone: strings.TrimSpace(string(cur)), Zones: []string{}}
-	for _, z := range strings.Fields(string(list)) {
-		info.Zones = append(info.Zones, z)
-	}
+	info.Zones = append(info.Zones, strings.Fields(string(list))...)
 	return info, nil
 }
 

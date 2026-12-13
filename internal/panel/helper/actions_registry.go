@@ -60,8 +60,8 @@ const (
 type timeoutPolicy int
 
 const (
-	// requestTimeout is cfg.Timeout, the default request budget.
-	requestTimeout timeoutPolicy = iota
+	// The zero value is cfg.Timeout, the default request budget.
+	_ timeoutPolicy = iota
 	// acmeTimeout is cfg.ACMETimeout for the certbot run plus cfg.Timeout
 	// for the rest.
 	acmeTimeout

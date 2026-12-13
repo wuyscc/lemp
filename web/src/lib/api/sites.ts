@@ -21,6 +21,8 @@ export type Site = {
 	/** Opt-in uptime probe of the site's own domain. */
 	monitor: boolean;
 	monitor_path: string;
+	/** Enabled nginx snippets and their values; a site save keeps them. */
+	snippets: { name: string; vars: Record<string, string> }[];
 	pool: { pm: 'static' | 'dynamic' | 'ondemand'; max_children: number };
 	ini: Record<string, number>;
 	created_at: string;
@@ -37,6 +39,10 @@ export type Site = {
 
 export type ImportableSite = {
 	domain: string;
+	/** System user of the installer's site, when it has one. */
+	user?: string;
+	/** Base directory of the installer's site, when known. */
+	dir?: string;
 	type: string;
 	php: string;
 	root: string;

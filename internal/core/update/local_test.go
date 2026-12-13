@@ -126,6 +126,19 @@ func TestLocalReleaseValidationAndResume(t *testing.T) {
 					t.Fatalf("%s replaced after backup failure: %v", binary.name, err)
 				}
 			}
+			// A read-only local run does not read the staged checkpoint, so it
+			// reports the archive instead of resuming (which would hit the
+			// blocked backup).
+			from := transcript.Len()
+			if err := up.Run(ctx, true); err != nil || !strings.Contains(transcript.String()[from:], "Run 'meow update --file' with this archive") {
+				t.Fatalf("check with a staged release: %v, %s", err, transcript)
+			}
+			from = transcript.Len()
+			up.DryRun = true
+			if err := up.Run(ctx, false); err != nil || !strings.Contains(transcript.String()[from:], "would install verified local release") {
+				t.Fatalf("dry run with a staged release: %v, %s", err, transcript)
+			}
+			up.DryRun = false
 			if err := os.Remove(base); err != nil {
 				t.Fatal(err)
 			}

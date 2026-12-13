@@ -4,8 +4,11 @@ import "fmt"
 
 // planInput is what Run knows when it decides what to do next.
 type planInput struct {
-	pending   string // asset of a staged release installation, "" when none
-	local     bool   // installing a verified local archive (--file)
+	// pending is the asset of a staged release installation, "" when none.
+	// A read-only local run (--file with check-only or dry-run) never reads
+	// the checkpoint, so pending is "" there (openReleaseInstallation).
+	pending   string
+	local     bool // installing a verified local archive (--file)
 	checkOnly bool
 	dryRun    bool
 	// release is the checked release, nil until Run has checked it.
@@ -63,7 +66,7 @@ func planUpdate(in planInput) updatePlan {
 		}
 		return updatePlan{lines: lines, step: stepResume}
 	}
-	if in.pending != "" && !in.checkOnly && !in.dryRun {
+	if in.pending != "" {
 		return updatePlan{step: stepResumeChecked}
 	}
 	res := in.release

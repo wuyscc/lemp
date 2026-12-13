@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn, td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import Pager from '#lib/components/Pager.svelte';
@@ -51,8 +52,6 @@
 		ongo: (changes: Record<string, string | null>) => void;
 	} = $props();
 
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const boot = untrack(() => backupRules);
 	const restoreSch = restoreSchema(boot);

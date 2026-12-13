@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { td } from '#lib/table-classes.js';
+	import { listQuery } from '#lib/list-query.svelte.js';
 	import { untrack } from 'svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -49,7 +51,7 @@
 	const checkDomain = domainSchema(siteRules);
  const checkEmail = acmeEmailSchema(siteRules);
 	const params = $derived(page.url.searchParams);
-	const sort = $derived(params.get('sort') ?? 'domain');
+	const list = listQuery('domain');
 	let q = $derived(page.url.searchParams.get('q') ?? '');
 	let php = $state<string[] | null>(null);
 	let databaseAvailable = $state(false);
@@ -146,17 +148,6 @@
 			delete toggling[s.id];
 		}
 	}
-
-	function go(changes: Record<string, string | null>) {
-		const u = new URL(page.url.href);
-		for (const [k, v] of Object.entries(changes)) {
-			if (v) u.searchParams.set(k, v);
-			else u.searchParams.delete(k);
-		}
-		if (!('page' in changes)) u.searchParams.delete('page');
-		goto(u);
-	}
-	const toggleSort = (f: string) => go({ sort: sort === f ? `-${f}` : f === 'domain' && sort === `-${f}` ? null : f });
 
 	const cols = [
 		['domain', 'Domain'],
@@ -290,7 +281,6 @@
 	});
 
 	const empty = $derived(sitesEmpty(data.sites.length, data.meta.total, params.get('q'), params.get('status')));
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 </script>
 
 <svelte:head><title>Sites · meow</title></svelte:head>
@@ -342,7 +332,7 @@
 	class="flex flex-wrap items-end gap-3 pb-4"
 	onsubmit={(e) => {
 		e.preventDefault();
-		go({ q: q.trim() || null });
+		list.go({ q: q.trim() || null });
 	}}
 >
 	<div class="grid min-w-0 basis-full gap-1.5 sm:min-w-48 sm:max-w-sm sm:flex-1">
@@ -351,7 +341,7 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="status" class="text-xs font-medium text-muted-foreground">Status</label>
-		<NativeSelect id="status" class="w-28 sm:w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="status" class="w-28 sm:w-36" value={params.get('status') ?? ''} onchange={(e) => list.go({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="active">Active</option>
 			<option value="disabled">Disabled</option>
@@ -368,7 +358,7 @@
 	<Table.Header class="max-md:sr-only">
 		<Table.Row>
 			{#each cols as [f, label]}
-				<SortHeader field={f} {label} {sort} ontoggle={toggleSort} />
+				<SortHeader field={f} {label} sort={list.sort} ontoggle={list.toggleSort} />
 			{/each}
 			<Table.Head>Certificate</Table.Head>
 			<Table.Head><span class="sr-only">Actions</span></Table.Head>
@@ -379,11 +369,11 @@
 {#snippet emptyState(bare: boolean)}
 	{#if empty.kind === 'page'}
 		<EmptyState level={2} {bare} title="No sites on this page" description="This page is past the last site.">
-			{#snippet actions()}<Button variant="outline" onclick={() => go({ page: null })}>Back to first page</Button>{/snippet}
+			{#snippet actions()}<Button variant="outline" onclick={() => list.go({ page: null })}>Back to first page</Button>{/snippet}
 		</EmptyState>
 	{:else if empty.kind === 'filtered'}
 		<EmptyState level={2} {bare} title="No sites match" description={empty.description}>
-			{#snippet actions()}<Button variant="outline" onclick={() => { q = ''; go({ q: null, status: null }); }}>Clear filters</Button>{/snippet}
+			{#snippet actions()}<Button variant="outline" onclick={() => { q = ''; list.go({ q: null, status: null }); }}>Clear filters</Button>{/snippet}
 		</EmptyState>
 	{:else}
 		<EmptyState level={2} {bare} title="No sites yet" description="Add a site to serve it with nginx, PHP and HTTPS." hint="meow site add example.com">
@@ -465,7 +455,7 @@
 		</div>
 	{/if}
 	{#if data.meta.total_pages > 1}
-		<Pager meta={data.meta} noun="site" ongo={go} />
+		<Pager meta={data.meta} noun="site" ongo={list.go} />
 	{:else}
 		<p class="pt-3 text-xs text-muted-foreground">{data.meta.total} {data.meta.total === 1 ? 'site' : 'sites'}</p>
 	{/if}
@@ -474,7 +464,7 @@
 <DeleteSiteDialog bind:site={toDelete} ondone={async () => {
 	await invalidateAll();
 	const current = Number(page.url.searchParams.get('page')) || 1;
-	if (current > data.meta.page) go({ page: data.meta.page === 1 ? null : String(data.meta.page) });
+	if (current > data.meta.page) list.go({ page: data.meta.page === 1 ? null : String(data.meta.page) });
 }} />
 
 <Modal bind:open={createOpen} title="Add site" busy={pBusy || $submitting}>

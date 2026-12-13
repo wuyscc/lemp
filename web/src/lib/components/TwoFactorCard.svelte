@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -19,7 +20,6 @@
 
 	let { status }: { status: TotpStatus } = $props();
 
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	let codes = $state<string[] | null>(null);
 
 	// ---- setup ----

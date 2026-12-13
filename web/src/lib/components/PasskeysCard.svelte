@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn } from '#lib/table-classes.js';
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { Fingerprint, KeyRound, Trash2 } from '@lucide/svelte';
@@ -15,7 +16,6 @@
 
 	let { passkeys = [] }: { passkeys: Passkey[] } = $props();
 
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 
 	let supported = $state(false);
 	onMount(() => {

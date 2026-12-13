@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { td } from '#lib/table-classes.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { Activity, Bell, Clock } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
@@ -9,7 +10,6 @@
 	import { MONITOR_STATUS_DOT } from '#lib/status.js';
 
 	let { status: st, interval }: { status: MonitoringStatus; interval?: number } = $props();
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const failing = $derived(st.checks.filter((c) => c.status === 'failing').length);
 	const helperDown = $derived(st.checks.some((c) => c.kind === 'helper' && c.status === 'failing'));

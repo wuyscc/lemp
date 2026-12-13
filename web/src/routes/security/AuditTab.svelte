@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -22,7 +23,6 @@
 	} = $props();
 
 	const fields = ['q', 'user', 'method', 'status', 'from', 'to'] as const;
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 	const filtered = $derived(fields.some((key) => params.has(key)));
 	let { q, user, method, status, from, to } = $derived({
 		q: params.get('q') ?? '',

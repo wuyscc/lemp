@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn, td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -30,8 +31,6 @@
 
 	let { targets, rules }: { targets: BackupTarget[]; rules: BackupRules } = $props();
 
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	let open = $state(false);
 	let editing = $state<BackupTarget | null>(null);

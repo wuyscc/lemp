@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn, td } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { invalidateAll } from '$app/navigation';
@@ -13,8 +14,6 @@
 
 	let { bans }: { bans: IpBan[] } = $props();
 
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	let toUnban = $state<IpBan | null>(null);
 	let busy = $state(false);

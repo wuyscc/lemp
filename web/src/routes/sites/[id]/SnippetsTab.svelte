@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { onMount } from 'svelte';
 	import { Eye, Power, PowerOff, RotateCcw, Save } from '@lucide/svelte';
@@ -23,7 +24,6 @@
 
 	let { site }: { site: Site } = $props();
 
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 
 	let data = $state<SiteSnippets | null>(null);
 	let loadError = $state('');

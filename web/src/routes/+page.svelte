@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { td } from '#lib/table-classes.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { onMount } from 'svelte';
 	import { Code, Database, Server, Cpu, MemoryStick, HardDrive, Activity, Clock, ChevronDown, PackageCheck } from '@lucide/svelte';
@@ -79,7 +80,6 @@
 	const memPct = $derived(metrics?.mem ? pct(metrics.mem.used, metrics.mem.total) : undefined);
 	const diskPct = $derived(metrics?.disk ? pct(metrics.disk.used, metrics.disk.total) : undefined);
 	const fmt = (n: number | null | undefined) => (n == null ? undefined : n.toFixed(0));
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const busy = new Set<keyof typeof dashboardData>();
 

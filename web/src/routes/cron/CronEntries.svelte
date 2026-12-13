@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn, td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -36,8 +37,6 @@
 	// svelte-ignore state_referenced_locally
 	const cronRules = data.rules!.cron;
 	const schema = cronSchema(cronRules);
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	function pick(v: string) {
 		const u = new URL(page.url.href);

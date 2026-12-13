@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { td } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
@@ -83,7 +84,6 @@
 		toDelete = null;
 		await invalidate('app:database-registry');
 	}
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const found = $derived(
 		(live?.databases ?? [])

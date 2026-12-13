@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn, td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { onMount } from 'svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -40,8 +41,6 @@
 	const path = selectedPath;
 	const formId = $props.id();
 
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	let listing = $state<FileListing | null>(null);
 	let loading = $state(false);

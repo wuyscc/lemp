@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn, td } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { untrack } from 'svelte';
@@ -41,8 +42,6 @@
 		createOpen = $bindable()
 	}: { rows: DBUser[]; options: Database[]; info: DbServer; live: DbLive | null; sort: string; ontoggle: (f: string) => void; createOpen: boolean } = $props();
 
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 
 	// A generated password is held here only until its dialog closes.
 	let secret = $state<{ user: string; password: string } | null>(null);

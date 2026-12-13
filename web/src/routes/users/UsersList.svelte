@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { btn, td } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { untrack } from 'svelte';
@@ -40,8 +41,6 @@
 
 	let { users, me }: { users: ManagedUser[]; me: User | null } = $props();
 
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
 	const refresh = () => invalidate('app:users');
 	const canManage = $derived(can(me, 'admin'));
 

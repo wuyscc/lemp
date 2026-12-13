@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { btn, td } from '#lib/table-classes.js';
+	import { listQuery } from '#lib/list-query.svelte.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import { untrack } from 'svelte';
@@ -36,7 +38,7 @@
 	const issueSch = issueSchema(siteRules);
 	const uploadSch = uploadSchema(siteRules);
 	const params = $derived(page.url.searchParams);
-	const sort = $derived(params.get('sort') ?? 'not_after');
+	const list = listQuery('not_after');
 	let q = $derived(page.url.searchParams.get('q') ?? '');
 	let issueOpen = $state(false);
 	let uploadOpen = $state(false);
@@ -44,19 +46,6 @@
 	let skippedNotice = $state('');
 	let uploadError = $state('');
 
-	function go(changes: Record<string, string | null>) {
-		const u = new URL(page.url.href);
-		for (const [k, v] of Object.entries(changes)) {
-			if (v) u.searchParams.set(k, v);
-			else u.searchParams.delete(k);
-		}
-		if (!('page' in changes)) u.searchParams.delete('page');
-		goto(u);
-	}
-	const toggleSort = (f: string) => go({ sort: sort === f ? `-${f}` : f === 'not_after' && sort === `-${f}` ? null : f });
-
-	const btn = 'text-[11px] tracking-[0.14em] uppercase';
-	const td = 'max-md:block max-md:px-0 max-md:py-0.5 max-md:wrap-anywhere';
 
 	const issue = superForm(defaults({ domain: '', email: '' }, zod4(issueSch)), {
 		SPA: true,
@@ -197,7 +186,7 @@
 	class="flex flex-wrap items-end gap-3 pb-4"
 	onsubmit={(e) => {
 		e.preventDefault();
-		go({ q: q.trim() || null });
+		list.go({ q: q.trim() || null });
 	}}
 >
 	<div class="grid min-w-48 flex-1 gap-1.5 sm:max-w-sm">
@@ -206,7 +195,7 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
-		<NativeSelect id="status" class="w-36" value={params.get('status') ?? ''} onchange={(e) => go({ status: e.currentTarget.value || null })}>
+		<NativeSelect id="status" class="w-36" value={params.get('status') ?? ''} onchange={(e) => list.go({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="valid">Valid</option>
 			<option value="expiring">Expiring</option>
@@ -215,7 +204,7 @@
 	</div>
 	<div class="grid gap-1.5">
 		<label for="source" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Source</label>
-		<NativeSelect id="source" class="w-40" value={params.get('source') ?? ''} onchange={(e) => go({ source: e.currentTarget.value || null })}>
+		<NativeSelect id="source" class="w-40" value={params.get('source') ?? ''} onchange={(e) => list.go({ source: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="acme">Let's Encrypt</option>
 			<option value="custom">Uploaded</option>
@@ -227,7 +216,7 @@
 {#if data.certs.length === 0}
 	{#if data.meta.total > 0}
 		<EmptyState title="No certificates on this page" description="This page is past the last certificate.">
-			{#snippet actions()}<Button variant="outline" onclick={() => go({ page: null })}>Back to first page</Button>{/snippet}
+			{#snippet actions()}<Button variant="outline" onclick={() => list.go({ page: null })}>Back to first page</Button>{/snippet}
 		</EmptyState>
 	{:else if params.get('q') || params.get('status') || params.get('source')}
 		<EmptyState title="No certificates match" description="No certificate matches these filters. Widen or clear them to see more." />
@@ -241,10 +230,10 @@
 		<Table.Root class="max-md:block">
 			<Table.Header class="max-md:sr-only">
 				<Table.Row>
-					<SortHeader field="domain" label="Domain" {sort} ontoggle={toggleSort} />
-					<SortHeader field="status" label="Status" {sort} ontoggle={toggleSort} />
-					<SortHeader field="not_after" label="Days left" {sort} ontoggle={toggleSort} />
-					<SortHeader field="source" label="Source" {sort} ontoggle={toggleSort} />
+					<SortHeader field="domain" label="Domain" sort={list.sort} ontoggle={list.toggleSort} />
+					<SortHeader field="status" label="Status" sort={list.sort} ontoggle={list.toggleSort} />
+					<SortHeader field="not_after" label="Days left" sort={list.sort} ontoggle={list.toggleSort} />
+					<SortHeader field="source" label="Source" sort={list.sort} ontoggle={list.toggleSort} />
 					<Table.Head>Issued</Table.Head>
 					<Table.Head>Expires</Table.Head>
 					<Table.Head><span class="sr-only">Actions</span></Table.Head>
@@ -286,7 +275,7 @@
 			</Table.Body>
 		</Table.Root>
 	</div>
-	<Pager meta={data.meta} noun="certificate" ongo={go} />
+	<Pager meta={data.meta} noun="certificate" ongo={list.go} />
 {/if}
 
 <Modal bind:open={issueOpen} title="Issue Let's Encrypt certificate">

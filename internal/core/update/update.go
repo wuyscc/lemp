@@ -195,18 +195,6 @@ func resolveReleaseTarget(binDir, edition, arch, baseURL, ref string) (releaseTa
 	}, nil
 }
 
-func (u *Updater) drySkip(what string) bool {
-	uOut := defaultUI(u.UI, u.DryRun)
-	if uOut.DrySkip(what) {
-		return true
-	}
-	if u.DryRun {
-		uOut.Info("[dry-run] %s", what)
-		return true
-	}
-	return false
-}
-
 // Check fetches <asset>.sha256 and reports whether an update is available.
 func (u *Updater) Check(ctx context.Context) (CheckResult, error) {
 	if u.File != "" {
@@ -273,6 +261,7 @@ func (u *Updater) check(ctx context.Context) (assessedRelease, error) {
 
 // Run checks for an update and, unless checkOnly or DryRun is set or the user
 // declines, downloads, verifies, extracts, and atomically installs it.
+// planUpdate decides each step; Run does the I/O and prints the plan.
 func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	uOut := defaultUI(u.UI, u.DryRun)
 	if u.File == "" {
@@ -280,21 +269,19 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	} else {
 		uOut.Info("Verifying local meow release")
 	}
-	readOnly := checkOnly || u.DryRun || uOut.DryRun()
-	ctx, installation, err := u.openReleaseInstallation(ctx, uOut, readOnly)
+	in := planInput{local: u.File != "", checkOnly: checkOnly, dryRun: u.DryRun || uOut.DryRun()}
+	ctx, installation, err := u.openReleaseInstallation(ctx, uOut, in.checkOnly || in.dryRun)
 	if err != nil {
 		return err
 	}
 	defer installation.close()
-	if asset := installation.pendingAsset(); asset != "" && u.File == "" {
-		uOut.Info("Pending release installation: %s", asset)
-		if checkOnly {
-			uOut.Info("Run 'meow update' to finish it.")
-			return nil
-		}
-		if u.drySkip("would finish the pending release installation") {
-			return nil
-		}
+	in.pending = installation.pendingAsset()
+	plan := planUpdate(in)
+	printPlan(uOut, plan)
+	switch plan.step {
+	case stepDone:
+		return nil
+	case stepResume:
 		return installation.resume(ctx)
 	}
 
@@ -311,49 +298,19 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	if err != nil {
 		return fmt.Errorf("release check: %w", err)
 	}
-	if !readOnly {
-		if resumed, err := installation.resumeChecked(ctx, res.release); resumed {
+	if plan.step == stepResumeChecked {
+		_, err := installation.resumeChecked(ctx, res.release)
+		return err
+	}
+	in.release = &res.CheckResult
+	if !res.UpdateAvailable {
+		if in.needsHostState, err = installation.needsHostState(); err != nil {
 			return err
 		}
 	}
-	switch {
-	case !res.UpdateAvailable:
-		needsState, err := installation.needsHostState()
-		if err != nil {
-			return err
-		}
-		if u.CurrentVersion != "" {
-			uOut.OK("meow-lemp is up to date (%s)", u.CurrentVersion)
-		} else {
-			uOut.OK("meow-lemp is up to date")
-		}
-		if !needsState {
-			return nil
-		}
-		uOut.Info("Shared state setup is pending")
-	case res.RemoteVersion != "" && res.CurrentVersion != "":
-		uOut.Info("Update available: %s (%s -> %s)", res.Asset, res.CurrentVersion, res.RemoteVersion)
-	case res.RemoteVersion != "":
-		uOut.Info("Update available: %s (%s)", res.Asset, res.RemoteVersion)
-	case res.CurrentVersion != "":
-		uOut.Info("Update available: %s (current: %s)", res.Asset, res.CurrentVersion)
-	default:
-		uOut.Info("Update available: %s", res.Asset)
-	}
-
-	if checkOnly {
-		if u.File == "" {
-			uOut.Info("Run 'meow update' to install it.")
-		} else {
-			uOut.Info("Run 'meow update --file' with this archive to install it.")
-		}
-		return nil
-	}
-	preview := fmt.Sprintf("would download and install %s from %s", res.Asset, res.ReleaseURL)
-	if u.File != "" {
-		preview = fmt.Sprintf("would install verified local release %s", res.Asset)
-	}
-	if u.drySkip(preview) {
+	plan = planUpdate(in)
+	printPlan(uOut, plan)
+	if plan.step != stepInstall {
 		return nil
 	}
 
@@ -375,6 +332,16 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		defer rel.Cleanup()
 	}
 	return installation.install(ctx, res.Edition, res.release, rel.Dir, u.File != "")
+}
+
+func printPlan(uOut *ui.UI, plan updatePlan) {
+	for _, l := range plan.lines {
+		if l.ok {
+			uOut.OK("%s", l.text)
+		} else {
+			uOut.Info("%s", l.text)
+		}
+	}
 }
 
 func (u *Updater) askUpdate(uOut *ui.UI) (bool, error) {

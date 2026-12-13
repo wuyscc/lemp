@@ -56,20 +56,47 @@ func (s *Server) dbNetworkInfo(ctx context.Context) (rpc.DBNetworkInfo, error) {
 	}
 	info := rpc.DBNetworkInfo{Engine: s.cfg.DB.Engine, File: s.cfg.DBNetworkFile, Setting: string(setting)}
 	if n, err := s.dbServer().Network(ctx); err == nil {
-		info.Live = &rpc.DBNetworkLive{BindAddress: n.BindAddress, Port: n.Port, SkipNetworking: n.SkipNetworking,
-			XPlugin: n.XPlugin, XBindAddress: n.XBindAddress, XPort: n.XPort, Public: n.Public()}
+		info.Live = liveOf(n)
 	} else if ctx.Err() != nil {
 		return rpc.DBNetworkInfo{}, errf(rpc.CodeTimeout, "db client: "+ctx.Err().Error())
 	}
-	port := 3306
-	if info.Live != nil && info.Live.Port > 0 {
-		port = info.Live.Port
-	}
-	info.Firewall, err = s.dbFirewallHint(ctx, port)
+	fw, err := s.dbFirewallHint(ctx, portOf(info.Live))
 	if err != nil {
 		return rpc.DBNetworkInfo{}, err
 	}
+	info.Firewall = &fw
 	return info, nil
+}
+
+// dbNetworkApplied is the state after a change that took: the server
+// already reported the asked bind address, so a failing read here (the
+// firewall probe, a slow client near the deadline) leaves that part unknown
+// instead of turning the change into an error.
+func (s *Server) dbNetworkApplied(ctx context.Context, remote bool) rpc.DBNetworkInfo {
+	setting := db.NetworkLocal
+	if remote {
+		setting = db.NetworkRemote
+	}
+	info := rpc.DBNetworkInfo{Engine: s.cfg.DB.Engine, File: s.cfg.DBNetworkFile, Setting: string(setting)}
+	if n, err := s.dbServer().Network(ctx); err == nil {
+		info.Live = liveOf(n)
+	}
+	if fw, err := s.dbFirewallHint(ctx, portOf(info.Live)); err == nil {
+		info.Firewall = &fw
+	}
+	return info
+}
+
+func liveOf(n db.NetworkStatus) *rpc.DBNetworkLive {
+	return &rpc.DBNetworkLive{BindAddress: n.BindAddress, Port: n.Port, SkipNetworking: n.SkipNetworking,
+		XPlugin: n.XPlugin, XBindAddress: n.XBindAddress, XPort: n.XPort, Public: n.Public()}
+}
+
+func portOf(l *rpc.DBNetworkLive) int {
+	if l != nil && l.Port > 0 {
+		return l.Port
+	}
+	return 3306
 }
 
 // dbFirewallHint reuses the Security page's ufw and firewalld probes.
@@ -147,5 +174,5 @@ func (s *Server) dbNetworkSet(ctx context.Context, raw json.RawMessage) (any, er
 		}
 		return nil, errf(rpc.CodeIO, err.Error())
 	}
-	return s.dbNetworkInfo(ctx)
+	return s.dbNetworkApplied(ctx, *a.Remote), nil
 }

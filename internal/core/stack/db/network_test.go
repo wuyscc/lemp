@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
@@ -202,10 +203,23 @@ func TestApplyNetworkRollsBackWhenTheServerDoesNotTakeIt(t *testing.T) {
 			live := "10.0.0.5"
 			r := &netRunner{bind: func() string { return live }, xActive: func() bool { return tc.x }}
 			n := 0
+			var rollbackDeadline time.Time
 			srv := Server{Engine: "mysql", Runner: r}
-			err := srv.ApplyNetwork(context.Background(), NetworkChange{
+			ctx, cancel := context.WithCancel(context.Background())
+			err := srv.ApplyNetwork(ctx, NetworkChange{
 				Path: p, Remote: true, Txn: txn.New(r, nil, nil, nil),
-				Restart: func(context.Context) error { n++; return tc.restart(p, &live, n) },
+				Restart: func(rctx context.Context) error {
+					n++
+					if n == 2 {
+						if rctx.Err() != nil {
+							t.Error("the rollback restart got a cancelled context")
+						}
+						rollbackDeadline, _ = rctx.Deadline()
+					} else {
+						cancel() // the request goes away after the first restart
+					}
+					return tc.restart(p, &live, n)
+				},
 			})
 			if !NetworkNotTaken(err) {
 				t.Fatalf("err = %v", err)
@@ -216,6 +230,12 @@ func TestApplyNetworkRollsBackWhenTheServerDoesNotTakeIt(t *testing.T) {
 			b, _ := os.ReadFile(p)
 			if string(b) != old {
 				t.Fatalf("file not restored:\n%s", b)
+			}
+			if st, err := os.Stat(p); err != nil || st.Mode().Perm() != 0o640 {
+				t.Fatalf("restored file mode %v (%v), want 0640", st.Mode().Perm(), err)
+			}
+			if rollbackDeadline.IsZero() || time.Until(rollbackDeadline) > RollbackRestartTimeout {
+				t.Fatalf("rollback restart is unbounded (deadline %v)", rollbackDeadline)
 			}
 			if !strings.Contains(err.Error(), "previous setting was restored") {
 				t.Fatalf("message: %v", err)

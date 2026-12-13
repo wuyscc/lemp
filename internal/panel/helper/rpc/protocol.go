@@ -314,8 +314,9 @@ type DBNetworkInfo struct {
 	File    string `json:"file"`
 	Setting string `json:"setting"`
 	// Live is nil when the server could not be asked (it is down).
-	Live     *DBNetworkLive `json:"live,omitempty"`
-	Firewall DBFirewallHint `json:"firewall"`
+	Live *DBNetworkLive `json:"live,omitempty"`
+	// Firewall is nil when it could not be checked.
+	Firewall *DBFirewallHint `json:"firewall,omitempty"`
 }
 
 // DBNetworkLive is what the running server reports.

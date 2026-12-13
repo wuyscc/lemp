@@ -4762,6 +4762,29 @@
      },
      "403": {
       "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "description": "busy (another change holds the configuration lock; the message names the holder), db_network_edited (the option file was edited by hand and is left alone) or db_not_installed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorEnvelope"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "db_network_not_taken (the server did not take the setting; the previous setting was restored and the server restarted with it), or the helper is unavailable or failed",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorEnvelope"
+        }
+       }
+      }
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
      }
     }
    }
@@ -10866,7 +10889,7 @@
         "type": "null"
        }
       ],
-      "description": "Remote access state; null when no database server is installed or the helper could not say"
+      "description": "Remote access state; null when no database server is installed (engine empty) or, with an engine, when the helper could not read it"
      }
     }
    },
@@ -13004,8 +13027,11 @@
       "description": "The panel's network option file"
      },
      "firewall": {
-      "type": "object",
-      "description": "Best-effort look at ufw and firewalld (nftables rules are not read)",
+      "type": [
+       "object",
+       "null"
+      ],
+      "description": "Best-effort look at ufw and firewalld (nftables, raw iptables rules and cloud security groups are not read); null when it could not be checked",
       "properties": {
        "active": {
         "type": "boolean"

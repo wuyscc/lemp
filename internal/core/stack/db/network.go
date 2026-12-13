@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"meow/internal/core/sys"
 )
@@ -226,6 +227,9 @@ func NetworkNotTaken(err error) bool {
 	return errors.As(err, &nt)
 }
 
+// RollbackRestartTimeout bounds the restart with the restored file.
+const RollbackRestartTimeout = 120 * time.Second
+
 // NetworkChange writes the option file and restarts the server with the
 // tuning file's snapshot and rollback pattern.
 type NetworkChange struct {
@@ -273,7 +277,12 @@ func (s Server) ApplyNetwork(ctx context.Context, c NetworkChange) error {
 		}
 	}
 	nt.Rollback = c.Txn.Rollback()
-	if err := c.Restart(context.WithoutCancel(ctx)); err != nil {
+	// The rollback restart outlives a cancelled request, but within a bound:
+	// a server that hangs on start must not hold the config lock (and the
+	// helper's mutex) forever.
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RollbackRestartTimeout)
+	defer cancel()
+	if err := c.Restart(rctx); err != nil {
 		nt.Rollback = errors.Join(nt.Rollback, fmt.Errorf("restart: %w", err))
 	}
 	return nt

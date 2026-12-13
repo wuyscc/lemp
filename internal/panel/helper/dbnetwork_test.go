@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -239,5 +240,37 @@ func TestConfigForSetsTheNetworkFile(t *testing.T) {
 	}
 	if got := ConfigFor(&state.Env{Family: "debian"}).DBNetworkFile; got != "" {
 		t.Fatalf("no engine: %q", got)
+	}
+}
+
+func TestDBNetworkSetSucceedsWhenTheStateReadAfterwardFails(t *testing.T) {
+	h := newNetHelper(t, nil, "")
+	prev := h.fx.on
+	queries := 0
+	h.fx.on = func(c call) ([]byte, error, bool) {
+		if c[0] == "mariadb" {
+			queries++
+			if queries > 1 { // the check after the restart passed; the read for the reply fails
+				return []byte("ERROR 2013 (HY000)"), errors.New("exit status 1"), true
+			}
+		}
+		return prev(c)
+	}
+	info := netInfo(t, do(h.s, rpc.ActionDBNetworkSet, map[string]any{"remote": true}))
+	if info.Setting != "remote" || info.Live != nil || h.restarts != 1 {
+		t.Fatalf("%+v restarts=%d", info, h.restarts)
+	}
+	if b, _ := os.ReadFile(h.path); bindIn(h.path) != "0.0.0.0" {
+		t.Fatalf("file:\n%s", b)
+	}
+}
+
+func TestDBNetworkAppliedLeavesUnreadablePartsUnknown(t *testing.T) {
+	h := newNetHelper(t, nil, "Status: active\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the firewall probe now fails (the fake client ignores ctx)
+	info := h.s.dbNetworkApplied(ctx, false)
+	if info.Setting != "local" || info.Firewall != nil {
+		t.Fatalf("%+v", info)
 	}
 }

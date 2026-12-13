@@ -17,16 +17,16 @@ import (
 // panel's file shows Enabled false and ListeningPublic true: nothing is
 // changed on update, the page warns instead.
 type remoteAccess struct {
-	Enabled         bool               `json:"enabled"`
-	BindAddress     string             `json:"bind_address"`
-	Port            int                `json:"port"`
-	ListeningPublic bool               `json:"listening_public"`
-	Setting         string             `json:"setting"`          // unset | local | remote | custom
-	ServerReachable bool               `json:"server_reachable"` // false: the server could not be asked
-	XPlugin         bool               `json:"x_plugin"`         // MySQL X Protocol listening (port XPort)
-	XPort           int                `json:"x_port,omitempty"`
-	File            string             `json:"file"`
-	Firewall        rpc.DBFirewallHint `json:"firewall"`
+	Enabled         bool                `json:"enabled"`
+	BindAddress     string              `json:"bind_address"`
+	Port            int                 `json:"port"`
+	ListeningPublic bool                `json:"listening_public"`
+	Setting         string              `json:"setting"`          // unset | local | remote | custom
+	ServerReachable bool                `json:"server_reachable"` // false: the server could not be asked
+	XPlugin         bool                `json:"x_plugin"`         // MySQL X Protocol listening (port XPort)
+	XPort           int                 `json:"x_port,omitempty"`
+	File            string              `json:"file"`
+	Firewall        *rpc.DBFirewallHint `json:"firewall"` // null: could not be checked
 }
 
 func remoteAccessOf(info rpc.DBNetworkInfo) *remoteAccess {

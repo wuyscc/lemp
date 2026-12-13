@@ -94,6 +94,9 @@ func (s *Service) completeMFA(mfaToken, ip string, verify func(u *User, now int6
 	if _, err := tx.Exec(`DELETE FROM login_failures WHERE key = ?`, key); err != nil {
 		return "", nil, err
 	}
+	if err := s.clearIPFailures(tx, ip); err != nil {
+		return "", nil, err
+	}
 	tok, err := newSession(tx, u.ID, ip, now, "")
 	if err != nil {
 		return "", nil, err

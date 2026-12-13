@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -240,6 +242,30 @@ func (s *security) revokeSession(c fiber.Ctx) error {
 	} else if err != nil {
 		return err
 	}
+	return api.OK(c, fiber.Map{})
+}
+
+// ---- login bans ----
+
+func (s *security) listBans(c fiber.Ctx) error {
+	l, err := s.a.ListIPBans()
+	if err != nil {
+		return err
+	}
+	return api.OK(c, l)
+}
+
+func (s *security) unban(c fiber.Ctx) error {
+	ip, err := url.PathUnescape(c.Params("ip"))
+	if err != nil || net.ParseIP(ip) == nil {
+		return api.Err(fiber.StatusNotFound, "not_found", "ban not found")
+	}
+	if err := s.a.Unban(ip); errors.Is(err, auth.ErrNotFound) {
+		return api.Err(fiber.StatusNotFound, "not_found", "ban not found")
+	} else if err != nil {
+		return err
+	}
+	auditActor(c, nil, "unbanned "+ip)
 	return api.OK(c, fiber.Map{})
 }
 

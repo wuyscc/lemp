@@ -136,7 +136,7 @@
      "auth"
     ],
     "summary": "Log in with username and password",
-    "description": "Always needs the X-Requested-With header, even when called with a bearer token. Five failed attempts lock the IP+user pair for 15 minutes (429 `locked`).",
+    "description": "Always needs the X-Requested-With header, even when called with a bearer token. Five failed attempts lock the IP+user pair for 15 minutes (429 `locked`). A banned client IP gets 429 `ip_banned` before any credential is checked.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeaderRequired"
@@ -197,7 +197,7 @@
      "auth"
     ],
     "summary": "Complete a login that needs a second factor",
-    "description": "Send exactly one of code (TOTP) or recovery_code. 401 codes: invalid_mfa_token (login expired, start over), invalid_code.",
+    "description": "Send exactly one of code (TOTP) or recovery_code. 401 codes: invalid_mfa_token (login expired, start over), invalid_code. A banned client IP gets 429 `ip_banned` before any credential is checked.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeaderRequired"
@@ -258,7 +258,7 @@
      "auth"
     ],
     "summary": "Begin passkey login",
-    "description": "Starts a WebAuthn assertion challenge for an active mfa_token.",
+    "description": "Starts a WebAuthn assertion challenge for an active mfa_token. A banned client IP gets 429 `ip_banned` before any credential is checked.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeaderRequired"
@@ -316,6 +316,9 @@
      },
      "422": {
       "$ref": "#/components/responses/Unprocessable"
+     },
+     "429": {
+      "$ref": "#/components/responses/TooMany"
      }
     },
     "security": []
@@ -327,7 +330,7 @@
      "auth"
     ],
     "summary": "Complete passkey login",
-    "description": "Verifies the WebAuthn assertion and sets the session cookie.",
+    "description": "Verifies the WebAuthn assertion and sets the session cookie. A banned client IP gets 429 `ip_banned` before any credential is checked.",
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeaderRequired"
@@ -8505,6 +8508,105 @@
      }
     }
    }
+  },
+  "/security/bans": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "List active login bans (admin, session only)",
+    "description": "Ten failed logins from one IP within 15 minutes, across all usernames, ban that IP from the login routes for an hour, doubling per repeat strike up to 24 hours. An IP with a live session is never banned.",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "array",
+             "items": {
+              "$ref": "#/components/schemas/IPBan"
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
+  "/security/bans/{ip}": {
+   "delete": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Lift a login ban (admin, session only)",
+    "description": "Removes the ban and forgets the IP's strikes and failed attempts.",
+    "parameters": [
+     {
+      "name": "ip",
+      "in": "path",
+      "required": true,
+      "description": "Banned IP address (URL-encoded for IPv6)",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/CsrfHeader"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     }
+    }
+   }
   }
  },
  "components": {
@@ -8622,7 +8724,7 @@
     }
    },
    "TooMany": {
-    "description": "Rate limited (locked, acme_failed)",
+    "description": "Rate limited (locked, ip_banned, acme_failed)",
     "content": {
      "application/json": {
       "schema": {
@@ -12149,6 +12251,33 @@
       "items": {
        "type": "string"
       }
+     }
+    }
+   },
+   "IPBan": {
+    "type": "object",
+    "properties": {
+     "ip": {
+      "type": "string",
+      "example": "203.0.113.7"
+     },
+     "until": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the ban ends"
+     },
+     "reason": {
+      "type": "string",
+      "example": "too many failed logins"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When this ban started"
+     },
+     "strikes": {
+      "type": "integer",
+      "description": "Bans in a row; each doubles the length, from 1 hour up to 24 hours"
      }
     }
    }

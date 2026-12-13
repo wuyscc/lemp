@@ -183,9 +183,14 @@ func (s *Service) locked(key string, now int64) bool {
 	return locked > now
 }
 
-// fail counts a failed attempt for key and locks it after maxFailures.
-// A lock that has expired restarts the count.
+// fail counts a failed attempt for key ("ip|username") and locks it after maxFailures.
+// A lock that has expired restarts the count. The attempt also counts towards
+// the key's IP login ban (failIP).
 func (s *Service) fail(key string, now int64) error {
+	ip, _, _ := strings.Cut(key, "|") // an IP never contains '|'
+	if err := s.failIP(ip, now); err != nil {
+		return err
+	}
 	_, err := s.db.Exec(`INSERT INTO login_failures (key, count, locked_until) VALUES (?, 1, 0)
 		ON CONFLICT(key) DO UPDATE SET
 			count = CASE WHEN locked_until > 0 THEN 1 ELSE count + 1 END,
@@ -271,6 +276,7 @@ func (s *Service) Authenticate(username, ip, pw string) (LoginResult, error) {
 		}, nil
 	}
 	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
+	s.clearIPFailures(s.db, ip)
 	tok, err := newSession(s.db, u.ID, ip, now, hash)
 	if err != nil {
 		return LoginResult{}, err
@@ -290,6 +296,7 @@ func (s *Service) Login(username, ip, pw string) (string, *User, error) {
 		return "", u, ErrMFARequired
 	}
 	s.db.Exec(`DELETE FROM login_failures WHERE key = ?`, key)
+	s.clearIPFailures(s.db, ip)
 	tok, err := newSession(s.db, u.ID, ip, now, hash)
 	if err != nil {
 		return "", nil, err

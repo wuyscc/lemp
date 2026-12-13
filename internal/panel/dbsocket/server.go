@@ -25,7 +25,8 @@ var panelTables = map[string]bool{
 	"api_tokens": true, "audit_log": true, "monitoring_settings": true,
 	"check_state": true, "incidents": true, "notification_channels": true,
 	"passkeys": true, "webauthn_challenges": true, "site_https_setup": true,
-	"site_creations": true, "app_site_creations": true,
+	"site_creations": true, "app_site_creations": true, "ip_failures": true,
+	"ip_bans": true,
 }
 
 func authorize(transaction bool, action sqlite.AuthorizerActionCode, name, detail, schema, source string) sqlite.AuthorizerReturnCode {

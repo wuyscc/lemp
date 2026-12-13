@@ -58,6 +58,9 @@ export type FirewallBackend = {
 };
 export type Firewall = { backends: FirewallBackend[] };
 
+/** An active panel login ban (too many failed logins from one IP). */
+export type IpBan = { ip: string; until: string; reason: string; created_at: string; strikes: number };
+
 export const PER_PAGE = 20;
 
 export const SCOPE_LABEL: Record<ApiToken['scope'], string> = { read: 'Read only', write: 'Read and write' };
@@ -89,6 +92,9 @@ export const createToken = (body: unknown, f: typeof fetch = fetch) => api<Creat
 export const revokeToken = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `security/tokens/${id}`, undefined, f);
 export const listSessions = (f: typeof fetch = fetch) => api<SessionInfo[]>('GET', 'security/sessions', undefined, f);
 export const revokeSession = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `security/sessions/${id}`, undefined, f);
+export const listBans = (f: typeof fetch = fetch) => api<IpBan[]>('GET', 'security/bans', undefined, f);
+export const unbanIp = (ip: string, f: typeof fetch = fetch) =>
+	api<void>('DELETE', `security/bans/${encodeURIComponent(ip)}`, undefined, f);
 export const getFail2ban = (f: typeof fetch = fetch) => api<Fail2ban>('GET', 'security/fail2ban', undefined, f);
 export const getFirewall = (f: typeof fetch = fetch) => api<Firewall>('GET', 'security/firewall', undefined, f);
 

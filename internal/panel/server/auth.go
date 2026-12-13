@@ -141,6 +141,20 @@ func setSessionCookie(c fiber.Ctx, value string, maxAge time.Duration) {
 		HTTPOnly: true, Secure: isHTTPSRequest(c), SameSite: fiber.CookieSameSiteStrictMode})
 }
 
+// ipBanGuard refuses the login routes to a banned client IP before any
+// credential is read or checked.
+func ipBanGuard(a *auth.Service) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if err := a.CheckIPBan(c.IP()); errors.Is(err, auth.ErrIPBanned) {
+			auditActor(c, nil, "ip banned")
+			return api.Err(fiber.StatusTooManyRequests, "ip_banned", "too many failed logins from your address, try again later")
+		} else if err != nil {
+			return err
+		}
+		return c.Next()
+	}
+}
+
 func login(a *auth.Service) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		in, err := api.Bind[loginReq](c)

@@ -10,6 +10,7 @@
 	import OverviewTab from './OverviewTab.svelte';
 	import AuditTab from './AuditTab.svelte';
 	import TokensTab from './TokensTab.svelte';
+	import BansTab from './BansTab.svelte';
 
 	import Fail2banTab from './Fail2banTab.svelte';
 	import FirewallTab from './FirewallTab.svelte';
@@ -17,11 +18,22 @@
 	const loadingLabel: Record<string, string> = {
 		fail2ban: 'Loading fail2ban status',
 		firewall: 'Loading firewall status',
-		tokens: 'Loading API tokens'
+		tokens: 'Loading API tokens',
+		bans: 'Loading login bans'
 	};
 	let { data } = $props();
 	let createTokenOpen = $state(false);
-	const tabs = localTabs(['overview', 'fail2ban', 'firewall', 'audit', 'tokens'] as const, {
+	// Users from before roles existed have none and are admins.
+	const isAdmin = $derived((data.user?.role ?? 'admin') === 'admin');
+	const tabList = $derived([
+		{ value: 'overview', label: 'Overview' },
+		{ value: 'fail2ban', label: 'Fail2ban' },
+		{ value: 'firewall', label: 'Firewall' },
+		{ value: 'audit', label: 'Audit log' },
+		{ value: 'tokens', label: 'API tokens' },
+		...(isAdmin ? [{ value: 'bans', label: 'Login bans' }] : [])
+	]);
+	const tabs = localTabs(['overview', 'fail2ban', 'firewall', 'audit', 'tokens', 'bans'] as const, {
 		audit: ['q', 'user', 'method', 'status', 'from', 'to', 'page']
 	});
 	const security = tabRequest(tabs, 'app:security', () => data.revision,
@@ -30,13 +42,13 @@
 
 <svelte:head><title>Security · meow</title></svelte:head>
 
-<PageHeader title="Security" subtitle="Two-factor sign-in, sessions, fail2ban, firewall, API tokens, and audit history">
+<PageHeader title="Security" subtitle="Two-factor sign-in, sessions, fail2ban, firewall, API tokens, login bans, and audit history">
 	{#if tabs.tab === 'tokens'}
 		<Button onclick={() => (createTokenOpen = true)} class="text-xs"><Plus />Create token</Button>
 	{/if}
 </PageHeader>
 
-<SegTabs manual label="Security" tabs={[{ value: 'overview', label: 'Overview' }, { value: 'fail2ban', label: 'Fail2ban' }, { value: 'firewall', label: 'Firewall' }, { value: 'audit', label: 'Audit log' }, { value: 'tokens', label: 'API tokens' }]} bind:value={() => tabs.tab, (value) => { createTokenOpen = false; tabs.select(value); }}>
+<SegTabs manual label="Security" tabs={tabList} bind:value={() => tabs.tab, (value) => { createTokenOpen = false; tabs.select(value); }}>
 	{#if tabs.tab === 'audit'}
 		<AuditTab source={security.source} params={tabs.params} ongo={tabs.update} />
 	{:else}
@@ -53,6 +65,8 @@
 					<FirewallTab firewall={security.firewall} />
 				{:else if security.tab === 'tokens'}
 					<TokensTab tokens={security.tokens} bind:createOpen={createTokenOpen} />
+				{:else if security.tab === 'bans'}
+					<BansTab bans={security.bans} />
 				{/if}
 			{/snippet}
 		</PageRequest>

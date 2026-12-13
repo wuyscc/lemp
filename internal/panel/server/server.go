@@ -86,10 +86,11 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	})
 	v1 := app.Group("/api/v1", auditLog(db, time.Now), csrfGuard)
 	v1.Get("/health", func(c fiber.Ctx) error { return api.OK(c, fiber.Map{"status": "ok"}) })
-	v1.Post("/auth/login", login(a))
-	v1.Post("/auth/login/2fa", login2fa(a))
-	v1.Post("/auth/login/passkey/begin", loginPasskeyBegin(a))
-	v1.Post("/auth/login/passkey/finish", loginPasskeyFinish(a))
+	banned := ipBanGuard(a)
+	v1.Post("/auth/login", banned, login(a))
+	v1.Post("/auth/login/2fa", banned, login2fa(a))
+	v1.Post("/auth/login/passkey/begin", banned, loginPasskeyBegin(a))
+	v1.Post("/auth/login/passkey/finish", banned, loginPasskeyFinish(a))
 	// Default deny: everything registered below requires a session,
 	// including unknown /api/v1 paths (401 before 404).
 	v1.Use(requireAuth(a))
@@ -118,6 +119,8 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Delete("/security/tokens/:id", sessionOnly, sec.revokeToken)
 	v1.Get("/security/sessions", sessionOnly, sec.listSessions)
 	v1.Delete("/security/sessions/:id", sessionOnly, sec.revokeSession)
+	v1.Get("/security/bans", sessionOnly, requireAdmin, sec.listBans)
+	v1.Delete("/security/bans/:ip", sessionOnly, requireAdmin, sec.unban)
 	records := newSiteRecords(db)
 	d := &dbs{registry: databaseRegistry{db: db, env: e, h: h}, sites: records}
 	st := newSites(db, e, h, &d.registry, records)

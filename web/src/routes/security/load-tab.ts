@@ -4,6 +4,7 @@ import {
 	getFail2ban,
 	getFirewall,
 	listAudit,
+	listBans,
 	listPasskeys,
 	listSessions,
 	listTokens,
@@ -12,6 +13,7 @@ import {
 	type AuditEntry,
 	type Fail2ban,
 	type Firewall,
+	type IpBan,
 	type Passkey,
 	type SessionInfo,
 	type TotpStatus
@@ -24,6 +26,7 @@ const none = {
 	audit: [] as AuditEntry[],
 	meta: { page: 1, per_page: PER_PAGE, total: 0, total_pages: 0 } as Meta,
 	tokens: [] as ApiToken[],
+	bans: [] as IpBan[],
 	totp: { enabled: false, recovery_remaining: 0 } as TotpStatus,
 	passkeys: [] as Passkey[],
 	sessions: [] as SessionInfo[],
@@ -31,7 +34,7 @@ const none = {
 	firewall: null as Firewall | null
 };
 
-export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'firewall' | 'audit' | 'tokens', p: URLSearchParams, fetch = globalThis.fetch) {
+export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'firewall' | 'audit' | 'tokens' | 'bans', p: URLSearchParams, fetch = globalThis.fetch) {
 	if (tab === 'audit') {
 		const qs = new URLSearchParams({ page: p.get('page') ?? '1', per_page: String(PER_PAGE), sort: '-ts' });
 		if (p.get('q')) qs.set('q', p.get('q')!);
@@ -47,6 +50,9 @@ export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'firewall' 
 	}
 	if (tab === 'tokens') {
 		return { ...none, tab, tokens: await listTokens(fetch) };
+	}
+	if (tab === 'bans') {
+		return { ...none, tab, bans: await listBans(fetch) };
 	}
 	const [totp, passkeys, sessions, fail2ban, firewall] = await Promise.all([
 		totpStatus(fetch),

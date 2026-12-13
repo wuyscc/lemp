@@ -114,7 +114,7 @@ func (s *Server) declare() map[string]actionDecl {
 		// and the ownership ledger, each of which is written atomically.
 		rpc.ActionSiteLinkedDatabase: {run: s.siteLinkedDatabase, site: readOnly, mutex: networkOnly},
 		rpc.ActionTimezoneGet:        {run: s.timezoneGet, site: readOnly},
-		rpc.ActionTimezoneSet:        {run: s.timezoneSet, site: hostWide},
+		rpc.ActionTimezoneSet:        {run: s.timezoneSet, site: "changes the host timezone, no one site; its delayed nginx restart unit takes the config lock itself"},
 		rpc.ActionSiteRemove:         {run: s.siteRemove, site: takesSiteLock},
 		rpc.ActionSiteServing:        {run: s.applySiteServing, site: takesSiteLock},
 		rpc.ActionSiteScan:           {run: s.siteScan, site: readOnly},

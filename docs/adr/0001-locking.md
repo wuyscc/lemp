@@ -67,6 +67,10 @@ The deploy hook that certbot runs after a renewal (`/etc/letsencrypt/renewal-hoo
 
 `meow ssl` always rewrites the hook. The panel helper, on a certificate action, writes the hook when it is missing and replaces it only when it is byte-for-byte the legacy unlocked hook (`#!/bin/sh` plus `systemctl reload nginx`), so a hook the admin edited stays as it is.
 
+## The timezone nginx restart
+
+`system.timezone_set` sets the zone, then schedules the nginx restart that makes nginx's logs follow instead of running it inline: the panel is served through nginx, and an inline restart drops the connection carrying the reply. The helper starts a transient timer (`systemd-run --on-active=3s`, unit `meow-nginx-tz-restart-<id>`) and takes no lock itself (rule A). When it fires, the unit runs `flock -w 120 <config lock> systemctl try-restart nginx`. Unlike the certbot hook it never restarts unlocked when the lock stays busy, because a restart into a half-written config stops nginx; the new zone then waits for the next restart. Without `flock` or the lock directory it restarts unlocked. Each save first stops any still-pending timer (`systemctl stop meow-nginx-tz-restart-*.timer`), so quick repeated saves leave one restart.
+
 ## The dpkg lock
 
 The dpkg lock is a leaf that apt and dpkg take themselves. Every `apt-get` call passes `-o DPkg::Lock::Timeout=300`, so it waits up to five minutes for another apt, dpkg or unattended-upgrades run instead of failing at once. dnf already waits for the RPM database lock and needs no option.

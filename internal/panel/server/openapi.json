@@ -8461,7 +8461,7 @@
      "system"
     ],
     "summary": "Change the server timezone (admin, session only)",
-    "description": "Sets the host timezone with timedatectl and restarts nginx if it is running so its logs follow. The zone must be one the server lists.",
+    "description": "Sets the host timezone with timedatectl, then schedules an nginx restart a few seconds after the reply (if nginx is running) so its logs follow; the restart may drop the panel connection briefly. The zone must be one the server lists.",
     "security": [
      {
       "cookieAuth": []
@@ -12587,6 +12587,10 @@
       "items": {
        "type": "string"
       }
+     },
+     "nginx_restarting": {
+      "type": "boolean",
+      "description": "Set after a change: nginx restarts a few seconds later so its logs follow, which may drop the panel connection briefly."
      }
     }
    },

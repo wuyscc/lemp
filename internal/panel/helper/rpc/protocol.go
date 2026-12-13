@@ -282,9 +282,13 @@ type TimezoneArgs struct {
 }
 
 // TimezoneInfo is the server's current zone and every zone name it accepts.
+// After a change, NginxRestarting reports that an nginx restart is scheduled
+// a few seconds later (so its logs follow), which may drop the panel's
+// connection briefly.
 type TimezoneInfo struct {
-	Zone  string   `json:"zone"`
-	Zones []string `json:"zones"`
+	Zone            string   `json:"zone"`
+	Zones           []string `json:"zones"`
+	NginxRestarting bool     `json:"nginx_restarting,omitempty"`
 }
 
 // SiteDatabaseRef names the database and account created with a site

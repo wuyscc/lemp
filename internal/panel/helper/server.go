@@ -48,6 +48,7 @@ type Config struct {
 	WebGID        int           // group of doc root dirs and htpasswd files
 	PHP           []state.PHP   // installed PHP versions and their dirs
 	DB            state.DB      // database server; Engine "" disables db.* actions
+	DBNetworkFile string        // the panel's network option file (db.NetworkFile); "" disables db.network_*
 	CronDir       string        // per-site cron files lemp-<domain> (CronDir); "" disables cron.write
 	LogDir        string        // per-site nginx logs <domain>.{access,error}.log live here
 	Logs          []rpc.LogFile // fixed allowlisted logs (see LogsFor); log.* reads only these and LogDir's site logs
@@ -77,7 +78,7 @@ type Config struct {
 // ConfigFor derives the directory layout and allowlists from env.json.
 // Callers fill AllowedUIDs, WebUID/WebGID and Runner.
 func ConfigFor(e *state.Env) Config {
-	return Config{
+	c := Config{
 		Units:       rpc.Units(e),
 		Roots:       []string{isolation.Home("")},
 		NginxDir:    filepath.Join(e.NginxConfDir, "conf.d"),
@@ -95,6 +96,10 @@ func ConfigFor(e *state.Env) Config {
 		Logs:        LogsFor(e),
 		SELinux:     e.Family == "rhel",
 	}
+	if e.DB.Engine != "" {
+		c.DBNetworkFile = db.NetworkFile(e.Family, e.DB.Engine)
+	}
+	return c
 }
 
 // Fixed by the helper, never taken from env or requests: where certbot and
@@ -192,6 +197,9 @@ func New(cfg Config) (*Server, error) {
 		if err := checkPHPSocket(p); err != nil {
 			return nil, err
 		}
+	}
+	if cfg.DBNetworkFile != "" && !cleanAbs(cfg.DBNetworkFile) {
+		return nil, fmt.Errorf("helper: invalid db network file %q", cfg.DBNetworkFile)
 	}
 	if err := checkDBConfig(cfg.DB); err != nil {
 		return nil, err

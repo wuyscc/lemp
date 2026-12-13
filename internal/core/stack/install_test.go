@@ -218,6 +218,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.26.2\n")}, nil)
 		fake.On("mariadb --version", sys.Result{Stdout: []byte("mariadb from 11.8.2-MariaDB, client 15.2\n")}, nil)
 		fake.On("mariadb -N -e SELECT @@innodb_buffer_pool_size/1048576", sys.Result{Stdout: []byte("704.0000\n")}, nil)
+		fake.On(netQuery, sys.Result{Stdout: []byte("127.0.0.1\t3306\t0\n")}, nil)
 		fake.On("apt-cache policy php8.3-fpm", sys.Result{Stdout: []byte("pkg:\n  Candidate: 1.0\n")}, nil)
 
 		var out bytes.Buffer

@@ -46,6 +46,7 @@ func TestResumeInstallUsesPersistedDatabaseWithoutProvisioning(t *testing.T) {
 	}
 	runner := sys.NewFake()
 	runner.On("mariadb -N -e SELECT @@innodb_buffer_pool_size/1048576", sys.Result{Stdout: []byte("704.0000\n")}, nil)
+	runner.On(netQuery, sys.Result{Stdout: []byte("127.0.0.1\t3306\t0\n")}, nil)
 	stk := New(Options{
 		Root: root, State: store, Runner: runner, NumCPU: func() int { return 2 },
 		UI: ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: runner}),

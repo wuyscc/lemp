@@ -69,6 +69,9 @@ const (
 	backupTimeout
 	// packageCheckTimeout bounds a repository metadata refresh.
 	packageCheckTimeout
+	// dbRestartTimeout bounds a database server restart and, when the
+	// server does not take the change, the rollback restart.
+	dbRestartTimeout
 )
 
 // timeout bounds one request by its action's declaration; an unknown action
@@ -81,10 +84,15 @@ func (s *Server) timeout(action string) time.Duration {
 		return s.cfg.BackupTimeout
 	case packageCheckTimeout:
 		return 4 * time.Minute
+	case dbRestartTimeout:
+		return DBRestartTimeout
 	default:
 		return s.cfg.Timeout
 	}
 }
+
+// DBRestartTimeout is db.network_set's deadline; the panel waits longer.
+const DBRestartTimeout = 150 * time.Second
 
 // declare returns the helper's actions, keyed by wire name.
 func (s *Server) declare() map[string]actionDecl {
@@ -145,6 +153,11 @@ func (s *Server) declare() map[string]actionDecl {
 		rpc.ActionDBGrantRevoke:     {run: s.dbGrantRevoke, site: dbAccount},
 		rpc.ActionDBList:            {run: s.dbList, site: readOnly},
 		rpc.ActionDBAdopt:           {run: s.dbAdopt, site: dbAccount},
+		rpc.ActionDBNetworkGet:      {run: s.dbNetworkGet, site: readOnly},
+		// Restarting the database server can take a while, twice when the
+		// change is rolled back; like tune's database restart it runs under
+		// the configuration lock, which ApplyNetwork takes.
+		rpc.ActionDBNetworkSet: {run: s.dbNetworkSet, site: "changes the database server's host-wide network config, no one site; ApplyNetwork takes the config lock around the write and restart", timeout: dbRestartTimeout},
 
 		rpc.ActionCertIssue:  {run: s.certIssue, site: takesSiteLock, timeout: acmeTimeout},
 		rpc.ActionCertRenew:  {run: s.certRenew, site: takesSiteLock, timeout: acmeTimeout},

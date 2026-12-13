@@ -86,6 +86,7 @@ func TestActionPolicyTable(t *testing.T) {
 		acme   = 150*time.Second + time.Minute // cfg.ACMETimeout + cfg.Timeout
 		backup = 2 * time.Hour                 // cfg.BackupTimeout
 		pkg    = 4 * time.Minute               // repository metadata refresh
+		dbRst  = 150 * time.Second             // database restart and rollback restart
 	)
 	want := map[string]policy{
 		// Site-locked: Handle takes the site lifecycle lock, then s.mu.
@@ -104,6 +105,10 @@ func TestActionPolicyTable(t *testing.T) {
 		rpc.ActionSiteCreate:         {true, holdsMutex, def},
 		rpc.ActionSiteRemove:         {true, holdsMutex, def},
 		rpc.ActionSiteDatabase:       {true, holdsMutex, def},
+
+		// Restarts the database server under the config lock (ApplyNetwork
+		// takes it), like tune's database restart.
+		rpc.ActionDBNetworkSet: {false, holdsMutex, dbRst},
 
 		// Long-running backups: no s.mu, the backup budget.
 		rpc.ActionBackupRun:     {false, longRunning, backup},

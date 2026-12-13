@@ -221,6 +221,17 @@ func (c *Client) NginxSnippetRemove(ctx context.Context, args NginxSnippetArgs) 
 	return c.Call(ctx, ActionNginxSnippetRemove, args, nil)
 }
 
+// DBNetwork reads the database server's Remote access state.
+func (c *Client) DBNetwork(ctx context.Context) (DBNetworkInfo, error) {
+	return callResult[DBNetworkInfo](ctx, c, ActionDBNetworkGet, struct{}{})
+}
+
+// SetDBNetwork turns Remote access on or off, restarting the database
+// server, and returns the new state.
+func (c *Client) SetDBNetwork(ctx context.Context, remote bool) (DBNetworkInfo, error) {
+	return callResult[DBNetworkInfo](ctx, c, ActionDBNetworkSet, DBNetworkArgs{Remote: &remote})
+}
+
 func (c *Client) DBList(ctx context.Context) (DBListResult, error) {
 	return callResult[DBListResult](ctx, c, ActionDBList, struct{}{})
 }

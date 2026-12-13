@@ -366,6 +366,9 @@ func (s *Stack) provisionInstall(ctx context.Context, plan InstallPlan, progress
 
 func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool, progress *installProgress) (InstallResult, error) {
 	progress.enter("tune", "Tuning for this server", "Prepare site isolation")
+	if err := s.restrictDBNetwork(ctx, dry); err != nil {
+		return InstallResult{}, fmt.Errorf("restricting the database to local connections: %w", err)
+	}
 	if err := s.TuneAll(ctx, TuneOptions{Role: plan.TuneRole}); err != nil {
 		return InstallResult{}, fmt.Errorf("tuning the stack: %w", err)
 	}

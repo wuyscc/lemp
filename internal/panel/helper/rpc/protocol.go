@@ -78,6 +78,11 @@ const (
 	ActionDBGrantRevoke     = "dbgrant.revoke"
 	ActionDBList            = "db.list"
 	ActionDBAdopt           = "db.adopt"
+	// ActionDBNetworkGet reads the database server's Remote access setting
+	// (DBNetworkInfo); ActionDBNetworkSet changes it (DBNetworkArgs) and
+	// restarts the server.
+	ActionDBNetworkGet = "db.network_get"
+	ActionDBNetworkSet = "db.network_set"
 
 	ActionCertIssue  = "cert.issue"
 	ActionCertRenew  = "cert.renew"
@@ -124,14 +129,16 @@ const (
 	CodePathEscape          = "path_escape" // path outside the allowed roots
 	CodeExecFailed          = "exec_failed"
 	CodeNginxTestFailed     = "nginx_test_failed"
-	CodePHPTestFailed       = "php_test_failed" // php-fpm -t rejected the config; rolled back
-	CodeDBExists            = "db_exists"       // database or user already exists on the server
-	CodeDBFailed            = "db_failed"       // DB client failed; message is "ERROR <n> (<state>)" or the exit status only
-	CodeDBDropUnknown       = "db_drop_unknown" // connection failed before the drop outcome could be confirmed
-	CodeCertInvalid         = "cert_invalid"    // uploaded/issued cert or key rejected; Field is "cert" or "key"
-	CodeACMEFailed          = "acme_failed"     // message is one of the ACMEReason* tokens
-	CodeBusy                = "busy"            // another long-running operation is still in flight
-	CodeConflict            = "conflict"        // nginx.*_vhost: conf.d/<domain>.conf exists and is not the panel's to change
+	CodePHPTestFailed       = "php_test_failed"      // php-fpm -t rejected the config; rolled back
+	CodeDBExists            = "db_exists"            // database or user already exists on the server
+	CodeDBFailed            = "db_failed"            // DB client failed; message is "ERROR <n> (<state>)" or the exit status only
+	CodeDBDropUnknown       = "db_drop_unknown"      // connection failed before the drop outcome could be confirmed
+	CodeDBNetworkNotTaken   = "db_network_not_taken" // db.network_set: the server did not take the setting; the previous one was restored
+	CodeDBNetworkEdited     = "db_network_edited"    // db.network_set: the network option file was edited by hand; left as it is
+	CodeCertInvalid         = "cert_invalid"         // uploaded/issued cert or key rejected; Field is "cert" or "key"
+	CodeACMEFailed          = "acme_failed"          // message is one of the ACMEReason* tokens
+	CodeBusy                = "busy"                 // another long-running operation is still in flight
+	CodeConflict            = "conflict"             // nginx.*_vhost: conf.d/<domain>.conf exists and is not the panel's to change
 	CodeVhostUserEdited     = "vhost_user_edited"
 	CodeNoCert              = "no_certificate"
 	CodeCertUnusable        = "cert_unusable"
@@ -289,6 +296,48 @@ type TimezoneInfo struct {
 	Zone            string   `json:"zone"`
 	Zones           []string `json:"zones"`
 	NginxRestarting bool     `json:"nginx_restarting,omitempty"`
+}
+
+// DBNetworkArgs turns the database server's Remote access on or off.
+// Remote is required.
+type DBNetworkArgs struct {
+	Remote *bool `json:"remote"`
+}
+
+// DBNetworkInfo is the database server's Remote access state: what the
+// panel's option file says and what the running server reports.
+type DBNetworkInfo struct {
+	Engine string `json:"engine"`
+	// File is the panel's network option file. Setting is what it says:
+	// "unset" (no file: the engine's defaults apply), "local", "remote" or
+	// "custom" (edited by hand; the panel leaves it alone).
+	File    string `json:"file"`
+	Setting string `json:"setting"`
+	// Live is nil when the server could not be asked (it is down).
+	Live     *DBNetworkLive `json:"live,omitempty"`
+	Firewall DBFirewallHint `json:"firewall"`
+}
+
+// DBNetworkLive is what the running server reports.
+type DBNetworkLive struct {
+	BindAddress    string `json:"bind_address"`
+	Port           int    `json:"port"`
+	SkipNetworking bool   `json:"skip_networking"`
+	XPlugin        bool   `json:"x_plugin"`
+	XBindAddress   string `json:"x_bind_address,omitempty"`
+	XPort          int    `json:"x_port,omitempty"`
+	// Public: the server accepts TCP connections on an interface other
+	// than loopback (its port or the X Plugin's).
+	Public bool `json:"public"`
+}
+
+// DBFirewallHint is a best-effort look at ufw and firewalld: whether one
+// is active and whether one of its rules names the server's port or the
+// mysql service. nftables rules are not read.
+type DBFirewallHint struct {
+	Active   bool   `json:"active"`
+	Backend  string `json:"backend,omitempty"`
+	PortRule bool   `json:"port_rule"`
 }
 
 // SiteDatabaseRef names the database and account created with a site

@@ -8,15 +8,12 @@ import (
 	"net"
 	"slices"
 
-	"github.com/gofiber/fiber/v3"
-
 	"meow/internal/core/stack/db"
-	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 
 func (d *databaseRegistry) deleteDatabase(id, confirm string) error {
-	if err := d.needEngine(); err != nil {
+	if err := d.requireEngine(); err != nil {
 		return err
 	}
 	return mutate(&d.mu, func(ctx context.Context) error {
@@ -25,7 +22,7 @@ func (d *databaseRegistry) deleteDatabase(id, confirm string) error {
 			return err
 		}
 		if confirm != x.Name {
-			return invalid(api.FieldError{Field: "confirm", Message: "must equal the database name"})
+			return dbInvalid(dbField{"confirm", "must equal the database name"})
 		}
 		return d.deleteRegistryObject(ctx, registryDeletion{
 			registryObject: registryObject{kind: registryDatabase, name: x.Name}, id: x.ID, state: x.deletionState,
@@ -34,7 +31,7 @@ func (d *databaseRegistry) deleteDatabase(id, confirm string) error {
 }
 
 func (d *databaseRegistry) deleteDBUser(id string) error {
-	if err := d.needEngine(); err != nil {
+	if err := d.requireEngine(); err != nil {
 		return err
 	}
 	return mutate(&d.mu, func(ctx context.Context) error {
@@ -107,8 +104,7 @@ func (state registryDeletionState) pending() bool {
 
 func (state registryDeletionState) requireActive() error {
 	if state.pending() {
-		return api.Err(fiber.StatusConflict, "conflict",
-			"A database or account involved in this change has a pending deletion. Retry that deletion or sync the database registry.")
+		return dbErr(dbErrPendingDeletion)
 	}
 	return nil
 }
@@ -177,7 +173,7 @@ func (d *databaseRegistry) deleteRegistryObject(ctx context.Context, x registryD
 
 	// DROP DATABASE leaves grants behind, so revoke them before the drop.
 	var mayHaveDropped bool
-	plan := newStepPlan(ctx, helperErr)
+	plan := newStepPlan(ctx, dbHelperFailure)
 	for _, grant := range grants {
 		if err := grant.userDeletionState.requireActive(); err != nil {
 			return err
@@ -211,10 +207,9 @@ func (d *databaseRegistry) deleteRegistryObject(ctx context.Context, x registryD
 		mayHaveDropped = registryDropUnconfirmed(err)
 		if mayHaveDropped {
 			log.Printf("database registry: drop outcome for %s %s: %v", x.kind, x.name, err)
-			return api.Err(fiber.StatusBadGateway, "helper_failed",
-				"The database server did not confirm the drop. Retry deletion or sync the database registry to check its status.")
+			return dbErr(dbErrDropUnconfirmed)
 		}
-		return helperErr(err)
+		return dbHelperFailure(err)
 	}, nil)
 
 	err := plan.run()
@@ -256,8 +251,7 @@ func registryDropUnconfirmed(err error) bool {
 
 func registryDeleteSaveError(x registryDeletion, err error) error {
 	log.Printf("database registry: %s %s dropped on the server but registry delete failed: %v", x.kind, x.name, err)
-	return api.Err(fiber.StatusInternalServerError, "internal",
-		"The drop succeeded, but the panel could not save the change. Retry deletion or sync the database registry.")
+	return dbErr(dbErrDeleteNotSaved)
 }
 
 func (d *databaseRegistry) resumeRegistryDeletion(ctx context.Context, x registryDeletion) error {
@@ -267,8 +261,7 @@ func (d *databaseRegistry) resumeRegistryDeletion(ctx context.Context, x registr
 			return err
 		}
 		if !x.canFinalize(inventory.Ownership) {
-			return api.Err(fiber.StatusConflict, "conflict",
-				"The panel cannot confirm the drop. Check the object on the database server before continuing.")
+			return dbErr(dbErrDropUnverified)
 		}
 	}
 	return x.removeRow(ctx, d.db)

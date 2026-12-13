@@ -6,15 +6,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 	"math/big"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/gofiber/fiber/v3"
 
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
@@ -25,6 +22,11 @@ import (
 // databaseRegistry coordinates SQLite records with live changes made by the
 // helper. All mutations run under one lock, including adoption and sync.
 // A successful helper call and its local write can be separate steps.
+//
+// Its files (dbregistry.go, dbregistry_err.go, dbadopt.go, dbdelete.go)
+// hold no HTTP: operations return *dbRegistryError kinds, and the handlers
+// in databases.go map them with dbRegistryErr
+// (TestDBRegistryFilesStayHTTPFree).
 type databaseRegistry struct {
 	db  *sql.DB
 	env *state.Env
@@ -107,23 +109,9 @@ type userGrant struct {
 	databaseDeletionState registryDeletionState
 }
 
-func dbNotFound(what string) error {
-	return api.Err(fiber.StatusNotFound, "not_found", what+" not found")
-}
-
-// dbHelperErr maps an existing live object to a conflict on its name.
-func dbHelperErr(err error, field string) error {
-	var he *rpc.Error
-	if errors.As(err, &he) && rpc.DBConflictCode(he.Code) {
-		log.Printf("helper call failed: %v", err)
-		return conflict(field, "already exists on the database server")
-	}
-	return helperErr(err)
-}
-
-func (d *databaseRegistry) needEngine() error {
+func (d *databaseRegistry) requireEngine() error {
 	if d.engine() == "" {
-		return api.Err(fiber.StatusConflict, "db_not_installed", "no database server is installed")
+		return dbErr(dbErrNotInstalled)
 	}
 	return nil
 }
@@ -221,9 +209,9 @@ func (d *databaseRegistry) createDatabase(in dbReq) (*Database, error) {
 		in.Collation = db.Charsets[in.Charset][0]
 	}
 	if !db.ValidCollation(in.Charset, in.Collation) {
-		return nil, invalid(api.FieldError{Field: "collation", Message: "is not supported for charset " + in.Charset})
+		return nil, dbInvalid(dbField{"collation", "is not supported for charset " + in.Charset})
 	}
-	if err := d.needEngine(); err != nil {
+	if err := d.requireEngine(); err != nil {
 		return nil, err
 	}
 	return mutateResult(&d.mu, func(ctx context.Context) (*Database, error) {
@@ -232,12 +220,12 @@ func (d *databaseRegistry) createDatabase(in dbReq) (*Database, error) {
 			return nil, err
 		}
 		if n > 0 {
-			return nil, conflict("name", "already exists")
+			return nil, dbExists("name", "already exists")
 		}
 		var id int64
-		plan := newStepPlan(ctx, helperErr)
+		plan := newStepPlan(ctx, dbHelperFailure)
 		plan.callWithErr("create database "+in.Name,
-			func(err error) error { return dbHelperErr(err, "name") },
+			func(err error) error { return dbHelperConflict(err, "name") },
 			func(ctx context.Context) error {
 				return d.h.DBCreate(ctx, rpc.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation})
 			},
@@ -348,7 +336,7 @@ func (d *databaseRegistry) listUsers(q api.ListQuery) ([]*DBUser, int, error) {
 func password(pw string, generate bool) (string, error) {
 	switch {
 	case generate && pw != "":
-		return "", invalid(api.FieldError{Field: "password", Message: "must be empty when generate_password is true"})
+		return "", dbInvalid(dbField{"password", "must be empty when generate_password is true"})
 	case generate:
 		const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$&*+~-"
 		bound := big.NewInt(int64(len(alphabet)))
@@ -368,7 +356,7 @@ func password(pw string, generate bool) (string, error) {
 			}
 		}
 	case pw == "":
-		return "", invalid(api.FieldError{Field: "password", Message: "is required unless generate_password is true"})
+		return "", dbInvalid(dbField{"password", "is required unless generate_password is true"})
 	}
 	return pw, nil
 }
@@ -389,16 +377,16 @@ func canonGrants(gs []grantReq) []grantReq {
 // It returns the live database names indexed by panel ID.
 func (d *databaseRegistry) resolveGrants(gs []grantReq) (map[int64]string, error) {
 	names := map[int64]string{}
-	var bad []api.FieldError
+	var bad []dbField
 	for i, g := range gs {
 		if _, dup := names[g.DatabaseID]; dup {
-			bad = append(bad, api.FieldError{Field: fmt.Sprintf("grants[%d].database_id", i), Message: "is duplicated"})
+			bad = append(bad, dbField{fmt.Sprintf("grants[%d].database_id", i), "is duplicated"})
 			continue
 		}
 		var name string
 		err := d.db.QueryRow(`SELECT name FROM databases WHERE id = ? AND deletion_state = ?`, g.DatabaseID, registryDeletionNone).Scan(&name)
 		if errors.Is(err, sql.ErrNoRows) {
-			bad = append(bad, api.FieldError{Field: fmt.Sprintf("grants[%d].database_id", i), Message: "does not exist"})
+			bad = append(bad, dbField{fmt.Sprintf("grants[%d].database_id", i), "does not exist"})
 			continue
 		}
 		if err != nil {
@@ -407,7 +395,7 @@ func (d *databaseRegistry) resolveGrants(gs []grantReq) (map[int64]string, error
 		names[g.DatabaseID] = name
 	}
 	if len(bad) > 0 {
-		return nil, invalid(bad...)
+		return nil, dbInvalid(bad...)
 	}
 	return names, nil
 }
@@ -421,7 +409,7 @@ func (d *databaseRegistry) createDBUser(in dbUserReq) (*DBUser, error) {
 		return nil, err
 	}
 	in.Grants = canonGrants(in.Grants)
-	if err := d.needEngine(); err != nil {
+	if err := d.requireEngine(); err != nil {
 		return nil, err
 	}
 	return mutateResult(&d.mu, func(ctx context.Context) (*DBUser, error) {
@@ -434,12 +422,12 @@ func (d *databaseRegistry) createDBUser(in dbUserReq) (*DBUser, error) {
 			return nil, err
 		}
 		if n > 0 {
-			return nil, conflict("name", "already exists")
+			return nil, dbExists("name", "already exists")
 		}
 		// Dropping the user also drops whatever grants were applied.
-		plan := newStepPlan(ctx, helperErr)
+		plan := newStepPlan(ctx, dbHelperFailure)
 		plan.callWithErr("create user "+in.Name+"@"+in.Host,
-			func(err error) error { return dbHelperErr(err, "name") },
+			func(err error) error { return dbHelperConflict(err, "name") },
 			func(ctx context.Context) error {
 				return d.h.DBUserCreate(ctx, rpc.DBUserArgs{User: in.Name, Host: in.Host, Password: pw})
 			},
@@ -494,7 +482,7 @@ func (d *databaseRegistry) setDBUserPassword(id string, in dbPasswordReq) (*DBUs
 	if err != nil {
 		return nil, err
 	}
-	if err := d.needEngine(); err != nil {
+	if err := d.requireEngine(); err != nil {
 		return nil, err
 	}
 	return mutateResult(&d.mu, func(ctx context.Context) (*DBUser, error) {
@@ -503,7 +491,7 @@ func (d *databaseRegistry) setDBUserPassword(id string, in dbPasswordReq) (*DBUs
 			return nil, err
 		}
 		if err := d.h.DBUserSetPassword(ctx, rpc.DBUserArgs{User: u.Name, Host: u.Host, Password: pw}); err != nil {
-			return nil, helperErr(err)
+			return nil, dbHelperFailure(err)
 		}
 		if _, err := d.db.Exec(`UPDATE db_users SET updated_at = ? WHERE id = ?`, time.Now().Unix(), u.ID); err != nil {
 			return nil, err
@@ -523,7 +511,7 @@ func (d *databaseRegistry) setDBUserPassword(id string, in dbPasswordReq) (*DBUs
 // If a step fails, previously attempted grant changes are restored.
 func (d *databaseRegistry) setDBUserGrants(id string, grants []grantReq) (*DBUser, error) {
 	grants = canonGrants(grants)
-	if err := d.needEngine(); err != nil {
+	if err := d.requireEngine(); err != nil {
 		return nil, err
 	}
 	return mutateResult(&d.mu, func(ctx context.Context) (*DBUser, error) {
@@ -559,7 +547,7 @@ func (d *databaseRegistry) setDBUserGrants(id string, grants []grantReq) (*DBUse
 				return d.h.DBGrantRevoke(ctx, rpc.DBGrantRef{DB: name, User: u.Name, Host: u.Host})
 			}
 		}
-		plan := newStepPlan(ctx, helperErr)
+		plan := newStepPlan(ctx, dbHelperFailure)
 		for _, g := range grants {
 			if old[g.DatabaseID].Privileges == g.Privileges {
 				continue

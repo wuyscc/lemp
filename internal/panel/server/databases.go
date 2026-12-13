@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -89,7 +90,7 @@ func (d *dbs) listDBs(c fiber.Ctx) error {
 	}
 	out, total, err := d.registry.listDBs(q)
 	if err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	if len(out) > 0 {
 		if sites, err := d.sites.all(actingUser(c)); err == nil {
@@ -102,7 +103,7 @@ func (d *dbs) listDBs(c fiber.Ctx) error {
 func (d *dbs) showDB(c fiber.Ctx) error {
 	x, err := d.registry.getDB(c.Params("id"))
 	if err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	return api.OK(c, x)
 }
@@ -114,14 +115,14 @@ func (d *dbs) createDB(c fiber.Ctx) error {
 	}
 	x, err := d.registry.createDatabase(in)
 	if err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: x})
 }
 
 func (d *dbs) removeDB(c fiber.Ctx) error {
 	if err := d.registry.deleteDatabase(c.Params("id"), c.Query("confirm")); err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	return api.OK(c, fiber.Map{})
 }
@@ -133,7 +134,7 @@ func (d *dbs) listUsers(c fiber.Ctx) error {
 	}
 	out, total, err := d.registry.listUsers(q)
 	if err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	return api.List(c, out, q, total)
 }
@@ -141,7 +142,7 @@ func (d *dbs) listUsers(c fiber.Ctx) error {
 func (d *dbs) showUser(c fiber.Ctx) error {
 	u, err := d.registry.getUser(c.Params("id"))
 	if err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	return api.OK(c, u)
 }
@@ -153,7 +154,7 @@ func (d *dbs) createUser(c fiber.Ctx) error {
 	}
 	u, err := d.registry.createDBUser(in)
 	if err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: u})
 }
@@ -165,7 +166,7 @@ func (d *dbs) setPassword(c fiber.Ctx) error {
 	}
 	u, err := d.registry.setDBUserPassword(c.Params("id"), in)
 	if err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	return api.OK(c, u)
 }
@@ -177,14 +178,96 @@ func (d *dbs) putGrants(c fiber.Ctx) error {
 	}
 	u, err := d.registry.setDBUserGrants(c.Params("id"), in.Grants)
 	if err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	return api.OK(c, u)
 }
 
 func (d *dbs) removeUser(c fiber.Ctx) error {
 	if err := d.registry.deleteDBUser(c.Params("id")); err != nil {
-		return err
+		return dbRegistryErr(err)
 	}
 	return api.OK(c, fiber.Map{})
+}
+
+func (d *dbs) live(c fiber.Ctx) error {
+	view, err := d.registry.liveRegistry()
+	if err != nil {
+		return dbRegistryErr(err)
+	}
+	return api.OK(c, view)
+}
+
+func (d *dbs) syncRegistry(c fiber.Ctx) error {
+	view, err := d.registry.syncRegistry()
+	if err != nil {
+		return dbRegistryErr(err)
+	}
+	return api.OK(c, view)
+}
+
+func (d *dbs) adopt(c fiber.Ctx) error {
+	in, err := api.Bind[adoptReq](c)
+	if err != nil {
+		return err
+	}
+	out, err := d.registry.adoptObject(in)
+	if err != nil {
+		return dbRegistryErr(err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
+}
+
+// needEngine is requireEngine as an API error, for the remote access
+// handlers in dbnetwork.go.
+func (d *databaseRegistry) needEngine() error {
+	return dbRegistryErr(d.requireEngine())
+}
+
+// dbRegistryErr is the HTTP adapter of the database registry: it turns a
+// *dbRegistryError into the API error the handlers send (a helper failure
+// through helperErr) and passes any other error through unchanged.
+func dbRegistryErr(err error) error {
+	var re *dbRegistryError
+	if !errors.As(err, &re) {
+		return err
+	}
+	var out error
+	switch re.kind {
+	case dbErrNotInstalled:
+		out = api.Err(fiber.StatusConflict, "db_not_installed", "no database server is installed")
+	case dbErrNotFound:
+		out = api.Err(fiber.StatusNotFound, "not_found", re.what+" not found")
+	case dbErrInvalid:
+		fields := make([]api.FieldError, len(re.fields))
+		for i, f := range re.fields {
+			fields[i] = api.FieldError{Field: f.Field, Message: f.Message}
+		}
+		out = invalid(fields...)
+	case dbErrExists:
+		out = conflict(re.fields[0].Field, re.fields[0].Message)
+	case dbErrPendingDeletion:
+		out = api.Err(fiber.StatusConflict, "conflict",
+			"A database or account involved in this change has a pending deletion. Retry that deletion or sync the database registry.")
+	case dbErrDropUnconfirmed:
+		out = api.Err(fiber.StatusBadGateway, "helper_failed",
+			"The database server did not confirm the drop. Retry deletion or sync the database registry to check its status.")
+	case dbErrDropUnverified:
+		out = api.Err(fiber.StatusConflict, "conflict",
+			"The panel cannot confirm the drop. Check the object on the database server before continuing.")
+	case dbErrAdoptNotSaved:
+		out = api.Err(fiber.StatusInternalServerError, "internal",
+			"Ownership was recorded, but the panel could not save the registry entry. Retry adoption or sync the database registry.")
+	case dbErrDeleteNotSaved:
+		out = api.Err(fiber.StatusInternalServerError, "internal",
+			"The drop succeeded, but the panel could not save the change. Retry deletion or sync the database registry.")
+	case dbErrHelper:
+		out = helperErr(re.cause)
+	default:
+		return err
+	}
+	if re.note != "" {
+		return unfinishedNote(out, re.note)
+	}
+	return out
 }

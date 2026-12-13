@@ -9,10 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/gofiber/fiber/v3"
-
 	"meow/internal/core/stack/db"
-	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -104,36 +101,8 @@ func registered(ctx context.Context, registry interface {
 	return r, rows.Err()
 }
 
-func (d *dbs) live(c fiber.Ctx) error {
-	view, err := d.registry.liveRegistry()
-	if err != nil {
-		return err
-	}
-	return api.OK(c, view)
-}
-
-func (d *dbs) syncRegistry(c fiber.Ctx) error {
-	view, err := d.registry.syncRegistry()
-	if err != nil {
-		return err
-	}
-	return api.OK(c, view)
-}
-
-func (d *dbs) adopt(c fiber.Ctx) error {
-	in, err := api.Bind[adoptReq](c)
-	if err != nil {
-		return err
-	}
-	out, err := d.registry.adoptObject(in)
-	if err != nil {
-		return err
-	}
-	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
-}
-
 func (d *databaseRegistry) liveRegistry() (liveServer, error) {
-	if err := d.needEngine(); err != nil {
+	if err := d.requireEngine(); err != nil {
 		return liveServer{}, err
 	}
 	ctx, cancel := ctxHelper()
@@ -154,7 +123,7 @@ type registryInventory rpc.DBListResult
 func (d *databaseRegistry) listRegistryInventory(ctx context.Context) (registryInventory, error) {
 	inventory, err := d.h.DBList(ctx)
 	if err != nil {
-		return registryInventory{}, helperErr(err)
+		return registryInventory{}, dbHelperFailure(err)
 	}
 	return registryInventory(inventory), nil
 }
@@ -213,7 +182,7 @@ func (inventory registryInventory) selectObject(object registryObject) (registry
 }
 
 func (d *databaseRegistry) syncRegistry() (liveServer, error) {
-	if err := d.needEngine(); err != nil {
+	if err := d.requireEngine(); err != nil {
 		return liveServer{}, err
 	}
 	return mutateResult(&d.mu, func(ctx context.Context) (liveServer, error) {
@@ -243,9 +212,9 @@ func (in adoptReq) object() registryObject {
 func (d *databaseRegistry) adoptObject(in adoptReq) (any, error) {
 	object := in.object()
 	if !object.valid() {
-		return nil, invalid(api.FieldError{Field: "name", Message: "is not a valid or allowed " + string(object.kind) + " name (reserved and system names cannot be adopted)"})
+		return nil, dbInvalid(dbField{"name", "is not a valid or allowed " + string(object.kind) + " name (reserved and system names cannot be adopted)"})
 	}
-	if err := d.needEngine(); err != nil {
+	if err := d.requireEngine(); err != nil {
 		return nil, err
 	}
 	return mutateResult(&d.mu, func(ctx context.Context) (any, error) {
@@ -254,7 +223,7 @@ func (d *databaseRegistry) adoptObject(in adoptReq) (any, error) {
 			return nil, err
 		}
 		if registry[object] {
-			return nil, conflict("name", "is already managed by the panel")
+			return nil, dbExists("name", "is already managed by the panel")
 		}
 		inventory, err := d.listRegistryInventory(ctx)
 		if err != nil {
@@ -281,13 +250,12 @@ func (d *databaseRegistry) adoptObject(in adoptReq) (any, error) {
 // sync can import the object from the ledger.
 func (d *databaseRegistry) importClaimedObject(ctx context.Context, selected registryInventory, claim rpc.DBAdoptArgs) (int64, error) {
 	if err := d.h.DBAdopt(ctx, claim); err != nil {
-		return 0, helperErr(err)
+		return 0, dbHelperFailure(err)
 	}
 	id, err := d.saveAdoptedObject(ctx, selected)
 	if err != nil {
 		log.Printf("save adopted database registry entry: %v", err)
-		return 0, api.Err(fiber.StatusInternalServerError, "internal",
-			"Ownership was recorded, but the panel could not save the registry entry. Retry adoption or sync the database registry.")
+		return 0, dbErr(dbErrAdoptNotSaved)
 	}
 	return id, nil
 }

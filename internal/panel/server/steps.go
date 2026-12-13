@@ -67,13 +67,24 @@ func runSteps(ctx context.Context, steps []step) error {
 }
 
 // unfinished is err, told that the rollback did not finish when an inverse
-// failed (runSteps logged each one). An *api.Error keeps its status and
-// code; any other error becomes a 500 carrying the note.
+// failed (runSteps logged each one). An error that takes the note itself
+// (a database registry error, which its HTTP adapter later maps) gets it
+// as is; otherwise see unfinishedNote.
 func unfinished(err error, undone []string) error {
 	if len(undone) == 0 {
 		return err
 	}
 	note := " The rollback did not finish; not undone: " + strings.Join(undone, ", ") + ". The panel's record and the server may disagree."
+	var noted interface{ withRollbackNote(string) error }
+	if errors.As(err, &noted) {
+		return noted.withRollbackNote(note)
+	}
+	return unfinishedNote(err, note)
+}
+
+// unfinishedNote adds the rollback note to err: an *api.Error keeps its
+// status and code, any other error becomes a 500 carrying the note.
+func unfinishedNote(err error, note string) error {
 	var ae *api.Error
 	if errors.As(err, &ae) {
 		cp := *ae

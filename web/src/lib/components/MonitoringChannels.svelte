@@ -14,6 +14,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import type { SiteRules } from '#lib/api/rules.js';
 	import { channelBody, channelSchema, type ChannelForm } from '#lib/schemas/monitoring.js';
 	import {
@@ -116,18 +117,13 @@
 	let delError = $state('');
 	async function del() {
 		if (!toDelete) return;
-		busy = true;
+		const id = toDelete.id;
 		delError = '';
-		try {
-			await deleteChannel(toDelete.id);
-		} catch (e) {
-			delError = requestError(e);
-			return;
-		} finally {
-			busy = false;
-		}
-		toDelete = null;
-		await invalidateAll();
+		await runAction(() => deleteChannel(id), {
+			busy: (b) => (busy = b),
+			onError: (m) => (delError = m),
+			onSuccess: () => (toDelete = null)
+		});
 	}
 
 	const where = (c: Channel) => (c.type === 'email' ? `${c.config.to} via ${c.config.host}:${c.config.port}` : c.type === 'telegram' ? `chat ${c.config.chat_id}` : 'URL stored');

@@ -13,7 +13,8 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { formError, requestError } from '#lib/errors.js';
+	import { formError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import { stamp } from '#lib/api/backups.js';
 	import { tokenSchema } from '#lib/schemas/security.js';
 	import {
@@ -82,18 +83,13 @@
 	let busy = $state(false);
 	async function revoke() {
 		if (!toRevoke) return;
-		busy = true;
+		const id = toRevoke.id;
 		actionError = '';
-		try {
-			await revokeToken(toRevoke.id);
-		} catch (e) {
-			actionError = requestError(e);
-			return;
-		} finally {
-			busy = false;
-		}
-		toRevoke = null;
-		await invalidateAll();
+		await runAction(() => revokeToken(id), {
+			busy: (b) => (busy = b),
+			onError: (m) => (actionError = m),
+			onSuccess: () => (toRevoke = null)
+		});
 	}
 </script>
 

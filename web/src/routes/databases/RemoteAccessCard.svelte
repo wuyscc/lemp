@@ -10,6 +10,7 @@
 	import { can } from '#lib/access.js';
 	import { remoteAccessIntro, remoteAccessView, restrictWarning } from '#lib/db-remote.js';
 	import { requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import { toast } from '#lib/toast.js';
 
 	let {
@@ -35,18 +36,18 @@
 	let confirmOff = $state(false);
 
 	async function apply(enabled: boolean) {
-		busy = true;
 		error = '';
-		try {
-			ra = await setRemoteAccess(enabled);
-			toast.success(enabled ? 'Remote access is on. The database server restarted.' : 'The database server now accepts local connections only.');
-		} catch (err) {
-			error = requestError(err);
-		} finally {
-			busy = false;
-			confirmOn = false;
-			confirmOff = false;
-		}
+		await runAction(() => setRemoteAccess(enabled), {
+			busy: (b) => (busy = b),
+			onError: (m) => (error = m),
+			onSuccess: (info) => {
+				ra = info;
+				toast.success(enabled ? 'Remote access is on. The database server restarted.' : 'The database server now accepts local connections only.');
+			},
+			invalidate: 'never'
+		});
+		confirmOn = false;
+		confirmOff = false;
 	}
 
 	async function reread() {

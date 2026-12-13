@@ -15,6 +15,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import type { BackupRules } from '#lib/api/rules.js';
 	import { targetBody, targetSchema, type TargetForm } from '#lib/schemas/backups.js';
 	import {
@@ -151,18 +152,14 @@
 	let delError = $state('');
 	async function del() {
 		if (!toDelete) return;
-		busy = true;
+		const id = toDelete.id;
 		delError = '';
-		try {
-			await deleteBackupTarget(toDelete.id);
-		} catch (e) {
-			delError = requestError(e);
-			return;
-		} finally {
-			busy = false;
-		}
-		toDelete = null;
-		await invalidate('app:backups');
+		await runAction(() => deleteBackupTarget(id), {
+			busy: (b) => (busy = b),
+			onError: (m) => (delError = m),
+			onSuccess: () => (toDelete = null),
+			refresh: () => invalidate('app:backups')
+		});
 	}
 
 	const where = (t: BackupTarget) =>

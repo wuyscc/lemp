@@ -1,12 +1,11 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { invalidateAll } from '$app/navigation';
 	import { ShieldBan } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Modal from '#lib/components/Modal.svelte';
-	import { requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import { stamp } from '#lib/api/backups.js';
 	import { toast } from '#lib/toast.js';
 	import { unbanIp, type IpBan } from '#lib/api/security.js';
@@ -20,19 +19,16 @@
 
 	async function unban() {
 		if (!toUnban) return;
-		busy = true;
+		const ip = toUnban.ip;
 		actionError = '';
-		try {
-			await unbanIp(toUnban.ip);
-		} catch (e) {
-			actionError = requestError(e);
-			return;
-		} finally {
-			busy = false;
-		}
-		toast.success(`Unbanned ${toUnban.ip}`);
-		toUnban = null;
-		await invalidateAll();
+		await runAction(() => unbanIp(ip), {
+			busy: (b) => (busy = b),
+			onError: (m) => (actionError = m),
+			onSuccess: () => {
+				toast.success(`Unbanned ${ip}`);
+				toUnban = null;
+			}
+		});
 	}
 </script>
 

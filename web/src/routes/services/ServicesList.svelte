@@ -9,7 +9,7 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import ServiceBadge from '#lib/components/ServiceBadge.svelte';
-	import { requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import { serviceAction, testServiceConfig, type Service, type ServiceAction } from '#lib/api/system.js';
 	import { toast } from '#lib/toast.js';
 	import { btn, td } from '#lib/table-classes.js';
@@ -26,34 +26,38 @@
 	const KIND = { nginx: 'Web server', 'php-fpm': 'PHP-FPM', database: 'Database' } as const;
 
 	async function run(s: Service, action: ServiceAction) {
-		busy = `${s.unit} ${action}`;
 		error = '';
-		try {
-			await serviceAction(s.unit, action);
-			toStop = null;
-			toast.success(`${s.name} ${action}ed`);
-		} catch (e) {
-			error = `${s.name}: ${requestError(e)}`;
-			toast.error(error);
-		} finally {
-			busy = null;
-		}
-		await invalidateAll();
+		// 'always': a failed restart or stop can still have changed the unit's state.
+		await runAction(() => serviceAction(s.unit, action), {
+			busy: (b) => (busy = b ? `${s.unit} ${action}` : null),
+			errorPrefix: `${s.name}: `,
+			onError: (m) => {
+				error = m;
+				toast.error(m);
+			},
+			onSuccess: () => {
+				toStop = null;
+				toast.success(`${s.name} ${action}ed`);
+			},
+			invalidate: 'always'
+		});
 	}
 	async function testConfig(s: Service) {
-		busy = `${s.unit} test`;
 		error = '';
-		try {
-			const res = await testServiceConfig(s.unit);
-			testResult = { service: s, ok: res.ok, output: res.output };
-			if (res.ok) toast.success(`${s.name} config test passed`);
-			else toast.error(`${s.name} config test failed`);
-		} catch (e) {
-			error = `${s.name}: ${requestError(e)}`;
-			toast.error(error);
-		} finally {
-			busy = null;
-		}
+		await runAction(() => testServiceConfig(s.unit), {
+			busy: (b) => (busy = b ? `${s.unit} test` : null),
+			errorPrefix: `${s.name}: `,
+			onError: (m) => {
+				error = m;
+				toast.error(m);
+			},
+			onSuccess: (res) => {
+				testResult = { service: s, ok: res.ok, output: res.output };
+				if (res.ok) toast.success(`${s.name} config test passed`);
+				else toast.error(`${s.name} config test failed`);
+			},
+			invalidate: 'never'
+		});
 	}
 	async function refresh() {
 		refreshing = true;

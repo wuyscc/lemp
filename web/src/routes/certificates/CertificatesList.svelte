@@ -26,7 +26,8 @@
 	import { daysText, deleteCert, issueCert, listCerts, meterValue, renewCert, SOURCE_LABEL, STATUS_LABEL, uploadCert, type Cert } from '#lib/api/certs.js';
 	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
-	import { formError, requestError } from '#lib/errors.js';
+	import { formError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import { toast } from '#lib/toast.js';
 	import { btn, td } from '#lib/table-classes.js';
 
@@ -137,20 +138,18 @@
 	let busy = $state(false);
 	let actionError = $state('');
 	async function act(run: () => Promise<void>, done: () => void, successMsg: string) {
-		busy = true;
 		actionError = '';
-		try {
-			await run();
-		} catch (e) {
-			actionError = requestError(e);
-			toast.error(actionError);
-			return;
-		} finally {
-			busy = false;
-		}
-		done();
-		await invalidateAll();
-		toast.success(successMsg);
+		await runAction(run, {
+			busy: (b) => (busy = b),
+			onError: (m) => {
+				actionError = m;
+				toast.error(m);
+			},
+			onSuccess: () => {
+				done();
+				toast.success(successMsg);
+			}
+		});
 	}
 	const renew = () => toRenew && act(() => renewCert(toRenew!.domain), () => (toRenew = null), `Renewed certificate for ${toRenew.domain}`);
 	const remove = () => toDelete && act(() => deleteCert(toDelete!.domain), () => (toDelete = null), `Deleted certificate for ${toDelete.domain}`);

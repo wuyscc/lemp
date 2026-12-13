@@ -7,6 +7,7 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import SnippetVarsForm from '#lib/components/SnippetVarsForm.svelte';
 	import { requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import {
 		applySiteSnippet,
 		getSiteSnippets,
@@ -68,15 +69,9 @@
 		return Object.keys(errors).length === 0;
 	}
 	async function run(fn: () => Promise<void>) {
-		busy = true;
 		actionError = notice = '';
-		try {
-			await fn();
-		} catch (e) {
-			actionError = requestError(e);
-		} finally {
-			busy = false;
-		}
+		// 'never': apply reloads the snippet state itself; preview changes no server data.
+		await runAction(fn, { busy: (b) => (busy = b), onError: (m) => (actionError = m), invalidate: 'never' });
 	}
 
 	const runPreview = (s: SiteSnippetInfo) =>

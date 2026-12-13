@@ -2,14 +2,13 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
-	import { invalidateAll } from '$app/navigation';
 	import { ChevronDown, ChevronRight, ShieldBan, ShieldOff } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Modal from '#lib/components/Modal.svelte';
-	import { requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import { banFormError, sortJails } from '#lib/security-summary.js';
 	import { changeFail2ban, type Fail2ban } from '#lib/api/security.js';
 
@@ -37,19 +36,14 @@
 
 	async function change(action: 'ban' | 'unban', name: string, address: string): Promise<boolean> {
 		if (busy) return false;
-		busy = true;
-		try {
-			await changeFail2ban(action, name, address.trim());
-		} catch (e) {
-			const msg = requestError(e);
-			if (action === 'ban') banError = msg;
-			else actionError = msg;
-			return false;
-		} finally {
-			busy = false;
-		}
-		await invalidateAll();
-		return true;
+		const r = await runAction(() => changeFail2ban(action, name, address.trim()), {
+			busy: (b) => (busy = b),
+			onError: (m) => {
+				if (action === 'ban') banError = m;
+				else actionError = m;
+			}
+		});
+		return r.ok;
 	}
 
 	async function unban(name: string, address: string) {

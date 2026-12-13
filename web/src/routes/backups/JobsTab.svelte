@@ -18,6 +18,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import { formError, requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import { toast } from '#lib/toast.js';
 	import { CUSTOM, PRESETS, describeSchedule } from '#lib/api/cron.js';
 	import { validSchedule } from '#lib/schemas/cron.js';
@@ -160,20 +161,20 @@
 	async function deleteJob() {
 		if (!jobToDelete) return;
 		const domain = jobToDelete.domain;
-		busy = true;
+		const id = jobToDelete.id;
 		actionError = '';
-		try {
-			await deleteBackupJob(jobToDelete.id);
-		} catch (e) {
-			actionError = requestError(e);
-			toast.error(actionError);
-			return;
-		} finally {
-			busy = false;
-		}
-		jobToDelete = null;
-		await invalidate('app:backups');
-		toast.success(`Deleted backup job for ${domain}`);
+		await runAction(() => deleteBackupJob(id), {
+			busy: (b) => (busy = b),
+			onError: (m) => {
+				actionError = m;
+				toast.error(m);
+			},
+			onSuccess: () => {
+				jobToDelete = null;
+				toast.success(`Deleted backup job for ${domain}`);
+			},
+			refresh: () => invalidate('app:backups')
+		});
 	}
 </script>
 

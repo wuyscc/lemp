@@ -29,6 +29,7 @@
 	} from '#lib/api/cron.js';
 	import { cronSchema, validSchedule } from '#lib/schemas/cron.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import { btn, td } from '#lib/table-classes.js';
 
 	import type { PageData } from './$types';
@@ -93,18 +94,14 @@
 
 	async function remove() {
 		if (!toDelete || !data.site) return;
-		busy = true;
+		const { id: siteId } = data.site;
+		const id = toDelete.id;
 		actionError = '';
-		try {
-			await deleteCronEntry(data.site.id, toDelete.id);
-		} catch (e) {
-			actionError = requestError(e);
-			return;
-		} finally {
-			busy = false;
-		}
-		toDelete = null;
-		await invalidateAll();
+		await runAction(() => deleteCronEntry(siteId, id), {
+			busy: (b) => (busy = b),
+			onError: (m) => (actionError = m),
+			onSuccess: () => (toDelete = null)
+		});
 	}
 	async function toggle(e: CronEntry) {
 		if (!data.site) return;

@@ -1,12 +1,12 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import { invalidateAll } from '$app/navigation';
 	import { Download } from '@lucide/svelte';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import { ApiError } from '#lib/api/client.js';
 	import { importSites, type ImportableSite } from '#lib/api/sites.js';
+	import { runAction } from '#lib/run-action.js';
 
 	let { candidates }: { candidates: ImportableSite[] } = $props();
 	let open = $state(false);
@@ -21,17 +21,12 @@
 		open = true;
 	}
 	async function run() {
-		busy = true;
 		error = '';
-		try {
-			await importSites(picked);
-			open = false;
-			await invalidateAll();
-		} catch (e) {
-			error = e instanceof ApiError ? e.message : 'Import failed';
-		} finally {
-			busy = false;
-		}
+		await runAction(() => importSites(picked), {
+			busy: (b) => (busy = b),
+			onError: (_, e) => (error = e instanceof ApiError ? e.message : 'Import failed'),
+			onSuccess: () => (open = false)
+		});
 	}
 </script>
 

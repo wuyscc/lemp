@@ -19,6 +19,7 @@
 	import Chip from '#lib/components/Chip.svelte';
 	import type { Meta } from '#lib/api/client.js';
 	import { formError, requestError } from '#lib/errors.js';
+	import { runAction } from '#lib/run-action.js';
 	import { toast } from '#lib/toast.js';
 	import { restoreSchema } from '#lib/schemas/backups.js';
 	import {
@@ -61,20 +62,20 @@
 	async function deleteRun() {
 		if (!runToDelete) return;
 		const domain = runToDelete.domain;
-		busy = true;
+		const id = runToDelete.id;
 		actionError = '';
-		try {
-			await deleteBackupRun(runToDelete.id);
-		} catch (e) {
-			actionError = requestError(e);
-			toast.error(actionError);
-			return;
-		} finally {
-			busy = false;
-		}
-		runToDelete = null;
-		await invalidate('app:backups');
-		toast.success(`Deleted backup run for ${domain}`);
+		await runAction(() => deleteBackupRun(id), {
+			busy: (b) => (busy = b),
+			onError: (m) => {
+				actionError = m;
+				toast.error(m);
+			},
+			onSuccess: () => {
+				runToDelete = null;
+				toast.success(`Deleted backup run for ${domain}`);
+			},
+			refresh: () => invalidate('app:backups')
+		});
 	}
 
 	let restoring = $state<BackupRun | null>(null);

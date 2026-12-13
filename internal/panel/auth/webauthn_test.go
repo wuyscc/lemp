@@ -156,9 +156,9 @@ func TestPasskeyES256RegistrationAndLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	coseKey := cborMap(
-		[2][]byte{cborInt(1), cborInt(2)},   // kty: EC2
-		[2][]byte{cborInt(3), cborInt(-7)},  // alg: ES256
-		[2][]byte{cborInt(-1), cborInt(1)},  // crv: P-256
+		[2][]byte{cborInt(1), cborInt(2)},  // kty: EC2
+		[2][]byte{cborInt(3), cborInt(-7)}, // alg: ES256
+		[2][]byte{cborInt(-1), cborInt(1)}, // crv: P-256
 		[2][]byte{cborInt(-2), cborBytes(pad32(priv.X.Bytes()))},
 		[2][]byte{cborInt(-3), cborBytes(pad32(priv.Y.Bytes()))},
 	)

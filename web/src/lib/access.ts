@@ -15,5 +15,6 @@ const grants: Record<Role, readonly Capability[]> = {
 
 /** Whether u has capability. Users from before roles existed carry none and are admins; an unknown role has none. */
 export function can(u: Pick<User, 'role'> | null | undefined, capability: Capability): boolean {
-	return grants[u?.role ?? 'admin']?.includes(capability) ?? false;
+	const role = u?.role ?? 'admin';
+	return Object.hasOwn(grants, role) && grants[role].includes(capability);
 }

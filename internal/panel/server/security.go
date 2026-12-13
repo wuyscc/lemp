@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net"
 	"net/url"
@@ -84,7 +83,7 @@ func (s *security) enable(c fiber.Ctx) error {
 	if err != nil {
 		return secondFactorErr(err)
 	}
-	auditActor(c, nil, "2FA enabled")
+	auditOf(c).note("2FA enabled")
 	return api.OK(c, fiber.Map{"recovery_codes": rc})
 }
 
@@ -151,7 +150,7 @@ func (s *security) finishPasskeyRegister(c fiber.Ctx) error {
 	case err != nil:
 		return err
 	}
-	auditActor(c, nil, fmt.Sprintf("passkey %d", info.ID))
+	auditOf(c).note("passkey %d", auditID(info.ID))
 	return api.OK(c, info)
 }
 
@@ -165,7 +164,7 @@ func (s *security) deletePasskey(c fiber.Ctx) error {
 	} else if err != nil {
 		return err
 	}
-	auditActor(c, nil, fmt.Sprintf("passkey %d", id))
+	auditOf(c).note("passkey %d", auditID(id))
 	return api.OK(c, fiber.Map{})
 }
 
@@ -204,7 +203,7 @@ func (s *security) createToken(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	auditActor(c, nil, fmt.Sprintf("token %d (%s)", t.ID, t.Scope))
+	auditOf(c).note("token %d (%s)", auditID(t.ID), allowlisted(t.Scope))
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: createdToken{t, plain}})
 }
 
@@ -218,7 +217,7 @@ func (s *security) revokeToken(c fiber.Ctx) error {
 	} else if err != nil {
 		return err
 	}
-	auditActor(c, nil, fmt.Sprintf("token %d", id))
+	auditOf(c).note("token %d", auditID(id))
 	return api.OK(c, fiber.Map{})
 }
 
@@ -265,7 +264,7 @@ func (s *security) unban(c fiber.Ctx) error {
 	} else if err != nil {
 		return err
 	}
-	auditActor(c, nil, "unbanned "+ip)
+	auditOf(c).note("unbanned %s", allowlisted(ip)) // net.ParseIP accepted it
 	return api.OK(c, fiber.Map{})
 }
 
@@ -289,7 +288,7 @@ func (s *security) changeFail2ban(ban bool) fiber.Handler {
 			return api.Err(fiber.StatusUnprocessableEntity, "invalid_args", err.Error())
 		}
 		// Only a validated jail and canonical IP enter the audit record.
-		auditActor(c, nil, args.Jail+" "+addr.String())
+		auditOf(c).note("%s %s", allowlisted(args.Jail), allowlisted(addr.String()))
 		ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 		defer cancel()
 		if err := s.h.ChangeFail2ban(ctx, rpc.Fail2banChangeArgs{Jail: args.Jail, IP: addr.String(), Ban: ban}); err != nil {

@@ -118,7 +118,7 @@ func upgradePackages(h *rpc.Client) fiber.Handler {
 		if err != nil {
 			return err
 		}
-		auditActor(c, nil, "packages upgrade "+in.Scope) // validated scope, never free text
+		auditOf(c).note("packages upgrade %s", allowlisted(in.Scope)) // validated scope, never free text
 		return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job, "tool": rpc.ActionPackageUpgrade}})
 	}
 }

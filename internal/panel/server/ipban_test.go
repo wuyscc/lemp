@@ -89,7 +89,4 @@ func TestLoginBanRefusesAndUnbanLifts(t *testing.T) {
 	if res, _ := do(t, app, "POST", "/api/v1/auth/login", `{"username":"admin","password":"secret-password"}`, "", true); res.StatusCode != 200 {
 		t.Fatalf("login after unban: %d", res.StatusCode)
 	}
-	if got := actionLabel("DELETE", "/api/v1/security/bans/:ip"); got != "security.ban.remove" {
-		t.Fatalf("audit action = %q", got)
-	}
 }

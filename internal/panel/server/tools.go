@@ -221,7 +221,7 @@ func (t *tools) run(c fiber.Ctx) error {
 		return err
 	}
 	status := fiber.Map{"job": res.Job, "tool": id}
-	auditActor(c, nil, "tool "+id) // a catalog id, never user input
+	auditOf(c).note("tool %s", allowlisted(id)) // a catalog id, never user input
 	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: status})
 }
 

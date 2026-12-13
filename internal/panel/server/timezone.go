@@ -47,7 +47,7 @@ func setTimezone(h *rpc.Client) fiber.Handler {
 		if err != nil {
 			return err
 		}
-		auditActor(c, nil, "timezone "+info.Zone) // a zone the helper listed, never free text
+		auditOf(c).note("timezone %s", allowlisted(info.Zone)) // a zone the helper listed, never free text
 		return api.OK(c, info)
 	}
 }

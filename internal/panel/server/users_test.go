@@ -118,16 +118,4 @@ func TestUserGuards(t *testing.T) {
 	if res, out := do(t, app, "PATCH", "/api/v1/users/"+self, `{}`, admin, true); res.StatusCode != 422 {
 		t.Fatalf("empty patch: %d %v", res.StatusCode, out)
 	}
-	for method, want := range map[string]string{"POST": "users.create", "PATCH": "users.update", "DELETE": "users.delete"} {
-		path := "/api/v1/users/:id"
-		if method == "POST" {
-			path = "/api/v1/users"
-		}
-		if got := actionLabel(method, path); got != want {
-			t.Fatalf("%s %s audit action = %q, want %q", method, path, got, want)
-		}
-	}
-	if got := actionLabel("POST", "/api/v1/users/:id/password"); got != "users.password.reset" {
-		t.Fatalf("reset audit action = %q", got)
-	}
 }

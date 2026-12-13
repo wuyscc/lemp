@@ -227,7 +227,7 @@ func (s *sites) installPHP(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	auditActor(c, nil, "php install "+in.Version)
+	auditOf(c).note("php install %s", allowlisted(in.Version)) // php.ValidVersion
 	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job, "version": in.Version}})
 }
 
@@ -243,7 +243,7 @@ func (s *sites) removePHP(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	auditActor(c, nil, "php remove "+ver)
+	auditOf(c).note("php remove %s", allowlisted(ver)) // an installed version
 	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{Data: fiber.Map{"job": res.Job, "version": ver}})
 }
 
@@ -257,6 +257,6 @@ func (s *sites) setDefaultPHP(c fiber.Ctx) error {
 	}); err != nil {
 		return err
 	}
-	auditActor(c, nil, "php default "+ver)
+	auditOf(c).note("php default %s", allowlisted(ver)) // an installed version
 	return api.OK(c, fiber.Map{"version": ver})
 }

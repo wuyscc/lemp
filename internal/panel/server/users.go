@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
@@ -88,7 +87,7 @@ func (h *users) create(c fiber.Ctx) error {
 	if err != nil {
 		return userErr(err)
 	}
-	auditActor(c, nil, fmt.Sprintf("user %d (%s)", u.ID, u.Role))
+	auditOf(c).note("user %d (%s)", auditID(u.ID), allowlisted(u.Role))
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: createdUser{u, generated}})
 }
 
@@ -117,7 +116,7 @@ func (h *users) update(c fiber.Ctx) error {
 		}
 		detail = append(detail, map[bool]string{true: "disabled", false: "enabled"}[*in.Disabled])
 	}
-	auditActor(c, nil, fmt.Sprintf("user %d: %s", id, strings.Join(detail, ", ")))
+	auditOf(c).note("user %d: %s", auditID(id), allowlisted(strings.Join(detail, ", "))) // a validated role and fixed words
 	u, err := h.a.User(id)
 	if err != nil {
 		return userErr(err)
@@ -133,7 +132,7 @@ func (h *users) remove(c fiber.Ctx) error {
 	if err := h.a.DeleteUser(actingUser(c).ID, id); err != nil {
 		return userErr(err)
 	}
-	auditActor(c, nil, fmt.Sprintf("user %d", id))
+	auditOf(c).note("user %d", auditID(id))
 	return api.OK(c, fiber.Map{})
 }
 
@@ -150,7 +149,7 @@ func (h *users) resetPassword(c fiber.Ctx) error {
 	if err != nil {
 		return userErr(err)
 	}
-	auditActor(c, nil, fmt.Sprintf("user %d", id))
+	auditOf(c).note("user %d", auditID(id))
 	out := fiber.Map{}
 	if generated != "" {
 		out["password"] = generated // shown once

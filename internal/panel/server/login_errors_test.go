@@ -35,8 +35,7 @@ func TestLoginErrMapsEveryOutcome(t *testing.T) {
 		var actor *auth.User
 		app.Get("/", func(c fiber.Ctx) error {
 			got = loginErr(c, &auth.User{ID: 7}, tc.err)
-			detail, _ = c.Locals(auditDetailKey).(string)
-			actor, _ = c.Locals(auditUserKey).(*auth.User)
+			detail, actor = auditOf(c).detail, auditOf(c).actor
 			return nil
 		})
 		if _, err := app.Test(httptest.NewRequest("GET", "/", nil)); err != nil {

@@ -144,7 +144,7 @@ var loginFailures = []struct {
 	err           error
 	status        int
 	code, message string
-	detail        string
+	detail        fixedText
 }{
 	{auth.ErrIPBanned, fiber.StatusTooManyRequests, "ip_banned", "too many failed logins from your address, try again later", "ip banned"},
 	{auth.ErrLocked, fiber.StatusTooManyRequests, "locked", "too many failed attempts, try again later", "locked"},
@@ -160,7 +160,9 @@ var loginFailures = []struct {
 func loginErr(c fiber.Ctx, actor *auth.User, err error) error {
 	for _, f := range loginFailures {
 		if errors.Is(err, f.err) {
-			auditActor(c, actor, f.detail)
+			e := auditOf(c)
+			e.by(actor)
+			e.note(f.detail)
 			return api.Err(f.status, f.code, f.message)
 		}
 	}
@@ -178,10 +180,12 @@ func login(a *auth.Service) fiber.Handler {
 			return loginErr(c, attemptedUser(a, in.Username), err)
 		}
 		if res.MFARequired {
-			auditActor(c, res.User, "mfa required")
+			e := auditOf(c)
+			e.by(res.User)
+			e.note("mfa required")
 			return api.OK(c, fiber.Map{"mfa_required": true, "mfa_token": res.MFAToken, "mfa_methods": res.MFAMethods})
 		}
-		auditActor(c, res.User, "")
+		auditOf(c).by(res.User)
 		setSessionCookie(c, res.SessionToken, auth.SessionTTL)
 		return api.OK(c, res.User)
 	}
@@ -206,7 +210,7 @@ func login2fa(a *auth.Service) fiber.Handler {
 		if err != nil {
 			return loginErr(c, nil, err)
 		}
-		auditActor(c, u, "")
+		auditOf(c).by(u)
 		setSessionCookie(c, tok, auth.SessionTTL)
 		return api.OK(c, u)
 	}
@@ -272,7 +276,7 @@ func loginPasskeyFinish(a *auth.Service) fiber.Handler {
 		if err != nil {
 			return loginErr(c, nil, err)
 		}
-		auditActor(c, u, "")
+		auditOf(c).by(u)
 		setSessionCookie(c, tok, auth.SessionTTL)
 		return api.OK(c, u)
 	}

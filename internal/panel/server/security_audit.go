@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -17,20 +18,69 @@ import (
 // AuditRetention is how long audit entries are kept.
 const AuditRetention = 180 * 24 * time.Hour
 
-const (
-	auditUserKey   = "audit_user"
-	auditDetailKey = "audit_detail"
-	maxDetail      = 120
-)
+const maxDetail = 120
 
-// auditActor names who a request acted as when requireAuth did not run (login routes), and
-// attaches a short fixed-text detail. Never pass user input as detail.
-func auditActor(c fiber.Ctx, u *auth.User, detail string) {
-	if u != nil {
-		c.Locals(auditUserKey, u)
+// auditKey holds the request's *auditEvent in fiber's locals.
+const auditKey = "audit_event"
+
+// auditEvent is the audit record of one mutating /api/v1 request: the action
+// (the route's label in routeTable), who acted, and a fixed-text detail.
+// Handlers annotate it through auditOf; auditLog completes and stores it with
+// auditEventFor.
+type auditEvent struct {
+	action string
+	actor  *auth.User
+	detail string
+}
+
+// fixedText is an audit detail format. Only an untyped string constant
+// converts to it implicitly, so a request value cannot become a detail by
+// accident; TestAuditDetailIsFixedText refuses explicit conversions.
+type fixedText string
+
+// auditArg is a value formatted into an audit detail: an id, or a string
+// already checked against an allowlist. A plain string does not qualify.
+type auditArg interface{ auditArg() }
+
+// auditID is a numeric id (user, token, passkey) in an audit detail.
+type auditID int64
+
+// allowlisted is a string that has been validated against a fixed set or
+// parsed into canonical form (a role, token scope, IP, jail, PHP version,
+// catalog id, timezone the helper listed). Wrapping a value in it is the
+// claim, made at the call site, that it is not free user input.
+type allowlisted string
+
+func (auditID) auditArg()     {}
+func (allowlisted) auditArg() {}
+
+// auditOf returns the request's audit event, creating it on first use.
+func auditOf(c fiber.Ctx) *auditEvent {
+	if e, ok := c.Locals(auditKey).(*auditEvent); ok {
+		return e
 	}
-	if detail != "" {
-		c.Locals(auditDetailKey, detail)
+	e := &auditEvent{}
+	c.Locals(auditKey, e)
+	return e
+}
+
+// by names who the request acted as when requireAuth did not run (login
+// routes). A nil user leaves the actor unknown.
+func (e *auditEvent) by(u *auth.User) {
+	if u != nil {
+		e.actor = u
+	}
+}
+
+// note sets the detail: a constant format and ids or allowlisted values.
+func (e *auditEvent) note(format fixedText, args ...auditArg) {
+	vs := make([]any, len(args))
+	for i, a := range args {
+		vs[i] = a
+	}
+	e.detail = fmt.Sprintf(string(format), vs...)
+	if len(e.detail) > maxDetail {
+		e.detail = e.detail[:maxDetail]
 	}
 }
 
@@ -39,6 +89,37 @@ func auditActor(c fiber.Ctx, u *auth.User, detail string) {
 func attemptedUser(a *auth.Service, username string) *auth.User {
 	u, _ := a.Lookup(username)
 	return u
+}
+
+// auditEventFor is the event a request with this method and route pattern
+// records: the route's routeTable label, the noted actor or else the session
+// user, and the noted detail.
+func auditEventFor(c fiber.Ctx, method, pattern string) auditEvent {
+	e := *auditOf(c)
+	e.action = auditAction(method, pattern)
+	if u, ok := c.Locals(userKey).(*auth.User); ok {
+		e.actor = u
+	}
+	return e
+}
+
+// unmatched is the stored pattern of a request no route matched.
+const unmatched = "(unmatched)"
+
+// auditAction is the stored action of a request: the label routeTable
+// declares for the route. A request refused before routing by a group guard
+// (csrfGuard, requireAuth: pattern "/api/v1") or matching no route has no
+// entry and gets a fixed label per method. Stored labels are kept for
+// AuditRetention, so changing one rewrites history (TestAuditActionLabels).
+func auditAction(method, pattern string) string {
+	if l := routeTable[method+" "+pattern].audit; l != "" {
+		return l
+	}
+	prefix := "api.v1."
+	if pattern == unmatched {
+		prefix = unmatched + "."
+	}
+	return prefix + map[string]string{fiber.MethodPost: "create", fiber.MethodPut: "update", fiber.MethodPatch: "update", fiber.MethodDelete: "delete"}[method]
 }
 
 // auditLog records every mutating /api/v1 request after the handler ran, so the final status is
@@ -60,53 +141,24 @@ func auditLog(db *sql.DB, now func() time.Time) fiber.Handler {
 		status := c.Response().StatusCode()
 		pattern := c.Route().Path
 		if status == fiber.StatusNotFound && !strings.HasPrefix(pattern, "/api/v1/") {
-			pattern = "(unmatched)"
+			pattern = unmatched
 		}
+		e := auditEventFor(c, c.Method(), pattern)
 		var uid, tid any
 		username := ""
-		if u, ok := c.Locals(userKey).(*auth.User); ok {
-			uid, username = u.ID, u.Username
-		} else if u, ok := c.Locals(auditUserKey).(*auth.User); ok {
-			uid, username = u.ID, u.Username
+		if e.actor != nil {
+			uid, username = e.actor.ID, e.actor.Username
 		}
 		if t, ok := c.Locals(tokenKey).(*auth.APIToken); ok {
 			tid = t.ID
 		}
-		detail, _ := c.Locals(auditDetailKey).(string)
-		if len(detail) > maxDetail {
-			detail = detail[:maxDetail]
-		}
 		if _, ierr := db.Exec(`INSERT INTO audit_log (ts, user_id, username, token_id, method, path, status, ip, request_id, action, detail)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, now().Unix(), uid, username, tid, c.Method(), pattern, status, c.IP(),
-			requestid.FromContext(c), actionLabel(c.Method(), pattern), detail); ierr != nil {
+			requestid.FromContext(c), e.action, e.detail); ierr != nil {
 			log.Printf("audit: %v", ierr)
 		}
 		return nil
 	}
-}
-
-// actionLabel turns a method and route pattern into a dotted label such as "sites.files.upload"
-// or "sites.update", unless the route's routeTable entry names its label.
-func actionLabel(method, pattern string) string {
-	if l := routeTable[method+" "+pattern].audit; l != "" {
-		return l
-	}
-	rest := strings.TrimPrefix(pattern, "/api/v1/")
-	var parts []string
-	for _, s := range strings.Split(rest, "/") {
-		if s != "" && !strings.HasPrefix(s, ":") {
-			parts = append(parts, s)
-		}
-	}
-	last := pattern[strings.LastIndex(pattern, "/")+1:]
-	verb := map[string]string{"POST": "create", "PUT": "update", "PATCH": "update", "DELETE": "delete"}[method]
-	if method == "POST" && strings.Contains(rest, ":") && !strings.HasPrefix(last, ":") {
-		verb = "" // POST /sites/:id/files/upload: the last static segment is the verb
-	}
-	if verb != "" {
-		parts = append(parts, verb)
-	}
-	return strings.Join(parts, ".")
 }
 
 // PruneAudit deletes entries older than retention and returns how many.

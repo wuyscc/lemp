@@ -24,6 +24,9 @@ const (
 	toolOutputCap = 256 << 10 // retained output bytes (trimmed to this once a quarter over)
 	maxToolJobs   = 20        // finished jobs kept for tools.list / tools.status
 	maxToolLine   = 8192
+	// jobCloseWait bounds how long Close waits for a cancelled job, so a job
+	// that ignores its ctx cannot hold up a helper stop.
+	jobCloseWait = 10 * time.Second
 )
 
 var ansiRe = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
@@ -55,17 +58,33 @@ type jobRunner struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
+	// closeWait bounds Close's wait for a cancelled job; tests shorten it.
+	closeWait time.Duration
 }
 
 func newJobRunner() *jobRunner {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &jobRunner{ctx: ctx, cancel: cancel}
+	return &jobRunner{ctx: ctx, cancel: cancel, closeWait: jobCloseWait}
 }
 
-// Close cancels any running job and waits for it to finish.
-func (r *jobRunner) Close() {
+// Close cancels any running job, refuses new ones and waits up to closeWait
+// for the job to finish. It reports whether the job finished in time; a job
+// still running afterwards is abandoned, so the process can exit.
+func (r *jobRunner) Close() bool {
 	r.cancel()
-	r.wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+	t := time.NewTimer(r.closeWait)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 // Wait blocks until the currently running job, if any, finishes.

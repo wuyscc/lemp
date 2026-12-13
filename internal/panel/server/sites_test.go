@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ import (
 // helper.Server (temp dirs, no-op executor) so the helper's own validation
 // checks every argument the panel sends.
 type fakeHelper struct {
+	mu    sync.Mutex // guards calls when requests run concurrently
 	srv   *helper.Server
 	calls []string
 	fail  map[string]error                          // by action
@@ -46,7 +48,9 @@ type fakeHelper struct {
 }
 
 func (f *fakeHelper) Call(ctx context.Context, action string, args, out any) error {
+	f.mu.Lock()
 	f.calls = append(f.calls, action)
+	f.mu.Unlock()
 	if err := f.fail[action]; err != nil {
 		return err
 	}

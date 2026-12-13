@@ -70,7 +70,8 @@ func (s *Server) vhostExists(domain string) (bool, error) {
 
 type credWant struct{ key, label string }
 
-// Close cancels a running tools job and waits for it. Call on helper shutdown.
+// Close cancels a running tools job and waits a bounded time for it.
+// Shutdown calls it; tests call it directly.
 func (s *Server) Close() {
 	s.tools.Close()
 }

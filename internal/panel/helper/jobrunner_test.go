@@ -269,3 +269,54 @@ func TestJobRunnerErrorsTimeoutAndClose(t *testing.T) {
 		t.Fatalf("post-close Start: %v, want CodeBusy", err)
 	}
 }
+
+func TestJobRunnerCloseIsBounded(t *testing.T) {
+	r := newJobRunner()
+	r.closeWait = 50 * time.Millisecond
+	started := make(chan struct{})
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	defer func() {
+		close(release)
+		<-finished
+	}()
+	if _, err := r.Start("verify", "", time.Hour, nil, func(context.Context, io.Writer) error {
+		defer close(finished)
+		close(started)
+		<-release // ignores its ctx, like a child that does not die
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	begin := time.Now()
+	if r.Close() {
+		t.Fatal("Close reported the stuck job as finished")
+	}
+	if d := time.Since(begin); d > time.Second {
+		t.Fatalf("Close took %v, want about %v", d, r.closeWait)
+	}
+	if _, err := r.Start("verify", "", time.Second, nil, func(context.Context, io.Writer) error { return nil }, nil); err == nil || err.(*rpc.Error).Code != rpc.CodeBusy {
+		t.Fatalf("post-close Start: %v, want CodeBusy", err)
+	}
+}
+
+func TestJobRunnerCloseReturnsWhenJobStops(t *testing.T) {
+	r := newJobRunner()
+	started := make(chan struct{})
+	if _, err := r.Start("verify", "", time.Hour, nil, func(ctx context.Context, _ io.Writer) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	begin := time.Now()
+	if !r.Close() {
+		t.Fatal("Close reported a cancelled job as still running")
+	}
+	if d := time.Since(begin); d > 5*time.Second {
+		t.Fatalf("Close took %v", d)
+	}
+}

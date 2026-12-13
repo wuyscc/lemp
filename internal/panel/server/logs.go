@@ -23,16 +23,17 @@ const defaultLogLines = 200
 // helper maps them to files and does every read.
 type logs struct {
 	h         *rpc.Client
-	poll      time.Duration // follow poll interval
-	heartbeat time.Duration // SSE comment interval while idle
-	maxStream time.Duration // follow ends after this long; the client reconnects
+	poll      time.Duration   // follow poll interval
+	heartbeat time.Duration   // SSE comment interval while idle
+	maxStream time.Duration   // follow ends after this long; the client reconnects
+	stopping  <-chan struct{} // closed when the server shuts down; streams end
 }
 
 // Stream timings; tests shorten them.
 var logPoll, logHeartbeat, logMaxStream = time.Second, 15 * time.Second, time.Hour
 
-func newLogs(h *rpc.Client) *logs {
-	return &logs{h: h, poll: logPoll, heartbeat: logHeartbeat, maxStream: logMaxStream}
+func newLogs(h *rpc.Client, stopping <-chan struct{}) *logs {
+	return &logs{h: h, poll: logPoll, heartbeat: logHeartbeat, maxStream: logMaxStream, stopping: stopping}
 }
 
 func (l *logs) list(c fiber.Ctx) error {
@@ -82,7 +83,7 @@ func (l *logs) tail(c fiber.Ctx) error {
 
 // stream follows a log over SSE: it sends the new lines (JSON string array) as
 // "lines" events, a ": ping" comment as heartbeat, and ends when the client
-// goes away, maxStream elapses or the helper fails.
+// goes away, maxStream elapses, the server shuts down or the helper fails.
 func (l *logs) stream(c fiber.Ctx) error {
 	id, err := logID(c)
 	if err != nil {
@@ -124,6 +125,10 @@ func (l *logs) stream(c fiber.Ctx) error {
 		for {
 			select {
 			case <-ctx.Done():
+				send("end", fiber.Map{})
+				return
+			case <-l.stopping:
+				// An open stream would hold the shutdown drain until maxStream.
 				send("end", fiber.Map{})
 				return
 			case <-beat.C:

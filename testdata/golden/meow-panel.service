@@ -10,6 +10,7 @@ User=lemp
 Group=lemp
 ExecStart=/opt/meow-lemp/panel/meow-panel serve -listen 127.0.0.1:8443
 Restart=on-failure
+TimeoutStopSec=20
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict

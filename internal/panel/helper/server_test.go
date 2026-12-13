@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"meow/internal/panel/helper/rpc"
 	"net"
 	"os"
@@ -165,4 +166,71 @@ func TestSlowClientTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCode(t, r, rpc.CodeBadRequest)
+}
+
+// Shutdown closes the socket, cancels the tools job and waits for an
+// in-flight connection, but only until its ctx ends.
+func TestShutdownDrainsConnectionsAndJob(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		bound   time.Duration
+		wantErr bool
+	}{
+		{"drains", 3 * time.Second, false},
+		{"bounded", 50 * time.Millisecond, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newTestServer(t)
+			s.ioTimeout = 400 * time.Millisecond // an idle connection lives this long
+			sock := startServer(t, s)
+			jobStarted := make(chan struct{})
+			id, err := s.tools.Start("verify", "", time.Hour, nil, func(ctx context.Context, _ io.Writer) error {
+				close(jobStarted)
+				<-ctx.Done()
+				return ctx.Err()
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-jobStarted
+			conn, err := net.Dial("unix", sock)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			time.Sleep(50 * time.Millisecond) // let Serve accept it
+
+			ctx, cancel := context.WithTimeout(context.Background(), tc.bound)
+			defer cancel()
+			begin := time.Now()
+			err = s.Shutdown(ctx)
+			elapsed := time.Since(begin)
+			if tc.wantErr {
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("Shutdown = %v, want the deadline", err)
+				}
+				if elapsed > 300*time.Millisecond {
+					t.Fatalf("Shutdown took %v past its %v bound", elapsed, tc.bound)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("Shutdown: %v", err)
+				}
+				if elapsed < 200*time.Millisecond {
+					t.Fatalf("Shutdown returned after %v without waiting for the connection", elapsed)
+				}
+			}
+			if _, err := os.Stat(sock); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("socket still present: %v", err)
+			}
+			if _, err := net.Dial("unix", sock); err == nil {
+				t.Fatal("socket still accepts")
+			}
+			if !tc.wantErr {
+				if st, err := s.tools.Status(id, 0); err != nil || st.State == rpc.ToolRunning {
+					t.Fatalf("job after shutdown: %+v (%v)", st, err)
+				}
+			}
+		})
+	}
 }

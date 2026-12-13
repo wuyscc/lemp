@@ -99,6 +99,7 @@ func serve() {
 	h := &rpc.Client{Socket: *helperSock}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	context.AfterFunc(ctx, stop) // a second signal kills the panel at once
 	go server.RunRenewer(ctx, h, 24*time.Hour, server.RenewWindow, time.Now)
 	sealer := &secrets.Sealer{Path: filepath.Join(*data, "backup.key")}
 	bk := backups.NewBackups(db, h, sealer, time.Now)
@@ -107,8 +108,28 @@ func serve() {
 	mon := monitoring.NewMonitor(db, h, e, ntf, time.Now)
 	go mon.RunScheduler(ctx, 10*time.Second)
 	go server.RunAuditPruner(ctx, db, 24*time.Hour, time.Now)
-	log.Fatal(server.New(a, e, db, h, server.WithSealer(sealer), server.WithBackups(bk), server.WithMonitor(mon), server.WithNotifier(ntf), server.WithHTTPSWorker(ctx)).Listen(*listen))
+	app := server.New(a, e, db, h, server.WithSealer(sealer), server.WithBackups(bk), server.WithMonitor(mon), server.WithNotifier(ntf), server.WithHTTPSWorker(ctx))
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("panel listening on %s", ln.Addr())
+	// SIGTERM ends ctx: the background workers stop and the server drains.
+	// The drain stays under the units' TimeoutStopSec.
+	if err := server.Serve(ctx, app, ln, panelStopWait); err != nil {
+		if ctx.Err() == nil {
+			log.Fatal(err)
+		}
+		log.Printf("panel: %v", err)
+	}
+	log.Printf("panel stopped")
 }
+
+// Stop budgets; both stay under TimeoutStopSec=20 in the unit templates.
+const (
+	panelStopWait  = 10 * time.Second
+	helperStopWait = 15 * time.Second
+)
 
 // initAdmin creates the initial panel admin user in panel.db when no users
 // exist yet. If -pass is empty, a random password is generated and printed to
@@ -208,15 +229,25 @@ func runHelper() {
 	}
 	log.Printf("helper listening on %s", *sock)
 	sdNotifyReady()
-	// On SIGTERM/SIGINT stop a running tools job before exiting.
-	go func() {
-		c := make(chan os.Signal, 1)
-		signal.Notify(c, syscall.SIGTERM, syscall.SIGINT)
-		<-c
-		s.Close()
-		os.Exit(0)
-	}()
-	log.Fatal(s.Serve(l))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	served := make(chan error, 1)
+	go func() { served <- s.Serve(l) }()
+	select {
+	case err := <-served:
+		log.Fatal(err)
+	case <-ctx.Done():
+	}
+	stop() // a second signal kills the helper at once
+	// Stop accepting (this removes the socket), cancel a running tools job
+	// and let in-flight requests finish, all within the stop budget.
+	log.Printf("helper: stopping")
+	sctx, cancel := context.WithTimeout(context.Background(), helperStopWait)
+	defer cancel()
+	if err := s.Shutdown(sctx); err != nil {
+		log.Printf("helper: stopped with requests still running: %v", err)
+	}
+	log.Printf("helper stopped")
 }
 
 // sdNotifyReady signals systemd Type=notify readiness if NOTIFY_SOCKET is set.

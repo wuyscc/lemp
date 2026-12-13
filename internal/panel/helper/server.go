@@ -120,6 +120,13 @@ type Server struct {
 	backupRunning atomic.Bool // a backup.run or backup.restore is in flight
 
 	tools *jobRunner
+
+	// Shutdown bookkeeping. connMu guards only these fields and is never held
+	// while a request runs, so it stays outside the lock order (ADR 0001).
+	connMu    sync.Mutex
+	closing   bool
+	listeners []net.Listener
+	conns     sync.WaitGroup // in-flight connections
 }
 
 func New(cfg Config) (*Server, error) {
@@ -273,15 +280,86 @@ func Listen(path string, gid int) (net.Listener, error) {
 	return l, nil
 }
 
-// Serve accepts connections until l is closed.
+// ErrServerClosed is returned by Serve after Shutdown.
+var ErrServerClosed = errors.New("helper: server closed")
+
+// Serve accepts connections until l is closed or Shutdown is called.
 func (s *Server) Serve(l net.Listener) error {
+	s.connMu.Lock()
+	if s.closing {
+		s.connMu.Unlock()
+		l.Close()
+		return ErrServerClosed
+	}
+	s.listeners = append(s.listeners, l)
+	s.connMu.Unlock()
 	for {
 		c, err := l.Accept()
 		if err != nil {
+			s.connMu.Lock()
+			closing := s.closing
+			s.connMu.Unlock()
+			if closing {
+				return ErrServerClosed
+			}
 			return err
 		}
-		go s.serveConn(c)
+		s.connMu.Lock()
+		if s.closing {
+			s.connMu.Unlock()
+			c.Close()
+			return ErrServerClosed
+		}
+		s.conns.Add(1)
+		s.connMu.Unlock()
+		go func() {
+			defer s.conns.Done()
+			s.serveConn(c)
+		}()
 	}
+}
+
+// Shutdown stops a helper gracefully: it closes the listeners (which removes
+// the socket), cancels a running tools job, and waits for in-flight requests
+// and that job to finish. It returns ctx.Err() when requests are still running
+// as ctx ends; the job's wait is bounded on its own by jobRunner.Close.
+// Requests are not cancelled: they finish or the process exit ends them, and
+// the kernel then drops their flock locks.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.connMu.Lock()
+	s.closing = true
+	ls := s.listeners
+	s.listeners = nil
+	s.connMu.Unlock()
+	for _, l := range ls {
+		l.Close()
+	}
+
+	jobDone := make(chan bool, 1)
+	go func() { jobDone <- s.tools.Close() }()
+	connsDone := make(chan struct{})
+	go func() {
+		s.conns.Wait()
+		close(connsDone)
+	}()
+
+	var err error
+	select {
+	case <-connsDone:
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	select {
+	case ok := <-jobDone:
+		if !ok {
+			log.Printf("helper: the running tools job did not stop in time; abandoning it")
+		}
+	case <-ctx.Done():
+		if err == nil {
+			err = ctx.Err()
+		}
+	}
+	return err
 }
 
 func (s *Server) serveConn(c net.Conn) {

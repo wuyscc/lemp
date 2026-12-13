@@ -236,7 +236,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	v1.Get("/services", sv.list)
 	v1.Post("/services/:unit/test", sv.testConfig)
 	v1.Post("/services/:unit/:action", sv.act)
-	lg := newLogs(h)
+	lg := newLogs(h, shuttingDown(app))
 	v1.Get("/logs", lg.list)
 	v1.Get("/logs/:id", lg.tail)
 	v1.Get("/logs/:id/stream", lg.stream)

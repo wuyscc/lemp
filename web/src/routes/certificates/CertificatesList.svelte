@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import { untrack } from 'svelte';
 	import Pager from '#lib/components/Pager.svelte';
@@ -224,15 +225,17 @@
 </form>
 
 {#if data.certs.length === 0}
-	<div class="border bg-card p-8 text-center">
-		{#if data.meta.total > 0 || params.get('q') || params.get('status') || params.get('source')}
-			<p class="text-sm">{data.meta.total > 0 ? 'No certificates on this page.' : 'No certificates match.'}</p>
-			{#if data.meta.total > 0}<Button variant="outline" class="mt-4" onclick={() => go({ page: null })}>First page</Button>{/if}
-		{:else}
-			<p class="text-sm">No certificates yet.</p>
-			<Button onclick={openIssue} class="mt-4 h-9 {btn}"><Plus />Issue certificate</Button>
-		{/if}
-	</div>
+	{#if data.meta.total > 0}
+		<EmptyState title="No certificates on this page" description="This page is past the last certificate.">
+			{#snippet actions()}<Button variant="outline" onclick={() => go({ page: null })}>Back to first page</Button>{/snippet}
+		</EmptyState>
+	{:else if params.get('q') || params.get('status') || params.get('source')}
+		<EmptyState title="No certificates match" description="No certificate matches these filters. Widen or clear them to see more." />
+	{:else}
+		<EmptyState title="No certificates yet" description="Issue a certificate to serve a site over HTTPS.">
+			{#snippet actions()}<Button onclick={openIssue}><Plus />Issue certificate</Button>{/snippet}
+		</EmptyState>
+	{/if}
 {:else}
 	<div class="border bg-card">
 		<Table.Root class="max-md:block">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
@@ -79,7 +80,8 @@
 <PageRequest {...source} label="Loading audit log">
 	{#snippet children(result)}
 		{#if result.audit.length === 0}
-			<div class="border bg-card p-8 text-center text-sm">No audit entries{filtered ? ' match' : ' yet'}.</div>
+			<EmptyState title={filtered ? 'No audit entries match' : 'No audit entries yet'}
+				description={filtered ? 'No entries match these filters. Widen or clear them to see more.' : 'Sign-ins and changes made in the panel are recorded here.'} />
 		{:else}
 			<div class="border bg-card">
 				<Table.Root class="max-md:block">

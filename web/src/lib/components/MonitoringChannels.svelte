@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -135,10 +136,9 @@
 </script>
 
 {#if channels.length === 0}
-	<div class="border bg-card p-8 text-center">
-		<p class="text-sm">No notification channels yet. Incidents are recorded here but nobody is told until you add one.</p>
-		<Button onclick={() => openChannel(null)} class="mt-4 h-9 {btn}"><Plus />Add channel</Button>
-	</div>
+	<EmptyState title="No notification channels yet" description="Incidents are recorded here but nobody is told until you add a channel.">
+		{#snippet actions()}<Button onclick={() => openChannel(null)}><Plus />Add channel</Button>{/snippet}
+	</EmptyState>
 {:else}
 	<div class="flex justify-end pb-3"><Button onclick={() => openChannel(null)} class="h-9 {btn}"><Plus />Add channel</Button></div>
 	<div class="border bg-card">

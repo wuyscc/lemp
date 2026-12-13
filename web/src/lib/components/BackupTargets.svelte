@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -172,10 +173,9 @@
 </script>
 
 {#if targets.length === 0}
-	<div class="border bg-card p-8 text-center">
-		<p class="text-sm">No remote targets yet. Archives stay in the local backup directory until you add one.</p>
-		<Button onclick={() => openTarget(null)} class="mt-4 h-9 {btn}"><Plus />Add target</Button>
-	</div>
+	<EmptyState title="No remote targets yet" description="Archives stay in the local backup directory until you add a remote target.">
+		{#snippet actions()}<Button onclick={() => openTarget(null)}><Plus />Add target</Button>{/snippet}
+	</EmptyState>
 {:else}
 	<div class="flex justify-end pb-3"><Button onclick={() => openTarget(null)} class="h-9 {btn}"><Plus />Add target</Button></div>
 	<div class="border bg-card">

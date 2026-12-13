@@ -1,4 +1,6 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 
 	import { goto } from '$app/navigation';
@@ -22,7 +24,9 @@
 <PageHeader title="Files" subtitle="Browse and edit site files; access is limited to each site's folder" />
 
 {#if data.sites.items.length === 0}
-	<div class="border bg-card p-8 text-center text-sm">No sites yet. <a href="/sites" class="text-primary hover:underline">Create a site</a> first.</div>
+	<EmptyState title="No sites yet" description="Files are browsed per site, so create a site first.">
+		{#snippet actions()}<Button href="/sites">Go to sites</Button>{/snippet}
+	</EmptyState>
 {:else}
 	<div class="grid max-w-sm gap-1.5 pb-4">
 		<label for="fm-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>

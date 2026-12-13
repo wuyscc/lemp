@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
@@ -181,10 +182,15 @@
 {#if toggleError}<Alert.Root variant="destructive" class="mb-4">{toggleError}</Alert.Root>{/if}
 
 {#if jobs.length === 0}
-	<div class="border bg-card p-8 text-center">
-		<p class="text-sm">{sites.items.length === 0 ? 'Create a site first.' : 'No backup jobs yet.'}</p>
-		{#if sites.items.length > 0}<Button onclick={() => openJob(null)} class="mt-4 h-9 {btn}"><Plus />Add job</Button>{/if}
-	</div>
+	{#if sites.items.length === 0}
+		<EmptyState title="No sites yet" description="Backup jobs belong to a site, so create a site first.">
+			{#snippet actions()}<Button href="/sites">Go to sites</Button>{/snippet}
+		</EmptyState>
+	{:else}
+		<EmptyState title="No backup jobs yet" description="Add a job to back up a site's files and database on a schedule.">
+			{#snippet actions()}<Button onclick={() => openJob(null)}><Plus />Add job</Button>{/snippet}
+		</EmptyState>
+	{/if}
 {:else}
 	<div class="border bg-card">
 		<Table.Root class="max-md:block">

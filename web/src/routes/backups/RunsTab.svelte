@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -128,7 +129,9 @@
 </div>
 
 {#if runs.length === 0}
-	<div class="border bg-card p-8 text-center text-sm">No backup runs{params.get('status') || params.get('site') ? ' match' : ' yet'}.</div>
+	{@const filtered = !!(params.get('status') || params.get('site'))}
+	<EmptyState title={filtered ? 'No backup runs match' : 'No backup runs yet'}
+		description={filtered ? 'No run matches these filters. Widen or clear them to see more.' : 'Runs appear here once a backup job has run or you back up a site by hand.'} />
 {:else}
 	<div class="border bg-card">
 		<Table.Root class="max-md:block">

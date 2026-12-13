@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { tick } from 'svelte';
 	import { ArrowDown, Radio, Search } from '@lucide/svelte';
@@ -145,11 +146,12 @@
 <PageHeader title="Logs" subtitle="Nginx, site, PHP-FPM, and database logs." />
 
 {#if logs.length === 0}
-	<div class="grid justify-items-start gap-3 border bg-card p-4 text-sm">
-		<p>No log files found.</p>
-		<Button variant="outline" disabled={refreshing} onclick={refreshLogs}>Refresh log list</Button>
-		{#if refreshError}<p role="alert" class="text-xs text-destructive">{refreshError}</p>{/if}
-	</div>
+	<EmptyState title="No log files found" description="Nginx, site, PHP-FPM and database logs appear here once they exist.">
+		{#snippet actions()}
+			<Button variant="outline" disabled={refreshing} onclick={refreshLogs}>Refresh log list</Button>
+			{#if refreshError}<p role="alert" class="text-xs text-destructive">{refreshError}</p>{/if}
+		{/snippet}
+	</EmptyState>
 {:else}
 	<form
 		role="search"
@@ -188,17 +190,18 @@
 	</form>
 
 	{#if missing}
-		<div class="grid justify-items-start gap-3 border bg-card p-4 text-sm">
-			<p role="status">{selected?.label ?? 'This log'} is unavailable. Refresh the log list to check for it again.</p>
-			<Button variant="outline" disabled={refreshing} onclick={refreshLogs}>Refresh log list</Button>
-			{#if refreshError}<p role="alert" class="text-xs text-destructive">{refreshError}</p>{/if}
-		</div>
+		<EmptyState title={`${selected?.label ?? 'This log'} is unavailable`} description="The file is missing or unreadable. Refresh the log list to check for it again.">
+			{#snippet actions()}
+				<Button variant="outline" disabled={refreshing} onclick={refreshLogs}>Refresh log list</Button>
+				{#if refreshError}<p role="alert" class="text-xs text-destructive">{refreshError}</p>{/if}
+			{/snippet}
+		</EmptyState>
 	{:else if error}
 		<div class="border bg-card px-4 py-2"><RetryMessage message={error} retry={() => retryCount++} /></div>
 	{/if}
 
 	{#if !id}
-		<p class="border bg-card p-4 text-sm text-muted-foreground">Choose a log file to view its output.</p>
+		<EmptyState title="Choose a log file" description="Pick a log from the list above to view its output." />
 	{:else if result?.key === key}
 		<div class="relative border bg-card">
 			<!-- A scrollable region must be keyboard-focusable. -->

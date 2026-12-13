@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { untrack } from 'svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
@@ -64,12 +65,12 @@
 </PageHeader>
 
 {#if engine === ''}
-	<p class="border bg-card p-5 text-sm">No database server is installed on this host.</p>
+	<EmptyState level={2} title="No database server installed" description="Install MariaDB or MySQL on this host to create databases and users from the panel." hint="sudo apt install mariadb-server" />
 {:else}
 	<SegTabs manual tabs={[{ value: 'databases', label: 'Databases' }, { value: 'users', label: 'Users' }]} label="Databases and users" bind:value={() => tabs.tab, pick}>
 		<form role="search" class="mb-4 flex flex-wrap items-end gap-3"
 			onsubmit={(e) => { e.preventDefault(); tabs.update({ q: q.trim() || null }); }}>
-			<div class="grid min-w-0 basis-40 grow gap-1.5 sm:max-w-sm">
+			<div class="grid min-w-0 basis-40 grow gap-1.5 sm:max-w-md">
 				<label for="db-q" class="text-xs font-medium text-muted-foreground">Search {noun}s</label>
 				<Input id="db-q" type="search" bind:value={q} autocomplete="off" />
 			</div>
@@ -86,14 +87,20 @@
 					<RetryMessage message={'Could not sync with the database server. ' + result.syncError} retry={list.retry} />
 				{/if}
 				{#if rows.length === 0}
-					<div class="max-w-xl border bg-card p-5 text-sm">
-						<p>{result.meta.total > 0 ? `No ${noun}s on this page.` : params.has('q') ? `No ${noun}s match your search.` : `No ${noun}s yet.`}</p>
-						{#if result.meta.total > 0}
-							<Button variant="outline" class="mt-3" onclick={() => tabs.update({ page: null })}>First page</Button>
-						{:else if !params.has('q')}
-							<Button class="mt-3" onclick={openCreate}><Plus />Add {noun}</Button>
-						{/if}
-					</div>
+					{#if result.meta.total > 0}
+						<EmptyState level={2} title={`No ${noun}s on this page`} description="This page is past the last one.">
+							{#snippet actions()}<Button variant="outline" onclick={() => tabs.update({ page: null })}>Back to first page</Button>{/snippet}
+						</EmptyState>
+					{:else if params.has('q')}
+						<EmptyState level={2} title={`No ${noun}s match`} description="Nothing matches this search. Try a different term or clear the search.">
+							{#snippet actions()}<Button variant="outline" onclick={() => { q = ''; tabs.update({ q: null }); }}>Clear search</Button>{/snippet}
+						</EmptyState>
+					{:else}
+						<EmptyState level={2} title={`No ${noun}s yet`}
+							description={noun === 'user' ? 'Add a database user to give an app access to its database.' : 'Add a database to store a site\'s data.'}>
+							{#snippet actions()}<Button onclick={openCreate}><Plus />Add {noun}</Button>{/snippet}
+						</EmptyState>
+					{/if}
 				{/if}
 				{#if result.tab === 'users'}
 					<UsersTab rows={result.users} options={result.options} info={result.info} live={result.live} {sort} ontoggle={toggleSort} bind:createOpen={createUser} />

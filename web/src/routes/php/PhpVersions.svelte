@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { invalidateAll } from '$app/navigation';
@@ -223,7 +224,7 @@
 {#if data.error}
 	<HelperUnavailable />
 {:else if data.versions.length === 0}
-	<div class="border bg-card p-8 text-center text-sm">No PHP versions are installed.</div>
+	<EmptyState title="No PHP versions installed" description="Install a PHP version on this host to run PHP sites." />
 {:else}
 	<div class="grid gap-4">
 		{#each data.versions as v (v.version)}

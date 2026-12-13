@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { onMount } from 'svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -309,7 +310,7 @@
 {#if notice}<p role="status" class="mb-3 text-xs text-ok">{notice}</p>{/if}
 
 {#if listing && listing.entries.length === 0}
-	<div class="border bg-card p-8 text-center text-sm">This folder is empty.</div>
+	<EmptyState title="This folder is empty" description="Upload files or create a file or folder to add content here." />
 {:else if listing}
 	<div class="border bg-card">
 		<Table.Root class="max-md:block">

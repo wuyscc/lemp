@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
@@ -101,10 +102,9 @@
 {#if actionError}<Alert.Root variant="destructive" class="mb-4">{actionError}</Alert.Root>{/if}
 
 {#if tokens.length === 0}
-	<div class="border bg-card p-8 text-center">
-		<p class="text-sm">No API tokens yet.</p>
-		<Button onclick={() => (createOpen = true)} class="mt-4 h-9 {btn}"><Plus />Create token</Button>
-	</div>
+	<EmptyState title="No API tokens yet" description="Create a token to let scripts and CI call the panel API without a login.">
+		{#snippet actions()}<Button onclick={() => (createOpen = true)}><Plus />Create token</Button>{/snippet}
+	</EmptyState>
 {:else}
 	<div class="border bg-card">
 		<Table.Root class="max-md:block">

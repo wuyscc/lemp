@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn, td } from '#lib/table-classes.js';
 	import { listQuery } from '#lib/list-query.svelte.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import SitePicker from '#lib/components/SitePicker.svelte';
@@ -29,6 +28,7 @@
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
 	import { formError, requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
+	import { btn, td } from '#lib/table-classes.js';
 
 	import type { PageData } from './$types';
 
@@ -45,7 +45,6 @@
 	let issueError = $state('');
 	let skippedNotice = $state('');
 	let uploadError = $state('');
-
 
 	const issue = superForm(defaults({ domain: '', email: '' }, zod4(issueSch)), {
 		SPA: true,

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { td } from '#lib/table-classes.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { onMount } from 'svelte';
 	import { Code, Database, Server, Cpu, MemoryStick, HardDrive, Activity, Clock, ChevronDown, PackageCheck } from '@lucide/svelte';
@@ -21,6 +20,7 @@
 	import { dashboardUpdates } from '#lib/package-updates.js';
 	import { bytes, pct, uptime } from '#lib/format.js';
 	import { CERT_STATUS_DOT, RUN_STATUS_DOT } from '#lib/status.js';
+	import { td } from '#lib/table-classes.js';
 
 	let { data } = $props();
 	const attentionKey = $derived(data.user ? 'meow-attention-' + data.user.id : '');

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { onMount } from 'svelte';
 	import { Eye, Power, PowerOff, RotateCcw, Save } from '@lucide/svelte';
@@ -21,9 +20,9 @@
 	} from '#lib/api/nginx.js';
 	import { checkSnippetVars } from '#lib/schemas/nginx.js';
 	import type { Site } from '#lib/api/sites.js';
+	import { btn } from '#lib/table-classes.js';
 
 	let { site }: { site: Site } = $props();
-
 
 	let data = $state<SiteSnippets | null>(null);
 	let loadError = $state('');

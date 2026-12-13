@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn, td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -27,6 +26,7 @@
 		type ApiToken,
 		type CreatedToken
 	} from '#lib/api/security.js';
+	import { btn, td } from '#lib/table-classes.js';
 
 	let {
 		tokens,
@@ -35,7 +35,6 @@
 		tokens: ApiToken[];
 		createOpen?: boolean;
 	} = $props();
-
 
 	let actionError = $state('');
 	let createError = $state('');

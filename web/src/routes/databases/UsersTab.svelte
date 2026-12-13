@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn, td } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { untrack } from 'svelte';
@@ -31,6 +30,7 @@
 		type DbServer
 	} from '#lib/api/databases.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import { btn, td } from '#lib/table-classes.js';
 
 	let {
 		rows,
@@ -41,7 +41,6 @@
 		ontoggle,
 		createOpen = $bindable()
 	}: { rows: DBUser[]; options: Database[]; info: DbServer; live: DbLive | null; sort: string; ontoggle: (f: string) => void; createOpen: boolean } = $props();
-
 
 	// A generated password is held here only until its dialog closes.
 	let secret = $state<{ user: string; password: string } | null>(null);

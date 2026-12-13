@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn, td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -27,9 +26,9 @@
 		type Channel,
 		type ChannelType
 	} from '#lib/api/monitoring.js';
+	import { btn, td } from '#lib/table-classes.js';
 
 	let { channels, siteRules }: { channels: Channel[]; siteRules: SiteRules } = $props();
-
 
 	let open = $state(false);
 	let editing = $state<Channel | null>(null);

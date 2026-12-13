@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -12,6 +11,7 @@
 	import type { loadSecurityTab } from './load-tab.js';
 	import { stamp } from '#lib/api/backups.js';
 	import { auditStatusDot } from '#lib/status.js';
+	import { td } from '#lib/table-classes.js';
 
 	let {
 		source, params,

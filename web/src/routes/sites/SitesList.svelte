@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { td } from '#lib/table-classes.js';
 	import { listQuery } from '#lib/list-query.svelte.js';
 	import { untrack } from 'svelte';
 	import Pager from '#lib/components/Pager.svelte';
@@ -41,6 +40,7 @@
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { sitesEmpty } from '#lib/sites-empty.js';
+	import { td } from '#lib/table-classes.js';
 
 	import type { PageData } from './$types';
 

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { defaults, superForm } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -17,6 +16,7 @@
 	import { formError, requestError } from '#lib/errors.js';
 	import { disableSchema, enableSchema, regenSchema } from '#lib/schemas/security.js';
 	import type { TotpStatus } from '#lib/api/security.js';
+	import { btn } from '#lib/table-classes.js';
 
 	let { status }: { status: TotpStatus } = $props();
 

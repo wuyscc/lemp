@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { td } from '#lib/table-classes.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { Activity, Bell, Clock } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
@@ -8,6 +7,7 @@
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import { KIND_LABEL, STATUS_LABEL, ago, duration, errorText, stamp, type MonitoringStatus } from '#lib/api/monitoring.js';
 	import { MONITOR_STATUS_DOT } from '#lib/status.js';
+	import { td } from '#lib/table-classes.js';
 
 	let { status: st, interval }: { status: MonitoringStatus; interval?: number } = $props();
 

@@ -13,7 +13,6 @@
 	import { RECONCILE_DELAY_MS, reconcileTimezoneSave, timezoneSavedMessage } from '#lib/timezone-save.js';
 
 	let { timezone, user }: { timezone: Timezone; user?: User | null } = $props();
-	// Users from before roles existed have none and are admins.
 	const canEdit = $derived(can(user, 'admin'));
 
 	// svelte-ignore state_referenced_locally

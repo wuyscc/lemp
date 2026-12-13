@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn, td } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { untrack } from 'svelte';
@@ -38,6 +37,7 @@
 		PANEL_PASSWORD_MIN,
 		resetPanelPasswordSchema
 	} from '#lib/schemas/users.js';
+	import { btn, td } from '#lib/table-classes.js';
 
 	let { users, me }: { users: ManagedUser[]; me: User | null } = $props();
 

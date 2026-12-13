@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn, td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -28,9 +27,9 @@
 		type BackupTarget,
 		type TargetType
 	} from '#lib/api/backups.js';
+	import { btn, td } from '#lib/table-classes.js';
 
 	let { targets, rules }: { targets: BackupTarget[]; rules: BackupRules } = $props();
-
 
 	let open = $state(false);
 	let editing = $state<BackupTarget | null>(null);

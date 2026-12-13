@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn, td } from '#lib/table-classes.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { onMount } from 'svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
@@ -33,6 +32,7 @@
 	} from '#lib/api/files.js';
 	import { newFolderSchema, renameSchema, MAX_EDIT_BYTES, MAX_UPLOAD_BYTES } from '#lib/schemas/files.js';
 	import { formError, requestError } from '#lib/errors.js';
+	import { btn, td } from '#lib/table-classes.js';
 
 	let { siteId: selectedSite, path: selectedPath, onopen }: { siteId: number; path: string; onopen: (path: string) => void } = $props();
 	// svelte-ignore state_referenced_locally
@@ -40,7 +40,6 @@
 	// svelte-ignore state_referenced_locally
 	const path = selectedPath;
 	const formId = $props.id();
-
 
 	let listing = $state<FileListing | null>(null);
 	let loading = $state(false);

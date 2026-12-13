@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn, td } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { invalidateAll } from '$app/navigation';
@@ -11,9 +10,9 @@
 	import { stamp } from '#lib/api/backups.js';
 	import { toast } from '#lib/toast.js';
 	import { unbanIp, type IpBan } from '#lib/api/security.js';
+	import { btn, td } from '#lib/table-classes.js';
 
 	let { bans }: { bans: IpBan[] } = $props();
-
 
 	let toUnban = $state<IpBan | null>(null);
 	let busy = $state(false);

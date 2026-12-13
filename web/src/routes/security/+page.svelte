@@ -24,7 +24,6 @@
 	};
 	let { data } = $props();
 	let createTokenOpen = $state(false);
-	// Users from before roles existed have none and are admins.
 	const isAdmin = $derived(can(data.user, 'admin'));
 	const tabList = $derived([
 		{ value: 'overview', label: 'Overview' },

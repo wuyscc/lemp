@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn, td } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { invalidateAll } from '$app/navigation';
@@ -13,6 +12,7 @@
 	import { requestError } from '#lib/errors.js';
 	import { serviceAction, testServiceConfig, type Service, type ServiceAction } from '#lib/api/system.js';
 	import { toast } from '#lib/toast.js';
+	import { btn, td } from '#lib/table-classes.js';
 
 	import type { PageData } from './$types';
 

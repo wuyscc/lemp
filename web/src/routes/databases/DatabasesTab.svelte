@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { td } from '#lib/table-classes.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
@@ -17,6 +16,7 @@
 	import { createDbSchema } from '#lib/schemas/databases.js';
 	import { adoptDbObject, createDatabase, deleteDatabase, privLabel, type Database, type DbLive, type DbServer } from '#lib/api/databases.js';
 	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import { td } from '#lib/table-classes.js';
 
 	let {
 		rows,

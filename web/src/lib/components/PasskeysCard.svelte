@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { btn } from '#lib/table-classes.js';
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { Fingerprint, KeyRound, Trash2 } from '@lucide/svelte';
@@ -13,9 +12,9 @@
 	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
 	import { isWebAuthnSupported, registerPasskey } from '#lib/webauthn.js';
+	import { btn } from '#lib/table-classes.js';
 
 	let { passkeys = [] }: { passkeys: Passkey[] } = $props();
-
 
 	let supported = $state(false);
 	onMount(() => {

@@ -218,12 +218,6 @@ func (d *dbs) adopt(c fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: out})
 }
 
-// needEngine is requireEngine as an API error, for the remote access
-// handlers in dbnetwork.go.
-func (d *databaseRegistry) needEngine() error {
-	return dbRegistryErr(d.requireEngine())
-}
-
 // dbRegistryErr is the HTTP adapter of the database registry: it turns a
 // *dbRegistryError into the API error the handlers send (a helper failure
 // through helperErr) and passes any other error through unchanged.

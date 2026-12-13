@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gofiber/fiber/v3"
-
 	dbm "meow/internal/core/stack/db"
 	"meow/internal/core/state"
 	"meow/internal/panel/api"
@@ -382,10 +380,6 @@ func TestDBRegistryErrAdapter(t *testing.T) {
 	plain := errors.New("sql")
 	if dbRegistryErr(plain) != plain || dbRegistryErr(nil) != nil {
 		t.Fatal("a non-registry error was changed")
-	}
-	var ae *api.Error
-	if !errors.As((&databaseRegistry{env: &state.Env{}}).needEngine(), &ae) || ae.Status != fiber.StatusConflict {
-		t.Fatal("needEngine is not an API error")
 	}
 }
 

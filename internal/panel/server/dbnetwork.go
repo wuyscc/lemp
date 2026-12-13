@@ -65,7 +65,7 @@ func (d *dbs) setRemoteAccess(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := d.registry.needEngine(); err != nil {
+	if err := dbRegistryErr(d.registry.requireEngine()); err != nil {
 		return err
 	}
 	h := d.registry.h

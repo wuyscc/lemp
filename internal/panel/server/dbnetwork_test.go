@@ -108,7 +108,8 @@ func TestSetRemoteAccessValidatesAndMapsErrors(t *testing.T) {
 func TestSetRemoteAccessWithoutADatabaseServer(t *testing.T) {
 	se := newSiteEnv(t)
 	se.env.DB.Engine = ""
-	if code, out := se.req(t, "PUT", "/api/v1/db-server/remote-access", map[string]any{"enabled": false}); code != 409 {
+	code, out := se.req(t, "PUT", "/api/v1/db-server/remote-access", map[string]any{"enabled": false})
+	if c, _, _ := errOf(out); code != 409 || c != "db_not_installed" {
 		t.Fatalf("%d %v", code, out)
 	}
 	for _, c := range se.h.calls {

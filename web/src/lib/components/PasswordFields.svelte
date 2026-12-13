@@ -11,8 +11,9 @@
 		error,
 		min,
 		max,
-		prefix
-	}: { generate: boolean; password: string; error?: string[]; min: number; max: number; prefix: string } = $props();
+		prefix,
+		rule = PASSWORD_RULE
+	}: { generate: boolean; password: string; error?: string[]; min: number; max: number; prefix: string; rule?: string } = $props();
 </script>
 
 <FieldSet class="gap-3">
@@ -22,7 +23,7 @@
 		Generate a password (shown once)
 	</label>
 	{#if !generate}
-		<Field id="{prefix}-password" label="Password" {error} hint="{min}-{max} characters. {PASSWORD_RULE}">
+		<Field id="{prefix}-password" label="Password" {error} hint="{min}-{max} characters.{rule ? ` ${rule}` : ''}">
 			<Input id="{prefix}-password" type="password" bind:value={password} autocomplete="new-password" spellcheck="false" aria-invalid={error ? 'true' : undefined} aria-describedby="{prefix}-password-hint{error ? ` ${prefix}-password-err` : ''}" />
 		</Field>
 	{/if}

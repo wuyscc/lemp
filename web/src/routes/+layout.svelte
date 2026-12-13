@@ -14,7 +14,7 @@
 	import MeowLogo from '#lib/components/MeowLogo.svelte';
 	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { logout as apiLogout } from '#lib/api/auth.js';
-	import { navGroups } from '#lib/nav.js';
+	import { navFor } from '#lib/nav.js';
 	import { schemes, setScheme, theme } from '#lib/theme.svelte.js';
 	import type { LayoutProps } from './$types';
 	import favicon from '#lib/assets/favicon.svg';
@@ -66,7 +66,7 @@
 	{@const linkClass = 'flex min-h-9 items-center gap-2.5 border-l-2 border-transparent py-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring aria-[current=page]:border-primary aria-[current=page]:bg-accent aria-[current=page]:font-semibold aria-[current=page]:text-foreground'}
 	<nav aria-label="Main" class="grid gap-4 py-4 {rail ? 'px-1.5' : 'px-3'}">
 		<Tooltip.Provider delayDuration={200}>
-			{#each navGroups as group}
+			{#each navFor(data.user?.role) as group}
 				<div class="grid gap-0.5">
 					{#if group.label && !rail}
 						<p class="px-3 pb-1 text-xs font-medium text-muted-foreground">{group.label}</p>
@@ -182,7 +182,7 @@
 			<div class="absolute inset-x-0 bottom-0 h-0.5 bg-primary motion-safe:animate-pulse" aria-hidden="true"></div>
 		{/if}
 	</header>
-	<CommandPalette bind:open={searchOpen} />
+	<CommandPalette bind:open={searchOpen} role={data.user?.role} />
 	<div class="grid {collapsed ? 'lg:grid-cols-[56px_minmax(0,1fr)]' : 'lg:grid-cols-[208px_minmax(0,1fr)]'}">
 		<aside class="sticky top-14 hidden h-[calc(100dvh-3.5rem)] flex-col border-r bg-card lg:flex">
 			<div id="desktop-sidebar" class="min-h-0 flex-1 overflow-y-auto">

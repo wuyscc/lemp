@@ -3,7 +3,8 @@
 	import * as Command from '#lib/components/ui/command/index.js';
 	import { search, type SearchHit } from '#lib/api/system.js';
 	import { requestError } from '#lib/errors.js';
-	import { nav } from '#lib/nav.js';
+	import { navFor } from '#lib/nav.js';
+	import type { Role } from '#lib/api/auth.js';
 
 	const GROUPS: [string, string][] = [
 		['site', 'Sites'],
@@ -22,7 +23,7 @@
 	const DEBOUNCE_MS = 200;
 	const MIN_Q = 2;
 
-	let { open = $bindable(false) }: { open: boolean } = $props();
+	let { open = $bindable(false), role }: { open: boolean; role?: Role } = $props();
 	let query = $state('');
 	let hits = $state<SearchHit[]>([]);
 	let loading = $state(false);
@@ -31,7 +32,7 @@
 
 	const term = $derived(query.trim());
 	const searching = $derived(term.length >= MIN_Q);
-	const pages = $derived(nav.filter((n) => n.label.toLowerCase().includes(term.toLowerCase())));
+	const pages = $derived(navFor(role).flatMap((g) => g.items).filter((n) => n.label.toLowerCase().includes(term.toLowerCase())));
 	const actions = $derived(QUICK_ACTIONS.filter((a) => a.label.toLowerCase().includes(term.toLowerCase())));
 	const grouped = $derived(GROUPS.map(([type, label]) => ({ label, items: hits.filter((h) => h.type === type) })).filter((g) => g.items.length > 0));
 

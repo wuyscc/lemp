@@ -45,6 +45,19 @@ Rules:
 - Never put a version number or `[release]` marker in a commit. Versions come
   from tags.
 
+## Run the CI checks before committing
+
+CI (`.github/workflows/ci.yml`) fails the release on any of these, so run them
+locally first:
+
+```sh
+go vet ./... && go test ./...
+go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+shellcheck install.sh tests/*.sh .github/scripts/*.sh   # when shell files changed
+```
+
+For web changes also run `pnpm check && pnpm test` in `web/`.
+
 ## Releases are tags
 
 Pushing a tag `vMAJOR.MINOR.PATCH` runs the release pipeline

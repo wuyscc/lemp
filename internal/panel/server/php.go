@@ -215,13 +215,7 @@ func (s *sites) installPHP(c fiber.Ctx) error {
 	if !php.ValidVersion(in.Version) {
 		return api.FieldErr("version", "expected a PHP version like 8.3")
 	}
-	res, err := callHelper(toolHelperTimeout, func(err error) error {
-		var he *rpc.Error
-		if errors.As(err, &he) && he.Code == rpc.CodeConflict {
-			return api.Err(fiber.StatusConflict, "already_installed", he.Message)
-		}
-		return asyncJobErr(err)
-	}, func(ctx context.Context) (rpc.ToolRunResult, error) {
+	res, err := callHelper(toolHelperTimeout, phpInstallErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
 		return s.h.PHPInstall(ctx, rpc.PHPInstallArgs{PHP: in.Version, AllowEOL: in.AllowEOL})
 	})
 	if err != nil {

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -86,17 +85,4 @@ func (d *dbs) setRemoteAccess(c fiber.Ctx) error {
 		auditOf(c).note("remote access off")
 	}
 	return api.OK(c, remoteAccessOf(info))
-}
-
-func remoteAccessErr(err error) error {
-	var he *rpc.Error
-	if errors.As(err, &he) {
-		switch he.Code {
-		case rpc.CodeDBNetworkNotTaken:
-			return api.Err(fiber.StatusBadGateway, he.Code, "the database server did not take the setting; the previous setting was restored")
-		case rpc.CodeDBNetworkEdited:
-			return api.Err(fiber.StatusConflict, he.Code, "the database network option file was edited by hand; the panel leaves it alone")
-		}
-	}
-	return helperErr(err)
 }

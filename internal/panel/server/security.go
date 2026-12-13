@@ -292,16 +292,7 @@ func (s *security) changeFail2ban(ban bool) fiber.Handler {
 		ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 		defer cancel()
 		if err := s.h.ChangeFail2ban(ctx, rpc.Fail2banChangeArgs{Jail: args.Jail, IP: addr.String(), Ban: ban}); err != nil {
-			var helper *rpc.Error
-			if errors.As(err, &helper) {
-				switch helper.Code {
-				case rpc.CodeInvalidArgs:
-					return api.Err(fiber.StatusUnprocessableEntity, helper.Code, helper.Message)
-				case rpc.CodeExecFailed:
-					return api.Err(fiber.StatusBadGateway, helper.Code, "Fail2ban could not apply the change. Check the service and jail.")
-				}
-			}
-			return helperErr(err)
+			return fail2banErr(err)
 		}
 		return api.OK(c, fiber.Map{})
 	}

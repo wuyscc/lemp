@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -151,20 +150,4 @@ func (l *logs) stream(c fiber.Ctx) error {
 			}
 		}
 	})
-}
-
-func logErr(err error) error {
-	var he *rpc.Error
-	if errors.As(err, &he) {
-		switch he.Code {
-		case rpc.CodeNotFound:
-			return api.Err(fiber.StatusNotFound, "not_found", "log not found")
-		case rpc.CodeInvalidArgs:
-			return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the request")
-		case rpc.CodePathEscape, rpc.CodeIO:
-			log.Printf("logs: helper: %v", he)
-			return api.Err(fiber.StatusUnprocessableEntity, "log_unreadable", "the log file cannot be read")
-		}
-	}
-	return helperErr(err)
 }

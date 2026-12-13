@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -214,52 +213,4 @@ func (s *certs) remove(c fiber.Ctx) error {
 func uploadErr(field, reason string) error {
 	return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
 		Fields: []api.FieldError{{Field: field, Message: reason}}}
-}
-
-// certErr maps helper failures to fixed API errors. Helper messages that are
-// fixed tokens (cert/key reasons, ACME reasons) are mapped; everything else
-// is logged and replaced by a generic message.
-func certErr(err error) error {
-	var he *rpc.Error
-	if !errors.As(err, &he) {
-		return helperErr(err)
-	}
-	switch he.Code {
-	case rpc.CodeCertInvalid:
-		if he.Field == "cert" || he.Field == "key" {
-			return uploadErr(he.Field, he.Message)
-		}
-		return api.Err(fiber.StatusUnprocessableEntity, "cert_invalid", "the certificate was rejected")
-	case rpc.CodeACMEFailed:
-		switch he.Message {
-		case rpc.ACMEReasonRateLimited:
-			return api.Err(fiber.StatusTooManyRequests, "acme_failed", "the certificate authority rate limit was hit; try again later")
-		case rpc.ACMEReasonChallenge:
-			return api.Err(fiber.StatusUnprocessableEntity, "acme_failed", "domain validation failed; check DNS for the domain and any www alias, and make sure port 80 is reachable")
-		case rpc.ACMEReasonMissing:
-			return api.Err(fiber.StatusUnprocessableEntity, "certbot_missing", "Certbot is missing. Install the certbot package on the server, then retry.")
-		case rpc.ACMEReasonDNS:
-			return api.Err(fiber.StatusUnprocessableEntity, "acme_failed", "the certificate authority could not resolve the domain or a CAA record forbids issuance")
-		}
-		return api.Err(fiber.StatusBadGateway, "acme_failed", "the certificate authority could not issue the certificate")
-	case rpc.CodeBusy:
-		return busyErr(he, "another certificate operation is still running; try again shortly")
-	case rpc.CodeTimeout:
-		return api.Err(fiber.StatusGatewayTimeout, "timeout", "the certificate operation timed out")
-	case rpc.CodeNotFound:
-		return api.Err(fiber.StatusNotFound, "not_found", "certificate not found")
-	case rpc.CodeNoSite:
-		return api.Err(fiber.StatusUnprocessableEntity, "no_site", "the domain has no active site")
-	case rpc.CodeCertInUse:
-		return api.Err(fiber.StatusUnprocessableEntity, "in_use", "the certificate is in use by the site")
-	case rpc.CodeACMEExists:
-		return api.Err(fiber.StatusUnprocessableEntity, "acme_exists", "a Let's Encrypt certificate exists for this domain; remove it before uploading one")
-	case rpc.CodeCustomExists:
-		return api.Err(fiber.StatusUnprocessableEntity, "custom_exists", "a custom certificate exists for this domain; remove it before requesting Let's Encrypt")
-	case rpc.CodeNoDocRoot:
-		return api.Err(fiber.StatusUnprocessableEntity, "no_docroot", "the site's document root does not exist")
-	case rpc.CodeNotACME:
-		return api.Err(fiber.StatusUnprocessableEntity, "not_acme", "only Let's Encrypt certificates can be renewed")
-	}
-	return helperErr(err)
 }

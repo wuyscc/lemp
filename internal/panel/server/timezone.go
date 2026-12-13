@@ -38,12 +38,7 @@ func setTimezone(h *rpc.Client) fiber.Handler {
 		if err != nil {
 			return err
 		}
-		info, err := callHelper(toolHelperTimeout, func(err error) error {
-			if he, ok := err.(*rpc.Error); ok && he.Code == rpc.CodeInvalidArgs {
-				return api.FieldErr("zone", "is not a timezone this server knows")
-			}
-			return helperErr(err)
-		}, func(ctx context.Context) (rpc.TimezoneInfo, error) { return h.SetTimezone(ctx, in.Zone) })
+		info, err := callHelper(toolHelperTimeout, timezoneErr, func(ctx context.Context) (rpc.TimezoneInfo, error) { return h.SetTimezone(ctx, in.Zone) })
 		if err != nil {
 			return err
 		}

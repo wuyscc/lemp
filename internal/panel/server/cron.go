@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"log"
 	"path"
 	"strconv"
@@ -96,15 +95,6 @@ func (cj *cronJobs) revert(site *Site, entries []CronEntry) {
 	if err := cj.push(site, entries); err != nil {
 		log.Printf("cron: revert failed: %v", err)
 	}
-}
-
-func cronErr(err error) error {
-	var he *rpc.Error
-	if errors.As(err, &he) && he.Code == rpc.CodeInvalidArgs {
-		log.Printf("cron: helper rejected: %s", he.Message)
-		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the helper rejected the cron entry")
-	}
-	return helperErr(err)
 }
 
 // build turns a request into an entry (ID and timestamps are the caller's).

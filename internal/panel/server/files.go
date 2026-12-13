@@ -3,9 +3,7 @@ package server
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"io"
-	"log"
 	"path"
 	"strings"
 	"time"
@@ -213,29 +211,3 @@ func (f *fileMgr) upload(c fiber.Ctx) error {
 }
 
 var errTooLarge = api.Err(fiber.StatusRequestEntityTooLarge, "too_large", "the file is too large")
-
-// fileErr maps helper failures to fixed API errors; messages are logged only.
-func fileErr(err error) error {
-	var he *rpc.Error
-	if !errors.As(err, &he) {
-		return helperErr(err)
-	}
-	log.Printf("files: helper: %v", he)
-	switch he.Code {
-	case rpc.CodeNotFound:
-		return api.Err(fiber.StatusNotFound, "not_found", "file or folder not found")
-	case rpc.CodeExists:
-		return api.Err(fiber.StatusConflict, "exists", "a file or folder with that name already exists")
-	case rpc.CodeNotEmpty:
-		return api.Err(fiber.StatusConflict, "not_empty", "the folder is not empty")
-	case rpc.CodeTooLarge, rpc.CodeBadRequest:
-		return errTooLarge
-	case rpc.CodeBinary:
-		return api.Err(fiber.StatusUnsupportedMediaType, "binary", "this is not a text file")
-	case rpc.CodePathEscape:
-		return api.Err(fiber.StatusUnprocessableEntity, "path_escape", "the path leaves the site directory")
-	case rpc.CodeInvalidArgs:
-		return api.Err(fiber.StatusUnprocessableEntity, "invalid_target", "that is not possible for this path")
-	}
-	return helperErr(err)
-}

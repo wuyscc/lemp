@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -15,33 +14,6 @@ import (
 type nginxCfg struct {
 	h    *rpc.Client
 	snip *snippetState
-}
-
-// nginxErr maps helper failures of the editor routes. Unlike helperErr it
-// returns nginx's own text for a failed test (the editor shows it) and the
-// helper's message for rejected input (validated names and variables only).
-func nginxErr(err error) error {
-	var he *rpc.Error
-	if !errors.As(err, &he) {
-		return helperErr(err)
-	}
-	switch he.Code {
-	case rpc.CodeNginxTestFailed:
-		return api.Err(fiber.StatusUnprocessableEntity, "nginx_test_failed", he.Message)
-	case rpc.CodeInvalidArgs:
-		return api.Err(fiber.StatusUnprocessableEntity, "invalid_config", he.Message)
-	case rpc.CodeTooLarge:
-		return api.Err(fiber.StatusRequestEntityTooLarge, "too_large", "the file is over 1 MiB")
-	case rpc.CodeBinary:
-		return api.Err(fiber.StatusUnprocessableEntity, "not_text", "the file is not valid UTF-8 text")
-	case rpc.CodeNotFound:
-		return api.Err(fiber.StatusNotFound, "not_found", "no such nginx file")
-	case rpc.CodeConflict:
-		return api.Err(fiber.StatusConflict, "conflict", he.Message)
-	case rpc.CodePathEscape:
-		return api.Err(fiber.StatusUnprocessableEntity, "helper_rejected", "the file is not a regular file inside the nginx config")
-	}
-	return helperErr(err)
 }
 
 // --- files ---

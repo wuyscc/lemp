@@ -108,12 +108,13 @@ func TestOpenAPIServed(t *testing.T) {
 }
 
 // TestOpenAPISecurityMatchesAccess checks the spec's security annotations
-// against routeTable: an operation with "security: []" is exactly a public
-// route, and one limited to the session cookie is a session route. Session
-// routes that keep the document-wide cookie-or-bearer default are not
-// flagged; the spec does not annotate most of them.
+// against routeTable both ways: an operation with "security: []" is exactly a
+// public route, and an operation limited to the session cookie is exactly a
+// session route. Every other operation keeps the document-wide
+// cookie-or-bearer default and has no security of its own.
 func TestOpenAPISecurityMatchesAccess(t *testing.T) {
 	doc := loadSpec(t)
+	seen := 0
 	for p, item := range doc["paths"].(map[string]any) {
 		for m, op := range item.(map[string]any) {
 			key := strings.ToUpper(m) + " /api/v1" + specParamRe.ReplaceAllString(p, ":$1")
@@ -121,15 +122,27 @@ func TestOpenAPISecurityMatchesAccess(t *testing.T) {
 			if !ok {
 				continue // TestOpenAPIMatchesRoutes reports it
 			}
+			seen++
 			sec, annotated := op.(map[string]any)["security"].([]any)
-			if open := annotated && len(sec) == 0; open != (rt.access&public != 0) {
-				t.Errorf("%s: spec security %v, access %v", key, sec, rt.access)
-			}
+			open := annotated && len(sec) == 0
+			cookieOnly := false
 			if annotated && len(sec) == 1 {
-				if _, cookie := sec[0].(map[string]any)["cookieAuth"]; cookie && len(sec[0].(map[string]any)) == 1 && rt.access&session == 0 {
-					t.Errorf("%s: spec allows only the cookie, access %v", key, rt.access)
-				}
+				only, _ := sec[0].(map[string]any)
+				_, cookie := only["cookieAuth"]
+				cookieOnly = cookie && len(only) == 1
+			}
+			if annotated && !open && !cookieOnly {
+				t.Errorf("%s: spec security %v is neither public ([]) nor cookie-only", key, sec)
+			}
+			if open != (rt.access&public != 0) {
+				t.Errorf("%s: spec security %v, access %v; public routes and only they have security: []", key, sec, rt.access)
+			}
+			if cookieOnly != (rt.access&session != 0) {
+				t.Errorf("%s: spec security %v, access %v; session routes and only they are cookie-only", key, sec, rt.access)
 			}
 		}
+	}
+	if seen < 50 {
+		t.Fatalf("only %d operations matched routeTable; the key mapping is broken", seen)
 	}
 }

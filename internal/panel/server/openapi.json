@@ -447,6 +447,11 @@
     ],
     "summary": "Log out (ends the session cookie)",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -492,6 +497,11 @@
     ],
     "summary": "Change the password",
     "description": "Session only. Required first when must_change is true; restricted routes answer 403 password_change_required until then. Invalid `current` is a 422 on field `current`.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -550,6 +560,11 @@
     ],
     "summary": "Change the username",
     "description": "Session only. Verifies the current password and updates the account username.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -612,6 +627,11 @@
     ],
     "summary": "2FA status",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "responses": {
      "200": {
       "description": "OK",
@@ -651,6 +671,11 @@
     ],
     "summary": "Start 2FA enrolment (new secret)",
     "description": "Session only. 409 already_enabled if 2FA is on; 503 encryption_unavailable if the panel has no key file.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -701,6 +726,11 @@
     ],
     "summary": "Confirm a TOTP code and enable 2FA",
     "description": "Session only. Recovery codes are shown once.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -764,6 +794,11 @@
     ],
     "summary": "Disable 2FA",
     "description": "Session only. Needs the password and a current code or recovery code.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -828,6 +863,11 @@
     ],
     "summary": "Replace the recovery codes",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -891,6 +931,11 @@
     ],
     "summary": "List registered passkeys",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "responses": {
      "200": {
       "description": "OK",
@@ -933,6 +978,11 @@
     ],
     "summary": "Begin passkey registration",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -977,6 +1027,11 @@
     ],
     "summary": "Complete passkey registration",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -1053,6 +1108,11 @@
     ],
     "summary": "Delete a passkey",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -1421,6 +1481,11 @@
     ],
     "summary": "List the caller's API tokens",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "responses": {
      "200": {
       "description": "OK",
@@ -1461,6 +1526,11 @@
     ],
     "summary": "Create an API token",
     "description": "Session only. Send the token as `Authorization: Bearer <token>`. A read-scope token can only use GET.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -1518,6 +1588,11 @@
     ],
     "summary": "Revoke an API token",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -1579,6 +1654,11 @@
     ],
     "summary": "List the caller's sessions",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "responses": {
      "200": {
       "description": "OK",
@@ -1621,6 +1701,11 @@
     ],
     "summary": "Revoke a session",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -1845,6 +1930,11 @@
     ],
     "summary": "Start a package upgrade job",
     "description": "Session only. Upgrades the pending LEMP packages (scope lemp) or every package (scope system) as a tools job that runs `meow packages upgrade --yes` in its own host unit, then reloads or restarts the affected services. If the job stops following (helper restart or its 3h limit) the upgrade keeps running in that unit, including the service reloads and the package check refresh; only its further output is lost from the job. 202 with the job id (tool packages.upgrade); follow it with GET /tools/jobs/{id}. 409 busy at start means another tools job is running; the job itself fails with error_code busy, naming the holder, while an install, meow update or another package upgrade holds the install lock.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -3879,6 +3969,11 @@
      "php"
     ],
     "summary": "Install an additional PHP version (async job)",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "requestBody": {
      "required": true,
      "content": {
@@ -3917,6 +4012,11 @@
      "php"
     ],
     "summary": "Remove an installed PHP version (async job)",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "version",
@@ -3943,6 +4043,11 @@
      "php"
     ],
     "summary": "Set the default PHP version",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "version",
@@ -6909,6 +7014,11 @@
     ],
     "summary": "List the tools (the installer commands the panel can run) with the arguments each takes",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "responses": {
      "200": {
       "description": "OK",
@@ -6951,6 +7061,11 @@
     ],
     "summary": "Run a tool as a background job",
     "description": "Session only. Runs a fixed `meow` subcommand as root through the helper; one job at a time. 202 with the job id; follow it with GET /tools/jobs/{id}. 409 busy while another job runs, 409 site_exists when wp_install/laravel_new target a domain that already has a site, 503 tools_unavailable when the helper has no installer configured.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "tool",
@@ -7044,6 +7159,11 @@
     ],
     "summary": "Recent jobs (newest first, at most 20; forgotten when the helper restarts)",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "responses": {
      "200": {
       "description": "OK",
@@ -7086,6 +7206,11 @@
     ],
     "summary": "A job's state and its output from an offset",
     "description": "Session only. Poll with the previous `next_offset` while `state` is `running`. Generated credentials are returned once, on the first call after the job succeeded.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -7150,6 +7275,11 @@
      "tools"
     ],
     "summary": "Read the site HTTPS setup requested with an application installer job",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -7201,6 +7331,11 @@
      "tools"
     ],
     "summary": "Read registration status for a panel application installer job",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -7433,6 +7568,11 @@
     ],
     "summary": "Create a channel",
     "description": "Session only. Secrets are sealed with the key file in the data dir; 503 no_key when none is configured.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -7493,6 +7633,11 @@
     ],
     "summary": "Replace a channel",
     "description": "Session only. Secrets left empty keep their stored value (when the type is unchanged).",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -7564,6 +7709,11 @@
     ],
     "summary": "Delete a channel",
     "description": "Session only.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -7622,6 +7772,11 @@
     ],
     "summary": "Send a test notification through a channel",
     "description": "Session only. A delivery failure is reported as `ok: false` with a fixed error token, not as an HTTP error.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -8519,6 +8674,11 @@
     ],
     "summary": "List active login bans (admin, session only)",
     "description": "Ten failed logins from one IP within 15 minutes, across all usernames, ban that IP from the login routes for an hour, doubling per repeat strike up to 24 hours. An IP with a live session is never banned.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "responses": {
      "200": {
       "description": "OK",
@@ -8561,6 +8721,11 @@
     ],
     "summary": "Lift a login ban (admin, session only)",
     "description": "Removes the ban and forgets the IP's strikes and failed attempts.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "ip",
@@ -8617,6 +8782,11 @@
      "users"
     ],
     "summary": "List panel users (admin, session only)",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "responses": {
      "200": {
       "description": "OK",
@@ -8657,6 +8827,11 @@
     ],
     "summary": "Create a panel user (admin, session only)",
     "description": "The user must change the password at first login. Without a password one is generated and returned once in `password`.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "$ref": "#/components/parameters/CsrfHeader"
@@ -8727,6 +8902,11 @@
     ],
     "summary": "Change a user's role or disable them (admin, session only)",
     "description": "Disabling ends the user's sessions and revokes their API tokens; re-enabling does not restore the tokens. 409 `last_admin` when the change would leave no enabled admin, 409 `own_account` when disabling yourself.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -8798,6 +8978,11 @@
     ],
     "summary": "Delete a user (admin, session only)",
     "description": "Removes the user with their sessions, tokens and second factors; sites they owned fall back to admins only. 409 `last_admin` for the last enabled admin, 409 `own_account` for yourself.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",
@@ -8859,6 +9044,11 @@
     ],
     "summary": "Reset another user's password (admin, session only)",
     "description": "The user must change it at the next login and their sessions end. Without a password one is generated and returned once. 409 `own_account` for yourself (use POST /auth/password).",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
     "parameters": [
      {
       "name": "id",

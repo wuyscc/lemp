@@ -230,7 +230,7 @@ func syncPanelUnits(ctx context.Context, runner sys.Runner, u *ui.UI, root, pane
 		u.Info("[dry-run] re-render meow-panel systemd units for %s and restart services", panelBin)
 		return nil
 	}
-	units := panelruntime.Systemd{Root: sys.NewRoot(root), Dir: unitDir, Runner: runner}
+	units := panelruntime.Systemd{Root: sys.NewRoot(root), Dir: unitDir, Runner: runner, Progress: u.Info}
 	if err := units.Configure(ctx, panelBin); err != nil {
 		return err
 	}

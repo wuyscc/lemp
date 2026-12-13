@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"meow/internal/core/hostdb"
@@ -23,11 +24,23 @@ const (
 	healthURL  = "http://127.0.0.1:8443/api/v1/health"
 )
 
+// readyReportEvery is how often a slow readiness wait reports the time waited; tests shorten it.
+var readyReportEvery = 2 * time.Second
+
 // Systemd manages the units used by both panel setup and release installation.
 type Systemd struct {
 	Root   sys.Root
 	Dir    string
 	Runner sys.Runner
+	// Progress, when set, gets a line for each restart step and, while the
+	// panel is not ready yet, the seconds waited so far.
+	Progress func(format string, a ...any)
+}
+
+func (s Systemd) progress(format string, a ...any) {
+	if s.Progress != nil {
+		s.Progress(format, a...)
+	}
 }
 
 // Configure writes the unit files and reloads systemd before activation.
@@ -76,12 +89,14 @@ func (s Systemd) Restart(ctx context.Context) error {
 
 func (s Systemd) restart(ctx context.Context, units ...string) error {
 	if _, err := os.Stat(filepath.Join(s.Dir, hostdb.DatabaseService)); err == nil {
+		s.progress("Restarting the panel database (%s)", hostdb.DatabaseService)
 		if err := s.run(ctx, "try-restart", hostdb.DatabaseService); err != nil {
 			return err
 		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	s.progress("Restarting %s", strings.Join(units, " and "))
 	if err := s.run(ctx, append([]string{"restart"}, units...)...); err != nil {
 		return err
 	}
@@ -103,10 +118,14 @@ func (s Systemd) ready(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	return waitReady(ctx, healthURL)
+	s.progress("Waiting for the panel to answer its health check")
+	return waitReady(ctx, healthURL, s.progress)
 }
 
-func waitReady(ctx context.Context, url string) error {
+// waitReady polls url until the panel reports healthy. progress, when not
+// nil, hears every readyReportEvery how long the wait has lasted, and the
+// total once the panel is ready after such a report.
+func waitReady(ctx context.Context, url string, progress func(format string, a ...any)) error {
 	client := &http.Client{
 		Transport:     &http.Transport{},
 		Timeout:       time.Second,
@@ -115,18 +134,31 @@ func waitReady(ctx context.Context, url string) error {
 	defer client.CloseIdleConnections()
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
+	start := time.Now()
+	nextReport := start.Add(readyReportEvery)
+	reported := false
 	for {
 		err := checkHealth(ctx, client, url)
 		if err == nil {
+			if reported {
+				progress("Panel ready after %ds", seconds(time.Since(start)))
+			}
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("panel did not become ready: %w (%v). Check journalctl -u meow-panel.service -u meow-db.service -u meow-helper.service", ctx.Err(), err)
-		case <-ticker.C:
+			return fmt.Errorf("panel did not become ready after %ds: %w (%v). Check journalctl -u meow-panel.service -u meow-db.service -u meow-helper.service", seconds(time.Since(start)), ctx.Err(), err)
+		case now := <-ticker.C:
+			if progress != nil && !now.Before(nextReport) {
+				progress("Still waiting for the panel (%ds)", seconds(now.Sub(start)))
+				nextReport = nextReport.Add(readyReportEvery)
+				reported = true
+			}
 		}
 	}
 }
+
+func seconds(d time.Duration) int { return int(d.Round(time.Second) / time.Second) }
 
 func checkHealth(ctx context.Context, client *http.Client, url string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

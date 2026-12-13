@@ -238,7 +238,7 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions, reviewed *Ac
 		return err
 	}
 
-	units := panelruntime.Systemd{Root: sys.NewRoot(m.State.Root), Dir: unitDir, Runner: m.Runner}
+	units := panelruntime.Systemd{Root: sys.NewRoot(m.State.Root), Dir: unitDir, Runner: m.Runner, Progress: u.Info}
 	if err := units.Configure(ctx, binPath); err != nil {
 		return err
 	}

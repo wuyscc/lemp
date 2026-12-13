@@ -189,3 +189,35 @@ func TestRootPutInheritsDirGID(t *testing.T) {
 		t.Fatalf("file gid = %d, want dir gid %d", st.Gid, dirSt.Gid)
 	}
 }
+
+func TestRootRemoveIfDecidesOnTheContent(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "a.conf")
+	if err := os.WriteFile(target, []byte("hand\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	owned := func(b []byte) bool { return string(b) == "ours\n" }
+	undo, changed, err := RootRemoveIf(dir, "a.conf", owned)()
+	if err != nil || changed || undo != nil {
+		t.Fatalf("kept file: undo=%v changed=%v err=%v", undo != nil, changed, err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("file removed: %v", err)
+	}
+	if err := os.WriteFile(target, []byte("ours\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	undo, changed, err = RootRemoveIf(dir, "a.conf", owned)()
+	if err != nil || !changed || undo == nil {
+		t.Fatalf("owned file: changed=%v err=%v", changed, err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("not removed: %v", err)
+	}
+	if err := undo(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "ours\n" {
+		t.Fatalf("restored %q", b)
+	}
+}

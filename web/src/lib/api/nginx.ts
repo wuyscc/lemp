@@ -1,7 +1,7 @@
 import type { SnippetVar } from '#lib/schemas/nginx.js';
 import { api } from './client.js';
 
-export type NginxFile = { name: string; size: number; state: '' | 'managed' | 'user-edited' | 'installer' | 'snippet' };
+export type NginxFile = { name: string; size: number; state: '' | 'managed' | 'user-edited' | 'installer' | 'snippet' | 'snippet-orphan' };
 export type NginxFileContent = { name: string; content: string; state: NginxFile['state'] };
 
 export type SnippetInfo = {
@@ -37,7 +37,8 @@ export const STATE_LABEL: Record<string, string> = {
 	managed: 'Managed by the panel',
 	'user-edited': 'Edited by hand',
 	installer: 'Installer',
-	snippet: 'Snippet'
+	snippet: 'Snippet',
+	'snippet-orphan': 'Snippet of a deleted site'
 };
 
 /** The form values for a catalogue entry: stored values over defaults. */

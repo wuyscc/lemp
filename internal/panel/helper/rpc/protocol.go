@@ -410,7 +410,9 @@ type NginxFileSaveArgs struct {
 
 // NginxFile is one editable file. State: "managed" (the panel renders it),
 // "user-edited" (rendered once, hand-edited since), "installer" (the
-// installer's vhost), "snippet" (written by nginx.snippet.apply) or "" (anything else).
+// installer's vhost), "snippet" (written by nginx.snippet.apply),
+// "snippet-orphan" (a snippet file of a domain that no longer has a site; the
+// next site removal deletes it) or "" (anything else).
 type NginxFile struct {
 	Name  string `json:"name"`
 	Size  int64  `json:"size"`

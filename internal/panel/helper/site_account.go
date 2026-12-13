@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -257,6 +258,9 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	retired, err := manager.Retire(ctx, a.Domain, opts)
 	switch {
 	case err == nil:
+		for _, n := range retired.Notices {
+			log.Printf("helper: site.remove %s: %s", a.Domain, n)
+		}
 		return siteRemoveResult(ctx, retired), nil
 	case errors.As(err, new(*site.InvalidRetirementError)):
 		return nil, errf(rpc.CodeInvalidArgs, err.Error())

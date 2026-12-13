@@ -7678,7 +7678,7 @@
      "nginx"
     ],
     "summary": "List editable nginx files",
-    "description": "Files under conf.d (*.conf) and conf.d/snippets. nginx.conf, 00-lemp.conf and the panel's own vhost are never listed. state: managed, user-edited, installer, snippet or empty.",
+    "description": "Files under conf.d (*.conf) and conf.d/snippets. nginx.conf, 00-lemp.conf and the panel's own vhost are never listed. state: managed, user-edited, installer, snippet, snippet-orphan (a snippet file of a domain that no longer has a site; the next site deletion removes it) or empty.",
     "parameters": [],
     "responses": {
      "200": {
@@ -12181,6 +12181,7 @@
        "user-edited",
        "installer",
        "snippet",
+       "snippet-orphan",
        ""
       ]
      }

@@ -48,3 +48,38 @@ func TestSiteSnippetsSurviveSave(t *testing.T) {
 		t.Fatalf("vhost lost the include:\n%s", conf)
 	}
 }
+
+// Deleting a site removes its snippet files on the host, and its snippet
+// state, which lives only in the deleted row.
+func TestSiteDeleteRemovesSnippets(t *testing.T) {
+	se := newSiteEnv(t)
+	id := se.siteWithID(t)
+	for _, n := range []string{"gzip", "rate-limit"} {
+		if code, out := se.req(t, "PUT", "/api/v1/sites/"+id+"/snippets/"+n, map[string]any{}); code != 200 {
+			t.Fatalf("enable %s: %d %v", n, code, out)
+		}
+	}
+	files := []string{"example.com--gzip.conf", "example.com--rate-limit.conf", "example.com--rate-limit.http.conf"}
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(se.nginx, "snippets", f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, out := se.req(t, "DELETE", "/api/v1/sites/"+id, nil); code != 200 {
+		t.Fatalf("delete %d %v", code, out)
+	}
+	for _, f := range files {
+		if _, err := os.Stat(filepath.Join(se.nginx, "snippets", f)); !os.IsNotExist(err) {
+			t.Errorf("%s left after site deletion: %v", f, err)
+		}
+	}
+	db, err := store.Open(se.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sites WHERE domain = 'example.com' OR snippets != '[]'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("snippet rows left: %d %v", n, err)
+	}
+}

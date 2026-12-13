@@ -80,6 +80,8 @@ Last run (arm64): nginx 1.30.8, PHP 8.4 on Debian 13: all 105 pass. The symlink 
 - [ ] Drift `row_without_file`: enable gzip, delete its file by hand (`rm conf.d/snippets/<domain>--gzip.conf`), reload the page. **expect** the drift message; saving the snippet's settings writes the file again. Then edit the file by hand (drop the header line): saving and disabling are refused until the edit is undone.
 - [ ] Drift `file_without_row`: copy a snippet file of the panel's format into `conf.d/snippets/` for a snippet that is not enabled. **expect** the drift message; **Disable** removes the file and answers 200 (it used to answer 404); a second Disable with neither row nor file answers 404.
 - [ ] Failed rollback: make an undo step fail (e.g. `chattr +i` the snippet file, then disable a snippet whose include removal must be undone). **expect** the error says "The rollback did not finish; not undone: ..." naming the steps, and the snippet list shows the resulting drift.
+- [ ] Delete a site with gzip and rate-limit enabled (panel, then again with `meow site remove`). **expect** its `conf.d/snippets/<domain>--*.conf` files (rate-limit's `.http.conf` too) go with the vhost; a file of that name without the `# meow-snippet:` header line stays and the helper journal (or the CLI) names it. Disabling a site keeps its snippet files, and enabling it again passes `nginx -t`.
+- [ ] Orphans from older deletions: copy a panel snippet file for a domain that has no site into `conf.d/snippets/`. **expect** `/nginx` labels it "Snippet of a deleted site"; the next site deletion removes it (one extra `nginx -t` and reload). If a hand-written config still includes it, that sweep rolls back and the deletion still succeeds with a notice.
 
 ## 3. PHP config
 

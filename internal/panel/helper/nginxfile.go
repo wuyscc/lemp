@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/site"
@@ -52,6 +53,27 @@ func stateOf(conf string) string {
 	return ""
 }
 
+// fileState is stateOf for conf.d-relative name, with "snippet-orphan" for a
+// snippet file the panel wrote for a domain that no longer has a site (the
+// next site removal sweeps it, see site.Manager.sweepSnippets).
+func (s *Server) fileState(name, conf string, live *site.LiveSites) string {
+	st := stateOf(conf)
+	dir, base := path.Split(name)
+	if st != "snippet" || dir != snippetsDir+"/" {
+		return st
+	}
+	if d, ok := snippets.FileOwner(base, conf); ok {
+		if has, err := live.Has(d); err == nil && !has {
+			return "snippet-orphan"
+		}
+	}
+	return st
+}
+
+func (s *Server) liveSites() *site.LiveSites {
+	return &site.LiveSites{Registry: isolation.RegistryAt(s.cfg.Root), VhostDir: s.cfg.NginxDir}
+}
+
 // isPanelVhost: the panel's own vhost is never editable here.
 func isPanelVhost(conf string) bool { return site.Parse(conf).Type == "panel" }
 
@@ -83,6 +105,7 @@ func (s *Server) nginxFileList(ctx context.Context, raw json.RawMessage) (any, e
 	}
 	defer r.Close()
 	out := rpc.NginxFileListResult{Files: []rpc.NginxFile{}}
+	live := s.liveSites()
 	for _, dir := range []string{".", snippetsDir} {
 		ents, err := fs.ReadDir(r.FS(), dir)
 		if errors.Is(err, fs.ErrNotExist) || (dir == snippetsDir && err != nil) {
@@ -107,7 +130,7 @@ func (s *Server) nginxFileList(ctx context.Context, raw json.RawMessage) (any, e
 			if err != nil || isPanelVhost(head) {
 				continue
 			}
-			out.Files = append(out.Files, rpc.NginxFile{Name: name, Size: fi.Size(), State: stateOf(head)})
+			out.Files = append(out.Files, rpc.NginxFile{Name: name, Size: fi.Size(), State: s.fileState(name, head, live)})
 		}
 	}
 	sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Name < out.Files[j].Name })
@@ -144,7 +167,7 @@ func (s *Server) nginxFileRead(ctx context.Context, raw json.RawMessage) (any, e
 	if !utf8.ValidString(conf) {
 		return nil, errf(rpc.CodeBinary, "file is not valid UTF-8 text")
 	}
-	return rpc.NginxFileReadResult{Name: a.Name, Content: conf, State: stateOf(conf)}, nil
+	return rpc.NginxFileReadResult{Name: a.Name, Content: conf, State: s.fileState(a.Name, conf, s.liveSites())}, nil
 }
 
 // mustExist is CodeNotFound unless name is there (ReadRel reads "" for both an

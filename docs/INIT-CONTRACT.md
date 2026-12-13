@@ -29,7 +29,7 @@ Defined by `modules/vhost.sh`; "ours" means line 1 starts with `# meow-lemp:`:
 
 - `TYPE` is one of `php static wordpress laravel` (`SITE_TYPES`), or `panel` for the panel's own vhost (`meow panel install`). `vhost_get` reads only line 1 and the `# root:` line, and stops at the first non-comment line, so extra comment lines in the header are ignored by the installer.
 - The installer renders vhosts from `templates/vhost-TYPE.conf`: `listen 80;` (IPv4 only), `server_name DOMAIN www.DOMAIN;`, `root BASE/public;`, logs `/var/log/nginx/DOMAIN.{access,error}.log`, `include conf.d/snippets/meow-php.conf;` and `fastcgi_pass unix:<distro sock>`.
-- The installer edits vhosts in place: `meow ssl` (certbot `--nginx` adds `listen 443 ssl`, `ssl_certificate` lines marked `# managed by Certbot`, a redirect block), `meow pma` (`include` of a pma snippet), `meow php set` (adds the snippet include, drops `client_max_body_size`/`fastcgi_read_timeout` lines), `meow site remove` (deletes the file).
+- The installer edits vhosts in place: `meow ssl` (certbot `--nginx` adds `listen 443 ssl`, `ssl_certificate` lines marked `# managed by Certbot`, a redirect block), `meow pma` (`include` of a pma snippet), `meow php set` (adds the snippet include, drops `client_max_body_size`/`fastcgi_read_timeout` lines), `meow site remove` (deletes the file, and the snippet files the panel wrote for the site: `conf.d/snippets/<domain>--*.conf` that carry the `# meow-snippet:` header).
 
 ### What the panel writes
 

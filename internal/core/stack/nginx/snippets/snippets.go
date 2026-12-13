@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"embed"
 	"fmt"
+	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -165,3 +166,44 @@ func exec(file, name, domain string, d data) (string, error) {
 
 // Owned reports whether conf starts with a snippet header.
 func Owned(conf string) bool { return strings.HasPrefix(conf, HeaderPrefix) }
+
+// FileOwner returns the domain of a snippet file the panel wrote: base (the
+// file name inside conf.d/snippets) and the header line of conf must name the
+// same snippet and domain. ok is false for anything else, a hand-edited file
+// that lost its header included, which must never be touched.
+func FileOwner(base, conf string) (domain string, ok bool) {
+	line, _, _ := strings.Cut(conf, "\n")
+	rest, found := strings.CutPrefix(line, HeaderPrefix+" ")
+	if !found {
+		return "", false
+	}
+	f := strings.Fields(rest)
+	if len(f) != 2 || !ValidName(f[0]) {
+		return "", false
+	}
+	d, found := strings.CutPrefix(f[1], "domain=")
+	if !found || !domainRe.MatchString(d) || strings.Contains(d, "..") {
+		return "", false
+	}
+	if base != path.Base(ServerFile(d, f[0])) && base != path.Base(HTTPFile(d, f[0])) {
+		return "", false
+	}
+	return d, true
+}
+
+// SiteFile reports whether base has the shape of a snippet file of domain:
+// <domain>--<name>.conf or <domain>--<name>.http.conf. A snippet name has no
+// dot, so the file of one domain never matches another (a.b--c.d--x.conf is
+// a.b--c.d's, not a.b's).
+func SiteFile(domain, base string) bool {
+	rest, ok := strings.CutPrefix(base, domain+"--")
+	if !ok {
+		return false
+	}
+	name, ok := strings.CutSuffix(rest, ".conf")
+	if !ok {
+		return false
+	}
+	name = strings.TrimSuffix(name, ".http")
+	return ValidName(name)
+}

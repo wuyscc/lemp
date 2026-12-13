@@ -91,7 +91,13 @@ func rootWrite(dir, base, content string, perm fs.FileMode, gid int, useDirOwner
 
 // RootRemove returns a Step that removes dir/base inside an os.Root jail if it
 // exists. Missing files report changed == false and undo == nil.
-func RootRemove(dir, base string) Step {
+func RootRemove(dir, base string) Step { return RootRemoveIf(dir, base, nil) }
+
+// RootRemoveIf is RootRemove for a file whose content, read inside the step,
+// passes ok (nil passes everything). A file that fails it is kept and reports
+// changed == false, so the decision is made on the file the step removes, not
+// on an earlier read.
+func RootRemoveIf(dir, base string, ok func(content []byte) bool) Step {
 	return func() (func() error, bool, error) {
 		d, err := os.OpenRoot(dir)
 		if err != nil {
@@ -99,7 +105,7 @@ func RootRemove(dir, base string) Step {
 		}
 		defer d.Close()
 		sn, err := takeRoot(d, dir, base)
-		if err != nil || !sn.existed {
+		if err != nil || !sn.existed || ok != nil && !ok(sn.data) {
 			return nil, false, err
 		}
 		if err := d.Remove(base); err != nil {

@@ -182,3 +182,43 @@ func variants(s Snippet) []map[string]string {
 	}
 	return out
 }
+
+func TestFileOwner(t *testing.T) {
+	r, err := Render("rate-limit", "a.example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		base, conf, want string
+	}{
+		{"a.example.com--rate-limit.conf", r.Server, "a.example.com"},
+		{"a.example.com--rate-limit.http.conf", r.HTTP, "a.example.com"},
+		{"b.example.com--rate-limit.conf", r.Server, ""}, // name and header disagree
+		{"a.example.com--gzip.conf", r.Server, ""},
+		{"a.example.com--rate-limit.conf", "limit_req zone=x;\n", ""}, // hand-edited
+		{"a.example.com--rate-limit.conf", HeaderPrefix + " rate-limit domain=../x\n", ""},
+		{"a.example.com--rate-limit.conf", HeaderPrefix + " rate-limit domain=a.example.com extra\n", ""},
+	} {
+		if got, ok := FileOwner(c.base, c.conf); got != c.want || ok != (c.want != "") {
+			t.Errorf("FileOwner(%q) = %q, %v; want %q", c.base, got, ok, c.want)
+		}
+	}
+}
+
+func TestSiteFile(t *testing.T) {
+	for _, c := range []struct {
+		domain, base string
+		want         bool
+	}{
+		{"a.b", "a.b--gzip.conf", true},
+		{"a.b", "a.b--rate-limit.http.conf", true},
+		{"a.b", "a.b--c.d--gzip.conf", false}, // a.b--c.d's
+		{"a.b--c.d", "a.b--c.d--gzip.conf", true},
+		{"a.b", "a.bc--gzip.conf", false},
+		{"a.b", "a.b--gzip.txt", false},
+	} {
+		if got := SiteFile(c.domain, c.base); got != c.want {
+			t.Errorf("SiteFile(%q, %q) = %v", c.domain, c.base, got)
+		}
+	}
+}

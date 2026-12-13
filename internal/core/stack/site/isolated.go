@@ -541,6 +541,10 @@ type Retired struct {
 	Database *db.Provisioned
 	// DatabaseKept is why the drop failed; the objects stay in place.
 	DatabaseKept *DatabaseKeptError
+	// Notices are what the removal left in place and why (a hand-edited
+	// snippet file, a failed sweep of older snippet files); the CLI prints
+	// them as warnings.
+	Notices []string
 }
 
 // DatabaseKeptError is a database drop that failed after the site was
@@ -610,10 +614,16 @@ func (m *Manager) Retire(ctx context.Context, domain string, opts Retirement) (R
 // retire retires the site and then, when asked, drops its database: a
 // failed drop never undoes the removal.
 func (m *Manager) retire(ctx context.Context, e isolation.Entry, opts Retirement) (Retired, error) {
-	if err := m.retireSite(ctx, e, opts); err != nil || !opts.DeleteDatabase {
+	notices, err := m.retireSite(ctx, e, opts)
+	if err != nil {
 		return Retired{}, err
 	}
-	return m.dropDatabase(ctx, e), nil
+	retired := Retired{}
+	if opts.DeleteDatabase {
+		retired = m.dropDatabase(ctx, e)
+	}
+	retired.Notices = notices
+	return retired, nil
 }
 
 // dropDatabase drops the database and account created with the site, under
@@ -638,24 +648,24 @@ func (m *Manager) dropDatabase(ctx context.Context, e isolation.Entry) Retired {
 
 // retireSite takes out everything that names the site's user and only then
 // the account: a PHP pool of a missing user stops every site on its version.
-func (m *Manager) retireSite(ctx context.Context, e isolation.Entry, opts Retirement) error {
+func (m *Manager) retireSite(ctx context.Context, e isolation.Entry, opts Retirement) (notices []string, err error) {
 	purge := opts.DeleteFiles
 	if purge {
 		if err := isolation.CheckPurge(m.State.Root, e.Domain); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	if m.Txn == nil {
-		return errors.New("transaction manager is required")
+		return nil, errors.New("transaction manager is required")
 	}
 	paths, err := isolation.PathsFor(m.State.Root, e.Domain)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	files, err := m.isolatedPools(e.Domain)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var targets []string
 	for _, p := range m.Env.PHP {
@@ -663,19 +673,21 @@ func (m *Manager) retireSite(ctx context.Context, e isolation.Entry, opts Retire
 			targets = append(targets, "php-fpm:"+p.Ver)
 		}
 	}
+	var snippetSteps []txn.Step
+	var keptSnippets []string
 	conf := m.Layout.Vhost(e.Domain)
 	vhost, err := m.vhosts().Read(e.Domain)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if opts.Panel {
 		if err := MayDelete(Parse(vhost), vhost != "", opts.Adopted); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	_, statErr := os.Lstat(conf)
 	if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
-		return statErr
+		return nil, statErr
 	}
 	ownedVhost := Parse(vhost).Meow
 	if ownedVhost {
@@ -684,7 +696,7 @@ func (m *Manager) retireSite(ctx context.Context, e isolation.Entry, opts Retire
 		targets = append([]string{"nginx"}, targets...)
 	} else if statErr == nil {
 		if purge || opts.Panel {
-			return ErrConflict
+			return nil, ErrConflict
 		}
 		m.warn("%s is not a meow-lemp vhost; it is kept", conf)
 	}
@@ -694,6 +706,13 @@ func (m *Manager) retireSite(ctx context.Context, e isolation.Entry, opts Retire
 			dir = filepath.Join(m.Layout.Dir, "lemp-htpasswd")
 		}
 		files = append(files, filepath.Join(dir, e.Domain))
+		// The snippet files only a vhost of the site includes go with it.
+		if snippetSteps, keptSnippets, err = m.siteSnippets(e.Domain); err != nil {
+			notices = append(notices, "Could not check the site's snippet files, so they are kept: "+err.Error())
+		}
+		if len(snippetSteps) > 0 && !ownedVhost {
+			targets = append([]string{"nginx"}, targets...)
+		}
 	}
 	files = append(files, m.rotateFile(e.Domain))
 	schedules := siteschedule.At(m.State.Root)
@@ -711,23 +730,35 @@ func (m *Manager) retireSite(ctx context.Context, e isolation.Entry, opts Retire
 			}
 			steps = append(steps, txn.RootRemove(filepath.Dir(path), filepath.Base(path)))
 		}
+		steps = append(steps, snippetSteps...)
 		return m.Txn.Transact(ctx, false, steps, targets...)
 	}); err != nil {
-		return err
+		return nil, err
+	}
+	for _, f := range keptSnippets {
+		notices = append(notices, f+" was edited by hand (it lacks the panel's snippet header), so it is kept; remove it once nothing includes it.")
+	}
+	if swept, err := m.sweepSnippets(ctx); err != nil {
+		notices = append(notices, "Could not remove the snippet files of sites deleted earlier: "+err.Error())
+	} else if len(swept) > 0 {
+		m.info("Removed snippet files of sites deleted earlier: %s", strings.Join(swept, ", "))
+	}
+	for _, n := range notices {
+		m.warn("%s", n)
 	}
 	if err := m.accounts().Retire(ctx, e.Domain, e.ID, purge); err != nil {
 		if purge {
-			return fmt.Errorf("site %s is no longer served; retry deletion to finish removing its account and folder: %w", e.Domain, err)
+			return nil, fmt.Errorf("site %s is no longer served; retry deletion to finish removing its account and folder: %w", e.Domain, err)
 		}
 		// A process of the user may not have gone yet.
-		return fmt.Errorf("%w\n%s is no longer served, but user %s is not removed yet; run 'meow site remove %s' again.", err, e.Domain, e.User, e.Domain)
+		return nil, fmt.Errorf("%w\n%s is no longer served, but user %s is not removed yet; run 'meow site remove %s' again.", err, e.Domain, e.User, e.Domain)
 	}
 	if purge {
 		m.ok(fmt.Sprintf("Removed %s and %s", e.Domain, paths.Base))
-		return nil
+		return notices, nil
 	}
 	m.ok(fmt.Sprintf("Removed %s. Files remain in %s", e.Domain, paths.Base))
-	return nil
+	return notices, nil
 }
 
 // fix re-applies the layout of a site and renders its pool again, which

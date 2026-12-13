@@ -18,6 +18,7 @@
 	import DatabasesTab from './DatabasesTab.svelte';
 	import UsersTab from './UsersTab.svelte';
 	import RemoteAccessCard from './RemoteAccessCard.svelte';
+	import { remoteAccounts } from '#lib/db-remote.js';
 	import type { User } from '#lib/api/auth.js';
 	import { loadDatabaseTab } from './load-tab.js';
 	import type { LayoutData } from './$types';
@@ -46,7 +47,9 @@
 		}))
 	}));
 	const engine = $derived(inventory.value?.info.engine);
+	// With an engine, a null remote_access means the panel could not read it: the card says so.
 	const remoteAccess = $derived(inventory.value?.info.remote_access ?? null);
+	const accountsElsewhere = $derived(inventory.value?.live ? remoteAccounts(inventory.value.live.users) : null);
 	const syncing = $derived(!inventory.result);
 	$effect(() => {
 		if (!engine || syncing || !page.url.searchParams.has('add')) return;
@@ -70,7 +73,7 @@
 {#if engine === ''}
 	<EmptyState level={2} title="No database server installed" description="Install MariaDB or MySQL on this host to create databases and users from the panel." hint="sudo apt install mariadb-server" />
 {:else}
-	{#if remoteAccess}<RemoteAccessCard access={remoteAccess} {user} />{/if}
+	{#if engine}<RemoteAccessCard access={remoteAccess} accounts={accountsElsewhere} {user} />{/if}
 	<SegTabs manual tabs={[{ value: 'databases', label: 'Databases' }, { value: 'users', label: 'Users' }]} label="Databases and users" bind:value={() => tabs.tab, pick}>
 		<form role="search" class="mb-4 flex flex-wrap items-end gap-3"
 			onsubmit={(e) => { e.preventDefault(); tabs.update({ q: q.trim() || null }); }}>

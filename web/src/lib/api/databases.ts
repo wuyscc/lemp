@@ -54,7 +54,8 @@ export type RemoteAccess = {
 	x_plugin: boolean;
 	x_port?: number;
 	file: string;
-	firewall: { active: boolean; backend?: string; port_rule: boolean };
+	/** null: could not be checked. */
+	firewall: { active: boolean; backend?: string; port_rule: boolean } | null;
 };
 
 export type LiveDatabase = { name: string; charset: string; collation: string; registered: boolean; adoptable: boolean };

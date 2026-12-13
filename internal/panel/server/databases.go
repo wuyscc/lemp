@@ -71,12 +71,15 @@ func parseID(s string) (int64, bool) {
 	return n, err == nil && n > 0
 }
 
+// dbServerInfo is the body of GET /db-server.
+type dbServerInfo struct {
+	Engine string `json:"engine"`
+	db.Rules
+	RemoteAccess *remoteAccess `json:"remote_access"` // null: no server, or the helper could not say
+}
+
 func (d *dbs) info(c fiber.Ctx) error {
-	return api.OK(c, struct {
-		Engine string `json:"engine"`
-		db.Rules
-		RemoteAccess *remoteAccess `json:"remote_access"` // null: no server, or the helper could not say
-	}{d.registry.engine(), db.GetRules(), d.remoteAccess()})
+	return api.OK(c, dbServerInfo{d.registry.engine(), db.GetRules(), d.remoteAccess()})
 }
 
 func (d *dbs) listDBs(c fiber.Ctx) error {

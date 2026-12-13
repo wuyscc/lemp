@@ -472,3 +472,55 @@ func TestMigrateServerWritesDefaultVhostUnderConfigLock(t *testing.T) {
 		t.Fatalf("reloads = %d, held at reload = %v; want one reload under the config lock", runner.reloads, runner.heldReload)
 	}
 }
+
+// A release is finalized by the binary being replaced, so its units come from
+// the old binary's templates. The new binary must notice and re-render them,
+// and leave current units (and their running services) alone.
+func TestMigrateServerRendersStaleUnitsWithoutEdition(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	binDir := filepath.Join(root, "usr/local/bin")
+	unitDir := filepath.Join(root, "etc/systemd/system")
+	for _, d := range []string{binDir, unitDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	panelBin := filepath.Join(binDir, "meow-panel")
+	if err := os.WriteFile(panelBin, []byte("panel"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "meow"), []byte("meow"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, unit := range []string{"meow-panel.service", "meow-helper.service"} {
+		if err := os.WriteFile(filepath.Join(unitDir, unit), []byte("[Service]\nExecStart="+panelBin+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func() (MigrateResult, *fakeRunner) {
+		fr := &fakeRunner{outputs: map[string]sys.Result{
+			panelBin + " helper -h": {Stderr: []byte("usage: meow-panel helper")},
+		}}
+		u, _, _ := newMigrateTestUI()
+		res, err := MigrateServer(ctx, MigrateOptions{Root: root, Runner: fr, UI: u})
+		if err != nil {
+			t.Fatalf("MigrateServer: %v", err)
+		}
+		return res, fr
+	}
+
+	res, fr := run()
+	if !res.UnitsRendered || !strings.Contains(strings.Join(fr.calls, "\n"), "systemctl restart meow-helper meow-panel") {
+		t.Fatalf("stale units were not re-rendered and restarted: %+v %v", res, fr.calls)
+	}
+	b, _ := os.ReadFile(filepath.Join(unitDir, "meow-helper.service"))
+	if !strings.Contains(string(b), "/etc/mysql/mysql.conf.d") {
+		t.Fatalf("helper unit lacks the database config directories:\n%s", b)
+	}
+
+	res, fr = run()
+	if res.UnitsRendered || strings.Contains(strings.Join(fr.calls, "\n"), "systemctl") {
+		t.Fatalf("current units must not be rewritten or restarted: %+v %v", res, fr.calls)
+	}
+}

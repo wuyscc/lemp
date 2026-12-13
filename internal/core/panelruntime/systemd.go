@@ -43,6 +43,28 @@ func (s Systemd) progress(format string, a ...any) {
 	}
 }
 
+// Stale reports whether an installed panel or helper unit differs from the
+// unit this binary renders. A release is finalized by the binary being
+// replaced, so its units come from the old binary's templates; the new
+// binary uses Stale to catch up.
+func (s Systemd) Stale(bin string) (bool, error) {
+	vars := map[string]string{"BIN": bin}
+	for _, unit := range []string{helperUnit + ".service", panelUnit + ".service"} {
+		want, err := render.FS(templates.FS, "panel/"+unit, vars)
+		if err != nil {
+			return false, err
+		}
+		have, err := os.ReadFile(filepath.Join(s.Dir, unit))
+		if err != nil {
+			return false, err
+		}
+		if string(have) != want {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Configure writes the unit files and reloads systemd before activation.
 func (s Systemd) Configure(ctx context.Context, bin string) error {
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {

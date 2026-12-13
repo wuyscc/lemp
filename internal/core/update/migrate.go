@@ -143,7 +143,7 @@ func MigrateServer(ctx context.Context, opts MigrateOptions) (MigrateResult, err
 		}
 	}
 
-	if opts.Edition == EditionFull && !res.UnitsRendered && panelUnitsExist(unitDir) {
+	if !res.UnitsRendered && panelUnitsExist(unitDir) && (opts.Edition == EditionFull || panelUnitsStale(runner, opts.Root, panelBin, unitDir)) {
 		if err := syncPanelUnits(ctx, runner, u, opts.Root, panelBin, unitDir, opts.DryRun, &res); err != nil {
 			return res, err
 		}
@@ -241,6 +241,19 @@ func syncPanelUnits(ctx context.Context, runner sys.Runner, u *ui.UI, root, pane
 	res.UnitsRendered = true
 	res.record(u, fmt.Sprintf("Updated meow-panel systemd units (ExecStart=%s)", panelBin))
 	return nil
+}
+
+// panelUnitsStale reports whether the installed panel and helper units differ
+// from this binary's templates. `meow update` finalizes a release with the
+// binary being replaced, so the new binary fixes the units on its next run.
+// A unit that cannot be read counts as not stale: it is not this check's job.
+func panelUnitsStale(runner sys.Runner, root, panelBin, unitDir string) bool {
+	if _, err := os.Stat(panelBin); err != nil {
+		return false
+	}
+	units := panelruntime.Systemd{Root: sys.NewRoot(root), Dir: unitDir, Runner: runner}
+	stale, err := units.Stale(panelBin)
+	return err == nil && stale
 }
 
 func panelUnitsExist(unitDir string) bool {

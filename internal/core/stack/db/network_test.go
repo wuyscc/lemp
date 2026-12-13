@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
@@ -174,17 +173,22 @@ func TestApplyNetworkWritesRestartsAndVerifies(t *testing.T) {
 	}
 }
 
+// The snapshot, lock and bounded rollback restart are ApplyConfig's
+// (confirm_test.go); these cover what ApplyNetwork checks and says.
 func TestApplyNetworkRollsBackWhenTheServerDoesNotTakeIt(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		restart func(p string, live *string, n int) error
-		x       bool
+		name     string
+		restart  func(p string, live *string, n int) error
+		x        bool
+		queryErr error
+		says     string
 	}{
 		// another option file overrides bind-address: the server comes back
 		// with the old value
-		{name: "override", restart: func(_ string, live *string, _ int) error { *live = "*"; return nil }},
+		{name: "override", says: `(bind address "10.0.0.5", wanted "0.0.0.0"; another option file may set bind-address)`,
+			restart: func(_ string, _ *string, _ int) error { return nil }},
 		// the server does not start with the new file
-		{name: "restart fails", restart: func(p string, live *string, n int) error {
+		{name: "restart fails", says: "(exit status 1)", restart: func(p string, live *string, n int) error {
 			if n == 1 {
 				return errors.New("exit status 1")
 			}
@@ -192,32 +196,26 @@ func TestApplyNetworkRollsBackWhenTheServerDoesNotTakeIt(t *testing.T) {
 			return nil
 		}},
 		// the X Plugin stays on
-		{name: "x plugin", x: true, restart: func(p string, live *string, _ int) error { *live = fileBind(p); return nil }},
+		{name: "x plugin", x: true, says: "(the X Plugin is still active)",
+			restart: func(p string, live *string, _ int) error { *live = fileBind(p); return nil }},
+		// the server cannot be asked
+		{name: "query fails", queryErr: errors.New("exit status 1"), says: "(db client failed: ERROR 2002 (HY000))",
+			restart: func(_ string, _ *string, _ int) error { return nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "zz-lemp-network.cnf")
 			old := "# hand written\n[mysqld]\nbind-address = 10.0.0.5\n"
-			if err := os.WriteFile(p, []byte(old), 0o640); err != nil {
+			if err := os.WriteFile(p, []byte(old), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			live := "10.0.0.5"
-			r := &netRunner{bind: func() string { return live }, xActive: func() bool { return tc.x }}
+			r := &netRunner{bind: func() string { return live }, xActive: func() bool { return tc.x }, queryErr: tc.queryErr}
 			n := 0
-			var rollbackDeadline time.Time
 			srv := Server{Engine: "mysql", Runner: r}
-			ctx, cancel := context.WithCancel(context.Background())
-			err := srv.ApplyNetwork(ctx, NetworkChange{
+			err := srv.ApplyNetwork(context.Background(), NetworkChange{
 				Path: p, Remote: true, Txn: txn.New(r, nil, nil, nil),
-				Restart: func(rctx context.Context) error {
+				Restart: func(context.Context) error {
 					n++
-					if n == 2 {
-						if rctx.Err() != nil {
-							t.Error("the rollback restart got a cancelled context")
-						}
-						rollbackDeadline, _ = rctx.Deadline()
-					} else {
-						cancel() // the request goes away after the first restart
-					}
 					return tc.restart(p, &live, n)
 				},
 			})
@@ -227,35 +225,15 @@ func TestApplyNetworkRollsBackWhenTheServerDoesNotTakeIt(t *testing.T) {
 			if n != 2 {
 				t.Fatalf("restarts = %d, want 2 (apply, then rollback)", n)
 			}
-			b, _ := os.ReadFile(p)
-			if string(b) != old {
+			if b, _ := os.ReadFile(p); string(b) != old {
 				t.Fatalf("file not restored:\n%s", b)
 			}
-			if st, err := os.Stat(p); err != nil || st.Mode().Perm() != 0o640 {
-				t.Fatalf("restored file mode %v (%v), want 0640", st.Mode().Perm(), err)
-			}
-			if rollbackDeadline.IsZero() || time.Until(rollbackDeadline) > RollbackRestartTimeout {
-				t.Fatalf("rollback restart is unbounded (deadline %v)", rollbackDeadline)
-			}
-			if !strings.Contains(err.Error(), "previous setting was restored") {
+			msg := err.Error()
+			if !strings.HasPrefix(msg, "the database server did not take the network setting") ||
+				!strings.Contains(msg, tc.says) || !strings.HasSuffix(msg, "; the previous setting was restored") {
 				t.Fatalf("message: %v", err)
 			}
 		})
-	}
-}
-
-func TestApplyNetworkRemovesANewFileOnRollback(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "99-lemp-network.cnf")
-	r := &netRunner{queryErr: errors.New("exit status 1")}
-	srv := Server{Engine: "mariadb", Runner: r}
-	err := srv.ApplyNetwork(context.Background(), NetworkChange{
-		Path: p, Txn: txn.New(r, nil, nil, nil), Restart: func(context.Context) error { return nil },
-	})
-	if !NetworkNotTaken(err) {
-		t.Fatalf("err = %v", err)
-	}
-	if _, err := os.Stat(p); !os.IsNotExist(err) {
-		t.Fatalf("new file left behind: %v", err)
 	}
 }
 

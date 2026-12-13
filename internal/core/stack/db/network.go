@@ -5,11 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/sys"
 )
 
@@ -184,14 +183,6 @@ func (s Server) row(ctx context.Context, script string, cols int) ([]string, err
 	return f, nil
 }
 
-// Snapshot is the transaction ApplyNetwork needs; *txn.Txn implements it.
-type Snapshot interface {
-	Lock(ctx context.Context) (context.Context, func(), error)
-	Begin(ctx context.Context, files ...string) error
-	Commit(ctx context.Context, restart bool, targets ...string) error
-	Rollback() error
-}
-
 // notTakenError: the server restarted with the new file but reports another
 // bind address (another option file overrides it), or did not come back;
 // the previous file was restored and the server restarted with it.
@@ -227,9 +218,6 @@ func NetworkNotTaken(err error) bool {
 	return errors.As(err, &nt)
 }
 
-// RollbackRestartTimeout bounds the restart with the restored file.
-const RollbackRestartTimeout = 120 * time.Second
-
 // NetworkChange writes the option file and restarts the server with the
 // tuning file's snapshot and rollback pattern.
 type NetworkChange struct {
@@ -242,7 +230,8 @@ type NetworkChange struct {
 // ApplyNetwork writes c.Path, restarts the server and checks that it reports
 // the asked bind address (and, on MySQL, no X Plugin). Anything else restores
 // the previous file and restarts the server again, all under the
-// configuration lock (the lock tune's database restart takes).
+// configuration lock (the lock tune's database restart takes); see
+// ApplyConfig.
 func (s Server) ApplyNetwork(ctx context.Context, c NetworkChange) error {
 	body, err := RenderNetwork(s.Engine, c.Remote)
 	if err != nil {
@@ -252,38 +241,26 @@ func (s Server) ApplyNetwork(ctx context.Context, c NetworkChange) error {
 	if c.Remote {
 		want = RemoteBind
 	}
-	ctx, release, err := c.Txn.Lock(ctx)
-	if err != nil {
-		return err
+	got := ""
+	err = ApplyConfig(ctx, ConfigChange{
+		Path: c.Path, Body: []byte(body), Txn: c.Txn, Restart: c.Restart,
+		Probe: func(ctx context.Context) (bool, error) {
+			n, err := s.Network(ctx)
+			if err != nil {
+				return false, err
+			}
+			got = n.BindAddress
+			return n.BindAddress == want && !n.XPlugin, nil
+		},
+	})
+	if nt, ok := errors.AsType[*configNotTaken](err); ok {
+		return &notTakenError{Want: want, Got: got, Err: nt.Err, Rollback: nt.Rollback}
 	}
-	defer release()
-	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
+	if err != nil {
+		if errors.Is(err, hostlock.ErrBusy) {
+			return err // the busy error names the holder by itself
+		}
 		return fmt.Errorf("database network config: %w", err)
 	}
-	if err := c.Txn.Begin(ctx, c.Path); err != nil {
-		return fmt.Errorf("database network config: snapshot: %w", err)
-	}
-	if err := sys.WriteFile(c.Path, []byte(body), 0o644); err != nil {
-		return fmt.Errorf("database network config: write %s: %w", c.Path, errors.Join(err, c.Txn.Rollback()))
-	}
-	nt := &notTakenError{Want: want}
-	if nt.Err = c.Restart(ctx); nt.Err == nil {
-		var n NetworkStatus
-		if n, nt.Err = s.Network(ctx); nt.Err == nil {
-			nt.Got = n.BindAddress
-			if n.BindAddress == want && !n.XPlugin {
-				return c.Txn.Commit(ctx, false)
-			}
-		}
-	}
-	nt.Rollback = c.Txn.Rollback()
-	// The rollback restart outlives a cancelled request, but within a bound:
-	// a server that hangs on start must not hold the config lock (and the
-	// helper's mutex) forever.
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RollbackRestartTimeout)
-	defer cancel()
-	if err := c.Restart(rctx); err != nil {
-		nt.Rollback = errors.Join(nt.Rollback, fmt.Errorf("restart: %w", err))
-	}
-	return nt
+	return nil
 }

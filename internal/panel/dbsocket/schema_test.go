@@ -51,9 +51,13 @@ func TestEverySchemaTableIsClassified(t *testing.T) {
 			t.Errorf("table %q is not classified: add it to panelTables in server.go (panel may access it) or to hostOnlyTables in this test (host only)", name)
 		}
 		if hostOnly {
-			for _, action := range []sqlite.AuthorizerActionCode{sqlite.AuthRead, sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete} {
-				if got := authorize(true, action, name, "", "main", ""); got != sqlite.AuthorizerDeny {
-					t.Errorf("authorizer allowed action %d on host-only table %q", action, name)
+			// schema "" is the table-level read SQLite reports without a
+			// schema (COUNT(*)), which the authorizer also admits for panel tables.
+			for _, schema := range []string{"main", ""} {
+				for _, action := range []sqlite.AuthorizerActionCode{sqlite.AuthRead, sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete} {
+					if got := authorize(true, action, name, "", schema, ""); got != sqlite.AuthorizerDeny {
+						t.Errorf("authorizer allowed action %d on host-only table %q with schema %q", action, name, schema)
+					}
 				}
 			}
 		}

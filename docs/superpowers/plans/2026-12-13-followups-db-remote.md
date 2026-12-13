@@ -31,3 +31,16 @@ Do:
 6. UI: on the Databases page (Databases and Users tabs share a header) add a "Remote access" control (switch or small card) with a plain explanation: what it does, that database users also need a host other than localhost (link/mention the per-user host setting that exists since migration 013), that the firewall must allow the port, and a confirmation before turning it on. Use existing components (`Panel`, `Switch`, `Modal`, `EmptyState` etc.), admin-only (`can(user,'admin')`; viewers/operators see the state read-only).
 7. CLI parity only if a `meow db` command group already exists for similar settings; otherwise skip and say so.
 8. Tests: unit tests for the config rendering per engine; helper test with a fake runner for rollback on failed restart; server and web tests. Update GLOSSARY ("Remote access") and docs where the database server is described.
+
+## Task 9: Timezone save fails with "Request failed. Check your connection and try again."
+
+Evidence: user screenshot of Settings > Timezone: picking Asia/Ho_Chi_Minh and pressing Save shows the generic NETWORK_ERROR (`web/src/lib/errors.ts:12`, shown only when the browser's fetch itself throws, not for JSON error responses), and "Current: Etc/UTC" stays unchanged.
+
+Likely cause (verify by reading the code; do not assume): `internal/panel/helper/timezone.go` `timezoneSet` runs `timedatectl set-timezone`, then `systemctl try-restart nginx` BEFORE returning. The panel is served through nginx, so restarting nginx drops the very connection carrying the response; the browser sees a network error although the zone was already changed (and the UI then still shows the old zone). A graceful `reload` would not drop it, but does not make nginx pick up a new zone.
+
+Do:
+1. Confirm from the code (nginx fronts the panel: `templates/panel/panel-vhost.conf`; helper uses `systemd-run` elsewhere, e.g. packages.upgrade transient units per ADR 0001) and explain in the report.
+2. Fix so the response is delivered first: schedule the nginx restart to happen after the request completes (for example a transient timer via `systemd-run --on-active=3 --unit=... systemctl try-restart nginx`, mirroring the existing transient-unit pattern and sandbox rules; make sure the helper unit's sandbox allows it and the unit name cannot collide or stack: repeated saves must not queue many restarts), keep the configLock rule from ADR 0001 for config-touching work. The reply tells the caller that nginx restarts shortly (add a boolean/field to `TimezoneInfo` only if needed; update rpc types, openapi and web types).
+3. Web (`web/src/routes/settings/*`): on success show "Timezone set to X. Nginx restarts in a few seconds, so the panel may reconnect." and refresh the displayed current zone. If the request fails with the network error, re-read the current zone once after a short delay and, if it now equals the selected zone, show success instead of the error (handles an already-dropped connection from older helpers or proxies).
+4. Tests: helper test with the fake runner asserting the restart is scheduled via the delayed mechanism, never run inline, and that two quick saves do not stack; web test for the reconcile logic as a pure function. Mutation-check the helper test.
+5. Do not alter timezone validation (zone must be one `timedatectl list-timezones` lists).

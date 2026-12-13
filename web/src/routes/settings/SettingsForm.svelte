@@ -6,11 +6,11 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import Field from '#lib/components/Field.svelte';
-	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
-	import { setTimezone, type Timezone } from '#lib/api/system.js';
+	import { getTimezone, setTimezone, type Timezone } from '#lib/api/system.js';
 	import type { User } from '#lib/api/auth.js';
 	import { can } from '#lib/access.js';
+	import { RECONCILE_DELAY_MS, reconcileTimezoneSave, timezoneSavedMessage } from '#lib/timezone-save.js';
 
 	let { timezone, user }: { timezone: Timezone; user?: User | null } = $props();
 	// Users from before roles existed have none and are admins.
@@ -31,12 +31,26 @@
 		if (busy || zone === timezone.zone) return;
 		busy = true;
 		error = '';
+		const selected = zone;
 		try {
-			await setTimezone(zone);
+			let message: string;
+			try {
+				message = timezoneSavedMessage(selected, (await setTimezone(selected)).nginx_restarting === true);
+			} catch (err) {
+				const out = await reconcileTimezoneSave(
+					selected,
+					err,
+					async () => (await getTimezone()).zone,
+					() => new Promise((r) => setTimeout(r, RECONCILE_DELAY_MS))
+				);
+				if (!out.ok) {
+					error = out.error;
+					return;
+				}
+				message = out.message;
+			}
+			toast.success(message);
 			await invalidateAll();
-			toast.success(`Server timezone is now ${zone}`);
-		} catch (err) {
-			error = requestError(err);
 		} finally {
 			busy = false;
 		}
@@ -47,7 +61,7 @@
 	<form onsubmit={save} novalidate class="grid gap-4">
 		<h2 class="text-sm font-semibold">Timezone</h2>
 		<p class="text-xs text-muted-foreground">
-			Sets the server clock's zone. Log timestamps, cron schedules and backups follow it. Nginx is restarted so its logs pick it up; PHP sites keep their own <code>date.timezone</code>.
+			Sets the server clock's zone. Log timestamps, cron schedules and backups follow it. Nginx restarts a few seconds after saving so its logs pick it up; PHP sites keep their own <code>date.timezone</code>.
 		</p>
 		<Field id="tz-filter" label="Search zones">
 			<Input id="tz-filter" bind:value={filter} placeholder="e.g. Berlin" autocomplete="off" spellcheck="false" disabled={!canEdit} />

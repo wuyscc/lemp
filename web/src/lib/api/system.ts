@@ -26,7 +26,8 @@ export type Service = {
 
 export type LogFile = { id: string; label: string; group: 'nginx' | 'sites' | 'php-fpm' | 'database' };
 
-export type Timezone = { zone: string; zones: string[] };
+/** nginx_restarting: after a change, nginx restarts a few seconds later and the panel may reconnect. */
+export type Timezone = { zone: string; zones: string[]; nginx_restarting?: boolean };
 export const getTimezone = (f: typeof fetch = fetch) => api<Timezone>('GET', 'system/timezone', undefined, f);
 export const setTimezone = (zone: string, f: typeof fetch = fetch) => api<Timezone>('PUT', 'system/timezone', { zone }, f);
 

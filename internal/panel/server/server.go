@@ -223,6 +223,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.get("/db-server/live", d.live)
 	rt.post("/db-server/sync", d.syncRegistry)
 	rt.post("/db-server/adopt", d.adopt)
+	rt.put("/db-server/remote-access", d.setRemoteAccess)
 	rt.get("/databases", d.listDBs)
 	rt.post("/databases", d.createDB)
 	rt.get("/databases/:id", d.showDB)

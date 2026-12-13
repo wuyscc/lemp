@@ -184,6 +184,7 @@ var routeTable = map[string]route{
 	"GET /api/v1/db-server/live":                    {authed, ""},
 	"POST /api/v1/db-server/sync":                   {authed, "db-server.sync.create"},
 	"POST /api/v1/db-server/adopt":                  {authed, "db-server.adopt.create"},
+	"PUT /api/v1/db-server/remote-access":           {session | admin, "db-server.remote-access.update"},
 	"GET /api/v1/databases":                         {authed, ""},
 	"POST /api/v1/databases":                        {authed, "databases.create"},
 	"GET /api/v1/databases/:id":                     {authed, ""},

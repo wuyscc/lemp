@@ -62,14 +62,15 @@ func TestRouteAccessTable(t *testing.T) {
 		"POST /api/v1/monitoring/channels/:id/test":  session,
 
 		// Admins only, in a session.
-		"GET /api/v1/security/bans":        session | admin,
-		"DELETE /api/v1/security/bans/:ip": session | admin,
-		"GET /api/v1/users":                session | admin,
-		"POST /api/v1/users":               session | admin,
-		"PATCH /api/v1/users/:id":          session | admin,
-		"DELETE /api/v1/users/:id":         session | admin,
-		"POST /api/v1/users/:id/password":  session | admin,
-		"PUT /api/v1/system/timezone":      session | admin,
+		"GET /api/v1/security/bans":           session | admin,
+		"DELETE /api/v1/security/bans/:ip":    session | admin,
+		"GET /api/v1/users":                   session | admin,
+		"POST /api/v1/users":                  session | admin,
+		"PATCH /api/v1/users/:id":             session | admin,
+		"DELETE /api/v1/users/:id":            session | admin,
+		"POST /api/v1/users/:id/password":     session | admin,
+		"PUT /api/v1/system/timezone":         session | admin,
+		"PUT /api/v1/db-server/remote-access": session | admin,
 	}
 	registered := registeredRoutes(t)
 	for key := range want {

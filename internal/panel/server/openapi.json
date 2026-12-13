@@ -4704,6 +4704,68 @@
     }
    }
   },
+  "/db-server/remote-access": {
+   "put": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Turn database Remote access on or off (admin, session only)",
+    "description": "Writes the panel's network option file (bind-address 127.0.0.1, or 0.0.0.0 with enabled; MySQL also gets mysqlx = OFF) and restarts the database server, so sites lose their database connection for a few seconds. If the server does not come back with the asked bind address the previous file is restored and the server restarted again (502 db_network_not_taken). A hand-edited option file is left alone (409 db_network_edited). The firewall is never changed, and database users still need a host other than localhost to connect from elsewhere.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "enabled"
+        ],
+        "properties": {
+         "enabled": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The new state",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/DBRemoteAccess"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     }
+    }
+   }
+  },
   "/databases": {
    "get": {
     "tags": [
@@ -10794,6 +10856,17 @@
      "password_pattern": {
       "type": "string",
       "description": "Regex source a password must match"
+     },
+     "remote_access": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/DBRemoteAccess"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Remote access state; null when no database server is installed or the helper could not say"
      }
     }
    },
@@ -12884,6 +12957,67 @@
       "minLength": 12,
       "maxLength": 256,
       "description": "Leave out to generate one"
+     }
+    }
+   },
+   "DBRemoteAccess": {
+    "type": "object",
+    "description": "Which interfaces the database server listens on. enabled is the panel's switch (its option file says remote); bind_address, port and listening_public are what the running server reports. A host installed before this setting existed may listen on every interface with enabled false: nothing changes on update, the panel warns instead.",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "bind_address": {
+      "type": "string",
+      "description": "@@bind_address; \"*\" (MySQL) or \"\" (MariaDB) mean every interface"
+     },
+     "port": {
+      "type": "integer"
+     },
+     "listening_public": {
+      "type": "boolean",
+      "description": "The server accepts TCP connections on an interface other than loopback (its port or the MySQL X Plugin's)"
+     },
+     "setting": {
+      "type": "string",
+      "enum": [
+       "unset",
+       "local",
+       "remote",
+       "custom"
+      ],
+      "description": "What the panel's option file says: unset (no file, the engine's defaults apply), local, remote, or custom (edited by hand; the panel leaves it alone)"
+     },
+     "server_reachable": {
+      "type": "boolean",
+      "description": "false: the server could not be asked; bind_address, port and listening_public are empty"
+     },
+     "x_plugin": {
+      "type": "boolean",
+      "description": "MySQL X Protocol is listening"
+     },
+     "x_port": {
+      "type": "integer"
+     },
+     "file": {
+      "type": "string",
+      "description": "The panel's network option file"
+     },
+     "firewall": {
+      "type": "object",
+      "description": "Best-effort look at ufw and firewalld (nftables rules are not read)",
+      "properties": {
+       "active": {
+        "type": "boolean"
+       },
+       "backend": {
+        "type": "string"
+       },
+       "port_rule": {
+        "type": "boolean",
+        "description": "A rule names the server's port or the mysql service"
+       }
+      }
      }
     }
    }

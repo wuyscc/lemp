@@ -63,6 +63,7 @@ var auditActionLabels = map[string]string{
 	"POST /api/v1/databases":                        "databases.create",
 	"POST /api/v1/db-server/adopt":                  "db-server.adopt.create",
 	"POST /api/v1/db-server/sync":                   "db-server.sync.create",
+	"PUT /api/v1/db-server/remote-access":           "db-server.remote-access.update",
 	"POST /api/v1/db-users":                         "db-users.create",
 	"POST /api/v1/db-users/:id/password":            "db-users.password",
 	"POST /api/v1/monitoring/channels":              "monitoring.channels.create",

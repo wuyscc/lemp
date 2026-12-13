@@ -75,7 +75,8 @@ func (d *dbs) info(c fiber.Ctx) error {
 	return api.OK(c, struct {
 		Engine string `json:"engine"`
 		db.Rules
-	}{d.registry.engine(), db.GetRules()})
+		RemoteAccess *remoteAccess `json:"remote_access"` // null: no server, or the helper could not say
+	}{d.registry.engine(), db.GetRules(), d.remoteAccess()})
 }
 
 func (d *dbs) listDBs(c fiber.Ctx) error {

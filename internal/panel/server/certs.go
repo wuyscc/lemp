@@ -45,17 +45,8 @@ type uploadReq struct {
 	Key    string `json:"key" validate:"required,max=16384"`
 }
 
-// CertStore is the subset of *rpc.Client used for certificate operations.
-type CertStore interface {
-	CertList(ctx context.Context) (rpc.CertListResult, error)
-	CertIssue(ctx context.Context, args rpc.CertIssueArgs) (rpc.CertIssueResult, error)
-	CertUpload(ctx context.Context, args rpc.CertUploadArgs) (rpc.CertInfo, error)
-	CertRenew(ctx context.Context, domain string) (rpc.CertInfo, error)
-	CertRemove(ctx context.Context, domain string) error
-}
-
 type certs struct {
-	h   CertStore
+	h   *rpc.Client
 	now func() time.Time
 }
 

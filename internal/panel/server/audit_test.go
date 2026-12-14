@@ -92,6 +92,7 @@ var auditActionLabels = map[string]string{
 	"POST /api/v1/system/packages/system/check":     "system.packages.system.check.create",
 	"POST /api/v1/system/packages/upgrade":          "system.packages.upgrade.create",
 	"POST /api/v1/system/version/check":             "system.version.check.create",
+	"POST /api/v1/system/version/update":            "system.version.update.create",
 	"POST /api/v1/tools/:tool/run":                  "tools.run",
 	"POST /api/v1/users":                            "users.create",
 	"POST /api/v1/users/:id/password":               "users.password.reset",

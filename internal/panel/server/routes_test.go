@@ -71,6 +71,8 @@ func TestRouteAccessTable(t *testing.T) {
 		"POST /api/v1/users/:id/password":     session | admin,
 		"PUT /api/v1/system/timezone":         session | admin,
 		"PUT /api/v1/db-server/remote-access": session | admin,
+		"GET /api/v1/system/version/notes":    session | admin,
+		"POST /api/v1/system/version/update":  session | admin,
 	}
 	registered := registeredRoutes(t)
 	for key := range want {

@@ -2142,6 +2142,86 @@
     }
    }
   },
+  "/system/version/notes": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Get release notes for the latest stable release",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Release notes",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ReleaseNotes"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/system/version/update": {
+   "post": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Start a detached meow self-update",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Update started",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/SelfUpdateStart"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     }
+    }
+   }
+  },
   "/system/env": {
    "get": {
     "tags": [
@@ -10209,6 +10289,47 @@
      "server_time": {
       "type": "string",
       "format": "date-time"
+     }
+    }
+   },
+   "ReleaseNotes": {
+    "type": "object",
+    "required": [
+     "version",
+     "notes"
+    ],
+    "properties": {
+     "version": {
+      "type": "string"
+     },
+     "release_url": {
+      "type": "string",
+      "format": "uri"
+     },
+     "notes": {
+      "type": "string"
+     },
+     "notes_unavailable": {
+      "type": "boolean"
+     }
+    }
+   },
+   "SelfUpdateStart": {
+    "type": "object",
+    "required": [
+     "unit",
+     "from_version",
+     "target_version"
+    ],
+    "properties": {
+     "unit": {
+      "type": "string"
+     },
+     "from_version": {
+      "type": "string"
+     },
+     "target_version": {
+      "type": "string"
      }
     }
    },

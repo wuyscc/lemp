@@ -183,6 +183,8 @@ var apiContracts = map[string]contract{
 	"PUT /system/timezone":               {timezoneReq{}, rpc.TimezoneInfo{}},
 	"GET /system/version":                {nil, releaseStatus{}},
 	"POST /system/version/check":         {untyped("inline struct{mode}"), releaseStatus{}},
+	"GET /system/version/notes":          {nil, releaseNotes{}},
+	"POST /system/version/update":        {nil, selfUpdateStart{}},
 
 	"GET /tools":                 {nil, []toolDef{}},
 	"GET /tools/jobs":            {nil, []rpc.ToolJob{}},

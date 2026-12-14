@@ -91,3 +91,64 @@ func TestCompareStableReleases(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseNotes(t *testing.T) {
+	t.Run("fetches and trims markdown body", func(t *testing.T) {
+		client := &http.Client{Transport: releaseTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() != DefaultAPIBaseURL+"/v0.16.0" {
+				t.Fatalf("unexpected url %s", r.URL)
+			}
+			if got := r.Header.Get("Accept"); got != "application/vnd.github+json" {
+				t.Fatalf("Accept = %q", got)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"body":"## Features\n- Panel self-update\n"}`)),
+				Request:    r,
+			}, nil
+		})}
+		got, err := ReleaseNotes(context.Background(), client, "v0.16.0")
+		if err != nil {
+			t.Fatalf("ReleaseNotes: %v", err)
+		}
+		if got != "## Features\n- Panel self-update" {
+			t.Fatalf("notes = %q", got)
+		}
+	})
+
+	t.Run("rejects non-stable tag", func(t *testing.T) {
+		if _, err := ReleaseNotes(context.Background(), nil, "dev"); err == nil {
+			t.Fatal("expected error for non-stable tag")
+		}
+	})
+
+	t.Run("rejects non-200 status", func(t *testing.T) {
+		client := &http.Client{Transport: releaseTransport(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Status:     "404 Not Found",
+				Header:     make(http.Header),
+				Body:       http.NoBody,
+				Request:    r,
+			}, nil
+		})}
+		if _, err := ReleaseNotes(context.Background(), client, "v0.16.0"); err == nil {
+			t.Fatal("expected error for 404")
+		}
+	})
+
+	t.Run("rejects invalid JSON", func(t *testing.T) {
+		client := &http.Client{Transport: releaseTransport(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{bad`)),
+				Request:    r,
+			}, nil
+		})}
+		if _, err := ReleaseNotes(context.Background(), client, "v0.16.0"); err == nil {
+			t.Fatal("expected error for invalid JSON")
+		}
+	})
+}

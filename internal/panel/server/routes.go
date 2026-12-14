@@ -114,6 +114,8 @@ var routeTable = map[string]route{
 	"GET /api/v1/system/env":                        {authed, ""},
 	"GET /api/v1/system/version":                    {duringPasswordChange, ""},
 	"POST /api/v1/system/version/check":             {session | duringPasswordChange, "system.version.check.create"},
+	"GET /api/v1/system/version/notes":              {session | admin, ""},
+	"POST /api/v1/system/version/update":            {session | admin, "system.version.update.create"},
 	"GET /api/v1/system/rules":                      {duringPasswordChange, ""},
 	"GET /api/v1/sites":                             {authed, ""},
 	"GET /api/v1/sites/importable":                  {authed, ""},

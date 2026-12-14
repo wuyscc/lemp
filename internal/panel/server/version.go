@@ -11,6 +11,7 @@ import (
 	"meow/internal/core/buildinfo"
 	"meow/internal/core/update"
 	"meow/internal/panel/api"
+	"meow/internal/panel/helper/rpc"
 )
 
 const releaseCheckInterval = 12 * time.Hour
@@ -26,20 +27,45 @@ type releaseStatus struct {
 	ServerTime  time.Time `json:"server_time"`
 }
 
-type releaseCheck struct {
-	mu     sync.Mutex
-	flight chan struct{}
-	status releaseStatus
-	now    func() time.Time
-	lookup func(context.Context) (string, error)
+type releaseNotes struct {
+	Version          string `json:"version"`
+	ReleaseURL       string `json:"release_url,omitempty"`
+	Notes            string `json:"notes"`
+	NotesUnavailable bool   `json:"notes_unavailable,omitempty"`
 }
 
-func newReleaseCheck() *releaseCheck {
+type selfUpdateStart struct {
+	Unit          string `json:"unit"`
+	FromVersion   string `json:"from_version"`
+	TargetVersion string `json:"target_version"`
+}
+
+type releaseCheck struct {
+	mu          sync.Mutex
+	flight      chan struct{}
+	status      releaseStatus
+	now         func() time.Time
+	lookup      func(context.Context) (string, error)
+	notesLookup func(context.Context, string) (string, error)
+	notesTag    string
+	notesBody   string
+	h           *rpc.Client
+}
+
+func newReleaseCheck(h ...*rpc.Client) *releaseCheck {
+	var client *rpc.Client
+	if len(h) > 0 {
+		client = h[0]
+	}
 	return &releaseCheck{
 		status: releaseStatus{Current: buildinfo.Version},
 		now:    time.Now,
+		h:      client,
 		lookup: func(ctx context.Context) (string, error) {
 			return update.LatestRelease(ctx, nil, runtime.GOARCH)
+		},
+		notesLookup: func(ctx context.Context, tag string) (string, error) {
+			return update.ReleaseNotes(ctx, nil, tag)
 		},
 	}
 }
@@ -124,4 +150,59 @@ func (r *releaseCheck) check(c fiber.Ctx) error {
 		return err
 	}
 	return r.reply(c, status)
+}
+
+func (r *releaseCheck) notes(c fiber.Ctx) error {
+	status := r.snapshot()
+	if status.Latest == "" {
+		refreshed, err := r.refresh(c.Context(), false)
+		if err != nil {
+			return err
+		}
+		status = refreshed
+	}
+	if status.Latest == "" {
+		return api.OK(c, releaseNotes{Version: "", NotesUnavailable: true})
+	}
+
+	r.mu.Lock()
+	cached := r.notesTag == status.Latest && r.notesBody != ""
+	body := r.notesBody
+	r.mu.Unlock()
+	if cached {
+		return api.OK(c, releaseNotes{Version: status.Latest, ReleaseURL: status.ReleaseURL, Notes: body})
+	}
+
+	noteCtx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), 5*time.Second)
+	defer cancel()
+	fetched, err := r.notesLookup(noteCtx, status.Latest)
+	if err != nil {
+		return api.OK(c, releaseNotes{Version: status.Latest, ReleaseURL: status.ReleaseURL, NotesUnavailable: true})
+	}
+
+	r.mu.Lock()
+	r.notesTag = status.Latest
+	r.notesBody = fetched
+	r.mu.Unlock()
+	return api.OK(c, releaseNotes{Version: status.Latest, ReleaseURL: status.ReleaseURL, Notes: fetched})
+}
+
+func (r *releaseCheck) startUpdate(c fiber.Ctx) error {
+	status := r.snapshot()
+	if status.Status != "update_available" || status.Latest == "" {
+		return api.Err(fiber.StatusUnprocessableEntity, "not_updatable", "no stable meow update is available")
+	}
+	res, err := callHelper(helperTimeout, helperErr, func(ctx context.Context) (rpc.SelfUpdateResult, error) {
+		return r.h.SystemSelfUpdate(ctx)
+	})
+	if err != nil {
+		return err
+	}
+	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{
+		Data: selfUpdateStart{
+			Unit:          res.Unit,
+			FromVersion:   status.Current,
+			TargetVersion: status.Latest,
+		},
+	})
 }

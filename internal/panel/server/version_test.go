@@ -2,13 +2,20 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
 	"meow/internal/core/buildinfo"
+	"meow/internal/panel/api"
+	"meow/internal/panel/helper/rpc"
 )
 
 func TestReleaseCheckScheduleAndFailure(t *testing.T) {
@@ -103,4 +110,116 @@ func TestVersionRoutes(t *testing.T) {
 	if res, _ := do(t, se.app, "POST", "/api/v1/system/version/check", `{"mode":"force"}`, se.tok, false); res.StatusCode != 403 {
 		t.Fatalf("check without CSRF header: %d", res.StatusCode)
 	}
+}
+
+func TestVersionNotesAndUpdateRoutes(t *testing.T) {
+	t.Run("notes caches per tag and falls back gracefully on error", func(t *testing.T) {
+		var calls atomic.Int32
+		r := newReleaseCheck()
+		r.status = releaseStatus{
+			Current:    "v0.15.1",
+			Latest:     "v0.16.0",
+			ReleaseURL: "https://github.com/wuyscc/lemp/releases/tag/v0.16.0",
+			Status:     "update_available",
+		}
+		r.notesLookup = func(_ context.Context, tag string) (string, error) {
+			if calls.Add(1) == 1 {
+				return "## Features\n- Self-update from panel", nil
+			}
+			return "", errors.New("boom")
+		}
+
+		app := fiber.New(fiber.Config{ErrorHandler: api.ErrorHandler})
+		app.Get("/notes", r.notes)
+
+		for i := 0; i < 2; i++ {
+			res, err := app.Test(httptest.NewRequest("GET", "/notes", nil))
+			if err != nil || res.StatusCode != 200 {
+				t.Fatalf("GET /notes (%d) = %v, err=%v", i, res, err)
+			}
+			var env struct {
+				Data releaseNotes `json:"data"`
+			}
+			if err := json.NewDecoder(res.Body).Decode(&env); err != nil {
+				t.Fatal(err)
+			}
+			if env.Data.Version != "v0.16.0" || env.Data.Notes != "## Features\n- Self-update from panel" || env.Data.NotesUnavailable {
+				t.Fatalf("unexpected notes payload: %+v", env.Data)
+			}
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("notesLookup calls = %d, want 1", calls.Load())
+		}
+
+		r.mu.Lock()
+		r.status.Latest = "v0.17.0"
+		r.mu.Unlock()
+		res, err := app.Test(httptest.NewRequest("GET", "/notes", nil))
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("GET /notes fallback = %v, err=%v", res, err)
+		}
+		var env struct {
+			Data releaseNotes `json:"data"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.Data.NotesUnavailable || env.Data.Version != "v0.17.0" {
+			t.Fatalf("expected NotesUnavailable, got %+v", env.Data)
+		}
+	})
+
+	t.Run("startUpdate validates status, handles nil helper and calls SystemSelfUpdate", func(t *testing.T) {
+		r := newReleaseCheck()
+		r.status = releaseStatus{Current: "v0.15.1", Latest: "v0.15.1", Status: "up_to_date"}
+		app := fiber.New(fiber.Config{ErrorHandler: api.ErrorHandler})
+		app.Post("/update", r.startUpdate)
+
+		res, _ := app.Test(httptest.NewRequest("POST", "/update", nil))
+		if res.StatusCode != http.StatusUnprocessableEntity {
+			t.Fatalf("up_to_date status = %d, want 422", res.StatusCode)
+		}
+
+		r.mu.Lock()
+		r.status = releaseStatus{Current: "v0.15.1", Latest: "v0.16.0", Status: "update_available"}
+		r.mu.Unlock()
+
+		res, _ = app.Test(httptest.NewRequest("POST", "/update", nil))
+		if res.StatusCode != http.StatusBadGateway {
+			t.Fatalf("nil helper status = %d, want 502", res.StatusCode)
+		}
+
+		r.h = rpc.NewClientWithCaller(&fakeHelper{
+			on: func(action string, _ any) (any, bool) {
+				if action == rpc.ActionSystemSelfUpdate {
+					return rpc.SelfUpdateResult{Unit: "meow-self-update-123.service"}, true
+				}
+				return nil, false
+			},
+		})
+		res, err := app.Test(httptest.NewRequest("POST", "/update", nil))
+		if err != nil || res.StatusCode != http.StatusAccepted {
+			t.Fatalf("update status = %v, err=%v, want 202", res, err)
+		}
+		var env struct {
+			Data selfUpdateStart `json:"data"`
+		}
+		if err := json.NewDecoder(res.Body).Decode(&env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Data.Unit != "meow-self-update-123.service" || env.Data.FromVersion != "v0.15.1" || env.Data.TargetVersion != "v0.16.0" {
+			t.Fatalf("unexpected startUpdate payload: %+v", env.Data)
+		}
+	})
+
+	t.Run("admin role required on notes and update routes", func(t *testing.T) {
+		app := roleApp(t)
+		opTok := roleLogin(t, app, "operator")
+		if res, _ := do(t, app, "GET", "/api/v1/system/version/notes", "", opTok, false); res.StatusCode != 403 {
+			t.Fatalf("operator notes status = %d, want 403", res.StatusCode)
+		}
+		if res, _ := do(t, app, "POST", "/api/v1/system/version/update", "", opTok, true); res.StatusCode != 403 {
+			t.Fatalf("operator update status = %d, want 403", res.StatusCode)
+		}
+	})
 }

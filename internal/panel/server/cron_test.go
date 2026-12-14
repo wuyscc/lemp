@@ -255,3 +255,26 @@ func TestCronRewrittenOnPHPChange(t *testing.T) {
 		t.Errorf("cron file not rewritten for PHP 8.2:\n%s", b)
 	}
 }
+
+func TestCronRollbackFailureSurfacesUnfinishedNote(t *testing.T) {
+	se, id := newFileEnv(t)
+	if _, err := se.db.Exec(`CREATE TRIGGER fail_cron_insert BEFORE INSERT ON cron_entries BEGIN SELECT RAISE(ABORT, 'test cron db failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	se.h.on = func(action string, args any) (any, bool) {
+		if action == rpc.ActionCronWrite {
+			// Forward write succeeds; arm failure for the rollback write.
+			se.h.fail[rpc.ActionCronWrite] = errors.New("rollback cron gone")
+		}
+		return nil, false
+	}
+
+	code, out := se.req(t, "POST", "/api/v1/sites/"+id+"/cron", map[string]any{"schedule": "@daily", "kind": "artisan"})
+	errCode, msg, _ := errOf(out)
+	if code != 500 || errCode != "internal" {
+		t.Fatalf("expected 500 internal, got %d %v", code, out)
+	}
+	if !strings.Contains(msg, "not undone: write cron example.com") || !strings.Contains(msg, "The panel's record and the server may disagree.") {
+		t.Fatalf("expected unfinishedNote in error message, got %q", msg)
+	}
+}

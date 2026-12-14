@@ -38,6 +38,10 @@ const (
 	ActionTimezoneGet = "system.timezone_get"
 	ActionTimezoneSet = "system.timezone_set"
 
+	// ActionSystemSelfUpdate starts a detached `meow update` transient unit
+	// (SelfUpdateResult).
+	ActionSystemSelfUpdate = "system.self_update"
+
 	// ActionSiteLinkedDatabase reads the database created with a site.
 	ActionSiteLinkedDatabase = "site.linked_database"
 
@@ -412,6 +416,11 @@ type NginxSnippetInfo struct {
 // NginxSnippetListResult is nginx.snippet.list.
 type NginxSnippetListResult struct {
 	Snippets []NginxSnippetInfo `json:"snippets"`
+}
+
+// SelfUpdateResult is returned by ActionSystemSelfUpdate.
+type SelfUpdateResult struct {
+	Unit string `json:"unit"`
 }
 
 // NginxSnippetArgs: Vars are string values (missing ones take the default).

@@ -3,11 +3,16 @@ package rpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 
+	"meow/internal/core/packages"
 	"meow/internal/core/stack/db"
 )
+
+// ErrUnavailable is returned by (*Client).Call when the client is nil.
+var ErrUnavailable = errors.New("helper client is nil")
 
 // Caller executes a helper RPC action. *Client implements Caller; tests may
 // pass a fake Caller via NewClientWithCaller.
@@ -31,6 +36,9 @@ func NewClientWithCaller(c Caller) *Client {
 // Call runs action with args and decodes the result into out (if non-nil).
 // Helper-side failures are returned as *Error.
 func (c *Client) Call(ctx context.Context, action string, args, out any) error {
+	if c == nil {
+		return ErrUnavailable
+	}
 	if c.caller != nil {
 		return c.caller.Call(ctx, action, args, out)
 	}
@@ -120,6 +128,10 @@ func (c *Client) SetTimezone(ctx context.Context, zone string) (TimezoneInfo, er
 	return callResult[TimezoneInfo](ctx, c, ActionTimezoneSet, TimezoneArgs{Zone: zone})
 }
 
+func (c *Client) SystemSelfUpdate(ctx context.Context) (SelfUpdateResult, error) {
+	return callResult[SelfUpdateResult](ctx, c, ActionSystemSelfUpdate, struct{}{})
+}
+
 func (c *Client) SiteScan(ctx context.Context) (SiteScanResult, error) {
 	return callResult[SiteScanResult](ctx, c, ActionSiteScan, SiteScanArgs{})
 }
@@ -174,6 +186,29 @@ func (c *Client) PHPLegacy(ctx context.Context) (PHPLegacyResult, error) {
 
 func (c *Client) PHPInstall(ctx context.Context, opts PHPInstallArgs) (ToolRunResult, error) {
 	return callResult[ToolRunResult](ctx, c, ActionPHPInstall, opts)
+}
+
+// PHPPackages lists available and installed PHP packages for ver.
+func (c *Client) PHPPackages(ctx context.Context, ver string) (packages.Catalog, error) {
+	return callResult[packages.Catalog](ctx, c, ActionPHPPackages, PHPVersionArgs{PHP: ver})
+}
+
+// PackageStatus reads the cached upgradable package list (LEMP, or all system packages).
+func (c *Client) PackageStatus(ctx context.Context, system bool) (packages.Status, error) {
+	action := ActionPackageStatus
+	if system {
+		action = ActionPackageSystem
+	}
+	return callResult[packages.Status](ctx, c, action, struct{}{})
+}
+
+// PackageCheck refreshes and returns the upgradable package list (LEMP, or all system packages).
+func (c *Client) PackageCheck(ctx context.Context, system bool) (packages.Status, error) {
+	action := ActionPackageCheck
+	if system {
+		action = ActionPackageSystemCheck
+	}
+	return callResult[packages.Status](ctx, c, action, struct{}{})
 }
 
 // PackageUpgrade starts a package upgrade job.

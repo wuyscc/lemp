@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"meow/internal/core/packages"
+	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -95,5 +96,35 @@ func TestPackageUpgradeStartsHelperJob(t *testing.T) {
 	tok, _ := se.newToken(t, "write", 0)
 	if code, out := se.bearerReq(t, tok, "POST", "/api/v1/system/packages/upgrade", `{"scope":"lemp"}`, false); code != 403 {
 		t.Fatalf("bearer token: status=%d output=%v", code, out)
+	}
+}
+
+func TestNilHelperClientReturnsHelperUnavailable(t *testing.T) {
+	se := newSiteEnv(t)
+	app := New(auth.New(se.db), se.env, se.db, nil)
+	tok := loginTok(t, app)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{"GET", "/api/v1/php/8.3/packages", ""},
+		{"POST", "/api/v1/php/8.3/packages", `{"package":"php8.3-amqp"}`},
+		{"DELETE", "/api/v1/php/8.3/packages/php8.3-amqp", ""},
+		{"GET", "/api/v1/system/packages", ""},
+		{"POST", "/api/v1/system/packages/check", ""},
+		{"GET", "/api/v1/system/packages/system", ""},
+		{"POST", "/api/v1/system/packages/system/check", ""},
+		{"POST", "/api/v1/system/packages/upgrade", `{"scope":"lemp"}`},
+		{"GET", "/api/v1/system/timezone", ""},
+		{"PUT", "/api/v1/system/timezone", `{"zone":"UTC"}`},
+		{"GET", "/api/v1/php/legacy", ""},
+	} {
+		resp, out := do(t, app, tc.method, tc.path, tc.body, tok, true)
+		errCode, _, _ := errOf(out)
+		if resp.StatusCode != 502 || errCode != "helper_unavailable" {
+			t.Errorf("%s %s: status=%d code=%q output=%v", tc.method, tc.path, resp.StatusCode, errCode, out)
+		}
 	}
 }

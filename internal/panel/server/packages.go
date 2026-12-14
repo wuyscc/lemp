@@ -11,17 +11,13 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-func (s *sites) phpPackages(c fiber.Ctx) error {
-	if s.h == nil {
-		return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
-	}
+func (p *phpRuntime) packages(c fiber.Ctx) error {
 	version := c.Params("version")
-	if _, err := s.phpVersion(version); err != nil {
+	if err := p.requireVersion(version); err != nil {
 		return err
 	}
-	result, err := callHelper(helperTimeout, nil, func(ctx context.Context) (out packages.Catalog, err error) {
-		err = s.h.Call(ctx, rpc.ActionPHPPackages, rpc.PHPVersionArgs{PHP: version}, &out)
-		return
+	result, err := callHelper(helperTimeout, nil, func(ctx context.Context) (packages.Catalog, error) {
+		return p.h.PHPPackages(ctx, version)
 	})
 	if err != nil {
 		return err
@@ -33,24 +29,21 @@ type phpPackageReq struct {
 	Package string `json:"package" validate:"required"`
 }
 
-func (s *sites) addPHPPackage(c fiber.Ctx) error {
+func (p *phpRuntime) addPackage(c fiber.Ctx) error {
 	input, err := api.Bind[phpPackageReq](c)
 	if err != nil {
 		return err
 	}
-	return s.changePHPPackage(c, input.Package, false)
+	return p.changePackage(c, input.Package, false)
 }
 
-func (s *sites) removePHPPackage(c fiber.Ctx) error {
-	return s.changePHPPackage(c, c.Params("package"), true)
+func (p *phpRuntime) removePackage(c fiber.Ctx) error {
+	return p.changePackage(c, c.Params("package"), true)
 }
 
-func (s *sites) changePHPPackage(c fiber.Ctx, name string, remove bool) error {
-	if s.h == nil {
-		return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
-	}
+func (p *phpRuntime) changePackage(c fiber.Ctx, name string, remove bool) error {
 	version := c.Params("version")
-	if _, err := s.phpVersion(version); err != nil {
+	if err := p.requireVersion(version); err != nil {
 		return err
 	}
 	if !packages.ValidName(name) {
@@ -59,9 +52,9 @@ func (s *sites) changePHPPackage(c fiber.Ctx, name string, remove bool) error {
 	result, err := callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
 		input := rpc.PHPExtArgs{PHP: version, Extensions: []string{name}, ExactPackage: true}
 		if remove {
-			return s.h.PHPExtRemove(ctx, input)
+			return p.h.PHPExtRemove(ctx, input)
 		}
-		return s.h.PHPExtAdd(ctx, input)
+		return p.h.PHPExtAdd(ctx, input)
 	})
 	if err != nil {
 		return err
@@ -73,22 +66,15 @@ func (s *sites) changePHPPackage(c fiber.Ctx, name string, remove bool) error {
 // upgradable package with system. refresh runs the check first.
 func packageStatus(h *rpc.Client, system, refresh bool) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if h == nil {
-			return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
+		fn, timeout := func(ctx context.Context) (packages.Status, error) {
+			return h.PackageStatus(ctx, system)
+		}, toolHelperTimeout
+		if refresh {
+			fn, timeout = func(ctx context.Context) (packages.Status, error) {
+				return h.PackageCheck(ctx, system)
+			}, 4*time.Minute+5*time.Second
 		}
-		action, timeout := rpc.ActionPackageStatus, toolHelperTimeout
-		switch {
-		case system && refresh:
-			action, timeout = rpc.ActionPackageSystemCheck, 4*time.Minute+5*time.Second
-		case system:
-			action = rpc.ActionPackageSystem
-		case refresh:
-			action, timeout = rpc.ActionPackageCheck, 4*time.Minute+5*time.Second
-		}
-		result, err := callHelper(timeout, nil, func(ctx context.Context) (out packages.Status, err error) {
-			err = h.Call(ctx, action, struct{}{}, &out)
-			return
-		})
+		result, err := callHelper(timeout, nil, fn)
 		if err != nil {
 			return err
 		}
@@ -105,9 +91,6 @@ type packageUpgradeReq struct {
 // GET /tools/jobs/{id} follows.
 func upgradePackages(h *rpc.Client) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if h == nil {
-			return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
-		}
 		in, err := api.Bind[packageUpgradeReq](c)
 		if err != nil {
 			return err

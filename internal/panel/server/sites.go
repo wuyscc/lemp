@@ -111,20 +111,38 @@ type siteReq struct {
 }
 
 type sites struct {
-	records *siteRecords // the sites table and the panel site mutex
-	// db holds the tables that hang off a site (cron entries, creations,
-	// HTTPS requests) and the PHP settings; never the sites table itself.
-	db  *sql.DB
-	env *state.Env
-	h   *rpc.Client
+	records   *siteRecords // the sites table and the panel site mutex
+	// db holds the tables that hang off a site (creations, HTTPS requests);
+	// never the sites table itself.
+	db        *sql.DB
+	env       *state.Env
+	h         *rpc.Client
+	php       *phpRuntime
+	schedules *siteSchedules
 	// registry is locked after the panel site mutex while a site removal drops the
 	// site's database, so its registry rows go in step; nil in tests that
 	// need none.
 	registry *databaseRegistry
 }
 
-func newSites(db *sql.DB, env *state.Env, h *rpc.Client, registry *databaseRegistry, records *siteRecords) *sites {
-	return &sites{records: records, db: db, env: env, h: h, registry: registry}
+func newSites(db *sql.DB, env *state.Env, h *rpc.Client, registry *databaseRegistry, records *siteRecords, deps ...any) *sites {
+	var rt *phpRuntime
+	var sched *siteSchedules
+	for _, d := range deps {
+		switch v := d.(type) {
+		case *phpRuntime:
+			rt = v
+		case *siteSchedules:
+			sched = v
+		}
+	}
+	if rt == nil {
+		rt = newPHPRuntime(db, env, h)
+	}
+	if sched == nil {
+		sched = newSiteSchedules(records, db, h, rt)
+	}
+	return &sites{records: records, db: db, env: env, h: h, php: rt, schedules: sched, registry: registry}
 }
 
 func notFound() error { return api.Err(fiber.StatusNotFound, "not_found", "site not found") }
@@ -351,15 +369,7 @@ func (s *sites) build(in siteReq, prev *Site) (*Site, error) {
 }
 
 func (s *sites) hasPHP(v string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
-	defer cancel()
-	vers, _ := s.currentPHPs(ctx)
-	for _, p := range vers {
-		if p.Version == v {
-			return true
-		}
-	}
-	return false
+	return s.php.hasVersion(v)
 }
 
 func (s *sites) create(c fiber.Ctx) error {

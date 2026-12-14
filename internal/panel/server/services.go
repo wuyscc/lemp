@@ -26,11 +26,12 @@ var serviceActions = []string{"start", "stop", "restart", "reload"}
 type services struct {
 	env *state.Env
 	h   *rpc.Client
+	php *phpRuntime
 }
 
 // catalogue builds the managed service list from live PHP inventory and DB config.
 func (s *services) catalogue(ctx context.Context) []Service {
-	phps, _ := livePHPs(ctx, s.env, s.h)
+	phps, _ := s.php.catalog(ctx)
 	units := rpc.Services(phps, s.env.DB)
 	out := make([]Service, 0, len(units))
 	for _, u := range units {

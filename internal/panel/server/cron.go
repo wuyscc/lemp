@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"log"
+	"database/sql"
 	"path"
 	"strconv"
 	"time"
@@ -35,13 +35,21 @@ type cronReq struct {
 	Enabled  *bool  `json:"enabled"`                       // nil = enabled
 }
 
-type cronJobs struct {
-	sites *sites
-	h     *rpc.Client
+// siteSchedules owns per-site cron_entries and synchronizes /etc/cron.d files
+// with the helper under the panel site mutex.
+type siteSchedules struct {
+	records *siteRecords
+	db      *sql.DB
+	h       *rpc.Client
+	php     *phpRuntime
 }
 
-func (cj *cronJobs) load(site *Site) ([]CronEntry, error) {
-	rows, err := cj.sites.db.Query(`SELECT id, schedule, kind, script, enabled, created_at, updated_at
+func newSiteSchedules(records *siteRecords, db *sql.DB, h *rpc.Client, php *phpRuntime) *siteSchedules {
+	return &siteSchedules{records: records, db: db, h: h, php: php}
+}
+
+func (s *siteSchedules) load(site *Site) ([]CronEntry, error) {
+	rows, err := s.db.Query(`SELECT id, schedule, kind, script, enabled, created_at, updated_at
 		FROM cron_entries WHERE site_id = ? ORDER BY id`, site.ID)
 	if err != nil {
 		return nil, err
@@ -57,49 +65,162 @@ func (cj *cronJobs) load(site *Site) ([]CronEntry, error) {
 		}
 		e.Enabled = en != 0
 		e.CreatedAt, e.UpdatedAt = time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
-		e.Command = cj.command(site, e)
+		e.Command = s.command(site, e)
 		out = append(out, e)
 	}
 	return out, rows.Err()
 }
 
-func (cj *cronJobs) command(site *Site, e CronEntry) string {
-	ver := site.PHPVersion
-	if ver == "" && len(cj.sites.env.PHP) > 0 {
-		ver = cj.sites.env.PHP[0].Ver
-	}
+func (s *siteSchedules) command(site *Site, e CronEntry) string {
 	dir := site.Dir
 	if dir == "" {
 		dir = path.Join("/meow", site.Domain)
 	}
-	return siteschedule.Command(rpc.PHPBin(cj.sites.env.Family, ver), path.Join(dir, "public_html"), siteschedule.Entry{Kind: e.Kind, Script: e.Script})
+	return siteschedule.Command(s.php.phpBin(site.PHPVersion), path.Join(dir, "public_html"), siteschedule.Entry{Kind: e.Kind, Script: e.Script})
 }
 
-// push renders the site's cron file from entries (none removes it).
-func (cj *cronJobs) push(site *Site, entries []CronEntry) error {
-	return callHelperVoid(helperTimeout, cronErr, func(ctx context.Context) error {
-		return cj.write(ctx, site, entries)
-	})
-}
-
-func (cj *cronJobs) write(ctx context.Context, site *Site, entries []CronEntry) error {
+func (s *siteSchedules) write(ctx context.Context, site *Site, entries []CronEntry) error {
 	es := make([]rpc.CronEntry, 0, len(entries))
 	for _, e := range entries {
 		es = append(es, rpc.CronEntry{Schedule: e.Schedule, Kind: e.Kind, Script: e.Script, Enabled: e.Enabled})
 	}
-	return cj.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain, HostID: site.hostID, PHP: site.PHPVersion, Entries: es})
+	return s.h.CronWrite(ctx, rpc.CronWriteArgs{Domain: site.Domain, HostID: site.hostID, PHP: site.PHPVersion, Entries: es})
 }
 
-// revert restores the cron file to entries after a failed DB write.
-func (cj *cronJobs) revert(site *Site, entries []CronEntry) {
-	if err := cj.push(site, entries); err != nil {
-		log.Printf("cron: revert failed: %v", err)
+// siteToWrite is called under the panel site mutex, shared with settings and removal.
+func (s *siteSchedules) siteToWrite(u *auth.User, id string) (*Site, error) {
+	st, err := s.records.find(u, id)
+	if err != nil {
+		return nil, err
 	}
+	return st, st.checkMutable()
+}
+
+func (s *siteSchedules) list(u *auth.User, siteID string) ([]CronEntry, error) {
+	st, err := s.records.find(u, siteID)
+	if err != nil {
+		return nil, err
+	}
+	return s.load(st)
+}
+
+func (s *siteSchedules) findEntry(st *Site, id int64) (CronEntry, error) {
+	es, err := s.load(st)
+	if err != nil {
+		return CronEntry{}, err
+	}
+	for _, e := range es {
+		if e.ID == id {
+			return e, nil
+		}
+	}
+	return CronEntry{}, api.Err(fiber.StatusNotFound, "not_found", "cron entry not found")
+}
+
+func (s *siteSchedules) mutate(u *auth.User, siteID string, prepare func(st *Site, cur []CronEntry) (next []CronEntry, dbOp func(*sql.DB) (int64, error), err error)) (CronEntry, error) {
+	return mutateSites(s.records, func(ctx context.Context) (CronEntry, error) {
+		st, err := s.siteToWrite(u, siteID)
+		if err != nil {
+			return CronEntry{}, err
+		}
+		cur, err := s.load(st)
+		if err != nil {
+			return CronEntry{}, err
+		}
+		next, dbOp, err := prepare(st, cur)
+		if err != nil {
+			return CronEntry{}, err
+		}
+		var rowID int64
+		plan := newStepPlan(ctx, cronErr)
+		plan.call("write cron "+st.Domain,
+			func(ctx context.Context) error { return s.write(ctx, st, next) },
+			func(ctx context.Context) error { return s.write(ctx, st, cur) })
+		plan.do("save cron entry", func() error {
+			var err error
+			rowID, err = dbOp(s.db)
+			return err
+		}, nil)
+		if err := plan.run(); err != nil {
+			return CronEntry{}, err
+		}
+		if rowID == 0 {
+			return CronEntry{}, nil
+		}
+		return s.findEntry(st, rowID)
+	})
+}
+
+func (s *siteSchedules) create(u *auth.User, siteID string, e CronEntry) (CronEntry, error) {
+	return s.mutate(u, siteID, func(st *Site, cur []CronEntry) ([]CronEntry, func(*sql.DB) (int64, error), error) {
+		if len(cur) >= rpc.MaxCronEntries {
+			return nil, nil, api.Err(fiber.StatusUnprocessableEntity, "too_many", "a site can have at most "+strconv.Itoa(rpc.MaxCronEntries)+" cron entries")
+		}
+		next := append(append([]CronEntry(nil), cur...), e)
+		dbOp := func(db *sql.DB) (int64, error) {
+			now := time.Now().Unix()
+			res, err := db.Exec(`INSERT INTO cron_entries (site_id, schedule, kind, script, enabled, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`, st.ID, e.Schedule, e.Kind, e.Script, e.Enabled, now, now)
+			if err != nil {
+				return 0, err
+			}
+			return res.LastInsertId()
+		}
+		return next, dbOp, nil
+	})
+}
+
+func (s *siteSchedules) update(u *auth.User, siteID string, cid int64, e CronEntry) (CronEntry, error) {
+	return s.mutate(u, siteID, func(st *Site, cur []CronEntry) ([]CronEntry, func(*sql.DB) (int64, error), error) {
+		next, found := make([]CronEntry, 0, len(cur)), false
+		for _, x := range cur {
+			if x.ID == cid {
+				found = true
+				x.Schedule, x.Kind, x.Script, x.Enabled = e.Schedule, e.Kind, e.Script, e.Enabled
+			}
+			next = append(next, x)
+		}
+		if !found {
+			return nil, nil, api.Err(fiber.StatusNotFound, "not_found", "cron entry not found")
+		}
+		dbOp := func(db *sql.DB) (int64, error) {
+			_, err := db.Exec(`UPDATE cron_entries SET schedule = ?, kind = ?, script = ?, enabled = ?, updated_at = ?
+				WHERE id = ? AND site_id = ?`, e.Schedule, e.Kind, e.Script, e.Enabled, time.Now().Unix(), cid, st.ID)
+			return cid, err
+		}
+		return next, dbOp, nil
+	})
+}
+
+func (s *siteSchedules) remove(u *auth.User, siteID string, cid int64) error {
+	_, err := s.mutate(u, siteID, func(st *Site, cur []CronEntry) ([]CronEntry, func(*sql.DB) (int64, error), error) {
+		next, found := make([]CronEntry, 0, len(cur)), false
+		for _, x := range cur {
+			if x.ID == cid {
+				found = true
+				continue
+			}
+			next = append(next, x)
+		}
+		if !found {
+			return nil, nil, api.Err(fiber.StatusNotFound, "not_found", "cron entry not found")
+		}
+		dbOp := func(db *sql.DB) (int64, error) {
+			_, err := db.Exec(`DELETE FROM cron_entries WHERE id = ? AND site_id = ?`, cid, st.ID)
+			return 0, err
+		}
+		return next, dbOp, nil
+	})
+	return err
 }
 
 // build turns a request into an entry (ID and timestamps are the caller's).
 func cronBuild(in cronReq) (CronEntry, error) {
-	e := CronEntry{Schedule: in.Schedule, Kind: in.Kind, Script: in.Script, Enabled: in.Enabled == nil || *in.Enabled}
+	en := true
+	if in.Enabled != nil {
+		en = *in.Enabled
+	}
+	e := CronEntry{Schedule: in.Schedule, Kind: in.Kind, Script: in.Script, Enabled: en}
 	switch {
 	case in.Kind == rpc.CronPHP && in.Script == "":
 		return e, api.FieldErr("script", "is required for a PHP script")
@@ -117,28 +238,20 @@ func cronID(c fiber.Ctx) (int64, error) {
 	return n, nil
 }
 
-func (cj *cronJobs) list(c fiber.Ctx) error {
-	st, err := cj.sites.records.find(actingUser(c), c.Params("id"))
-	if err != nil {
-		return err
-	}
-	es, err := cj.load(st)
+// cronHandler is the thin Fiber HTTP adapter over siteSchedules.
+type cronHandler struct {
+	schedules *siteSchedules
+}
+
+func (h *cronHandler) list(c fiber.Ctx) error {
+	es, err := h.schedules.list(actingUser(c), c.Params("id"))
 	if err != nil {
 		return err
 	}
 	return api.OK(c, es)
 }
 
-// siteToWrite is called under the panel site mutex, shared with settings and removal.
-func (cj *cronJobs) siteToWrite(u *auth.User, id string) (*Site, error) {
-	st, err := cj.sites.records.find(u, id)
-	if err != nil {
-		return nil, err
-	}
-	return st, st.checkMutable()
-}
-
-func (cj *cronJobs) create(c fiber.Ctx) error {
+func (h *cronHandler) create(c fiber.Ctx) error {
 	in, err := api.Bind[cronReq](c)
 	if err != nil {
 		return err
@@ -147,46 +260,14 @@ func (cj *cronJobs) create(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	defer cj.sites.records.lock()()
-	st, err := cj.siteToWrite(actingUser(c), c.Params("id"))
+	created, err := h.schedules.create(actingUser(c), c.Params("id"), e)
 	if err != nil {
 		return err
 	}
-	cur, err := cj.load(st)
-	if err != nil {
-		return err
-	}
-	if len(cur) >= rpc.MaxCronEntries {
-		return api.Err(fiber.StatusUnprocessableEntity, "too_many", "a site can have at most "+strconv.Itoa(rpc.MaxCronEntries)+" cron entries")
-	}
-	if err := cj.push(st, append(cur, e)); err != nil {
-		return err
-	}
-	now := time.Now().Unix()
-	res, err := cj.sites.db.Exec(`INSERT INTO cron_entries (site_id, schedule, kind, script, enabled, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, st.ID, e.Schedule, e.Kind, e.Script, e.Enabled, now, now)
-	if err != nil {
-		cj.revert(st, cur)
-		return err
-	}
-	id, _ := res.LastInsertId()
-	return cj.respond(c, st, id, fiber.StatusCreated)
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: created})
 }
 
-func (cj *cronJobs) respond(c fiber.Ctx, st *Site, id int64, status int) error {
-	es, err := cj.load(st)
-	if err != nil {
-		return err
-	}
-	for _, e := range es {
-		if e.ID == id {
-			return c.Status(status).JSON(api.Envelope{Data: e})
-		}
-	}
-	return api.Err(fiber.StatusNotFound, "not_found", "cron entry not found")
-}
-
-func (cj *cronJobs) update(c fiber.Ctx) error {
+func (h *cronHandler) update(c fiber.Ctx) error {
 	cid, err := cronID(c)
 	if err != nil {
 		return err
@@ -199,67 +280,19 @@ func (cj *cronJobs) update(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	defer cj.sites.records.lock()()
-	st, err := cj.siteToWrite(actingUser(c), c.Params("id"))
+	updated, err := h.schedules.update(actingUser(c), c.Params("id"), cid, e)
 	if err != nil {
 		return err
 	}
-	cur, err := cj.load(st)
-	if err != nil {
-		return err
-	}
-	next, found := make([]CronEntry, 0, len(cur)), false
-	for _, x := range cur {
-		if x.ID == cid {
-			found = true
-			x.Schedule, x.Kind, x.Script, x.Enabled = e.Schedule, e.Kind, e.Script, e.Enabled
-		}
-		next = append(next, x)
-	}
-	if !found {
-		return api.Err(fiber.StatusNotFound, "not_found", "cron entry not found")
-	}
-	if err := cj.push(st, next); err != nil {
-		return err
-	}
-	if _, err := cj.sites.db.Exec(`UPDATE cron_entries SET schedule = ?, kind = ?, script = ?, enabled = ?, updated_at = ?
-		WHERE id = ? AND site_id = ?`, e.Schedule, e.Kind, e.Script, e.Enabled, time.Now().Unix(), cid, st.ID); err != nil {
-		cj.revert(st, cur)
-		return err
-	}
-	return cj.respond(c, st, cid, fiber.StatusOK)
+	return api.OK(c, updated)
 }
 
-func (cj *cronJobs) remove(c fiber.Ctx) error {
+func (h *cronHandler) remove(c fiber.Ctx) error {
 	cid, err := cronID(c)
 	if err != nil {
 		return err
 	}
-	defer cj.sites.records.lock()()
-	st, err := cj.siteToWrite(actingUser(c), c.Params("id"))
-	if err != nil {
-		return err
-	}
-	cur, err := cj.load(st)
-	if err != nil {
-		return err
-	}
-	next, found := make([]CronEntry, 0, len(cur)), false
-	for _, x := range cur {
-		if x.ID == cid {
-			found = true
-			continue
-		}
-		next = append(next, x)
-	}
-	if !found {
-		return api.Err(fiber.StatusNotFound, "not_found", "cron entry not found")
-	}
-	if err := cj.push(st, next); err != nil {
-		return err
-	}
-	if _, err := cj.sites.db.Exec(`DELETE FROM cron_entries WHERE id = ? AND site_id = ?`, cid, st.ID); err != nil {
-		cj.revert(st, cur)
+	if err := h.schedules.remove(actingUser(c), c.Params("id"), cid); err != nil {
 		return err
 	}
 	return api.OK(c, fiber.Map{})

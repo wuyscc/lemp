@@ -128,8 +128,10 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.delete("/users/:id", us.remove)
 	rt.post("/users/:id/password", us.resetPassword)
 	records := newSiteRecords(db)
+	phpRT := newPHPRuntime(db, e, h)
+	sched := newSiteSchedules(records, db, h, phpRT)
 	d := &dbs{registry: databaseRegistry{db: db, env: e, h: h}, sites: records}
-	st := newSites(db, e, h, &d.registry, records)
+	st := newSites(db, e, h, &d.registry, records, phpRT, sched)
 	https := &httpsSetup{sites: st}
 	creations := siteCreations{sites: st}
 	if o.httpsWorker != nil {
@@ -139,16 +141,13 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.get("/system/env", func(c fiber.Ctx) error {
 		ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 		defer cancel()
-		phps, _ := st.currentPHPs(ctx)
-		vers := make([]string, 0, len(phps))
-		for _, p := range phps {
-			vers = append(vers, p.Version)
-		}
-		return api.OK(c, fiber.Map{"os": e.OS, "family": e.Family, "db": e.DB, "php": vers})
+		return api.OK(c, fiber.Map{"os": e.OS, "family": e.Family, "db": e.DB, "php": phpRT.versions(ctx)})
 	})
-	releases := newReleaseCheck()
+	releases := newReleaseCheck(h)
 	rt.get("/system/version", releases.show)
 	rt.post("/system/version/check", releases.check)
+	rt.get("/system/version/notes", releases.notes)
+	rt.post("/system/version/update", releases.startUpdate)
 	rt.get("/system/rules", systemRules)
 	rt.get("/sites", st.list)
 	rt.get("/sites/importable", st.listImportable)
@@ -161,7 +160,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.put("/sites/:id", st.update)
 	rt.put("/sites/:id/www", st.setWWW)
 	rt.delete("/sites/:id", st.remove)
-	fm := &fileMgr{sites: st, h: h}
+	fm := &fileMgr{records: records, h: h}
 	rt.get("/sites/:id/files", fm.list)
 	rt.delete("/sites/:id/files", fm.remove)
 	rt.get("/sites/:id/files/content", fm.read)
@@ -169,7 +168,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.post("/sites/:id/files/dir", fm.mkdir)
 	rt.post("/sites/:id/files/rename", fm.rename)
 	rt.post("/sites/:id/files/upload", fm.upload)
-	cj := &cronJobs{sites: st, h: h}
+	cj := &cronHandler{schedules: sched}
 	rt.get("/sites/:id/cron", cj.list)
 	rt.post("/sites/:id/cron", cj.create)
 	rt.put("/sites/:id/cron/:cid", cj.update)
@@ -200,12 +199,12 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.put("/sites/:id/snippets/:name", ng.enable)
 	rt.delete("/sites/:id/snippets/:name", ng.disable)
 	rt.post("/sites/:id/vhost/reset", ng.resetVhost)
-	rt.get("/php", st.phpInfo)
-	rt.get("/php/legacy", st.phpLegacy)
-	rt.post("/php/install", st.installPHP)
-	rt.delete("/php/:version", st.removePHP)
-	rt.post("/php/:version/default", st.setDefaultPHP)
-	rt.put("/php/:version/ini", st.putIni)
+	rt.get("/php", phpRT.info)
+	rt.get("/php/legacy", phpRT.legacy)
+	rt.post("/php/install", phpRT.install)
+	rt.delete("/php/:version", phpRT.remove)
+	rt.post("/php/:version/default", phpRT.setDefault)
+	rt.put("/php/:version/ini", phpRT.putIni)
 	rt.get("/system/timezone", getTimezone(h))
 	rt.put("/system/timezone", setTimezone(h))
 	rt.get("/system/packages", packageStatus(h, false, false))
@@ -213,12 +212,12 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.get("/system/packages/system", packageStatus(h, true, false))
 	rt.post("/system/packages/system/check", packageStatus(h, true, true))
 	rt.post("/system/packages/upgrade", upgradePackages(h))
-	rt.get("/php/:version/packages", st.phpPackages)
-	rt.post("/php/:version/packages", st.addPHPPackage)
-	rt.delete("/php/:version/packages/:package", st.removePHPPackage)
-	rt.get("/php/:version/extensions", st.listExt)
-	rt.post("/php/:version/extensions", st.addExt)
-	rt.delete("/php/:version/extensions/:ext", st.deleteExt)
+	rt.get("/php/:version/packages", phpRT.packages)
+	rt.post("/php/:version/packages", phpRT.addPackage)
+	rt.delete("/php/:version/packages/:package", phpRT.removePackage)
+	rt.get("/php/:version/extensions", phpRT.listExt)
+	rt.post("/php/:version/extensions", phpRT.addExt)
+	rt.delete("/php/:version/extensions/:ext", phpRT.deleteExt)
 	rt.get("/db-server", d.info)
 	rt.get("/db-server/live", d.live)
 	rt.post("/db-server/sync", d.syncRegistry)
@@ -242,7 +241,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.delete("/certificates/:domain", ce.remove)
 	rt.get("/search", search(db, records))
 	rt.get("/system/metrics", metrics(sysinfo.New(isolation.Home(""))))
-	sv := &services{env: e, h: h}
+	sv := &services{env: e, h: h, php: phpRT}
 	rt.get("/services", sv.list)
 	rt.post("/services/:unit/test", sv.testConfig)
 	rt.post("/services/:unit/:action", sv.act)
@@ -250,7 +249,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.get("/logs", lg.list)
 	rt.get("/logs/:id", lg.tail)
 	rt.get("/logs/:id/stream", lg.stream)
-	tl := &tools{env: e, h: h, https: https.requests(), creations: creations}
+	tl := &tools{env: e, h: h, php: phpRT, https: https.requests(), creations: creations}
 	rt.get("/tools", tl.list)
 	rt.post("/tools/:tool/run", tl.run)
 	rt.get("/tools/jobs", tl.jobs)

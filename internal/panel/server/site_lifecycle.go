@@ -98,14 +98,13 @@ func (s *sites) planSiteScheduleChange(plan *stepPlan, prev, next *Site) error {
 	if prev.PHPVersion == next.PHPVersion {
 		return nil
 	}
-	cj := &cronJobs{sites: s, h: s.h}
-	entries, err := cj.load(prev)
+	entries, err := s.schedules.load(prev)
 	if err != nil || len(entries) == 0 {
 		return err
 	}
 	plan.call("update cron php "+next.Domain,
-		func(ctx context.Context) error { return cj.write(ctx, next, entries) },
-		func(ctx context.Context) error { return cj.write(ctx, prev, entries) })
+		func(ctx context.Context) error { return s.schedules.write(ctx, next, entries) },
+		func(ctx context.Context) error { return s.schedules.write(ctx, prev, entries) })
 	return nil
 }
 

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"meow/internal/core/packages"
 )
 
 type stubCaller struct {
@@ -83,6 +85,47 @@ func TestNewClientWithCallerAndTypedDispatch(t *testing.T) {
 		}
 		if res.Vars["k"] != "v" {
 			t.Fatalf("Vars = %#v", res.Vars)
+		}
+	})
+
+	t.Run("package methods dispatch expected actions", func(t *testing.T) {
+		stub := &stubCaller{resp: packages.Catalog{Available: []packages.Package{{Name: "php8.3-amqp", Version: "2.1"}}}}
+		c := NewClientWithCaller(stub)
+		cat, err := c.PHPPackages(ctx, "8.3")
+		if err != nil || stub.action != ActionPHPPackages || len(cat.Available) != 1 {
+			t.Fatalf("PHPPackages: cat=%+v err=%v action=%q", cat, err, stub.action)
+		}
+
+		stub = &stubCaller{resp: packages.Status{Updates: []packages.Update{{Name: "nginx"}}}}
+		c = NewClientWithCaller(stub)
+		st, err := c.PackageStatus(ctx, false)
+		if err != nil || stub.action != ActionPackageStatus || len(st.Updates) != 1 {
+			t.Fatalf("PackageStatus(false): st=%+v err=%v action=%q", st, err, stub.action)
+		}
+		if _, err := c.PackageStatus(ctx, true); err != nil || stub.action != ActionPackageSystem {
+			t.Fatalf("PackageStatus(true): err=%v action=%q", err, stub.action)
+		}
+		if _, err := c.PackageCheck(ctx, false); err != nil || stub.action != ActionPackageCheck {
+			t.Fatalf("PackageCheck(false): err=%v action=%q", err, stub.action)
+		}
+		if _, err := c.PackageCheck(ctx, true); err != nil || stub.action != ActionPackageSystemCheck {
+			t.Fatalf("PackageCheck(true): err=%v action=%q", err, stub.action)
+		}
+	})
+
+	t.Run("nil client returns ErrUnavailable", func(t *testing.T) {
+		var c *Client
+		if err := c.Call(ctx, ActionTimezoneGet, struct{}{}, nil); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("Call on nil client = %v, want ErrUnavailable", err)
+		}
+		if _, err := c.PHPPackages(ctx, "8.3"); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("PHPPackages on nil client = %v, want ErrUnavailable", err)
+		}
+		if _, err := c.PackageStatus(ctx, false); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("PackageStatus on nil client = %v, want ErrUnavailable", err)
+		}
+		if _, err := c.PackageCheck(ctx, true); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("PackageCheck on nil client = %v, want ErrUnavailable", err)
 		}
 	})
 }

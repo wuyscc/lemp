@@ -96,12 +96,8 @@ var toolCatalogMeta = map[string]toolMeta{
 	},
 }
 
-func toolCatalog(ctx context.Context, e *state.Env, h *rpc.Client) []toolDef {
-	phps, _ := livePHPs(ctx, e, h)
-	vers := make([]string, 0, len(phps))
-	for _, p := range phps {
-		vers = append(vers, p.Version)
-	}
+func toolCatalog(ctx context.Context, e *state.Env, phpRT *phpRuntime) []toolDef {
+	vers := phpRT.versions(ctx)
 	phpArg := toolArg{Name: "php", Type: "php", Label: "PHP version", Help: "Default: the installer's first PHP.", Options: vers}
 	hasDB := e.DB.Engine != ""
 
@@ -180,12 +176,13 @@ type tools struct {
 	creations siteCreations
 	env       *state.Env
 	h         *rpc.Client
+	php       *phpRuntime
 }
 
 func (t *tools) list(c fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
-	return api.OK(c, toolCatalog(ctx, t.env, t.h))
+	return api.OK(c, toolCatalog(ctx, t.env, t.php))
 }
 
 func (t *tools) run(c fiber.Ctx) error {

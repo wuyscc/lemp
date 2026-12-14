@@ -16,9 +16,6 @@ type timezoneReq struct {
 // getTimezone answers the server's timezone and the names it accepts.
 func getTimezone(h *rpc.Client) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if h == nil {
-			return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
-		}
 		info, err := callHelper(toolHelperTimeout, nil, h.Timezone)
 		if err != nil {
 			return err
@@ -31,9 +28,6 @@ func getTimezone(h *rpc.Client) fiber.Handler {
 // it changes the host, not a site.
 func setTimezone(h *rpc.Client) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if h == nil {
-			return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
-		}
 		in, err := api.Bind[timezoneReq](c)
 		if err != nil {
 			return err

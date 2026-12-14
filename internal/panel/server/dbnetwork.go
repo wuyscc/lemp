@@ -41,11 +41,10 @@ func remoteAccessOf(info rpc.DBNetworkInfo) *remoteAccess {
 // remoteAccess reads the state for GET /db-server; nil when there is no
 // database server or the helper cannot say (the rest of the reply stands).
 func (d *dbs) remoteAccess() *remoteAccess {
-	h := d.registry.h
-	if h == nil || d.registry.engine() == "" {
+	if d.registry.engine() == "" {
 		return nil
 	}
-	info, err := callHelper(toolHelperTimeout, nil, h.DBNetwork)
+	info, err := callHelper(toolHelperTimeout, nil, d.registry.h.DBNetwork)
 	if err != nil {
 		return nil
 	}
@@ -68,13 +67,9 @@ func (d *dbs) setRemoteAccess(c fiber.Ctx) error {
 	if err := dbRegistryErr(d.registry.requireEngine()); err != nil {
 		return err
 	}
-	h := d.registry.h
-	if h == nil {
-		return api.Err(fiber.StatusBadGateway, "helper_unavailable", "the privileged helper is unavailable")
-	}
 	on := *in.Enabled
 	info, err := callHelper(helperTimeout, remoteAccessErr, func(ctx context.Context) (rpc.DBNetworkInfo, error) {
-		return h.SetDBNetwork(ctx, on)
+		return d.registry.h.SetDBNetwork(ctx, on)
 	})
 	if err != nil {
 		return err

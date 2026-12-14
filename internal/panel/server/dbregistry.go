@@ -60,7 +60,7 @@ type dbSite struct {
 // among sites. It is best effort: a helper failure leaves the databases
 // unlinked rather than failing the list.
 func (d *databaseRegistry) linkSites(ctx context.Context, sites []*Site, list []*Database) {
-	if len(list) == 0 || d.h == nil {
+	if len(list) == 0 {
 		return
 	}
 	byName := map[string]*Database{}

@@ -16,11 +16,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import type { Meta } from '#lib/api/client.js';
-	import { runAction } from '#lib/run-action.js';
-	import { toast } from '#lib/toast.js';
 	import { restoreSchema } from '#lib/schemas/backups.js';
 	import {
 		deleteBackupRun,
@@ -57,26 +56,6 @@
 	const restoreSch = restoreSchema(boot);
 
 	let runToDelete = $state<BackupRun | null>(null);
-	let busy = $state(false);
-	let actionError = $state('');
-	async function deleteRun() {
-		if (!runToDelete) return;
-		const domain = runToDelete.domain;
-		const id = runToDelete.id;
-		actionError = '';
-		await runAction(() => deleteBackupRun(id), {
-			busy: (b) => (busy = b),
-			onError: (m) => {
-				actionError = m;
-				toast.error(m);
-			},
-			onSuccess: () => {
-				runToDelete = null;
-				toast.success(`Deleted backup run for ${domain}`);
-			},
-			refresh: () => invalidate('app:backups')
-		});
-	}
 
 	let restoring = $state<BackupRun | null>(null);
 	let confirm = $state('');
@@ -158,7 +137,7 @@
 			{#if r.status === 'ok' && r.archive_id}
 				<Button variant="outline" size="icon-sm" aria-label="Restore {r.domain} backup from {stamp(r.started_at)}" disabled={r.restore_status === 'running'} onclick={() => openRestore(r)}><RotateCcw /></Button>
 			{/if}
-			<Button variant="outline" size="icon-sm" aria-label="Delete backup run of {r.domain} from {stamp(r.started_at)}" disabled={r.status === 'running'} onclick={() => { actionError = ''; runToDelete = r; }}><Trash2 /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete backup run of {r.domain} from {stamp(r.started_at)}" disabled={r.status === 'running'} onclick={() => (runToDelete = r)}><Trash2 /></Button>
 		</span>
 	{/snippet}
 	{@const runColumns: ColumnDef<BackupRun, unknown>[] = [
@@ -175,18 +154,19 @@
 	<Pager {meta} noun="run" {ongo} />
 {/if}
 
-<Modal bind:open={() => runToDelete !== null, (v) => { if (!v) runToDelete = null; }} title="Delete backup">
-	<div class="grid gap-4">
-		<p class="text-sm">Permanently delete the archive of <strong>{runToDelete?.domain}</strong> from {runToDelete ? stamp(runToDelete.started_at) : ''}{runToDelete?.remote_status === 'ok' ? ` (the local file and the copy on ${runToDelete.target_name})` : ''} and its history entry.</p>
-		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (runToDelete = null)} class={btn}>Cancel</Button>
-			<Button disabled={busy} onclick={deleteRun} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete backup</Button>
-		</div>
-	</div>
-</Modal>
+<ConfirmActionDialog
+	bind:target={runToDelete}
+	title="Delete backup"
+	label="Delete backup"
+	action={(r) => deleteBackupRun(r.id)}
+	refresh={() => invalidate('app:backups')}
+	successMessage={(r) => `Deleted backup run for ${r.domain}`}
+>
+	{#snippet icon()}<Trash2 />{/snippet}
+	<p class="text-sm">Permanently delete the archive of <strong>{runToDelete?.domain}</strong> from {runToDelete ? stamp(runToDelete.started_at) : ''}{runToDelete?.remote_status === 'ok' ? ` (the local file and the copy on ${runToDelete.target_name})` : ''} and its history entry.</p>
+</ConfirmActionDialog>
 
-<Modal bind:open={() => restoring !== null, (v) => { if (!v) restoring = null; }} title="Restore backup">
+<Modal bind:open={() => restoring !== null, (v) => { if (!v) restoring = null; }} title="Restore backup" busy={$rSubmitting}>
 	<form method="POST" use:rEnhance novalidate class="grid gap-4">
 		<Alert.Root variant="destructive">
 			<Alert.Description>Restoring overwrites current files of <strong>{restoring?.domain}</strong> with the archived versions (files created since stay) and replaces the contents of the selected databases.</Alert.Description>

@@ -7,10 +7,12 @@
 	import JobStateBadge from '#lib/components/JobStateBadge.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Panel from '#lib/components/Panel.svelte';
+	import RetryMessage from '#lib/components/RetryMessage.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
-	import { HTTPS_STEP, pendingHTTPS } from '#lib/api/sites.js';
+	import { HTTPS_STEP } from '#lib/api/sites.js';
 	import { duration, getToolHTTPS, getToolSite, jobSubject, PACKAGE_UPGRADE, toolLabel, type ToolHTTPS, type ToolSite, type Tool } from '#lib/api/tools.js';
 	import { createJobPoller } from '#lib/jobs.svelte.js';
+	import { createToolHTTPSWatcher } from '#lib/site-https-watcher.js';
 	import { wwwSkippedMessage } from '#lib/www.js';
 
 	let { data } = $props();
@@ -32,6 +34,8 @@
 
 	let site = $state<ToolSite | null>();
 	let httpsSetup = $state<ToolHTTPS | null>();
+	let siteWatcherError = $state('');
+	let activeWatcher: ReturnType<typeof createToolHTTPSWatcher> | null = null;
 
 	async function toBottom() {
 		await tick();
@@ -45,34 +49,32 @@
 		copyError = '';
 		secret = null;
 		let active = true;
-		let timer: ReturnType<typeof setTimeout> | undefined;
 		site = undefined;
 		httpsSetup = undefined;
-		async function refreshSite() {
-			try {
-				const nextSite = await getToolSite(id);
-				if (!active) return;
-				site = nextSite;
-				if (nextSite?.state === 'pending') {
-					timer = setTimeout(refreshSite, 2000);
-					return;
-				}
-				const setup = await getToolHTTPS(id);
-				if (!active) return;
-				httpsSetup = setup;
-				if (setup && pendingHTTPS(setup.state)) timer = setTimeout(refreshSite, 2000);
-			} catch {
-				if (active) timer = setTimeout(refreshSite, 4000);
+		siteWatcherError = '';
+		const watcher = createToolHTTPSWatcher({
+			fetchSite: () => getToolSite(id),
+			fetchHTTPS: () => getToolHTTPS(id),
+			onSite: (nextSite) => {
+				if (active) site = nextSite;
+			},
+			onHTTPS: (setup) => {
+				if (active) httpsSetup = setup;
+			},
+			onStateChange: (status) => {
+				if (active) siteWatcherError = status.error;
 			}
-		}
-		void refreshSite();
+		});
+		activeWatcher = watcher;
+		watcher.start();
 		void poller.start(id).then((result) => {
 			if (!active || result.kind === 'cancelled') return;
 			if (poller.secrets?.length) secret = { user: '', password: '', items: poller.secrets };
 		});
 		return () => {
 			active = false;
-			clearTimeout(timer);
+			watcher.cancel();
+			if (activeWatcher === watcher) activeWatcher = null;
 			poller.cancel();
 		};
 	});
@@ -164,6 +166,12 @@
 
 		</div>
 	</Panel>
+{/if}
+
+{#if siteWatcherError}
+	<div class="mt-4">
+		<RetryMessage message={siteWatcherError} retry={() => activeWatcher?.start()} />
+	</div>
 {/if}
 
 {#if site && !httpsSetup}

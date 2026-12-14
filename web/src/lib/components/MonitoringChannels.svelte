@@ -12,10 +12,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import { requestError } from '#lib/errors.js';
-	import { runAction } from '#lib/run-action.js';
 	import type { SiteRules } from '#lib/api/rules.js';
 	import { channelBody, channelSchema, type ChannelForm } from '#lib/schemas/monitoring.js';
 	import {
@@ -102,18 +102,6 @@
 
 	// ---- delete ----
 	let toDelete = $state<Channel | null>(null);
-	let busy = $state(false);
-	let delError = $state('');
-	async function del() {
-		if (!toDelete) return;
-		const id = toDelete.id;
-		delError = '';
-		await runAction(() => deleteChannel(id), {
-			busy: (b) => (busy = b),
-			onError: (m) => (delError = m),
-			onSuccess: () => (toDelete = null)
-		});
-	}
 
 	const where = (c: Channel) => (c.type === 'email' ? `${c.config.to} via ${c.config.host}:${c.config.port}` : c.type === 'telegram' ? `chat ${c.config.chat_id}` : 'URL stored');
 </script>
@@ -138,7 +126,7 @@
 		<span class="inline-flex gap-1">
 			<Button variant="outline" size="icon-sm" disabled={testing === c.id} aria-label="Send test to {c.name}" onclick={() => test(c)}><Send /></Button>
 			<Button variant="outline" size="icon-sm" aria-label="Edit channel {c.name}" onclick={() => openChannel(c)}><Pencil /></Button>
-			<Button variant="outline" size="icon-sm" aria-label="Delete channel {c.name}" onclick={() => { delError = ''; toDelete = c; }}><Trash2 /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete channel {c.name}" onclick={() => (toDelete = c)}><Trash2 /></Button>
 		</span>
 	{/snippet}
 	{@const channelColumns: ColumnDef<Channel, unknown>[] = [
@@ -220,13 +208,12 @@
 	</form>
 </Modal>
 
-<Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete channel">
-	<div class="grid gap-4">
-		<p class="text-sm">Delete the channel <strong>{toDelete?.name}</strong>? Its stored secrets are removed.</p>
-		{#if delError}<Alert.Root variant="destructive">{delError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
-			<Button disabled={busy} onclick={del} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete channel</Button>
-		</div>
-	</div>
-</Modal>
+<ConfirmActionDialog
+	bind:target={toDelete}
+	title="Delete channel"
+	label="Delete channel"
+	action={(c) => deleteChannel(c.id)}
+>
+	{#snippet icon()}<Trash2 />{/snippet}
+	<p class="text-sm">Delete the channel <strong>{toDelete?.name}</strong>? Its stored secrets are removed.</p>
+</ConfirmActionDialog>

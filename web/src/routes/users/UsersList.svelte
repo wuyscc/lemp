@@ -14,6 +14,7 @@
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PasswordFields from '#lib/components/PasswordFields.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
@@ -101,25 +102,6 @@
 
 	// --- disable / enable ---
 	let toggleUser = $state<ManagedUser | null>(null);
-	let toggleError = $state('');
-	let toggleBusy = $state(false);
-	async function toggle() {
-		if (!toggleUser || toggleBusy) return;
-		const disabled = !toggleUser.disabled;
-		toggleBusy = true;
-		toggleError = '';
-		try {
-			await updateUser(toggleUser.id, { disabled });
-		} catch (err) {
-			toggleError = requestError(err);
-			return;
-		} finally {
-			toggleBusy = false;
-		}
-		toast.success(`${toggleUser.username} ${disabled ? 'disabled' : 'enabled'}`);
-		toggleUser = null;
-		await refresh();
-	}
 
 	// --- reset password ---
 	let pwUser = $state<ManagedUser | null>(null);
@@ -146,24 +128,6 @@
 
 	// --- delete ---
 	let toDelete = $state<ManagedUser | null>(null);
-	let delBusy = $state(false);
-	let delError = $state('');
-	async function remove() {
-		if (!toDelete || delBusy) return;
-		delBusy = true;
-		delError = '';
-		try {
-			await deleteUser(toDelete.id);
-		} catch (e) {
-			delError = requestError(e);
-			return;
-		} finally {
-			delBusy = false;
-		}
-		toast.success(`Deleted ${toDelete.username}`);
-		toDelete = null;
-		await refresh();
-	}
 </script>
 
 <PageHeader title="Users" subtitle="Who can sign in to the panel and what each person may do">
@@ -207,11 +171,11 @@
 				<Button variant="outline" size="icon-sm" aria-label="Reset password for {u.username}" title="Reset password"
 					disabled={self} onclick={() => openPassword(u)}><KeyRound /></Button>
 				<Button variant="outline" size="icon-sm" aria-label="{u.disabled ? 'Enable' : 'Disable'} {u.username}" title={u.disabled ? 'Enable' : 'Disable'}
-					disabled={self || last} onclick={() => { toggleError = ''; toggleUser = u; }}>
+					disabled={self || last} onclick={() => (toggleUser = u)}>
 					{#if u.disabled}<CircleCheck />{:else}<Ban />{/if}
 				</Button>
 				<Button variant="outline" size="icon-sm" aria-label="Delete {u.username}" title="Delete"
-					disabled={self || last} onclick={() => { delError = ''; toDelete = u; }}><Trash2 /></Button>
+					disabled={self || last} onclick={() => (toDelete = u)}><Trash2 /></Button>
 			</div>
 		{/if}
 	{/snippet}
@@ -276,22 +240,21 @@
 	</form>
 </Modal>
 
-<Modal bind:open={() => toggleUser !== null, (v) => { if (!v) toggleUser = null; }} title={toggleUser?.disabled ? 'Enable user' : 'Disable user'} busy={toggleBusy}>
-	<div class="grid gap-4">
-		{#if toggleUser?.disabled}
-			<p class="text-sm">Let <strong>{toggleUser?.username}</strong> sign in again? API tokens revoked when they were disabled stay revoked.</p>
-		{:else}
-			<p class="text-sm">Disable <strong>{toggleUser?.username}</strong>? They are signed out at once, cannot sign in, and their API tokens are revoked.</p>
-		{/if}
-		{#if toggleError}<Alert.Root variant="destructive">{toggleError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" class={btn} onclick={() => (toggleUser = null)}>Cancel</Button>
-			<Button variant={toggleUser?.disabled ? 'default' : 'destructive'} class={btn} disabled={toggleBusy} onclick={toggle}>
-				{toggleUser?.disabled ? 'Enable' : 'Disable'}
-			</Button>
-		</div>
-	</div>
-</Modal>
+<ConfirmActionDialog
+	bind:target={toggleUser}
+	title={toggleUser?.disabled ? 'Enable user' : 'Disable user'}
+	label={toggleUser?.disabled ? 'Enable' : 'Disable'}
+	destructive={!toggleUser?.disabled}
+	action={(u) => updateUser(u.id, { disabled: !u.disabled })}
+	{refresh}
+	successMessage={(u) => `${u.username} ${u.disabled ? 'enabled' : 'disabled'}`}
+>
+	{#if toggleUser?.disabled}
+		<p class="text-sm">Let <strong>{toggleUser?.username}</strong> sign in again? API tokens revoked when they were disabled stay revoked.</p>
+	{:else}
+		<p class="text-sm">Disable <strong>{toggleUser?.username}</strong>? They are signed out at once, cannot sign in, and their API tokens are revoked.</p>
+	{/if}
+</ConfirmActionDialog>
 
 <Modal bind:open={() => pwUser !== null, (v) => { if (!v) pwUser = null; }} title="Reset password" busy={$psub}>
 	<form method="POST" use:penhance novalidate class="grid gap-4">
@@ -306,15 +269,15 @@
 	</form>
 </Modal>
 
-<Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete user" busy={delBusy}>
-	<div class="grid gap-4">
-		<p class="text-sm">Delete <strong>{toDelete?.username}</strong>? Their sessions, API tokens and second factors are removed, and sites they own fall back to admins. This cannot be undone. Disable the user instead to keep the account.</p>
-		{#if delError}<Alert.Root variant="destructive">{delError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" class={btn} onclick={() => (toDelete = null)}>Cancel</Button>
-			<Button variant="destructive" class={btn} disabled={delBusy} onclick={remove}>Delete</Button>
-		</div>
-	</div>
-</Modal>
+<ConfirmActionDialog
+	bind:target={toDelete}
+	title="Delete user"
+	label="Delete"
+	action={(u) => deleteUser(u.id)}
+	{refresh}
+	successMessage={(u) => `Deleted ${u.username}`}
+>
+	<p class="text-sm">Delete <strong>{toDelete?.username}</strong>? Their sessions, API tokens and second factors are removed, and sites they own fall back to admins. This cannot be undone. Disable the user instead to keep the account.</p>
+</ConfirmActionDialog>
 
 <SecretDialog bind:secret />

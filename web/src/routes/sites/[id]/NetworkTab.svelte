@@ -10,6 +10,7 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { wwwCertificateNote, wwwDNSHint, wwwSkippedMessage } from '#lib/www.js';
 	import { SOURCE_LABEL, STATUS_LABEL } from '#lib/api/certs.js';
+	import { getACMEEmail } from '#lib/api/system.js';
 	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
 	import { ApiError } from '#lib/api/client.js';
@@ -18,6 +19,7 @@
 		disableSiteHTTPS, getSiteHTTPS, HTTPS_STEP, pendingHTTPS, queueSiteHTTPS, setSiteWww, siteURL, updateSite,
 		type Site, type SiteHTTPS
 	} from '#lib/api/sites.js';
+	import { createSiteHTTPSWatcher } from '#lib/site-https-watcher.js';
 
 	let { site, saved }: { site: Site; saved: () => Promise<void> } = $props();
 	// svelte-ignore state_referenced_locally
@@ -25,6 +27,13 @@
 	// svelte-ignore state_referenced_locally
 	let https = $state<number | undefined>(site.https_port);
 	let email = $state('');
+	$effect(() => {
+		let active = true;
+		void getACMEEmail().then((res) => {
+			if (active && email === '' && res.email) email = res.email;
+		}).catch(() => {});
+		return () => { active = false; };
+	});
 	let tls = $state<SiteHTTPS>();
 	let loadError = $state('');
 	let actionError = $state('');
@@ -32,8 +41,6 @@
 	let fieldErrors = $state<Record<string, string>>({});
 	let savingPorts = $state(false);
 	let changingHTTPS = $state(false);
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	let generation = 0;
 	let pending = $derived(pendingHTTPS(tls?.state));
 	let canUseCertificate = $derived(tls?.can_activate ?? false);
 	let certificate = $derived(tls?.certificate);
@@ -54,28 +61,26 @@
 	let skipped = $derived(wwwSkippedMessage(site.domain, tls?.www_skipped));
 	const DOT = { ok: 'bg-ok', warn: 'bg-primary', muted: 'bg-muted-foreground' } as const;
 
-	async function refresh() {
-		clearTimeout(timer);
-		const version = ++generation;
-		loadError = '';
-		try {
-			const next = await getSiteHTTPS(site.id);
-			if (version !== generation) return;
+	const httpsWatcher = createSiteHTTPSWatcher({
+		fetchHTTPS: () => getSiteHTTPS(site.id),
+		onUpdate: (next) => {
 			tls = next;
-			if (pendingHTTPS(next.state)) timer = setTimeout(refresh, 2000);
-			if (next.state === 'ready' && !site.ssl) await saved();
-		} catch (error) {
-			if (version !== generation) return;
-			loadError = requestError(error);
+		},
+		onReady: async () => {
+			if (!site.ssl) await saved();
+		},
+		onStateChange: (status) => {
+			loadError = status.error;
 		}
+	});
+
+	function refresh() {
+		httpsWatcher.start();
 	}
 
 	onMount(() => {
-		void refresh();
-		return () => {
-			generation++;
-			clearTimeout(timer);
-		};
+		refresh();
+		return () => httpsWatcher.cancel();
 	});
 
 	async function savePorts(e: SubmitEvent) {
@@ -105,7 +110,7 @@
 		try {
 			tls = enable ? await queueSiteHTTPS(site.id, canUseCertificate ? '' : email.trim()) : await disableSiteHTTPS(site.id);
 			if (!enable) await saved();
-			void refresh();
+			refresh();
 		} catch (error) {
 			actionError = requestError(error, true);
 		} finally {

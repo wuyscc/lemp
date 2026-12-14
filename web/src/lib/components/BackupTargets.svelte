@@ -14,10 +14,10 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import { requestError } from '#lib/errors.js';
-	import { runAction } from '#lib/run-action.js';
 	import type { BackupRules } from '#lib/api/rules.js';
 	import { targetBody, targetSchema, type TargetForm } from '#lib/schemas/backups.js';
 	import {
@@ -138,19 +138,6 @@
 	}
 
 	let toDelete = $state<BackupTarget | null>(null);
-	let busy = $state(false);
-	let delError = $state('');
-	async function del() {
-		if (!toDelete) return;
-		const id = toDelete.id;
-		delError = '';
-		await runAction(() => deleteBackupTarget(id), {
-			busy: (b) => (busy = b),
-			onError: (m) => (delError = m),
-			onSuccess: () => (toDelete = null),
-			refresh: () => invalidate('app:backups')
-		});
-	}
 
 	const where = (t: BackupTarget) =>
 		t.type === 's3' ? `${t.config.endpoint}/${t.config.bucket}${t.config.prefix ? '/' + t.config.prefix : ''}` : `${t.config.user}@${t.config.host}:${t.config.dir}`;
@@ -177,7 +164,7 @@
 		<span class="inline-flex gap-1">
 			<Button variant="outline" size="icon-sm" aria-label="Test connection to {t.name}" onclick={() => testSaved(t)}><ListChecks /></Button>
 			<Button variant="outline" size="icon-sm" aria-label="Edit target {t.name}" onclick={() => openTarget(t)}><Pencil /></Button>
-			<Button variant="outline" size="icon-sm" aria-label="Delete target {t.name}" onclick={() => { delError = ''; toDelete = t; }}><Trash2 /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete target {t.name}" onclick={() => (toDelete = t)}><Trash2 /></Button>
 		</span>
 	{/snippet}
 	{@const targetColumns: ColumnDef<BackupTarget, unknown>[] = [
@@ -294,16 +281,16 @@
 	</div>
 </Modal>
 
-<Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete target">
-	<div class="grid gap-4">
-		<p class="text-sm">Delete the target <strong>{toDelete?.name}</strong>? Its stored credentials are removed. Nothing on the remote is touched.</p>
-		{#if toDelete && (toDelete.jobs > 0 || toDelete.remote_copies > 0)}
-			<Alert.Root variant="destructive">It is still used by {toDelete.jobs} job(s) and holds {toDelete.remote_copies} remote copy(ies). Remove those first.</Alert.Root>
-		{/if}
-		{#if delError}<Alert.Root variant="destructive">{delError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
-			<Button disabled={busy} onclick={del} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete target</Button>
-		</div>
-	</div>
-</Modal>
+<ConfirmActionDialog
+	bind:target={toDelete}
+	title="Delete target"
+	label="Delete target"
+	action={(t) => deleteBackupTarget(t.id)}
+	refresh={() => invalidate('app:backups')}
+>
+	{#snippet icon()}<Trash2 />{/snippet}
+	<p class="text-sm">Delete the target <strong>{toDelete?.name}</strong>? Its stored credentials are removed. Nothing on the remote is touched.</p>
+	{#if toDelete && (toDelete.jobs > 0 || toDelete.remote_copies > 0)}
+		<Alert.Root variant="destructive">It is still used by {toDelete.jobs} job(s) and holds {toDelete.remote_copies} remote copy(ies). Remove those first.</Alert.Root>
+	{/if}
+</ConfirmActionDialog>

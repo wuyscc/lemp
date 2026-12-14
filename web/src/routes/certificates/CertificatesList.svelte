@@ -18,6 +18,7 @@
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
@@ -26,8 +27,6 @@
 	import { daysText, deleteCert, issueCert, listCerts, meterValue, renewCert, SOURCE_LABEL, STATUS_LABEL, uploadCert, type Cert } from '#lib/api/certs.js';
 	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
-	import { runAction } from '#lib/run-action.js';
-	import { toast } from '#lib/toast.js';
 	import { btn, td } from '#lib/table-classes.js';
 
 	import type { PageData } from './$types';
@@ -68,6 +67,7 @@
 	const { form: uForm, errors: uErrors, enhance: uEnhance, submitting: uSubmitting, reset: uReset } = upload;
 	function openIssue() {
 		iReset();
+		if (data.acmeEmail) $iForm.email = data.acmeEmail;
 		issueOpen = true;
 	}
 	function openUpload() {
@@ -107,25 +107,6 @@
 
 	let toRenew = $state<Cert | null>(null);
 	let toDelete = $state<Cert | null>(null);
-	let confirm = $state('');
-	let busy = $state(false);
-	let actionError = $state('');
-	async function act(run: () => Promise<void>, done: () => void, successMsg: string) {
-		actionError = '';
-		await runAction(run, {
-			busy: (b) => (busy = b),
-			onError: (m) => {
-				actionError = m;
-				toast.error(m);
-			},
-			onSuccess: () => {
-				done();
-				toast.success(successMsg);
-			}
-		});
-	}
-	const renew = () => toRenew && act(() => renewCert(toRenew!.domain), () => (toRenew = null), `Renewed certificate for ${toRenew.domain}`);
-	const remove = () => toDelete && act(() => deleteCert(toDelete!.domain), () => (toDelete = null), `Deleted certificate for ${toDelete.domain}`);
 	const fmt = (iso: string) => iso.slice(0, 10);
 	$effect(() => {
 		if (!page.url.searchParams.has('add')) return;
@@ -228,9 +209,9 @@
 	{#snippet certActionsCell(c: Cert)}
 		<span class="inline-flex gap-1">
 			{#if c.source === 'acme'}
-				<Button variant="outline" size="icon-sm" aria-label="Renew {c.domain}" onclick={() => { actionError = ''; toRenew = c; }}><RefreshCw /></Button>
+				<Button variant="outline" size="icon-sm" aria-label="Renew {c.domain}" onclick={() => (toRenew = c)}><RefreshCw /></Button>
 			{/if}
-			<Button variant="outline" size="icon-sm" aria-label="Delete certificate for {c.domain}" onclick={() => { confirm = ''; actionError = ''; toDelete = c; }}><Trash2 /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete certificate for {c.domain}" onclick={() => (toDelete = c)}><Trash2 /></Button>
 		</span>
 	{/snippet}
 	{@const columns: ColumnDef<Cert, unknown>[] = [
@@ -308,29 +289,31 @@
 	</form>
 </Modal>
 
-<Modal bind:open={() => toRenew !== null, (v) => { if (!v) toRenew = null; }} title="Renew certificate">
-	<div class="grid gap-4">
-		<p class="text-sm">Request a new Let's Encrypt certificate for <strong>{toRenew?.domain}</strong>. This can take up to a few minutes.</p>
-		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (toRenew = null)} class={btn}>Cancel</Button>
-			<Button disabled={busy} onclick={renew} class={btn}><RefreshCw />{busy ? 'Renewing…' : 'Renew'}</Button>
-		</div>
-	</div>
-</Modal>
+<ConfirmActionDialog
+	bind:target={toRenew}
+	title="Renew certificate"
+	label="Renew"
+	busyLabel="Renewing…"
+	destructive={false}
+	action={(c) => renewCert(c.domain)}
+	successMessage={(c) => `Renewed certificate for ${c.domain}`}
+>
+	{#snippet icon()}<RefreshCw />{/snippet}
+	<p class="text-sm">Request a new Let's Encrypt certificate for <strong>{toRenew?.domain}</strong>. This can take up to a few minutes.</p>
+</ConfirmActionDialog>
 
-<Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete certificate">
-	<form class="grid gap-4" onsubmit={(e) => { e.preventDefault(); if (confirm === toDelete?.domain) remove(); }}>
-		<Alert.Root variant="destructive">
-			<Alert.Description>This permanently deletes the certificate and private key for <strong>{toDelete?.domain}</strong>. It is refused while the site uses it.</Alert.Description>
-		</Alert.Root>
-		<Field id="cert-confirm" label="Type the domain to confirm">
-			<Input id="cert-confirm" bind:value={confirm} autocomplete="off" spellcheck="false" placeholder={toDelete?.domain} />
-		</Field>
-		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
-			<Button type="submit" disabled={busy || confirm !== toDelete?.domain} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete certificate</Button>
-		</div>
-	</form>
-</Modal>
+<ConfirmActionDialog
+	bind:target={toDelete}
+	title="Delete certificate"
+	label="Delete certificate"
+	confirmText={toDelete?.domain}
+	confirmLabel="Type the domain to confirm"
+	confirmId="cert-confirm"
+	action={(c) => deleteCert(c.domain)}
+	successMessage={(c) => `Deleted certificate for ${c.domain}`}
+>
+	{#snippet icon()}<Trash2 />{/snippet}
+	<Alert.Root variant="destructive">
+		<Alert.Description>This permanently deletes the certificate and private key for <strong>{toDelete?.domain}</strong>. It is refused while the site uses it.</Alert.Description>
+	</Alert.Root>
+</ConfirmActionDialog>

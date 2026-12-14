@@ -11,11 +11,11 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import AdoptList from '#lib/components/AdoptList.svelte';
 	import { createDbSchema } from '#lib/schemas/databases.js';
 	import { adoptDbObject, createDatabase, deleteDatabase, privLabel, type Database, type DbLive, type DbServer } from '#lib/api/databases.js';
-	import { requestError } from '#lib/errors.js';
 
 	let {
 		rows,
@@ -53,24 +53,6 @@
 	}
 
 	let toDelete = $state<Database | null>(null);
-	let confirm = $state('');
-	let delBusy = $state(false);
-	let delError = $state('');
-	async function remove() {
-		if (!toDelete) return;
-		delBusy = true;
-		delError = '';
-		try {
-			await deleteDatabase(toDelete.id, confirm);
-		} catch (e) {
-			delError = requestError(e);
-			return;
-		} finally {
-			delBusy = false;
-		}
-		toDelete = null;
-		await invalidate('app:database-registry');
-	}
 
 	const found = $derived(
 		(live?.databases ?? [])
@@ -99,7 +81,7 @@
 		<span class="md:hidden">Created </span><time datetime={d.created_at}>{d.created_at.slice(0, 10)}</time>
 	{/snippet}
 	{#snippet dbActionsCell(d: Database)}
-		<Button variant="outline" size="icon-sm" aria-label="Delete database {d.name}" onclick={() => { confirm = ''; delError = ''; delBusy = false; toDelete = d; }}><Trash2 /></Button>
+		<Button variant="outline" size="icon-sm" aria-label="Delete database {d.name}" onclick={() => (toDelete = d)}><Trash2 /></Button>
 	{/snippet}
 	{@const columns: ColumnDef<Database, unknown>[] = [
 		{ id: 'name', header: 'Name', meta: { sortField: 'name', cellClass: 'font-medium' }, accessorKey: 'name' },
@@ -140,20 +122,18 @@
 	</form>
 </Modal>
 
-<Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete database">
-	<form class="grid gap-4" onsubmit={(e) => { e.preventDefault(); if (confirm === toDelete?.name) remove(); }}>
-		<Alert.Root variant="destructive">
-			<Alert.Description>This permanently deletes the database <strong>{toDelete?.name}</strong> and all of its data. Its grants are revoked. This cannot be undone.</Alert.Description>
-		</Alert.Root>
-		<Field id="db-confirm" label="Type the database name to confirm">
-			<Input id="db-confirm" bind:value={confirm} autocomplete="off" spellcheck="false" placeholder={toDelete?.name} />
-		</Field>
-		{#if delError}<Alert.Root variant="destructive">{delError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (toDelete = null)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
-			<Button type="submit" disabled={delBusy || confirm !== toDelete?.name} class="bg-destructive text-background text-[11px] tracking-[0.14em] uppercase hover:bg-destructive/80">
-				<Trash2 />Delete database
-			</Button>
-		</div>
-	</form>
-</Modal>
+<ConfirmActionDialog
+	bind:target={toDelete}
+	title="Delete database"
+	label="Delete database"
+	confirmText={toDelete?.name}
+	confirmLabel="Type the database name to confirm"
+	confirmId="db-confirm"
+	action={(d) => deleteDatabase(d.id, d.name)}
+	refresh={() => invalidate('app:database-registry')}
+>
+	{#snippet icon()}<Trash2 />{/snippet}
+	<Alert.Root variant="destructive">
+		<Alert.Description>This permanently deletes the database <strong>{toDelete?.name}</strong> and all of its data. Its grants are revoked. This cannot be undone.</Alert.Description>
+	</Alert.Root>
+</ConfirmActionDialog>

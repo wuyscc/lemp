@@ -10,6 +10,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import PasswordFields from '#lib/components/PasswordFields.svelte';
 	import AdoptList from '#lib/components/AdoptList.svelte';
@@ -149,23 +150,6 @@
 
 	// --- delete ---
 	let toDelete = $state<DBUser | null>(null);
-	let delBusy = $state(false);
-	let delError = $state('');
-	async function remove() {
-		if (!toDelete) return;
-		delBusy = true;
-		delError = '';
-		try {
-			await deleteDbUser(toDelete.id);
-		} catch (e) {
-			delError = requestError(e);
-			return;
-		} finally {
-			delBusy = false;
-		}
-		toDelete = null;
-		await invalidate('app:database-registry');
-	}
 </script>
 
 {#if rows.length > 0}
@@ -184,7 +168,7 @@
 		<span class="inline-flex gap-1">
 			<Button variant="outline" size="icon-sm" aria-label="Grants for {u.name}@{u.host}" onclick={() => openGrants(u)}><ShieldCheck /></Button>
 			<Button variant="outline" size="icon-sm" aria-label="Change password for {u.name}@{u.host}" onclick={() => openPassword(u)}><KeyRound /></Button>
-			<Button variant="outline" size="icon-sm" aria-label="Delete user {u.name}@{u.host}" onclick={() => { delError = ''; delBusy = false; toDelete = u; }}><Trash2 /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete user {u.name}@{u.host}" onclick={() => (toDelete = u)}><Trash2 /></Button>
 		</span>
 	{/snippet}
 	{@const columns: ColumnDef<DBUser, unknown>[] = [
@@ -242,15 +226,15 @@
 	</div>
 </Modal>
 
-<Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete database user">
-	<div class="grid gap-4">
-		<p class="text-sm">Delete the user <strong>{toDelete?.name}@{toDelete?.host}</strong>? Its grants are removed and it can no longer connect. The databases are not deleted.</p>
-		{#if delError}<Alert.Root variant="destructive">{delError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
-			<Button disabled={delBusy} onclick={remove} class="bg-destructive text-background {btn} hover:bg-destructive/80"><Trash2 />Delete user</Button>
-		</div>
-	</div>
-</Modal>
+<ConfirmActionDialog
+	bind:target={toDelete}
+	title="Delete database user"
+	label="Delete user"
+	action={(u) => deleteDbUser(u.id)}
+	refresh={() => invalidate('app:database-registry')}
+>
+	{#snippet icon()}<Trash2 />{/snippet}
+	<p class="text-sm">Delete the user <strong>{toDelete?.name}@{toDelete?.host}</strong>? Its grants are removed and it can no longer connect. The databases are not deleted.</p>
+</ConfirmActionDialog>
 
 <SecretDialog bind:secret />

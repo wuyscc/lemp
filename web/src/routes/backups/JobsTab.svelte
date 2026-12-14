@@ -16,10 +16,10 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import { requestError } from '#lib/errors.js';
-	import { runAction } from '#lib/run-action.js';
 	import { toast } from '#lib/toast.js';
 	import { CUSTOM, PRESETS, describeSchedule } from '#lib/api/cron.js';
 	import { validSchedule } from '#lib/schemas/cron.js';
@@ -147,26 +147,6 @@
 	}
 
 	let jobToDelete = $state<BackupJob | null>(null);
-	let busy = $state(false);
-	let actionError = $state('');
-	async function deleteJob() {
-		if (!jobToDelete) return;
-		const domain = jobToDelete.domain;
-		const id = jobToDelete.id;
-		actionError = '';
-		await runAction(() => deleteBackupJob(id), {
-			busy: (b) => (busy = b),
-			onError: (m) => {
-				actionError = m;
-				toast.error(m);
-			},
-			onSuccess: () => {
-				jobToDelete = null;
-				toast.success(`Deleted backup job for ${domain}`);
-			},
-			refresh: () => invalidate('app:backups')
-		});
-	}
 </script>
 
 {#if toggleError}<Alert.Root variant="destructive" class="mb-4">{toggleError}</Alert.Root>{/if}
@@ -217,7 +197,7 @@
 		<span class="inline-flex gap-1">
 			<Button variant="outline" size="icon-sm" aria-label="Run backup of {j.domain} now" disabled={j.last_run?.status === 'running'} onclick={() => runNow(j)}><Play /></Button>
 			<Button variant="outline" size="icon-sm" aria-label="Edit backup job for {j.domain}" onclick={() => openJob(j)}><Pencil /></Button>
-			<Button variant="outline" size="icon-sm" aria-label="Delete backup job for {j.domain}" onclick={() => { actionError = ''; jobToDelete = j; }}><Trash2 /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete backup job for {j.domain}" onclick={() => (jobToDelete = j)}><Trash2 /></Button>
 		</span>
 	{/snippet}
 	{@const jobColumns: ColumnDef<BackupJob, unknown>[] = [
@@ -304,13 +284,14 @@
 	</form>
 </Modal>
 
-<Modal bind:open={() => jobToDelete !== null, (v) => { if (!v) jobToDelete = null; }} title="Delete backup job">
-	<div class="grid gap-4">
-		<p class="text-sm">Delete the schedule for <strong>{jobToDelete?.domain}</strong>? Existing archives and run history are kept.</p>
-		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (jobToDelete = null)} class={btn}>Cancel</Button>
-			<Button disabled={busy} onclick={deleteJob} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />Delete job</Button>
-		</div>
-	</div>
-</Modal>
+<ConfirmActionDialog
+	bind:target={jobToDelete}
+	title="Delete backup job"
+	label="Delete job"
+	action={(j) => deleteBackupJob(j.id)}
+	refresh={() => invalidate('app:backups')}
+	successMessage={(j) => `Deleted backup job for ${j.domain}`}
+>
+	{#snippet icon()}<Trash2 />{/snippet}
+	<p class="text-sm">Delete the schedule for <strong>{jobToDelete?.domain}</strong>? Existing archives and run history are kept.</p>
+</ConfirmActionDialog>

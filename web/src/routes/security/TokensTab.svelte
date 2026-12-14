@@ -11,9 +11,9 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { runAction } from '#lib/run-action.js';
 	import { stamp } from '#lib/api/backups.js';
 	import { tokenSchema } from '#lib/schemas/security.js';
 	import {
@@ -36,7 +36,6 @@
 		createOpen?: boolean;
 	} = $props();
 
-	let actionError = $state('');
 	let created = $state<CreatedToken | null>(null);
 	let copied = $state(false);
 	let copyFailed = $state(false);
@@ -67,20 +66,7 @@
 	}
 
 	let toRevoke = $state<ApiToken | null>(null);
-	let busy = $state(false);
-	async function revoke() {
-		if (!toRevoke) return;
-		const id = toRevoke.id;
-		actionError = '';
-		await runAction(() => revokeToken(id), {
-			busy: (b) => (busy = b),
-			onError: (m) => (actionError = m),
-			onSuccess: () => (toRevoke = null)
-		});
-	}
 </script>
-
-{#if actionError}<Alert.Root variant="destructive" class="mb-4">{actionError}</Alert.Root>{/if}
 
 {#if tokens.length === 0}
 	<EmptyState title="No API tokens yet" description="Create a token to let scripts and CI call the panel API without a login.">
@@ -97,7 +83,7 @@
 	{/snippet}
 	{#snippet tokenActionsCell(t: ApiToken)}
 		{#if tokenState(t) === 'active'}
-			<Button variant="outline" size="icon-sm" aria-label="Revoke token {t.name}" onclick={() => { actionError = ''; toRevoke = t; }}><Trash2 /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Revoke token {t.name}" onclick={() => (toRevoke = t)}><Trash2 /></Button>
 		{/if}
 	{/snippet}
 	{@const tokenColumns: ColumnDef<ApiToken, unknown>[] = [
@@ -155,13 +141,11 @@
 	</div>
 </Modal>
 
-<Modal bind:open={() => toRevoke !== null, (v) => { if (!v) toRevoke = null; }} title="Revoke token">
-	<div class="grid gap-4">
-		<p class="text-sm">Revoke <strong>{toRevoke?.name}</strong>? Anything using it stops working immediately. This cannot be undone.</p>
-		{#if actionError}<Alert.Root variant="destructive">{actionError}</Alert.Root>{/if}
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" class={btn} onclick={() => (toRevoke = null)}>Cancel</Button>
-			<Button variant="destructive" class={btn} disabled={busy} onclick={revoke}>Revoke</Button>
-		</div>
-	</div>
-</Modal>
+<ConfirmActionDialog
+	bind:target={toRevoke}
+	title="Revoke token"
+	label="Revoke"
+	action={(t) => revokeToken(t.id)}
+>
+	<p class="text-sm">Revoke <strong>{toRevoke?.name}</strong>? Anything using it stops working immediately. This cannot be undone.</p>
+</ConfirmActionDialog>

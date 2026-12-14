@@ -41,6 +41,7 @@ type UnitSpec struct {
 	StopTimeout    time.Duration // timeout for stopping Unit on cancel; defaults to 15s
 	Stdout         io.Writer     // optional streaming stdout writer
 	Stderr         io.Writer     // optional streaming stderr writer
+	Env            []string      // optional --setenv=KEY=VALUE passed to the transient unit
 	Command        []string      // command and arguments to run in the unit
 }
 
@@ -62,6 +63,9 @@ func (s UnitSpec) systemdRunArgs(sync bool) []string {
 	}
 	if s.TimeoutStop > 0 {
 		args = append(args, fmt.Sprintf("--property=TimeoutStopSec=%s", s.TimeoutStop))
+	}
+	for _, kv := range s.Env {
+		args = append(args, "--setenv="+kv)
 	}
 	return append(args, s.Command...)
 }

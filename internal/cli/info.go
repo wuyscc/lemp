@@ -133,6 +133,7 @@ Run it with sudo.`,
 	cmd.MarkFlagsMutuallyExclusive("file", "check-packages")
 	cmd.MarkFlagsMutuallyExclusive("check", "check-packages")
 	cmd.Flags().Bool("dry-run", false, "preview update without replacing the binary")
+	yes := cmd.Flags().Bool("yes", false, "update without asking for confirmation (same as MEOW_YES=1)")
 	cmd.MarkFlagsMutuallyExclusive("dry-run", "check-packages")
 	release := cliRun(h, func(e *cliEnv, _ []string) error {
 		out, ok := e.out.(*os.File)
@@ -140,6 +141,15 @@ Run it with sudo.`,
 		ctx, stop := signal.NotifyContext(e.ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
 		e.prompter.Interruptible = true
+		if *yes {
+			origGetenv := e.prompter.Getenv
+			e.prompter.Getenv = func(k string) string {
+				if k == "MEOW_YES" {
+					return "1"
+				}
+				return origGetenv(k)
+			}
+		}
 		u := &update.Updater{
 			File:                *file,
 			ChecksumFile:        *checksumFile,

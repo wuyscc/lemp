@@ -56,11 +56,12 @@ func TestRunSyncBasicAndFullSpec(t *testing.T) {
 		TimeoutStop:    10 * time.Second,
 		Stdout:         &out,
 		Stderr:         &out,
+		Env:            []string{"MEOW_YES=1"},
 		Command:        []string{"/usr/local/bin/meow", "php", "ext", "add"},
 	}); err != nil {
 		t.Fatalf("RunSync full: %v", err)
 	}
-	wantFull := "systemd-run --wait --pipe --collect --quiet --service-type=exec --unit=meow-php-ext-1.service --property=RuntimeMaxSec=1800000000us --property=TimeoutStopSec=10s /usr/local/bin/meow php ext add"
+	wantFull := "systemd-run --wait --pipe --collect --quiet --service-type=exec --unit=meow-php-ext-1.service --property=RuntimeMaxSec=1800000000us --property=TimeoutStopSec=10s --setenv=MEOW_YES=1 /usr/local/bin/meow php ext add"
 	if got := rec.cmds[0].String(); got != wantFull {
 		t.Fatalf("full cmd = %q, want %q", got, wantFull)
 	}

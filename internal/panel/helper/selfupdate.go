@@ -32,6 +32,7 @@ func (s *Server) systemSelfUpdate(ctx context.Context, raw json.RawMessage) (any
 	if res, err := runner.Start(ctx, hostunit.UnitSpec{
 		Unit:        unit,
 		ServiceType: "exec",
+		Env:         []string{"MEOW_YES=1"},
 		Command:     []string{"/usr/local/bin/meow", "update"},
 	}); err != nil {
 		if ctx.Err() != nil {

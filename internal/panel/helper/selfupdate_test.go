@@ -23,7 +23,7 @@ func TestSystemSelfUpdateStartsDetachedUnit(t *testing.T) {
 	}
 	var ranSystemdRun bool
 	for _, call := range fx.calls {
-		if strings.Join(call, " ") == "systemd-run --collect --quiet --service-type=exec --unit="+res.Unit+" /usr/local/bin/meow update" {
+		if strings.Join(call, " ") == "systemd-run --collect --quiet --service-type=exec --unit="+res.Unit+" --setenv=MEOW_YES=1 /usr/local/bin/meow update" {
 			ranSystemdRun = true
 		}
 	}

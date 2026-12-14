@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"meow/internal/core/hostlock"
+	"meow/internal/core/hostunit"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -72,7 +74,7 @@ func (s *Server) timezoneSet(ctx context.Context, raw json.RawMessage) (any, err
 const nginxRestartUnit = "meow-nginx-tz-restart-"
 
 // nginxRestartDelay is how long after the reply nginx restarts.
-const nginxRestartDelay = "3s"
+const nginxRestartDelay = 3 * time.Second
 
 // nginxRestartScript restarts nginx under the nginx/PHP configuration lock
 // ($1), like the certbot renewal hook: a restart must never load a config a
@@ -98,14 +100,16 @@ exec systemctl try-restart nginx`
 // earlier zone. Actions run one at a time under s.mu, so no two calls race
 // between the stop and the start.
 func (s *Server) scheduleNginxRestart(ctx context.Context) error {
-	_, _ = s.run(ctx, rpc.CodeExecFailed, "systemctl", "stop", nginxRestartUnit+"*.timer")
 	id, err := newJobID()
 	if err != nil {
 		return err
 	}
-	_, err = s.run(ctx, rpc.CodeExecFailed, "systemd-run",
-		"--quiet", "--collect", "--unit="+nginxRestartUnit+id,
-		"--on-active="+nginxRestartDelay, "--timer-property=RemainAfterElapsed=no",
-		"--", "/bin/sh", "-c", nginxRestartScript, "sh", hostlock.Path(s.cfg.Root, "config"))
+	_, err = (hostunit.Runner{Sys: s.cfg.Runner, Env: helperEnv}).ScheduleTimer(ctx, hostunit.TimerSpec{
+		UnitPrefix: nginxRestartUnit,
+		UnitID:     id,
+		OnActive:   nginxRestartDelay,
+		Coalesce:   true,
+		Command:    []string{"/bin/sh", "-c", nginxRestartScript, "sh", hostlock.Path(s.cfg.Root, "config")},
+	})
 	return err
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"meow/internal/core/hostunit"
 	"meow/internal/core/packages"
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/php"
@@ -118,40 +118,30 @@ func (s *Server) startPHPExt(raw json.RawMessage, action, operation string) (any
 	return rpc.ToolRunResult{Job: id}, nil
 }
 
-// APT errors may include an authenticated repository or proxy URL.
-var packageURLAuth = regexp.MustCompile(`://[^/\s]+@`)
-
 func (s *Server) runPHPExt(ctx context.Context, out io.Writer, operation string, a rpc.PHPExtArgs) error {
 	id, err := newJobID()
 	if err != nil {
 		return err
 	}
 	unit := "meow-php-ext-" + id + ".service"
-	args := []string{
-		"--wait", "--pipe", "--collect", "--quiet", "--service-type=exec", "--unit=" + unit,
-		fmt.Sprintf("--property=RuntimeMaxSec=%dus", max(1, s.cfg.ToolTimeout.Microseconds())),
-		"--property=TimeoutStopSec=10s",
-		"/usr/local/bin/meow", "php", "ext", operation, "--php", a.PHP,
-	}
+	cmd := []string{"/usr/local/bin/meow", "php", "ext", operation, "--php", a.PHP}
 	if a.ExactPackage {
-		args = append(args, "--package")
+		cmd = append(cmd, "--package")
 	}
-	args = append(append(args, "--"), a.Extensions...)
-	w := &lineWriter{on: func(line string) {
-		fmt.Fprintln(out, packageURLAuth.ReplaceAllString(line, "://***@"))
-	}}
-	_, err = s.cfg.Runner.Run(ctx, sys.Cmd{Name: "systemd-run", Args: args, Stdout: w, Stderr: w})
+	cmd = append(append(cmd, "--"), a.Extensions...)
+	w := hostunit.NewRedactingLineWriter(out)
+	_, err = (hostunit.Runner{Sys: s.cfg.Runner}).RunSync(ctx, hostunit.UnitSpec{
+		Unit:           unit,
+		ServiceType:    "exec",
+		RuntimeMax:     max(time.Microsecond, s.cfg.ToolTimeout),
+		TimeoutStop:    10 * time.Second,
+		StopOnCancel:   true,
+		Stdout:         w,
+		Stderr:         w,
+		Command:        cmd,
+	})
 	w.Flush()
-	if ctx.Err() == nil {
-		return err
-	}
-	// Killing the waiting systemd-run process does not stop its service.
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-	defer cancel()
-	if _, stopErr := s.cfg.Runner.Run(cleanup, sys.Cmd{Name: "systemctl", Args: []string{"stop", unit}}); stopErr != nil {
-		return errors.Join(ctx.Err(), fmt.Errorf("stop PHP extension unit: %w", stopErr))
-	}
-	return ctx.Err()
+	return err
 }
 
 func (s *Server) phpList(ctx context.Context, raw json.RawMessage) (any, error) {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -74,6 +75,14 @@ print the entry as JSON. Run it with sudo.`,
 		RunE: cliRun(h, func(e *cliEnv, args []string) error {
 			entry, _, err := accountProvisioner(e).ProvisionForCreation(e.ctx, args[0], wantUser, creationKey)
 			if err != nil {
+				switch {
+				case errors.Is(err, isolation.ErrSiteFilesExist):
+					return &exitCodeError{err, isolation.ExitSiteFilesExist}
+				case errors.Is(err, isolation.ErrUserTaken):
+					return &exitCodeError{err, isolation.ExitUserTaken}
+				case errors.Is(err, isolation.ErrUserMismatch):
+					return &exitCodeError{err, isolation.ExitUserMismatch}
+				}
 				return err
 			}
 			return json.NewEncoder(e.out).Encode(entry)

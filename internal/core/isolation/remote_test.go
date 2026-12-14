@@ -168,3 +168,63 @@ func TestRemotePMA(t *testing.T) {
 		t.Errorf("cmd[1] = %q, want %q", got, want)
 	}
 }
+
+func TestRemoteProvisionPreservesTypedSentinels(t *testing.T) {
+	tests := []struct {
+		name     string
+		code     int
+		stderr   string
+		want     error
+		wantNone bool
+	}{
+		{
+			name:   "site files exist",
+			code:   ExitSiteFilesExist,
+			stderr: "meow: /var/www/a.example.com/public_html is not empty\n",
+			want:   ErrSiteFilesExist,
+		},
+		{
+			name:   "user taken",
+			code:   ExitUserTaken,
+			stderr: "meow: user name shop is already taken\n",
+			want:   ErrUserTaken,
+		},
+		{
+			name:   "user mismatch",
+			code:   ExitUserMismatch,
+			stderr: "meow: site account was already prepared with user other\n",
+			want:   ErrUserMismatch,
+		},
+		{
+			name:     "generic failure",
+			code:     1,
+			stderr:   "meow: boom\n",
+			wantNone: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &recordingRunner{
+				res: sys.Result{ExitCode: tc.code, Stderr: []byte(tc.stderr)},
+				err: &sys.ExitError{Cmd: sys.Cmd{Name: "systemd-run"}, Code: tc.code},
+			}
+			rem := Remote{Runner: r}
+			_, _, err := rem.ProvisionForCreation(context.Background(), "a.example.com", "shop", "")
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), strings.TrimSpace(tc.stderr)) {
+				t.Errorf("err = %q, want stderr included", err.Error())
+			}
+			sentinels := []error{ErrSiteFilesExist, ErrUserTaken, ErrUserMismatch}
+			for _, s := range sentinels {
+				got := errors.Is(err, s)
+				want := !tc.wantNone && s == tc.want
+				if got != want {
+					t.Errorf("errors.Is(err, %v) = %v, want %v", s, got, want)
+				}
+			}
+		})
+	}
+}

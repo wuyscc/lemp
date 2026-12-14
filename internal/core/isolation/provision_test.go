@@ -2,6 +2,7 @@ package isolation
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"os"
 	"os/user"
@@ -682,4 +683,61 @@ func TestRemoveAfterTheFilesAreGone(t *testing.T) {
 	}
 	assertLines(t, h.since(n), []string{`sh -c [ "$(id -u)" = "$1" ] && kill -9 -1 sh 990`, "id s_a_example_com_e6d88828f9", "userdel s_a_example_com_e6d88828f9"})
 	assertNotRegistered(t, h.root)
+}
+
+func TestProvisionForCreationTypedSentinels(t *testing.T) {
+	t.Run("site files exist", func(t *testing.T) {
+		h := newFakeHost(t)
+		paths, err := PathsFor(h.root, testDomain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(paths.Code, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(paths.Code, "index.php"), []byte("<?php"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = h.provisioner().ProvisionForCreation(context.Background(), testDomain, "", "")
+		if !errors.Is(err, ErrSiteFilesExist) {
+			t.Fatalf("err = %v, want ErrSiteFilesExist", err)
+		}
+	})
+
+	t.Run("user already taken on system", func(t *testing.T) {
+		h := newFakeHost(t)
+		h.accounts["taken"] = 1000
+		_, _, err := h.provisioner().ProvisionForCreation(context.Background(), testDomain, "taken", "")
+		if !errors.Is(err, ErrUserTaken) {
+			t.Fatalf("err = %v, want ErrUserTaken", err)
+		}
+	})
+
+	t.Run("user already taken by useradd race", func(t *testing.T) {
+		h := newFakeHost(t)
+		paths, err := PathsFor(h.root, testDomain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.On("useradd --system --user-group --home-dir "+paths.Base+" --no-create-home --shell /usr/sbin/nologin shop", sys.Result{ExitCode: 9}, &sys.ExitError{Code: 9})
+		_, _, err = h.provisioner().ProvisionForCreation(context.Background(), testDomain, "shop", "")
+		if !errors.Is(err, ErrUserTaken) {
+			t.Fatalf("err = %v, want ErrUserTaken", err)
+		}
+	})
+
+	t.Run("prepared with different user", func(t *testing.T) {
+		h := newFakeHost(t)
+		key := rand.Text()
+		if _, _, err := h.provisioner().ProvisionForCreation(context.Background(), testDomain, "shop", key); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.provisioner().Activate(testDomain); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := h.provisioner().ProvisionForCreation(context.Background(), testDomain, "other", key)
+		if !errors.Is(err, ErrUserMismatch) {
+			t.Fatalf("err = %v, want ErrUserMismatch", err)
+		}
+	})
 }

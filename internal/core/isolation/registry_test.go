@@ -2,6 +2,7 @@ package isolation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -100,8 +101,12 @@ func TestRegistryRefusesAUserAnotherDomainHolds(t *testing.T) {
 	}
 	other := entry("b.com")
 	other.User = entry("a.com").User
-	if err := r.Put(other); err == nil {
+	err := r.Put(other)
+	if err == nil {
 		t.Fatal("Put accepted a user held by another domain")
+	}
+	if !errors.Is(err, ErrUserTaken) {
+		t.Errorf("Put error = %v, want errors.Is(ErrUserTaken)", err)
 	}
 	if _, ok, err := r.Get("b.com"); err != nil || ok {
 		t.Errorf("refused entry was stored: %v, %v", ok, err)

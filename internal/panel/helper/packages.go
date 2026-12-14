@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"time"
 
+	"meow/internal/core/hostunit"
 	"meow/internal/core/packages"
 	"meow/internal/core/stack"
 	"meow/internal/core/sys"
@@ -111,17 +112,18 @@ func (s *Server) runPackageUpgrade(ctx context.Context, out io.Writer, scope pac
 		return err
 	}
 	unit := "meow-pkg-upgrade-" + id + ".service"
-	args := []string{
-		"--wait", "--pipe", "--collect", "--quiet", "--service-type=exec", "--unit=" + unit,
-		"/usr/local/bin/meow", "packages", "upgrade", "--yes",
-	}
+	cmd := []string{"/usr/local/bin/meow", "packages", "upgrade", "--yes"}
 	if scope == packages.ScopeSystem {
-		args = append(args, "--system")
+		cmd = append(cmd, "--system")
 	}
-	w := &lineWriter{on: func(line string) {
-		fmt.Fprintln(out, packageURLAuth.ReplaceAllString(line, "://***@"))
-	}}
-	_, err = s.cfg.Runner.Run(ctx, sys.Cmd{Name: "systemd-run", Args: args, Stdout: w, Stderr: w})
+	w := hostunit.NewRedactingLineWriter(out)
+	_, err = (hostunit.Runner{Sys: s.cfg.Runner}).RunSync(ctx, hostunit.UnitSpec{
+		Unit:        unit,
+		ServiceType: "exec",
+		Stdout:      w,
+		Stderr:      w,
+		Command:     cmd,
+	})
 	w.Flush()
 	if ctx.Err() != nil {
 		// Killing the waiting systemd-run client leaves the unit running.

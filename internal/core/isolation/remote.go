@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"meow/internal/core/hostunit"
 	"meow/internal/core/sys"
 )
 
@@ -33,11 +34,8 @@ func (r Remote) meowBin() string {
 	return defaultMeowBin
 }
 
-func (r Remote) runner() sys.Runner {
-	if r.Runner != nil {
-		return r.Runner
-	}
-	return sys.Exec{}
+func (r Remote) hostRunner() hostunit.Runner {
+	return hostunit.Runner{Sys: r.Runner}
 }
 
 // Provision creates the site account and folder tree outside the caller's sandbox.
@@ -53,17 +51,17 @@ func (r Remote) ProvisionForCreation(ctx context.Context, domain, wantUser, key 
 	if wantUser != "" && !ValidUser(wantUser) {
 		return Entry{}, Paths{}, fmt.Errorf("invalid user name %q", wantUser)
 	}
-	args := []string{"--wait", "--pipe", "--collect", "--quiet", r.meowBin(), "isolation", "account", "add", domain}
+	cmd := []string{r.meowBin(), "isolation", "account", "add", domain}
 	if wantUser != "" {
-		args = append(args, "--user", wantUser)
+		cmd = append(cmd, "--user", wantUser)
 	}
 	if key != "" {
 		if !ValidCreationKey(key) {
 			return Entry{}, Paths{}, errors.New("invalid site creation key")
 		}
-		args = append(args, "--creation-key", key)
+		cmd = append(cmd, "--creation-key", key)
 	}
-	res, err := r.runner().Run(ctx, sys.Cmd{Name: "systemd-run", Args: args})
+	res, err := r.hostRunner().RunSync(ctx, hostunit.UnitSpec{Command: cmd})
 	if err != nil {
 		return Entry{}, Paths{}, remoteErr(res, err)
 	}
@@ -89,14 +87,14 @@ func (r Remote) Retire(ctx context.Context, domain, id string, deleteFiles bool)
 	if (id != "" || deleteFiles) && !ValidID(id) {
 		return errors.New("invalid site identity")
 	}
-	args := []string{"--wait", "--pipe", "--collect", "--quiet", r.meowBin(), "isolation", "account", "remove", domain}
+	cmd := []string{r.meowBin(), "isolation", "account", "remove", domain}
 	if id != "" {
-		args = append(args, "--host-id", id)
+		cmd = append(cmd, "--host-id", id)
 	}
 	if deleteFiles {
-		args = append(args, "--delete-files")
+		cmd = append(cmd, "--delete-files")
 	}
-	res, err := r.runner().Run(ctx, sys.Cmd{Name: "systemd-run", Args: args})
+	res, err := r.hostRunner().RunSync(ctx, hostunit.UnitSpec{Command: cmd})
 	if err != nil {
 		return remoteErr(res, err)
 	}
@@ -104,16 +102,29 @@ func (r Remote) Retire(ctx context.Context, domain, id string, deleteFiles bool)
 }
 
 func remoteErr(res sys.Result, err error) error {
+	wrapped := err
 	if msg := strings.TrimSpace(string(res.Stderr)); msg != "" {
-		return fmt.Errorf("%s: %w", msg, err)
+		wrapped = fmt.Errorf("%s: %w", msg, err)
 	}
-	return err
+	var ee *sys.ExitError
+	if errors.As(err, &ee) {
+		switch ee.Code {
+		case ExitSiteFilesExist:
+			return wrapSentinel(ErrSiteFilesExist, wrapped)
+		case ExitUserTaken:
+			return wrapSentinel(ErrUserTaken, wrapped)
+		case ExitUserMismatch:
+			return wrapSentinel(ErrUserMismatch, wrapped)
+		}
+	}
+	return wrapped
 }
 
 // AddPMA creates the dedicated meow-pma system user outside the caller's sandbox.
 func (r Remote) AddPMA(ctx context.Context) error {
-	args := []string{"--wait", "--pipe", "--collect", "--quiet", r.meowBin(), "isolation", "account", "pma", "add"}
-	res, err := r.runner().Run(ctx, sys.Cmd{Name: "systemd-run", Args: args})
+	res, err := r.hostRunner().RunSync(ctx, hostunit.UnitSpec{
+		Command: []string{r.meowBin(), "isolation", "account", "pma", "add"},
+	})
 	if err != nil {
 		return remoteErr(res, err)
 	}
@@ -122,8 +133,9 @@ func (r Remote) AddPMA(ctx context.Context) error {
 
 // RemovePMA removes the dedicated meow-pma system user outside the caller's sandbox.
 func (r Remote) RemovePMA(ctx context.Context) error {
-	args := []string{"--wait", "--pipe", "--collect", "--quiet", r.meowBin(), "isolation", "account", "pma", "remove"}
-	res, err := r.runner().Run(ctx, sys.Cmd{Name: "systemd-run", Args: args})
+	res, err := r.hostRunner().RunSync(ctx, hostunit.UnitSpec{
+		Command: []string{r.meowBin(), "isolation", "account", "pma", "remove"},
+	})
 	if err != nil {
 		return remoteErr(res, err)
 	}

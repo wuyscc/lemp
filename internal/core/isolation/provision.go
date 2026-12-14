@@ -62,7 +62,7 @@ func (p Provisioner) ProvisionForCreation(ctx context.Context, domain, wantUser,
 	}
 	if CheckCreation(old, key) == nil {
 		if wantUser != "" && old.User != wantUser {
-			return fail(fmt.Errorf("site account was already prepared with user %s", old.User))
+			return fail(wrapSentinel(ErrUserMismatch, fmt.Errorf("site account was already prepared with user %s", old.User)))
 		}
 		owns, err := p.ownsAccount(old)
 		if err != nil {
@@ -375,7 +375,7 @@ next:
 		}
 		e := Entry{Domain: domain, ID: id, User: name, State: StateProvisioning, CreationKey: key}
 		if err := reg.reserve(e); err != nil {
-			if wantUser == "" && errors.Is(err, errUserReserved) {
+			if wantUser == "" && errors.Is(err, ErrUserTaken) {
 				continue
 			}
 			return Entry{}, err
@@ -389,13 +389,13 @@ next:
 				if wantUser == "" {
 					continue
 				}
-				return Entry{}, fmt.Errorf("user name %s is already taken: %w", name, err)
+				return Entry{}, wrapSentinel(ErrUserTaken, fmt.Errorf("user name %s is already taken: %w", name, err))
 			}
 			return Entry{}, err
 		}
 		return e, nil
 	}
-	return Entry{}, fmt.Errorf("user name %s is already taken", names[len(names)-1])
+	return Entry{}, wrapSentinel(ErrUserTaken, fmt.Errorf("user name %s is already taken", names[len(names)-1]))
 }
 
 // applyLayout creates the folder tree and sets its owners and modes. It works
@@ -515,7 +515,7 @@ func checkNoCode(code string) error {
 	}
 	files, err := os.ReadDir(code)
 	if err == nil && len(files) > 0 {
-		err = fmt.Errorf("%s is not empty; move or delete its files first", code)
+		err = wrapSentinel(ErrSiteFilesExist, fmt.Errorf("%s is not empty; move or delete its files first", code))
 	}
 	return err
 }

@@ -273,3 +273,65 @@ func TestSiteRemoveDisabledSiteAndIdempotent(t *testing.T) {
 	// Second call is idempotent.
 	wantCode(t, do(f.s, rpc.ActionSiteRemove, rpc.SiteRemoveArgs{Domain: "a.example.com", User: isolation.DefaultUser("a.example.com")}), "")
 }
+
+type remoteFailRunner struct {
+	code   int
+	stderr string
+}
+
+func (r remoteFailRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
+	return sys.Result{ExitCode: r.code, Stderr: []byte(r.stderr)}, &sys.ExitError{Cmd: c, Code: r.code}
+}
+
+func TestSiteCreateMapsRemoteTypedSentinels(t *testing.T) {
+	tests := []struct {
+		name      string
+		code      int
+		stderr    string
+		wantCode  string
+		wantField string
+	}{
+		{
+			name:      "site files exist",
+			code:      isolation.ExitSiteFilesExist,
+			stderr:    "localized or custom message without english phrase\n",
+			wantCode:  rpc.CodeSiteFilesExist,
+			wantField: "domain",
+		},
+		{
+			name:      "user taken",
+			code:      isolation.ExitUserTaken,
+			stderr:    "localized or custom message without english phrase\n",
+			wantCode:  rpc.CodeUserTaken,
+			wantField: "user",
+		},
+		{
+			name:      "user mismatch",
+			code:      isolation.ExitUserMismatch,
+			stderr:    "localized or custom message without english phrase\n",
+			wantCode:  rpc.CodeUserTaken,
+			wantField: "user",
+		},
+		{
+			name:     "generic exec error",
+			code:     1,
+			stderr:   "unexpected failure\n",
+			wantCode: rpc.CodeExecFailed,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIsoFixture(t, true)
+			f.s.cfg.Accounts = isolation.Remote{
+				Runner: remoteFailRunner{code: tc.code, stderr: tc.stderr},
+				Root:   f.root,
+			}
+			resp := do(f.s, rpc.ActionSiteCreate, rpc.SiteCreateArgs{Domain: "a.example.com", User: "shop"})
+			wantCode(t, resp, tc.wantCode)
+			if tc.wantField != "" && resp.Error.Field != tc.wantField {
+				t.Errorf("field = %q, want %q", resp.Error.Field, tc.wantField)
+			}
+		})
+	}
+}

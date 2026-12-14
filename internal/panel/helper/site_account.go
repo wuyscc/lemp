@@ -9,7 +9,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"meow/internal/core/isolation"
 	"meow/internal/core/stack/db"
@@ -157,9 +156,9 @@ func (s *Server) siteCreate(ctx context.Context, raw json.RawMessage) (any, erro
 		}
 		msg := err.Error()
 		switch {
-		case strings.Contains(msg, "is not empty"):
+		case errors.Is(err, isolation.ErrSiteFilesExist):
 			return nil, &rpc.Error{Code: rpc.CodeSiteFilesExist, Field: "domain", Message: msg}
-		case strings.Contains(msg, "is already taken"), strings.Contains(msg, "already belongs to"), strings.Contains(msg, "already prepared with user"):
+		case errors.Is(err, isolation.ErrUserTaken), errors.Is(err, isolation.ErrUserMismatch):
 			return nil, &rpc.Error{Code: rpc.CodeUserTaken, Field: "user", Message: msg}
 		default:
 			return nil, errf(rpc.CodeExecFailed, msg)

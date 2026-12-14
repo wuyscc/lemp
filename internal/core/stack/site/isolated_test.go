@@ -17,8 +17,7 @@ import (
 )
 
 func TestRenderPoolIsolated(t *testing.T) {
-	got := RenderPool(PoolConfig{
-		Domain:      "a.example.com",
+	got := renderPool(poolConfig{
 		Name:        "meow-a.example.com",
 		User:        "s_a_example_com_e6d88828f9",
 		ListenGroup: "meow-web",

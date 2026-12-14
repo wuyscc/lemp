@@ -176,8 +176,7 @@ func (s Serving) Pool(tuning *PoolTuning) (body string, ignored []string, err er
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", nil, err
 	}
-	cfg := PoolConfig{
-		Domain:      e.Domain,
+	cfg := poolConfig{
 		Name:        "meow-" + e.Domain,
 		User:        e.User,
 		ListenGroup: isolation.WebUser,
@@ -214,5 +213,5 @@ func (s Serving) Pool(tuning *PoolTuning) (body string, ignored []string, err er
 			cfg.Header += "\n" + panelPoolOverride + override.Key + " = " + override.Value
 		}
 	}
-	return RenderPool(cfg), ignored, nil
+	return renderPool(cfg), ignored, nil
 }

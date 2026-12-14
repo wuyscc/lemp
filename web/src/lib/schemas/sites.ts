@@ -95,13 +95,14 @@ export function createSiteSchema(r: SiteRules) {
 			php_version: z.string(),
 			root: rootSchema(r),
 			enable_https: z.boolean(),
+			use_existing_cert: z.boolean(),
 			https_email: z.string(),
 			redirects: redirectsSchema(r),
 			...authFields
 		})
 		.superRefine((v, ctx) => {
 			checkAuth(v, ctx, false, r);
-			if (v.enable_https && !acmeEmailSchema(r).safeParse(v.https_email.trim()).success) {
+			if (v.enable_https && !v.use_existing_cert && !acmeEmailSchema(r).safeParse(v.https_email.trim()).success) {
 				ctx.addIssue({ code: 'custom', path: ['https_email'], message: 'Enter an email address with a lowercase domain.' });
 			}
 		});

@@ -69,6 +69,7 @@ const PAIRS = [
 	['Service', 'system.ts', 'Service'],
 	['LogFile', 'system.ts', 'LogFile'],
 	['Timezone', 'system.ts', 'Timezone'],
+	['ACMEEmail', 'system.ts', 'ACMEEmail'],
 	['ReleaseStatus', 'system.ts', 'ReleaseStatus'],
 	['Meta', 'client.ts', 'Meta'],
 	['FieldError', 'client.ts', 'FieldError']

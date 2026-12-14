@@ -29,6 +29,7 @@ type siteCreations struct {
 
 type siteCreation struct {
 	domain, key string
+	enableHTTPS bool
 	httpsEmail  string
 
 	// Application installs retain their job identity after registration.
@@ -46,6 +47,7 @@ func (r siteCreations) createDirect(u *auth.User, st *Site, in siteReq) (*Site, 
 	return mutateSites(r.sites.records, func(ctx context.Context) (*Site, error) {
 		attempt := siteCreation{domain: st.Domain, key: rand.Text()}
 		if in.LetsEncrypt != nil {
+			attempt.enableHTTPS = true
 			attempt.httpsEmail = in.LetsEncrypt.Email
 		}
 		attempt, err := r.reserve(ctx, attempt)
@@ -143,8 +145,8 @@ func (r siteCreations) reserve(ctx context.Context, attempt siteCreation) (siteC
 	}
 	if app {
 		attempt.startedAt = time.Now().Unix()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO app_site_creations (job_id, creation_key, tool, domain, https_email, started_at)
-			VALUES (?, ?, ?, ?, ?, ?)`, attempt.jobID, attempt.key, attempt.tool, attempt.domain, attempt.httpsEmail, attempt.startedAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO app_site_creations (job_id, creation_key, tool, domain, enable_https, https_email, started_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`, attempt.jobID, attempt.key, attempt.tool, attempt.domain, attempt.enableHTTPS, attempt.httpsEmail, attempt.startedAt); err != nil {
 			return siteCreation{}, err
 		}
 	} else {
@@ -169,13 +171,13 @@ func (r siteCreations) cancelApp(ctx context.Context, attempt siteCreation) erro
 }
 
 func (r siteCreations) failApp(ctx context.Context, attempt siteCreation, message string) error {
-	_, err := r.sites.db.ExecContext(ctx, `UPDATE app_site_creations SET state = ?, error = ?, https_email = ''
+	_, err := r.sites.db.ExecContext(ctx, `UPDATE app_site_creations SET state = ?, error = ?, enable_https = 0, https_email = ''
 		WHERE job_id = ? AND state = ?`, appCreationFailed, message, attempt.jobID, appCreationPending)
 	return err
 }
 
 func (r siteCreations) pendingApps(ctx context.Context) ([]siteCreation, error) {
-	rows, err := r.sites.db.QueryContext(ctx, `SELECT job_id, creation_key, tool, domain, https_email, started_at
+	rows, err := r.sites.db.QueryContext(ctx, `SELECT job_id, creation_key, tool, domain, enable_https, https_email, started_at
 		FROM app_site_creations WHERE state = ? ORDER BY started_at, job_id`, appCreationPending)
 	if err != nil {
 		return nil, err
@@ -184,7 +186,7 @@ func (r siteCreations) pendingApps(ctx context.Context) ([]siteCreation, error) 
 	var pending []siteCreation
 	for rows.Next() {
 		var attempt siteCreation
-		if err := rows.Scan(&attempt.jobID, &attempt.key, &attempt.tool, &attempt.domain, &attempt.httpsEmail, &attempt.startedAt); err != nil {
+		if err := rows.Scan(&attempt.jobID, &attempt.key, &attempt.tool, &attempt.domain, &attempt.enableHTTPS, &attempt.httpsEmail, &attempt.startedAt); err != nil {
 			return nil, err
 		}
 		pending = append(pending, attempt)
@@ -227,13 +229,13 @@ func (r siteCreations) complete(ctx context.Context, attempt siteCreation, st *S
 	if err != nil {
 		return 0, err
 	}
-	if attempt.httpsEmail != "" {
+	if attempt.enableHTTPS || attempt.httpsEmail != "" {
 		if err := enqueueHTTPS(ctx, tx, &id, toolJob, st.Domain, attempt.httpsEmail, false); err != nil {
 			return 0, err
 		}
 	}
 	if toolJob != nil {
-		_, err = tx.ExecContext(ctx, `UPDATE app_site_creations SET site_id = ?, state = ?, https_email = ''
+		_, err = tx.ExecContext(ctx, `UPDATE app_site_creations SET site_id = ?, state = ?, enable_https = 0, https_email = ''
 			WHERE job_id = ?`, id, appCreationReady, attempt.jobID)
 	} else {
 		_, err = tx.ExecContext(ctx, `DELETE FROM site_creations WHERE domain = ?`, attempt.domain)

@@ -2,7 +2,7 @@ import { pageRequest } from '#lib/page-request.js';
 import type { PageLoadEvent } from './$types';
 import { listCerts, type Cert } from '#lib/api/certs.js';
 import { listImportableSites, listSites, type Site } from '#lib/api/sites.js';
-import { getEnv } from '#lib/api/system.js';
+import { getACMEEmail, getEnv } from '#lib/api/system.js';
 
 const PER_PAGE = 20;
 
@@ -22,6 +22,7 @@ async function getPage({ fetch, url }: PageLoadEvent) {
 	if (p.get('q')) qs.set('q', p.get('q')!);
 	if (p.get('status')) qs.set('filter[status]', p.get('status')!);
 	const environment = getEnv(fetch).catch(() => null);
+	const acmeEmail = getACMEEmail(fetch).then((r) => r.email).catch(() => '');
 	const php = environment.then((env) => env?.php ?? null);
 	const databaseAvailable = environment.then((env) => !!env?.db.engine);
 	const importable = listImportableSites(fetch).catch(() => null);
@@ -31,7 +32,7 @@ async function getPage({ fetch, url }: PageLoadEvent) {
 		qs.set('page', String(lastPage));
 		list = await listSites(qs.toString(), fetch);
 	}
-	return { sites: list.data, meta: list.meta, php, databaseAvailable, importable, certificates: visibleCertificates(list.data, fetch).catch(() => null) };
+	return { sites: list.data, meta: list.meta, php, databaseAvailable, acmeEmail, importable, certificates: visibleCertificates(list.data, fetch).catch(() => null) };
 }
 
 export const load = (event: PageLoadEvent) => ({ request: pageRequest(getPage(event)) });

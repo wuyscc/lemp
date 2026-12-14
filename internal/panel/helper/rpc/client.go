@@ -128,6 +128,16 @@ func (c *Client) SetTimezone(ctx context.Context, zone string) (TimezoneInfo, er
 	return callResult[TimezoneInfo](ctx, c, ActionTimezoneSet, TimezoneArgs{Zone: zone})
 }
 
+// ACMEEmail returns the saved default ACME contact email.
+func (c *Client) ACMEEmail(ctx context.Context) (ACMEEmailInfo, error) {
+	return callResult[ACMEEmailInfo](ctx, c, ActionACMEEmailGet, struct{}{})
+}
+
+// SetACMEEmail updates or clears the saved default ACME contact email.
+func (c *Client) SetACMEEmail(ctx context.Context, email string) (ACMEEmailInfo, error) {
+	return callResult[ACMEEmailInfo](ctx, c, ActionACMEEmailSet, ACMEEmailArgs{Email: email})
+}
+
 func (c *Client) SystemSelfUpdate(ctx context.Context) (SelfUpdateResult, error) {
 	return callResult[SelfUpdateResult](ctx, c, ActionSystemSelfUpdate, struct{}{})
 }

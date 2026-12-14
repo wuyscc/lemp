@@ -175,7 +175,11 @@ func (m *Manager) SSL(ctx context.Context, opts Options) error {
 		return fmt.Errorf("No site %s. Create it first: meow site add %s", domain, domain)
 	}
 
-	email := DefaultEmail(opts.Email, m.Email, m.State.Get("acme_email"))
+	saved := ""
+	if m.Prompter != nil || m.Yes {
+		saved = m.State.Get("acme_email")
+	}
+	email := DefaultEmail(opts.Email, m.Email, saved)
 	if !u.DryRun() {
 		if opts.Email == "" && m.Prompter != nil {
 			ans, err := m.Prompter.Ask("SSL_EMAIL", "ACME contact email for Let's Encrypt", email)

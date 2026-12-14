@@ -22,13 +22,19 @@ const stateLockWait = 30 * time.Second
 // Store is meow's installed state: the key=value state file and the env.json
 // contract the panel reads. Port of init/lib/state.sh.
 type Store struct {
-	Root    string           // prefixes default paths (tests); "" = real /
-	EnvPath string           // explicit env.json path; bypasses Root
-	Version string           // recorded by WriteInstalled
-	Now     func() time.Time // nil = time.Now
+	Root     string           // prefixes default paths (tests); "" = real /
+	FilePath string           // explicit state file path; bypasses Root
+	EnvPath  string           // explicit env.json path; bypasses Root
+	Version  string           // recorded by WriteInstalled
+	Now      func() time.Time // nil = time.Now
 }
 
-func (s Store) File() string { return sys.NewRoot(s.Root).Path("etc/meow-lemp/state") }
+func (s Store) File() string {
+	if s.FilePath != "" {
+		return s.FilePath
+	}
+	return sys.NewRoot(s.Root).Path("etc/meow-lemp/state")
+}
 
 func (s Store) EnvFile() string {
 	if s.EnvPath != "" {
@@ -80,6 +86,16 @@ func (s Store) Set(key, value string) error {
 	return s.setLocked(key, value)
 }
 
+// Unset removes key from the state file under the state lock.
+func (s Store) Unset(key string) error {
+	release, err := s.lockState()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return s.unsetLocked(key)
+}
+
 // SetIfUnset records key only when it has no value yet (missing or empty, as
 // Get reports it). It returns whether it wrote, so of several concurrent
 // callers exactly one wins.
@@ -109,6 +125,27 @@ func (s Store) setLocked(key, value string) error {
 	}
 	keep = append(keep, key+"="+value)
 	return writeAtomic(s.File(), []byte(strings.Join(keep, "\n")+"\n"))
+}
+
+func (s Store) unsetLocked(key string) error {
+	b, err := os.ReadFile(s.File())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var keep []string
+	for _, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+		if l != "" && !strings.HasPrefix(l, key+"=") {
+			keep = append(keep, l)
+		}
+	}
+	body := ""
+	if len(keep) > 0 {
+		body = strings.Join(keep, "\n") + "\n"
+	}
+	return writeAtomic(s.File(), []byte(body))
 }
 
 // WriteInstalled starts the state file at the end of an install; no-op when

@@ -7,6 +7,6 @@
 
 <PageRequest title="Settings" subtitle="Server-wide settings." request={data.request} label="Loading settings" kind="form">
 	{#snippet children(result)}
-		<SettingsForm timezone={result.timezone} user={data.user} />
+		<SettingsForm timezone={result.timezone} acmeEmail={result.acmeEmail} siteRules={data.rules?.site} user={data.user} />
 	{/snippet}
 </PageRequest>

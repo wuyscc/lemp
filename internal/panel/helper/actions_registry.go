@@ -123,6 +123,8 @@ func (s *Server) declare() map[string]actionDecl {
 		rpc.ActionSiteLinkedDatabase: {run: s.siteLinkedDatabase, site: readOnly, mutex: networkOnly},
 		rpc.ActionTimezoneGet:        {run: s.timezoneGet, site: readOnly},
 		rpc.ActionTimezoneSet:        {run: s.timezoneSet, site: "changes the host timezone, no one site; its delayed nginx restart unit takes the config lock itself"},
+		rpc.ActionACMEEmailGet:       {run: s.acmeEmailGet, site: readOnly},
+		rpc.ActionACMEEmailSet:       {run: s.acmeEmailSet, site: "updates acme_email in the host state file under the state lock, no one site"},
 		rpc.ActionSystemSelfUpdate:   {run: s.systemSelfUpdate, site: "starts a detached meow update transient unit; the CLI takes the install lock itself and restarts panel units"},
 		rpc.ActionSiteRemove:         {run: s.siteRemove, site: takesSiteLock},
 		rpc.ActionSiteServing:        {run: s.applySiteServing, site: takesSiteLock},

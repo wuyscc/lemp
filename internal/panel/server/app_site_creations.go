@@ -23,7 +23,7 @@ func isAppInstall(tool string) bool {
 
 // startApp reserves the domain and records the job before the helper can begin
 // installing. Only the data needed to finish registration is persisted.
-func (r siteCreations) startApp(args rpc.ToolRunArgs, https *httpsRequest) (rpc.ToolRunResult, error) {
+func (r siteCreations) startApp(args rpc.ToolRunArgs, ssl bool, https *httpsRequest) (rpc.ToolRunResult, error) {
 	s := r.sites
 	defer s.records.lock()()
 
@@ -34,7 +34,7 @@ func (r siteCreations) startApp(args rpc.ToolRunArgs, https *httpsRequest) (rpc.
 		return rpc.ToolRunResult{}, asyncJobErr(err)
 	}
 	jobID := rpc.AppJobID(args.CreationKey)
-	attempt := siteCreation{domain: args.Domain, key: args.CreationKey, jobID: jobID, tool: args.Tool}
+	attempt := siteCreation{domain: args.Domain, key: args.CreationKey, enableHTTPS: ssl || https != nil, jobID: jobID, tool: args.Tool}
 	if https != nil {
 		attempt.httpsEmail = https.Email
 	}

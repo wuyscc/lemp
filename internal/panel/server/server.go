@@ -207,6 +207,8 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.put("/php/:version/ini", phpRT.putIni)
 	rt.get("/system/timezone", getTimezone(h))
 	rt.put("/system/timezone", setTimezone(h))
+	rt.get("/system/acme-email", getACMEEmail(h))
+	rt.put("/system/acme-email", setACMEEmail(h))
 	rt.get("/system/packages", packageStatus(h, false, false))
 	rt.post("/system/packages/check", packageStatus(h, false, true))
 	rt.get("/system/packages/system", packageStatus(h, true, false))

@@ -171,6 +171,8 @@ var routeTable = map[string]route{
 	"PUT /api/v1/php/:version/ini":                  {authed, "php.ini.update"},
 	"GET /api/v1/system/timezone":                   {authed, ""},
 	"PUT /api/v1/system/timezone":                   {session | admin, "system.timezone.update"},
+	"GET /api/v1/system/acme-email":                 {authed, ""},
+	"PUT /api/v1/system/acme-email":                 {session | admin, "system.acme_email.update"},
 	"GET /api/v1/system/packages":                   {authed, ""},
 	"POST /api/v1/system/packages/check":            {authed, "system.packages.check.create"},
 	"GET /api/v1/system/packages/system":            {authed, ""},

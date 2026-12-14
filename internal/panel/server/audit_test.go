@@ -109,6 +109,7 @@ var auditActionLabels = map[string]string{
 	"PUT /api/v1/sites/:id/snippets/:name":          "sites.snippets.update",
 	"PUT /api/v1/sites/:id/www":                     "sites.www.update",
 	"PUT /api/v1/system/timezone":                   "system.timezone.update",
+	"PUT /api/v1/system/acme-email":                 "system.acme_email.update",
 }
 
 func TestAuditActionLabels(t *testing.T) {

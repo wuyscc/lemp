@@ -38,6 +38,11 @@ const (
 	ActionTimezoneGet = "system.timezone_get"
 	ActionTimezoneSet = "system.timezone_set"
 
+	// ActionACMEEmailGet reads the saved ACME contact email from the host
+	// state file; ActionACMEEmailSet updates or clears it (ACMEEmailArgs).
+	ActionACMEEmailGet = "system.acme_email_get"
+	ActionACMEEmailSet = "system.acme_email_set"
+
 	// ActionSystemSelfUpdate starts a detached `meow update` transient unit
 	// (SelfUpdateResult).
 	ActionSystemSelfUpdate = "system.self_update"
@@ -300,6 +305,16 @@ type TimezoneInfo struct {
 	Zone            string   `json:"zone"`
 	Zones           []string `json:"zones"`
 	NginxRestarting bool     `json:"nginx_restarting,omitempty"`
+}
+
+// ACMEEmailArgs sets or clears the default ACME contact email.
+type ACMEEmailArgs struct {
+	Email string `json:"email"`
+}
+
+// ACMEEmailInfo is the saved default ACME contact email ("" when unset).
+type ACMEEmailInfo struct {
+	Email string `json:"email"`
 }
 
 // DBNetworkArgs turns the database server's Remote access on or off.

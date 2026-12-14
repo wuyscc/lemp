@@ -109,6 +109,40 @@ func TestSet(t *testing.T) {
 	}
 }
 
+func TestUnsetAndFilePath(t *testing.T) {
+	s := Store{Root: t.TempDir(), FilePath: filepath.Join(t.TempDir(), "custom-state")}
+	if err := s.Unset("acme_email"); err != nil {
+		t.Fatalf("unset missing file: %v", err)
+	}
+	if err := s.Set("version", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set("acme_email", "a@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Unset("missing"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Get("acme_email") != "a@example.com" || s.Get("version") != "test" {
+		t.Fatal("existing keys lost after unsetting missing key")
+	}
+	if err := s.Unset("acme_email"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Get("acme_email") != "" {
+		t.Fatalf("acme_email still set: %q", s.Get("acme_email"))
+	}
+	if s.Get("version") != "test" {
+		t.Fatal("other keys lost after unset")
+	}
+	if err := s.Unset("version"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, s.File()); got != "" {
+		t.Fatalf("expected empty file after unsetting last key, got %q", got)
+	}
+}
+
 func TestWriteEnvExactAndOldEnvWithSitesRootLoads(t *testing.T) {
 	s := newStore(t)
 	in := EnvInput{Family: "debian", OSID: "debian", OSVersion: "12", NginxDir: s.Root + "/nginx",

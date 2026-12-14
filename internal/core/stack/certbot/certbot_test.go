@@ -510,3 +510,68 @@ func TestSSLIncludesWWWWhenTheSiteNamesItAndItResolves(t *testing.T) {
 		})
 	}
 }
+
+func TestSSLSavedEmailRequiresConfirmation(t *testing.T) {
+	setup := func(t *testing.T) *testEnv {
+		t.Helper()
+		e := newTestEnv(t, false, nil)
+		e.mgr.Email = ""
+		writeVhost(t, e.mgr.Layout, "example.com")
+		if err := e.mgr.State.Set("acme_email", "saved@example.com"); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+
+	t.Run("non-interactive without --yes does not silently reuse", func(t *testing.T) {
+		e := setup(t)
+		e.mgr.Prompter = nil
+		e.mgr.Yes = false
+		if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err == nil {
+			t.Fatal("expected error when no email or confirmation is given")
+		}
+		if len(e.runner.Calls()) != 0 {
+			t.Fatalf("expected no commands run, got %v", e.runner.Lines())
+		}
+	})
+
+	t.Run("unattended with --yes reuses saved email", func(t *testing.T) {
+		e := setup(t)
+		e.mgr.Prompter = nil
+		e.mgr.Yes = true
+		cmd := "certbot --nginx -d example.com --redirect --non-interactive --agree-tos -m saved@example.com"
+		e.runner.On(cmd, sys.Result{}, nil)
+		e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
+		e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, nil)
+		if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
+			t.Fatalf("SSL with Yes=true failed: %v", err)
+		}
+	})
+
+	t.Run("interactive accepts saved email on Enter", func(t *testing.T) {
+		e := setup(t)
+		e.mgr.Prompter = &ui.Prompter{UI: e.ui, In: strings.NewReader("\n"), Getenv: func(string) string { return "" }}
+		cmd := "certbot --nginx -d example.com --redirect --non-interactive --agree-tos -m saved@example.com"
+		e.runner.On(cmd, sys.Result{}, nil)
+		e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
+		e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, nil)
+		if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
+			t.Fatalf("interactive SSL failed: %v", err)
+		}
+		if !strings.Contains(e.out.String(), "[saved@example.com]") {
+			t.Fatalf("prompt did not show saved email default: %q", e.out.String())
+		}
+	})
+
+	t.Run("interactive overrides saved email", func(t *testing.T) {
+		e := setup(t)
+		e.mgr.Prompter = &ui.Prompter{UI: e.ui, In: strings.NewReader("other@example.com\n"), Getenv: func(string) string { return "" }}
+		cmd := "certbot --nginx -d example.com --redirect --non-interactive --agree-tos -m other@example.com"
+		e.runner.On(cmd, sys.Result{}, nil)
+		e.runner.On("systemctl enable --now certbot.timer", sys.Result{}, nil)
+		e.runner.On("systemctl is-enabled --quiet certbot.timer", sys.Result{}, nil)
+		if err := e.mgr.SSL(context.Background(), Options{Domain: "example.com"}); err != nil {
+			t.Fatalf("interactive override SSL failed: %v", err)
+		}
+	})
+}

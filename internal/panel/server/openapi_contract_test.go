@@ -181,6 +181,8 @@ var apiContracts = map[string]contract{
 	"GET /system/rules":                  {nil, systemRulesResponse{}},
 	"GET /system/timezone":               {nil, rpc.TimezoneInfo{}},
 	"PUT /system/timezone":               {timezoneReq{}, rpc.TimezoneInfo{}},
+	"GET /system/acme-email":             {nil, rpc.ACMEEmailInfo{}},
+	"PUT /system/acme-email":             {acmeEmailReq{}, rpc.ACMEEmailInfo{}},
 	"GET /system/version":                {nil, releaseStatus{}},
 	"POST /system/version/check":         {untyped("inline struct{mode}"), releaseStatus{}},
 	"GET /system/version/notes":          {nil, releaseNotes{}},

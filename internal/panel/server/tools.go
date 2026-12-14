@@ -166,6 +166,7 @@ type toolRunReq struct {
 	Domain      string            `json:"domain" validate:"omitempty,domain"`
 	PHP         string            `json:"php" validate:"max=8"`
 	DB          bool              `json:"db"`
+	SSL         bool              `json:"ssl"`
 	LetsEncrypt *httpsRequest     `json:"lets_encrypt" validate:"omitempty"`
 	Admin       *toolAdminReq     `json:"admin" validate:"omitempty"`
 	Settings    map[string]string `json:"settings" validate:"max=32,dive,keys,max=64,endkeys,max=256"`
@@ -194,6 +195,14 @@ func (t *tools) run(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if in.SSL {
+		switch {
+		case !isAppInstall(id):
+			return api.FieldErr("ssl", "is supported for WordPress and Laravel")
+		case in.LetsEncrypt != nil:
+			return api.FieldErr("lets_encrypt", "cannot be combined with ssl")
+		}
+	}
 	if in.LetsEncrypt != nil {
 		switch {
 		case !isAppInstall(id):
@@ -208,7 +217,7 @@ func (t *tools) run(c fiber.Ctx) error {
 	}
 	var res rpc.ToolRunResult
 	if isAppInstall(id) {
-		res, err = t.creations.startApp(a, in.LetsEncrypt)
+		res, err = t.creations.startApp(a, in.SSL, in.LetsEncrypt)
 	} else {
 		res, err = callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {
 			return t.h.ToolsRun(ctx, a)

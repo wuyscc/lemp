@@ -8950,6 +8950,90 @@
     }
    }
   },
+  "/system/acme-email": {
+   "get": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Read the default ACME contact email",
+    "responses": {
+     "200": {
+      "description": "Default ACME contact email",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ACMEEmail"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "system"
+    ],
+    "summary": "Update or clear the default ACME contact email (admin, session only)",
+    "description": "Saves acme_email in the host state file (/etc/meow-lemp/state) so both the panel and CLI reuse it. Send an empty string to clear it.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "email": {
+          "type": "string",
+          "format": "email"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "The saved ACME contact email",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ACMEEmail"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/security/bans": {
    "get": {
     "tags": [
@@ -12349,6 +12433,11 @@
       },
       "description": "php_set: KEY to VALUE, keys from the tool's `settings` fields, e.g. {\"upload_max_filesize\":\"128M\"}"
      },
+     "ssl": {
+      "type": "boolean",
+      "default": false,
+      "description": "For WordPress and Laravel, activate HTTPS after installation using an existing valid certificate for the domain."
+     },
      "lets_encrypt": {
       "type": "object",
       "description": "For WordPress and Laravel, import the new site and queue Let’s Encrypt after installation.",
@@ -13301,6 +13390,15 @@
      "nginx_restarting": {
       "type": "boolean",
       "description": "Set after a change: nginx restarts a few seconds later so its logs follow, which may drop the panel connection briefly."
+     }
+    }
+   },
+   "ACMEEmail": {
+    "type": "object",
+    "properties": {
+     "email": {
+      "type": "string",
+      "description": "Default Let's Encrypt contact email stored in /etc/meow-lemp/state (empty when unset)."
      }
     }
    },

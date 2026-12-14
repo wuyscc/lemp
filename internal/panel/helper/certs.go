@@ -253,6 +253,7 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 	}
 	var args []string
 	var wwwSkipped bool
+	var effectiveEmail string
 	if renew {
 		if !ok {
 			return nil, errf(rpc.CodeNotFound, "no certificate installed")
@@ -281,11 +282,12 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 			}
 			wwwSkipped = d.Skipped
 		}
+		effectiveEmail = certbot.DefaultEmail(email, s.stateEmail())
 		args = certbot.Webroot{Dir: webroot, ConfigDir: s.cfg.LEDir}.Args(certbot.Plan{
 			Domain: domain,
 			WWW:    d.Serve,
 			Expand: d.Expand,
-			Email:  certbot.DefaultEmail(email, s.stateEmail()),
+			Email:  effectiveEmail,
 		})
 	}
 	if err := s.ensureReloadHook(); err != nil {
@@ -294,6 +296,9 @@ func (s *Server) acmeIssue(ctx context.Context, domain, email string, renew bool
 	}
 	if err := s.certbot(ctx, args); err != nil {
 		return nil, err
+	}
+	if !renew && s.cfg.StateFile != "" && rpc.ValidEmail(effectiveEmail) {
+		_, _ = s.stateStore().SetIfUnset("acme_email", effectiveEmail)
 	}
 	info, _, ok, err = s.lookupCert(domain)
 	if err != nil {
@@ -371,6 +376,36 @@ func (s *Server) stateEmail() string {
 		return ""
 	}
 	return email
+}
+
+func (s *Server) acmeEmailGet(_ context.Context, raw json.RawMessage) (any, error) {
+	if _, err := decodeArgs[struct{}](raw); err != nil {
+		return nil, err
+	}
+	return rpc.ACMEEmailInfo{Email: s.stateEmail()}, nil
+}
+
+func (s *Server) acmeEmailSet(_ context.Context, raw json.RawMessage) (any, error) {
+	a, err := decodeArgs[rpc.ACMEEmailArgs](raw)
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.StateFile == "" {
+		return nil, errf(rpc.CodeInvalidArgs, "state file not configured")
+	}
+	email := strings.TrimSpace(a.Email)
+	if email != "" && !rpc.ValidEmail(email) {
+		return nil, errf(rpc.CodeInvalidArgs, "invalid email")
+	}
+	if email == "" {
+		err = s.stateStore().Unset("acme_email")
+	} else {
+		err = s.stateStore().Set("acme_email", email)
+	}
+	if err != nil {
+		return nil, errf(rpc.CodeIO, err.Error())
+	}
+	return rpc.ACMEEmailInfo{Email: email}, nil
 }
 
 // ensureReloadHook installs the installer's certbot deploy hook (same path

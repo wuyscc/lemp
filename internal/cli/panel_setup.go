@@ -74,7 +74,7 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 	p = scopedInstallPrompt(p, opts.Domain)
 	if access.NeedsCertificate() && !opts.DeferHTTPS {
 		opts.ACMEmail = e.getenv("MEOW_SSL_EMAIL")
-		if opts.ACMEmail == "" {
+		if opts.ACMEmail == "" && (interactive || e.getenv("MEOW_YES") == "1") {
 			opts.ACMEmail = e.state.Get("acme_email")
 		}
 		validateEmail := func(email string) error {

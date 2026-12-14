@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/elliptic"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -148,7 +149,7 @@ func newSiteEnv(t *testing.T) *siteEnv {
 		Root:   base,
 		Lookup: lookup,
 	}
-	srv, err := helper.New(helper.Config{Root: base, Units: rpc.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
+	srv, err := helper.New(helper.Config{Root: base, StateFile: filepath.Join(base, "etc/meow-lemp/state"), Units: rpc.Units(e), Roots: []string{se.www}, NginxDir: se.nginx, HtpasswdDir: ht,
 		CertDir: filepath.Join(base, "certs"), LEDir: filepath.Join(base, "letsencrypt"), LogDir: se.logDir, CronDir: se.cronDir, Logs: []rpc.LogFile{{ID: "nginx-access", Label: "nginx access", Group: "nginx", Path: filepath.Join(se.logDir, "access.log")}}, WebUser: isolation.WebUser, WebUID: os.Getuid(), WebGID: os.Getgid(), PHP: e.PHP, Runner: acme, LookupUser: lookup, Accounts: prov, LookupHost: se.lookupHost})
 	if err != nil {
 		t.Fatal(err)
@@ -1403,5 +1404,38 @@ func TestSiteDeleteReportsAFailedDatabaseDropAsAWarning(t *testing.T) {
 	}
 	if code, _ := se.req(t, "DELETE", "/api/v1/sites/"+id+"?delete_database=maybe", nil); code != 422 {
 		t.Errorf("invalid delete_database: %d", code)
+	}
+}
+
+func TestSiteCreateWithExistingCertificate(t *testing.T) {
+	se := newSiteEnv(t)
+	const missing = "nocert.example.com"
+	code, out := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": missing, "ssl": true})
+	if reason, _, _ := errOf(out); code != 422 || reason != "no_certificate" {
+		t.Fatalf("create without cert = %d %v", code, out)
+	}
+
+	const domain = "hascert.example.com"
+	certDir := filepath.Join(filepath.Dir(se.nginx), "certs", domain)
+	if err := os.MkdirAll(certDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, issuer := certtest.NewCA("Existing")
+	key := certtest.ECKey(elliptic.P256())
+	now := time.Now()
+	leaf := issuer.Leaf(key, []string{domain}, now.Add(-time.Hour), now.Add(24*time.Hour))
+	if err := os.WriteFile(filepath.Join(certDir, "fullchain.pem"), []byte(certtest.PEM(leaf, issuer.Cert)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(certDir, "privkey.pem"), []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out = se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": domain, "ssl": true})
+	if code != 201 {
+		t.Fatalf("create with valid cert = %d %v", code, out)
+	}
+	if out["data"].(map[string]any)["ssl"] != true {
+		t.Fatalf("site ssl = %v, want true", out["data"].(map[string]any)["ssl"])
 	}
 }

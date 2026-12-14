@@ -65,7 +65,7 @@ func enqueueHTTPS(ctx context.Context, db interface {
 func (r httpsRequests) toolStatus(ctx context.Context, tool string) (*toolHTTPSStatus, error) {
 	var status toolHTTPSStatus
 	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(site_id, 0), state, error, www_skipped FROM site_https_setup WHERE tool_job = ?
-		UNION ALL SELECT 0, ?, '', 0 FROM app_site_creations WHERE job_id = ? AND state = ? AND https_email <> ''`,
+		UNION ALL SELECT 0, ?, '', 0 FROM app_site_creations WHERE job_id = ? AND state = ? AND (enable_https = 1 OR https_email <> '')`,
 		tool, httpsWaitingForApp, tool, appCreationPending).
 		Scan(&status.SiteID, &status.State, &status.Error, &status.WWWSkipped)
 	if errors.Is(err, sql.ErrNoRows) {

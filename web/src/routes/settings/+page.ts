@@ -1,9 +1,13 @@
 import { pageRequest } from '#lib/page-request.js';
 import type { PageLoadEvent } from './$types';
-import { getTimezone } from '#lib/api/system.js';
+import { getACMEEmail, getTimezone } from '#lib/api/system.js';
 
 async function getPage({ fetch }: PageLoadEvent) {
-	return { timezone: await getTimezone(fetch) };
+	const [timezone, acmeEmail] = await Promise.all([
+		getTimezone(fetch),
+		getACMEEmail(fetch).catch(() => ({ email: '' }))
+	]);
+	return { timezone, acmeEmail };
 }
 
 export const load = (event: PageLoadEvent) => ({ request: pageRequest(getPage(event)) });

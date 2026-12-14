@@ -7,12 +7,15 @@
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import Field from '#lib/components/Field.svelte';
 	import { toast } from '#lib/toast.js';
-	import { getTimezone, setTimezone, type Timezone } from '#lib/api/system.js';
+	import { getTimezone, setACMEEmail, setTimezone, type ACMEEmail, type Timezone } from '#lib/api/system.js';
+	import type { SiteRules } from '#lib/api/rules.js';
 	import type { User } from '#lib/api/auth.js';
 	import { can } from '#lib/access.js';
+	import { requestError } from '#lib/errors.js';
+	import { acmeEmailSchema } from '#lib/schemas/sites.js';
 	import { RECONCILE_DELAY_MS, reconcileTimezoneSave, timezoneSavedMessage } from '#lib/timezone-save.js';
 
-	let { timezone, user }: { timezone: Timezone; user?: User | null } = $props();
+	let { timezone, acmeEmail, siteRules, user }: { timezone: Timezone; acmeEmail: ACMEEmail; siteRules?: SiteRules; user?: User | null } = $props();
 	const canEdit = $derived(can(user, 'admin'));
 
 	// svelte-ignore state_referenced_locally
@@ -20,6 +23,15 @@
 	let filter = $state('');
 	let busy = $state(false);
 	let error = $state('');
+
+	// svelte-ignore state_referenced_locally
+	let savedEmail = $state(acmeEmail.email);
+	// svelte-ignore state_referenced_locally
+	let emailInput = $state(acmeEmail.email);
+	let emailBusy = $state(false);
+	let emailError = $state('');
+
+	const emailChanged = $derived(emailInput.trim() !== savedEmail);
 
 	const shown = $derived(
 		timezone.zones.filter((z) => z === zone || z.toLowerCase().includes(filter.trim().toLowerCase()))
@@ -54,9 +66,33 @@
 			busy = false;
 		}
 	}
+
+	async function saveEmail(e: SubmitEvent) {
+		e.preventDefault();
+		if (emailBusy || !emailChanged) return;
+		const trimmed = emailInput.trim();
+		emailError = '';
+		if (trimmed !== '' && siteRules && !acmeEmailSchema(siteRules).safeParse(trimmed).success) {
+			emailError = 'Enter an email address with a lowercase domain.';
+			return;
+		}
+		emailBusy = true;
+		try {
+			const res = await setACMEEmail(trimmed);
+			savedEmail = res.email;
+			emailInput = res.email;
+			toast.success(res.email ? `Default ACME email saved (${res.email})` : 'Default ACME email cleared');
+			await invalidateAll();
+		} catch (err) {
+			emailError = requestError(err, true);
+		} finally {
+			emailBusy = false;
+		}
+	}
 </script>
 
-<div class="max-w-2xl border bg-card p-4">
+<div class="grid max-w-2xl gap-5">
+<div class="border bg-card p-4">
 	<form onsubmit={save} novalidate class="grid gap-4">
 		<h2 class="text-sm font-semibold">Timezone</h2>
 		<p class="text-xs text-muted-foreground">
@@ -77,4 +113,23 @@
 			<p class="text-xs text-muted-foreground">Only admins can change server settings.</p>
 		{/if}
 	</form>
+</div>
+
+<div class="border bg-card p-4">
+	<form onsubmit={saveEmail} novalidate class="grid gap-4">
+		<h2 class="text-sm font-semibold">Let’s Encrypt contact email</h2>
+		<p class="text-xs text-muted-foreground">
+			Default email pre-filled when issuing Let’s Encrypt certificates in the panel and shared with <code>meow ssl</code>. Leave blank to clear.
+		</p>
+		<Field id="acme-email" label="Contact email" error={emailError}>
+			<Input id="acme-email" type="email" bind:value={emailInput} placeholder="you@example.com" autocomplete="email" spellcheck="false" disabled={!canEdit} aria-invalid={!!emailError} aria-describedby={emailError ? 'acme-email-err' : undefined} />
+		</Field>
+		{#if emailError}<Alert.Root variant="destructive">{emailError}</Alert.Root>{/if}
+		{#if canEdit}
+			<div><Button type="submit" disabled={emailBusy || !emailChanged} class="text-xs"><Save />{emailBusy ? 'Saving…' : 'Save'}</Button></div>
+		{:else}
+			<p class="text-xs text-muted-foreground">Only admins can change server settings.</p>
+		{/if}
+	</form>
+</div>
 </div>

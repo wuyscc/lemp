@@ -2,15 +2,18 @@ package server
 
 import (
 	"context"
+	"crypto/elliptic"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"meow/internal/core/isolation"
 	coresite "meow/internal/core/stack/site"
+	"meow/internal/panel/certtest"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -204,5 +207,123 @@ func TestLegacyApplicationHTTPSRequestStillRegistersInstallerSite(t *testing.T) 
 	st, err := s.records.find(nil, strconv.FormatInt(status.SiteID, 10))
 	if err != nil || !st.Imported {
 		t.Fatalf("expected an imported installer site: %+v, %v", st, err)
+	}
+}
+
+func TestApplicationCreationWithExistingSSL(t *testing.T) {
+	ctx := context.Background()
+	se := newSiteEnv(t)
+	const domain = "wp-ssl.example.com"
+	certDir := filepath.Join(filepath.Dir(se.nginx), "certs", domain)
+	if err := os.MkdirAll(certDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, issuer := certtest.NewCA("Existing")
+	key := certtest.ECKey(elliptic.P256())
+	now := time.Now()
+	leaf := issuer.Leaf(key, []string{domain, "www." + domain}, now.Add(-time.Hour), now.Add(24*time.Hour))
+	if err := os.WriteFile(filepath.Join(certDir, "fullchain.pem"), []byte(certtest.PEM(leaf, issuer.Cert)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(certDir, "privkey.pem"), []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var args rpc.ToolRunArgs
+	var jobID string
+	running := true
+	se.h.on = func(action string, in any) (any, bool) {
+		switch action {
+		case rpc.ActionToolsRun:
+			args = in.(rpc.ToolRunArgs)
+			jobID = rpc.AppJobID(args.CreationKey)
+			return rpc.ToolRunResult{Job: jobID}, true
+		case rpc.ActionToolsList:
+			if !running {
+				return rpc.ToolListResult{Jobs: []rpc.ToolJob{{ID: jobID, Domain: domain, Tool: rpc.ToolWPInstall, State: rpc.ToolOK}}}, true
+			}
+			return rpc.ToolListResult{Jobs: []rpc.ToolJob{{ID: jobID, Domain: domain, Tool: rpc.ToolWPInstall, State: rpc.ToolRunning}}}, true
+		case rpc.ActionSiteServing:
+			a := in.(rpc.SiteServingArgs)
+			if a.Vhost == nil || !a.Vhost.SSL || a.Adopt {
+				t.Errorf("wrong app activation: %+v", a)
+			}
+			return struct{}{}, true
+		default:
+			return nil, false
+		}
+	}
+
+	code, out := se.req(t, "POST", "/api/v1/tools/"+rpc.ToolWPInstall+"/run", map[string]any{
+		"domain": domain,
+		"php":    "8.3",
+		"ssl":    true,
+	})
+	if code != 202 {
+		t.Fatalf("start: %d %v", code, out)
+	}
+	jobID = out["data"].(map[string]any)["job"].(string)
+	httpsPath := "/api/v1/tools/jobs/" + jobID + "/https"
+	if code, out = se.req(t, "GET", httpsPath, nil); code != 200 || out["data"].(map[string]any)["state"] != "waiting_for_app" {
+		t.Fatalf("HTTPS status while running = %d %v", code, out)
+	}
+
+	running = false
+	root := filepath.Dir(se.www)
+	p, _ := isolation.PathsFor(root, domain)
+	if err := os.MkdirAll(filepath.Join(p.Code, "public"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reg := isolation.RegistryAt(root)
+	entry := isolation.Entry{Domain: domain, ID: "00112244", User: isolation.DefaultUser(domain),
+		UID: os.Getuid(), GID: os.Getgid(), State: isolation.StateActive, CreationKey: args.CreationKey}
+	if err := reg.Put(entry); err != nil {
+		t.Fatal(err)
+	}
+	conf := coresite.Header("wordpress", "8.3", p.Code) +
+		"server {\n listen 80;\n server_name " + domain + " www." + domain + ";\n root " + p.Code + "/public;\n}\n"
+	if err := os.WriteFile(filepath.Join(se.nginx, domain+".conf"), []byte(conf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := newSites(se.db, se.env, rpc.NewClientWithCaller(se.h), nil, newSiteRecords(se.db))
+	if err := (siteCreations{sites: s}).processAppJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code, out = se.req(t, "GET", httpsPath, nil); code != 200 || out["data"].(map[string]any)["state"] != "queued" {
+		t.Fatalf("HTTPS status after registration = %d %v", code, out)
+	}
+	if err := (&httpsSetup{sites: s}).processJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if code, out = se.req(t, "GET", httpsPath, nil); code != 200 {
+		t.Fatalf("GET %s: %d %v", httpsPath, code, out)
+	}
+	status := out["data"].(map[string]any)
+	if status["state"] != "ready" || status["site_id"] == nil {
+		t.Fatalf("HTTPS did not activate: %v", status)
+	}
+	if len(se.acme.Argv) != 0 {
+		t.Fatalf("existing certificate should not trigger certbot: %v", se.acme.Argv)
+	}
+	siteID := strconv.FormatInt(int64(status["site_id"].(float64)), 10)
+	if code, out = se.req(t, "GET", "/api/v1/sites/"+siteID, nil); code != 200 || out["data"].(map[string]any)["ssl"] != true {
+		t.Fatalf("site SSL was not enabled: %d %v", code, out)
+	}
+}
+
+func TestApplicationCreationSSLValidation(t *testing.T) {
+	se := newSiteEnv(t)
+	code, out := se.req(t, "POST", "/api/v1/tools/"+rpc.ToolStatus+"/run", map[string]any{"ssl": true})
+	if _, _, fields := errOf(out); code != 422 || fields["ssl"] == "" {
+		t.Fatalf("non-app tool with ssl = %d %v", code, out)
+	}
+	code, out = se.req(t, "POST", "/api/v1/tools/"+rpc.ToolWPInstall+"/run", map[string]any{
+		"domain":       "both.example.com",
+		"ssl":          true,
+		"lets_encrypt": map[string]string{"email": "admin@example.com"},
+	})
+	if _, _, fields := errOf(out); code != 422 || fields["lets_encrypt"] == "" {
+		t.Fatalf("ssl + lets_encrypt = %d %v", code, out)
 	}
 }

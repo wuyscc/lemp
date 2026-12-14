@@ -316,6 +316,54 @@ func TestCertIssueViaCertbot(t *testing.T) {
 	}
 }
 
+func acmeEmailOf(t *testing.T, r rpc.Response) rpc.ACMEEmailInfo {
+	t.Helper()
+	wantCode(t, r, "")
+	var out rpc.ACMEEmailInfo
+	if err := json.Unmarshal(r.Data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestACMEEmailActionsAndAutoSave(t *testing.T) {
+	f := newCertFix(t)
+	f.s.cfg.StateFile = filepath.Join(f.base, "state")
+
+	r := do(f.s, rpc.ActionACMEEmailGet, struct{}{})
+	if got := acmeEmailOf(t, r); got.Email != "" {
+		t.Fatalf("unset email = %q", got.Email)
+	}
+
+	wantCode(t, do(f.s, rpc.ActionACMEEmailSet, rpc.ACMEEmailArgs{Email: "bad-email"}), rpc.CodeInvalidArgs)
+
+	// Issuing when state has no acme_email yet auto-saves it via SetIfUnset.
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "first@example.org"}))
+	if got := acmeEmailOf(t, do(f.s, rpc.ActionACMEEmailGet, struct{}{})); got.Email != "first@example.org" {
+		t.Fatalf("auto-saved email = %q, want first@example.org", got.Email)
+	}
+
+	// Issuing with another explicit email does not overwrite the saved one.
+	certOf(t, do(f.s, rpc.ActionCertIssue, rpc.CertIssueArgs{Domain: "example.com", Email: "other@example.org"}))
+	if got := acmeEmailOf(t, do(f.s, rpc.ActionACMEEmailGet, struct{}{})); got.Email != "first@example.org" {
+		t.Fatalf("saved email overwritten = %q, want first@example.org", got.Email)
+	}
+
+	// Explicit set updates it; empty string clears it.
+	if r := do(f.s, rpc.ActionACMEEmailSet, rpc.ACMEEmailArgs{Email: "updated@example.org"}); !r.OK {
+		t.Fatalf("set: %+v", r.Error)
+	}
+	if got := acmeEmailOf(t, do(f.s, rpc.ActionACMEEmailGet, struct{}{})); got.Email != "updated@example.org" {
+		t.Fatalf("updated email = %q", got.Email)
+	}
+	if r := do(f.s, rpc.ActionACMEEmailSet, rpc.ACMEEmailArgs{Email: ""}); !r.OK {
+		t.Fatalf("clear: %+v", r.Error)
+	}
+	if got := acmeEmailOf(t, do(f.s, rpc.ActionACMEEmailGet, struct{}{})); got.Email != "" {
+		t.Fatalf("cleared email = %q", got.Email)
+	}
+}
+
 func TestCertIssueFailures(t *testing.T) {
 	f := newCertFix(t)
 	conf := readOr(filepath.Join(f.nginx, "example.com.conf"), "")

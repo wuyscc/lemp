@@ -5,6 +5,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import CopyCommand from '#lib/components/CopyCommand.svelte';
 	import LoadingPlaceholder from '#lib/components/LoadingPlaceholder.svelte';
+	import Markdown from '#lib/components/Markdown.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import { can } from '#lib/access.js';
 	import type { User } from '#lib/api/auth.js';
@@ -86,7 +87,9 @@
 						<p class="text-xs">Release notes could not be loaded here. You can still review them on GitHub before confirming.</p>
 					</Alert.Root>
 				{:else}
-					<pre class="max-h-64 overflow-auto border bg-background p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">{ctrl.notesData.notes}</pre>
+					<div class="max-h-64 overflow-auto border bg-background p-3">
+						<Markdown source={ctrl.notesData.notes} />
+					</div>
 				{/if}
 			</div>
 

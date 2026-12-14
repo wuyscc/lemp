@@ -110,17 +110,20 @@ var installApps = map[string]installApp{
 			if p.checkPanelDNS.lookup == nil {
 				p.checkPanelDNS.lookup = p.e.stack.Certbot().CheckDNS
 			}
-			choice := extra.choice
-			validated := p.choices
-			opts, err := p.e.preparePanelWithDomainCheck(p.e.prompter, panel.InstallOptions{Domain: choice.Domain}, p.advancedPanel, func(domain string) error {
-				var err error
-				validated, err = p.choices.WithPanelDomain(choice.Domain, domain)
+			opts, err := p.e.preparePanelWithDomainCheck(p.e.prompter, panel.InstallOptions{Domain: extra.siteDomain}, p.advancedPanel, func(domain string) error {
+				_, err := stack.ValidateExtraDomain("panel", domain, p.domains)
 				return err
 			}, p.checkPanelDNS)
 			if err != nil {
 				return err
 			}
-			p.choices, extra.panel = validated, &opts
+			for i := range p.domains {
+				if p.domains[i].Name == "panel" {
+					p.domains[i].Domain = opts.Domain
+					break
+				}
+			}
+			extra.panel = &opts
 			return nil
 		},
 		install: func(ctx context.Context, run *extraRun, extra preparedInstallExtra) error {
@@ -172,7 +175,7 @@ func (a installAnswers) env(key, recorded string) string {
 // extraPrep carries what preparing the plan shares between apps.
 type extraPrep struct {
 	e             *cliEnv
-	choices       stack.PreparedExtras
+	domains       []stack.ExtraDomain
 	advancedPanel bool
 	checkPanelDNS panelDNSReview
 }
@@ -182,8 +185,6 @@ type preparedInstallExtra struct {
 	wordPressAdmin   *wp.AdminOptions
 	laravelScheduler bool
 	panel            *preparedPanel
-	// choice is the stack's prepared extra, kept while the app answers.
-	choice stack.PreparedExtra
 }
 
 func (extra preparedInstallExtra) domain() string {
@@ -197,6 +198,46 @@ type preparedInstallExtras []preparedInstallExtra
 
 func (p preparedInstallExtras) hasPanel() bool {
 	return slices.ContainsFunc(p, func(extra preparedInstallExtra) bool { return extra.panel != nil })
+}
+
+func prepareExtraDomains(selected []string, saved map[string]string, p *ui.Prompter) ([]stack.ExtraDomain, error) {
+	choices := make([]stack.ExtraDomain, 0, len(selected))
+	for _, name := range selected {
+		if !slices.Contains(stack.AllExtras, name) {
+			return nil, stack.UnknownExtraError(name)
+		}
+		choice := stack.ExtraDomain{Name: name}
+		if stack.ExtraHasDomain(name) {
+			if p == nil {
+				return nil, ui.ErrNoInput
+			}
+			upper := strings.ToUpper(name)
+			validate := func(raw string) error {
+				_, err := stack.ValidateExtraDomain(name, raw, choices)
+				return err
+			}
+			raw, err := p.AskQuestion(ui.Question{
+				Name:     upper + "_DOMAIN",
+				Text:     stack.ExtraLabel(name) + " domain",
+				Section:  name,
+				Saved:    saved[name],
+				Validate: validate,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(raw) == "" {
+				return nil, fmt.Errorf("a domain is required for %s (set MEOW_%s_DOMAIN)", name, upper)
+			}
+			domain, err := stack.ValidateExtraDomain(name, raw, choices)
+			if err != nil {
+				return nil, fmt.Errorf("invalid %s domain: %w", name, err)
+			}
+			choice.Domain = domain
+		}
+		choices = append(choices, choice)
+	}
+	return choices, nil
 }
 
 // prepareInstallExtras gathers every selected app's choices. saved holds the
@@ -214,22 +255,22 @@ func (e *cliEnv) prepareInstallExtras(selected []string, saved []state.PendingAp
 			domains[saved[i].Name] = saved[i].Domain
 		}
 	}
-	choices, err := stack.PrepareExtrasWith(selected, domains, sectionInstallPrompt(e.prompter, installSectionExtras))
+	choices, err := prepareExtraDomains(selected, domains, sectionInstallPrompt(e.prompter, installSectionExtras))
 	if err != nil {
 		return nil, err
 	}
 
-	prep := &extraPrep{e: e, choices: choices, advancedPanel: advancedPanel, checkPanelDNS: checkPanelDNS}
+	prep := &extraPrep{e: e, domains: choices, advancedPanel: advancedPanel, checkPanelDNS: checkPanelDNS}
 	var plan preparedInstallExtras
-	for _, choice := range choices.Choices() {
-		extra := preparedInstallExtra{name: choice.Name, choice: choice}
+	for _, choice := range choices {
+		extra := preparedInstallExtra{name: choice.Name, siteDomain: choice.Domain}
 		if app := installApps[choice.Name]; app.answer != nil {
 			if err := app.answer(installAnswers{getenv: e.getenv, saved: records[choice.Name]}, prep, &extra); err != nil {
 				return nil, err
 			}
 		}
-		if extra.panel == nil {
-			extra.siteDomain = choice.Domain
+		if extra.panel != nil {
+			extra.siteDomain = ""
 		}
 		plan = append(plan, extra)
 	}

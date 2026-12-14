@@ -309,7 +309,11 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections
 		}
 	}
 
-	selected, err := e.selectInstallExtras(profile, interactive && (profile == "custom" || edits.extras), dbEngine != "none")
+	selected, err := e.selectInstallExtras(installExtrasSelection{
+		profile: profile,
+		choose:  interactive && (profile == "custom" || edits.extras),
+		hasDB:   dbEngine != "none",
+	})
 	if err != nil {
 		return preparedInstallPlan{}, err
 	}
@@ -328,16 +332,26 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections
 	return plan, nil
 }
 
-func (e *cliEnv) selectInstallExtras(profile string, choose, hasDB bool) ([]string, error) {
+type installExtrasSelection struct {
+	profile    string
+	choose     bool
+	hasDB      bool
+	extrasOnly bool
+}
+
+func (e *cliEnv) selectInstallExtras(opts installExtrasSelection) ([]string, error) {
 	if raw := e.getenv("MEOW_EXTRAS"); raw != "" {
 		return stack.ParseExtras(raw)
 	}
+	if opts.extrasOnly && e.getenv("MEOW_YES") == "1" {
+		return nil, nil
+	}
 	var selected []string
 	chosenApps := false
-	if choose {
+	if !opts.extrasOnly && opts.choose {
 		prompt := sectionInstallPrompt(e.prompter, installSectionExtras)
 		question := "Install optional apps now?"
-		if !hasDB {
+		if !opts.hasDB {
 			question += " WordPress needs MariaDB or MySQL."
 		}
 		add, err := prompt.Choose("INSTALL_OPTIONAL_APPS", question, "skip", []ui.Option{
@@ -349,29 +363,42 @@ func (e *cliEnv) selectInstallExtras(profile string, choose, hasDB bool) ([]stri
 		if add == "choose" {
 			var options []ui.Option
 			for _, name := range stack.AllExtras {
-				if e.getenv("MEOW_EXTRA_"+strings.ToUpper(name)) != "" || !hasDB && name == "wp" {
+				if e.getenv("MEOW_EXTRA_"+strings.ToUpper(name)) != "" || !opts.hasDB && name == "wp" {
 					continue
 				}
 				options = append(options, ui.Option{Value: name, Label: stack.ExtraLabel(name)})
 			}
 			if len(options) > 0 {
 				defaultChoice := ""
-				if profile == "panel" && e.getenv("MEOW_EXTRA_PANEL") == "" {
+				if opts.profile == "panel" && e.getenv("MEOW_EXTRA_PANEL") == "" {
 					defaultChoice = "panel"
 				}
 				chosenApps = true
-				selected, err = scopedInstallPrompt(prompt, dbEngineScope(hasDB)).MultiChooseNamed("INSTALL_APPS", "Optional apps to install", defaultChoice, options)
+				selected, err = scopedInstallPrompt(prompt, dbEngineScope(opts.hasDB)).MultiChooseNamed("INSTALL_APPS", "Optional apps to install", defaultChoice, options)
 				if err != nil {
 					return nil, err
 				}
 			}
 		}
 	}
+	fullPanel := opts.extrasOnly && e.getenv("MEOW_EDITION") == "full"
 	var extras []string
 	for _, name := range stack.AllExtras {
 		key := "EXTRA_" + strings.ToUpper(name)
-		enabled := slices.Contains(selected, name) || !chosenApps && name == "panel" && profile == "panel"
-		if e.getenv("MEOW_"+key) != "" {
+		envSet := e.getenv("MEOW_"+key) != ""
+		enabled := slices.Contains(selected, name) || !chosenApps && name == "panel" && (opts.profile == "panel" || fullPanel)
+		if opts.extrasOnly {
+			if !opts.hasDB && name == "wp" && !envSet {
+				continue
+			}
+			if !(fullPanel && name == "panel" && !envSet) {
+				var err error
+				enabled, err = e.prompter.AskYN(key, "Install "+stack.ExtraLabel(name)+"?", enabled)
+				if err != nil {
+					return nil, err
+				}
+			}
+		} else if envSet {
 			var err error
 			enabled, err = e.prompter.AskYN(key, "Install "+stack.ExtraLabel(name)+"?", enabled)
 			if err != nil {
@@ -452,12 +479,16 @@ func (e *cliEnv) installExtrasOnly(resume []state.PendingApp) error {
 		}
 		defer unlock()
 	}
+	hasDB := env.DB.Engine != "" && env.DB.Engine != "none"
 	var selected []string
 	if recordPending {
 		for _, app := range resume {
 			selected = append(selected, app.Name)
 		}
-	} else if selected, err = stack.SelectExtras(e.prompter, e.getenv); err != nil {
+	} else if selected, err = e.selectInstallExtras(installExtrasSelection{
+		hasDB:      hasDB,
+		extrasOnly: true,
+	}); err != nil {
 		return err
 	}
 	plan, err := e.prepareInstallExtras(selected, resume, env.DB.Engine, true, panelDNSReview{})

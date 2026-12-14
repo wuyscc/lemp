@@ -6,10 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/stack/db"
+	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
@@ -92,11 +95,22 @@ func TestHardenSecurityDebian(t *testing.T) {
 		"port = 2222",
 		"[nginx-http-auth]",
 		"[nginx-botsearch]",
+		"[meow-nginx-bad-request]",
+		"filter = meow-nginx-bad-request",
+		"logpath = /var/log/nginx/access.log",
 		"enabled = true",
 	} {
 		if !strings.Contains(conf, want) {
 			t.Errorf("jail conf missing %q:\n%s", want, conf)
 		}
+	}
+
+	filterBytes, err := os.ReadFile(filepath.Join(root, fail2banBadReqFilterRel))
+	if err != nil {
+		t.Fatalf("reading bad-request filter: %v", err)
+	}
+	if !strings.Contains(string(filterBytes), "(?:400|444)") {
+		t.Errorf("unexpected bad-request filter:\n%s", string(filterBytes))
 	}
 
 	lines := strings.Join(fake.Lines(), "\n")
@@ -239,6 +253,10 @@ func TestHardenSecurityRollbackRemovesNewFileOnTestFailure(t *testing.T) {
 	if _, err := os.Stat(confPath); !os.IsNotExist(err) {
 		t.Fatalf("expected %s to be removed on rollback, stat err=%v", confPath, err)
 	}
+	filterPath := filepath.Join(root, fail2banBadReqFilterRel)
+	if _, err := os.Stat(filterPath); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed on rollback, stat err=%v", filterPath, err)
+	}
 }
 
 func TestHardenSecurityDryRun(t *testing.T) {
@@ -273,5 +291,112 @@ func TestHardenSecurityDryRun(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "[dry-run]") {
 		t.Fatalf("expected [dry-run] output, got %q", out.String())
+	}
+}
+
+func TestFail2banBadReqFilterMatchesScannerLogs(t *testing.T) {
+	filter := renderFail2banBadReqFilter()
+	var patterns []*regexp.Regexp
+	for _, line := range strings.Split(filter, "\n") {
+		line = strings.TrimSpace(line)
+		line = strings.TrimPrefix(line, "failregex =")
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "[") || strings.HasPrefix(line, "ignoreregex") {
+			continue
+		}
+		reStr := strings.ReplaceAll(line, "<HOST>", `(?:\d{1,3}\.){3}\d{1,3}`)
+		re, err := regexp.Compile(reStr)
+		if err != nil {
+			t.Fatalf("compiling %q: %v", reStr, err)
+		}
+		patterns = append(patterns, re)
+	}
+	matches := func(line string) bool {
+		for _, re := range patterns {
+			if re.MatchString(line) {
+				return true
+			}
+		}
+		return false
+	}
+
+	shouldBan := []string{
+		`77.91.71.32 - - [14/Dec/2026:10:13:24 +0700] "\x16\x03\x01\x00\xF2\x01\x00\x00\xEE\x03\x03T\xC5\x902\xE8ci0" 400 150 "-" "-" "-"`,
+		`77.91.71.32 - - [14/Dec/2026:10:13:24 +0700] "GET /admin/ HTTP/1.1" 444 0 "-" "Mozilla/5.0" "-"`,
+		`77.91.71.32 - - [14/Dec/2026:10:13:24 +0700] "GET /?src=connect HTTP/1.1" 444 0 "-" "Mozilla/5.0" "-"`,
+		`102.220.163.169 - - [14/Dec/2026:10:19:15 +0700] "GET /.env HTTP/1.1" 404 153 "-" "Mozilla/5.0" "-"`,
+		`102.220.163.169 - - [14/Dec/2026:10:19:15 +0700] "GET /.git/config HTTP/1.1" 403 146 "-" "curl/8.0" "-"`,
+	}
+	for _, line := range shouldBan {
+		if !matches(line) {
+			t.Errorf("expected bad-request filter to match: %s", line)
+		}
+	}
+
+	shouldAllow := []string{
+		`203.0.113.10 - - [14/Dec/2026:10:13:24 +0700] "GET / HTTP/1.1" 200 1234 "-" "Mozilla/5.0" "-"`,
+		`203.0.113.10 - - [14/Dec/2026:10:13:24 +0700] "GET /favicon.ico HTTP/1.1" 404 150 "-" "Mozilla/5.0" "-"`,
+		`203.0.113.10 - - [14/Dec/2026:10:13:24 +0700] "GET /.well-known/acme-challenge/abc HTTP/1.1" 200 87 "-" "Let's Encrypt" "-"`,
+	}
+	for _, line := range shouldAllow {
+		if matches(line) {
+			t.Errorf("expected bad-request filter NOT to match: %s", line)
+		}
+	}
+}
+
+func TestHardenSecurityRestrictsUnsetMySQLToLocal(t *testing.T) {
+	root := t.TempDir()
+	f := sys.NewFake()
+	f.On("sshd -T", sys.Result{Stdout: []byte("port 22\n")}, nil)
+	f.On(`dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n ufw`, sys.Result{Stdout: []byte("ii  ufw\n")}, nil)
+	f.On("mysql --batch --skip-column-names --default-character-set=utf8mb4", sys.Result{Stdout: []byte("127.0.0.1\t3306\t0\n")}, nil)
+	fake := mysqlNetFake{Fake: f}
+
+	var out bytes.Buffer
+	u := ui.New(ui.Options{Out: &out, Err: &out, DebugDir: "/nonexistent-meow-test", Runner: fake})
+	info := sys.OSInfo{ID: "ubuntu", Version: "24.04", Codename: "noble", Family: "debian", Arch: "x86_64"}
+	d, err := distro.New(distro.Options{Info: info, Root: root, Runner: fake, UI: u})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	st := state.Store{Root: root}
+	if err := st.WriteEnv(state.EnvInput{
+		Family:    "debian",
+		OSID:      "ubuntu",
+		OSVersion: "24.04",
+		NginxDir:  "/etc/nginx",
+		WebUser:   "nginx",
+		DBEngine:  "mysql",
+		DBService: "mysql",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stk := New(Options{
+		Root:   root,
+		Runner: fake,
+		UI:     u,
+		State:  st,
+		LookPath: func(string) (string, error) {
+			return "/usr/bin/fail2ban-client", nil
+		},
+	})
+	stk.Info = info
+	stk.Distro = d
+
+	if err := stk.HardenSecurity(context.Background(), false); err != nil {
+		t.Fatalf("HardenSecurity: %v", err)
+	}
+
+	netPath := filepath.Join(root, db.NetworkFile("debian", "mysql"))
+	got, err := db.ReadNetwork(netPath)
+	if err != nil || got != db.NetworkLocal {
+		t.Fatalf("db network = (%v, %v), want %v", got, err, db.NetworkLocal)
+	}
+	b, _ := os.ReadFile(netPath)
+	if !strings.Contains(string(b), "mysqlx = OFF") {
+		t.Fatalf("expected mysqlx = OFF in %s:\n%s", netPath, string(b))
 	}
 }

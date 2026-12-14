@@ -3,6 +3,7 @@ package stack
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,21 @@ import (
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
 )
+
+type mysqlNetFake struct {
+	*sys.Fake
+}
+
+func (m mysqlNetFake) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+	if c.Name == "mysql" && c.Stdin != nil {
+		b, _ := io.ReadAll(c.Stdin)
+		c.Stdin = strings.NewReader(string(b))
+		if strings.Contains(string(b), "PLUGINS") {
+			return sys.Result{Stdout: []byte("NONE\n")}, nil
+		}
+	}
+	return m.Fake.Run(ctx, c)
+}
 
 // netQuery is the db client run that reads the server's listening address.
 const netQuery = "mariadb --batch --skip-column-names --default-character-set=utf8mb4"
@@ -82,5 +98,50 @@ func TestInstallDryRunWritesNoNetworkFile(t *testing.T) {
 	}
 	if len(f.Lines()) != before {
 		t.Fatalf("ran %v", f.Lines()[before:])
+	}
+}
+
+func TestInstallRestrictsNewMySQLToLocalConnections(t *testing.T) {
+	for _, tc := range []struct {
+		name, osRelease, family, service string
+	}{
+		{"debian", "ID=ubuntu\nVERSION_ID=\"24.04\"\n", "debian", "mysql"},
+		{"rhel", "ID=rocky\nVERSION_ID=\"9.4\"\n", "rhel", "mysqld"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte(tc.osRelease), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			f := sys.NewFake()
+			const mysqlQuery = "mysql --batch --skip-column-names --default-character-set=utf8mb4"
+			f.On(mysqlQuery, sys.Result{Stdout: []byte("127.0.0.1\t3306\t0\n")}, nil)
+			r := mysqlNetFake{Fake: f}
+
+			u := ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: r})
+			s := New(Options{Root: root, Runner: r, UI: u, State: state.Store{Root: root}})
+			if _, err := s.EnsureDistro(); err != nil {
+				t.Fatal(err)
+			}
+			s.DB = &db.Server{Engine: "mysql", Service: tc.service, Runner: r, UI: u}
+
+			if err := s.restrictDBNetwork(context.Background(), false); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(root, db.NetworkFile(tc.family, "mysql"))
+			if got, _ := db.ReadNetwork(path); got != db.NetworkLocal {
+				t.Fatalf("file = %v", got)
+			}
+			b, _ := os.ReadFile(path)
+			if !strings.Contains(string(b), "bind-address = 127.0.0.1") || !strings.Contains(string(b), "mysqlx = OFF") {
+				t.Fatalf("unexpected MySQL network file:\n%s", string(b))
+			}
+			if !strings.Contains(strings.Join(f.Lines(), "\n"), "systemctl restart "+tc.service) {
+				t.Fatalf("no restart: %v", f.Lines())
+			}
+		})
 	}
 }

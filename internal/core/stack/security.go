@@ -11,7 +11,10 @@ import (
 	"meow/internal/core/sys"
 )
 
-const fail2banJailRel = "etc/fail2ban/jail.d/99-meow.conf"
+const (
+	fail2banJailRel         = "etc/fail2ban/jail.d/99-meow.conf"
+	fail2banBadReqFilterRel = "etc/fail2ban/filter.d/meow-nginx-bad-request.conf"
+)
 
 // DetectSSHPort detects the configured SSH port via `sshd -T` or
 // /etc/ssh/sshd_config under root, defaulting to 22.
@@ -64,7 +67,18 @@ func (s *Stack) HardenSecurity(ctx context.Context, dry bool) error {
 	}
 
 	s.step(fail2banPhaseName)
-	return s.configureFail2ban(ctx, sshPort, isDry, true)
+	if err := s.configureFail2ban(ctx, sshPort, isDry, true); err != nil {
+		return err
+	}
+
+	if s.DB == nil {
+		if env, err := s.opts.State.LoadEnv(); err == nil && env.DB.Engine != "" {
+			if err := s.InitDB(env); err != nil {
+				return fmt.Errorf("loading the installed database settings: %w", err)
+			}
+		}
+	}
+	return s.restrictDBNetwork(ctx, isDry)
 }
 
 func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firewallActive bool) error {
@@ -86,9 +100,12 @@ func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firew
 	if !firewallActive {
 		banaction = "nftables-multiport"
 	}
-	conf := renderFail2banJail(banaction, backend, sshPort)
-	confPath := sys.NewRoot(s.opts.Root).Path(fail2banJailRel)
-	if err := s.writeAndVerifyConfig(ctx, confPath, []byte(conf), isDry, sys.Cmd{Name: "fail2ban-client", Args: []string{"-t"}}); err != nil {
+	root := sys.NewRoot(s.opts.Root)
+	files := []configFile{
+		{path: root.Path(fail2banBadReqFilterRel), data: []byte(renderFail2banBadReqFilter())},
+		{path: root.Path(fail2banJailRel), data: []byte(renderFail2banJail(banaction, backend, sshPort))},
+	}
+	if err := s.writeAndVerifyConfigs(ctx, files, isDry, sys.Cmd{Name: "fail2ban-client", Args: []string{"-t"}}); err != nil {
 		return err
 	}
 
@@ -114,9 +131,15 @@ func (s *Stack) writeFile(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
-// writeAndVerifyConfig writes data to path and runs verify; on verification
-// failure it restores the previous file (or removes a newly created one).
-func (s *Stack) writeAndVerifyConfig(ctx context.Context, path string, data []byte, isDry bool, verify sys.Cmd) error {
+type configFile struct {
+	path string
+	data []byte
+}
+
+// writeAndVerifyConfigs writes each file in files and runs verify; on
+// verification failure it restores each previous file (or removes newly
+// created ones).
+func (s *Stack) writeAndVerifyConfigs(ctx context.Context, files []configFile, isDry bool, verify sys.Cmd) error {
 	if isDry {
 		if s.opts.UI != nil {
 			s.opts.UI.DrySkip(verify.String())
@@ -124,23 +147,49 @@ func (s *Stack) writeAndVerifyConfig(ctx context.Context, path string, data []by
 		return nil
 	}
 
-	prev, prevErr := os.ReadFile(path)
-	if err := s.writeFile(path, data, 0o644); err != nil {
-		return err
+	type snapshot struct {
+		path    string
+		prev    []byte
+		existed bool
+	}
+	snaps := make([]snapshot, 0, len(files))
+	rollback := func() {
+		for i := len(snaps) - 1; i >= 0; i-- {
+			sn := snaps[i]
+			if sn.existed {
+				_ = sys.WriteFile(sn.path, sn.prev, 0o644)
+			} else {
+				_ = os.Remove(sn.path)
+			}
+		}
+	}
+
+	for _, f := range files {
+		prev, prevErr := os.ReadFile(f.path)
+		snaps = append(snaps, snapshot{path: f.path, prev: prev, existed: prevErr == nil})
+		if err := s.writeFile(f.path, f.data, 0o644); err != nil {
+			rollback()
+			return err
+		}
 	}
 
 	if res, err := s.opts.Runner.Run(ctx, verify); err != nil {
-		if prevErr == nil {
-			_ = sys.WriteFile(path, prev, 0o644)
-		} else {
-			_ = os.Remove(path)
-		}
+		rollback()
 		if msg := strings.TrimSpace(string(res.Stderr)); msg != "" {
 			return fmt.Errorf("%s failed: %w (%s)", verify.String(), err, msg)
 		}
 		return fmt.Errorf("%s failed: %w", verify.String(), err)
 	}
 	return nil
+}
+
+func renderFail2banBadReqFilter() string {
+	return `# Managed by meow
+[Definition]
+failregex = ^<HOST> - \S+ \[.*?\] "(?:\\x[0-9A-Fa-f]{2}.*|[^"]*)" (?:400|444) \d+
+            ^<HOST> - \S+ \[.*?\] "(?:GET|POST|HEAD) /\.(?:env|git|hg|svn|DS_Store|htaccess)[^"]*" (?:403|404|444) \d+
+ignoreregex =
+`
 }
 
 func renderFail2banJail(banaction, backend string, sshPort int) string {
@@ -157,6 +206,15 @@ func renderFail2banJail(banaction, backend string, sshPort int) string {
 	b.WriteString("\n[nginx-http-auth]\nbackend = auto\n")
 	b.WriteString("enabled = true\n\n")
 	b.WriteString("[nginx-botsearch]\nbackend = auto\n")
+	b.WriteString("enabled = true\n\n")
+	b.WriteString("[meow-nginx-bad-request]\n")
 	b.WriteString("enabled = true\n")
+	b.WriteString("backend = auto\n")
+	b.WriteString("filter = meow-nginx-bad-request\n")
+	b.WriteString("port = http,https\n")
+	b.WriteString("logpath = /var/log/nginx/access.log\n")
+	b.WriteString("maxretry = 5\n")
+	b.WriteString("findtime = 10m\n")
+	b.WriteString("bantime = 1h\n")
 	return b.String()
 }

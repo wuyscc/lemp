@@ -24,7 +24,7 @@ var catalogue = []Snippet{
 	},
 	{
 		Name: "security-headers", Title: "Security headers",
-		Description: "nosniff, frame options, referrer policy, permissions policy and optional HSTS. A location with its own add_header does not inherit them.",
+		Description: "Adds nosniff, frame, referrer, permissions, and optional HSTS headers (locations with add_header override them).",
 		Vars: []Var{
 			{Name: "frame_options", Label: "X-Frame-Options", Kind: KindEnum, Default: "SAMEORIGIN", Options: []string{"DENY", "SAMEORIGIN"}},
 			{Name: "referrer_policy", Label: "Referrer-Policy", Kind: KindEnum, Default: "strict-origin-when-cross-origin",
@@ -45,7 +45,7 @@ var catalogue = []Snippet{
 	},
 	{
 		Name: "gzip", Title: "Gzip compression",
-		Description: "Compress text responses. Brotli needs a module the nginx.org package lacks.",
+		Description: "Compresses text responses with gzip.",
 		Vars: []Var{
 			{Name: "level", Label: "Compression level", Kind: KindInt, Default: "5", Min: 1, Max: 9},
 			{Name: "min_length", Label: "Minimum size (bytes)", Kind: KindInt, Default: "256", Min: 20, Max: 100000},
@@ -53,7 +53,7 @@ var catalogue = []Snippet{
 	},
 	{
 		Name: "www-redirect", Title: "www redirect",
-		Description: "Redirect between www and the bare domain. The site needs both names in server_name and the certificate.",
+		Description: "Redirects between www and the bare domain (requires both names in server_name and the certificate).",
 		Vars: []Var{
 			{Name: "direction", Label: "Direction", Kind: KindEnum, Default: "to-non-www", Options: []string{"to-non-www", "to-www"}},
 			{Name: "code", Label: "Status code", Kind: KindEnum, Default: "301", Options: []string{"301", "302", "307", "308"}},

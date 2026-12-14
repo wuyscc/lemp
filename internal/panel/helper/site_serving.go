@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 
 	"meow/internal/core/stack/site"
-	"meow/internal/core/state"
 	"meow/internal/core/txn"
 	"meow/internal/panel/helper/rpc"
 )
@@ -47,17 +46,20 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 	if (a.Pool == nil) != (nextPHP == "") || a.Pool != nil && (a.Pool.Domain != a.Domain || a.Pool.PHP != nextPHP) {
 		return nil, errf(rpc.CodeInvalidArgs, "pool does not match the site and vhost PHP version")
 	}
-	adapter := helperTxn{s: s, sitePHP: make(map[string]*state.PHP, 2)}
+	inv, err := s.loadPHPInventory()
+	if err != nil {
+		return nil, err
+	}
+	adapter := helperTxn{s: s, php: inv}
 	if a.Vhost != nil {
 		adapter.afterNginxReload = s.verifySitePorts(*a.Vhost)
 	}
 	change := site.ServingChange{Nginx: vhost.steps}
 	if a.Pool != nil {
-		p, step, err := s.writePoolStep(ctx, *a.Pool)
+		p, step, err := s.writePoolStep(ctx, inv, *a.Pool)
 		if err != nil {
 			return nil, err
 		}
-		adapter.sitePHP[p.Ver] = p
 		change.Pool = site.ServingPoolChange{Version: p.Ver, Edit: step}
 	}
 	previousPHP := vhost.previousPHP
@@ -65,14 +67,9 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 		previousPHP = a.PreviousPHP
 	}
 	if previousPHP != "" && previousPHP != nextPHP {
-		p, err := s.phpInfo(previousPHP)
-		if err != nil {
-			return nil, err
-		}
-		if p != nil {
+		if p := inv.info(previousPHP); p != nil {
 			name := site.PoolName(a.Domain)
 			if _, err := os.Lstat(filepath.Join(p.PoolDir, name)); err == nil {
-				adapter.sitePHP[p.Ver] = p
 				change.RetiredPool = site.ServingPoolChange{Version: p.Ver, Edit: s.remove(p.PoolDir, name)}
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				return nil, errf(rpc.CodeIO, err.Error())

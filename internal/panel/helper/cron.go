@@ -49,18 +49,18 @@ func (s *Server) checkCron(a rpc.CronWriteArgs) error {
 }
 
 func (s *Server) cronPHPBin(ver string) (string, error) {
+	inv, err := s.loadPHPInventory()
+	if err != nil {
+		return "", err
+	}
 	var p *state.PHP
 	if ver != "" {
-		var err error
-		p, err = s.phpInfo(ver)
-		if err != nil {
-			return "", err
-		}
+		p = inv.info(ver)
 		if p == nil {
 			return "", errf(rpc.CodeInvalidArgs, "php version not installed")
 		}
-	} else if len(s.cfg.PHP) > 0 {
-		p = &s.cfg.PHP[0]
+	} else {
+		p = inv.defaultVersion()
 	}
 	if p == nil {
 		return "php", nil

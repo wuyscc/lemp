@@ -17,7 +17,7 @@ type phpInventory struct {
 }
 
 func (s *Server) stateStore() state.Store {
-	return state.Store{Root: s.cfg.Root, EnvPath: s.cfg.EnvFile}
+	return state.Store{Root: s.cfg.Root, FilePath: s.cfg.StateFile, EnvPath: s.cfg.EnvFile}
 }
 
 func (s *Server) loadPHPInventory() (phpInventory, error) {
@@ -56,6 +56,27 @@ func (i phpInventory) info(ver string) *state.PHP {
 }
 
 func (i phpInventory) has(ver string) bool { return i.info(ver) != nil }
+
+func (i phpInventory) defaultVersion() *state.PHP {
+	if len(i.versions) == 0 {
+		return nil
+	}
+	return &i.versions[0]
+}
+
+func (i phpInventory) service(ver string) string {
+	if p := i.info(ver); p != nil {
+		return p.FPMService
+	}
+	return "php" + ver + "-fpm"
+}
+
+func (i phpInventory) bin(ver string) string {
+	if p := i.info(ver); p != nil {
+		return p.FPMBin
+	}
+	return "php-fpm" + ver
+}
 
 func (s *Server) phpInfo(ver string) (*state.PHP, error) {
 	inventory, err := s.loadPHPInventory()

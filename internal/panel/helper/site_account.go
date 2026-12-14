@@ -62,15 +62,6 @@ func (d helperDistro) SELinuxPath(ctx context.Context, dir, _ string) error {
 	return err
 }
 
-func (s *Server) phpService(ver string) string {
-	for _, p := range s.cfg.PHP {
-		if p.Ver == ver {
-			return p.FPMService
-		}
-	}
-	return "php" + ver + "-fpm"
-}
-
 func (s *Server) txn() *txn.Txn {
 	return helperTxn{s: s}.newTxn()
 }
@@ -82,32 +73,27 @@ func (s *Server) accounts() isolation.Accounts {
 	return isolation.Remote{Runner: s.cfg.Runner, Root: s.cfg.Root}
 }
 
-func (s *Server) isolationHost() isolation.Host {
+func (s *Server) isolationHost(inv phpInventory) isolation.Host {
 	return isolation.Host{
 		Runner:     s.cfg.Runner,
 		Root:       s.cfg.Root,
 		Layout:     nginx.Layout{Dir: filepath.Dir(s.cfg.NginxDir)},
-		Txn:        s.txn(),
-		PHP:        s.cfg.PHP,
-		PHPService: s.phpService,
-		Labels:     helperDistro{s: s, php: s.cfg.PHP},
+		Txn:        helperTxn{s: s, php: inv}.newTxn(),
+		PHP:        inv.versions,
+		PHPService: inv.service,
+		Labels:     helperDistro{s: s, php: inv.versions},
 	}
 }
 
-func (s *Server) siteManager(versions []state.PHP) *site.Manager {
-	host := s.isolationHost()
-	adapter := helperTxn{s: s, sitePHP: make(map[string]*state.PHP, len(versions))}
-	for _, php := range versions {
-		adapter.sitePHP[php.Ver] = &php
-	}
-	host.Txn = adapter.newTxn()
+func (s *Server) siteManager(inv phpInventory) *site.Manager {
+	host := s.isolationHost(inv)
 	return &site.Manager{
 		Runner:       s.cfg.Runner,
-		Distro:       helperDistro{s: s, php: versions},
+		Distro:       helperDistro{s: s, php: inv.versions},
 		Layout:       host.Layout,
 		State:        state.Store{Root: s.cfg.Root},
 		Txn:          host.Txn,
-		Env:          state.Env{PHP: versions, WebUser: s.cfg.WebUser},
+		Env:          state.Env{PHP: inv.versions, WebUser: s.cfg.WebUser},
 		BasicAuthDir: s.cfg.HtpasswdDir,
 		ScheduleDir:  s.cfg.CronDir,
 		Isolation:    &host,
@@ -146,10 +132,14 @@ func (s *Server) siteCreate(ctx context.Context, raw json.RawMessage) (any, erro
 	if a.CreationKey != "" && !isolation.ValidCreationKey(a.CreationKey) {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid site creation key")
 	}
-	if !s.isolationHost().Enabled() {
+	inv, err := s.loadPHPInventory()
+	if err != nil {
+		return nil, err
+	}
+	if !s.isolationHost(inv).Enabled() {
 		return nil, errf(rpc.CodeIsolationOff, "run 'sudo meow install' first")
 	}
-	e, paths, reused, err := s.siteManager(s.cfg.PHP).PrepareForCreation(ctx, a.Domain, a.User, a.CreationKey)
+	e, paths, reused, err := s.siteManager(inv).PrepareForCreation(ctx, a.Domain, a.User, a.CreationKey)
 	if err != nil {
 		if he, ok := busyError(err); ok {
 			return nil, he
@@ -244,7 +234,7 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	manager := s.siteManager(inventory.versions)
+	manager := s.siteManager(inventory)
 	if a.DeleteDatabase && s.needDB() == nil && s.cfg.CredsStore != nil {
 		// The drop runs under the site lock and s.mu, so DropSite waits for
 		// the site database lock only within the panel budget and answers

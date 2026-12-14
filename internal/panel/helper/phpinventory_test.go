@@ -1,11 +1,14 @@
 package helper
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
 )
@@ -118,5 +121,87 @@ func TestPHPInventoryFollowsConfiguredEnvFile(t *testing.T) {
 	}
 	if len(updated.PHP) != 2 || updated.PHP[0].Ver != "8.5" {
 		t.Fatalf("unexpected PHP order after changing the default: %+v", updated.PHP)
+	}
+}
+
+func TestPHPInventoryAddedAfterStartup(t *testing.T) {
+	f := newIsoFixture(t, true)
+	store := state.Store{Root: f.root}
+	php83 := f.s.cfg.PHP[0]
+	php83.FPMBin = "/usr/sbin/php-fpm8.3"
+	php84 := state.PHP{
+		Ver:        "8.4",
+		FPMService: "custom-php84-fpm",
+		FPMBin:     "/usr/local/sbin/php-fpm8.4",
+		PoolDir:    filepath.Join(f.root, "etc/php/8.4/fpm/pool.d"),
+		SockDir:    "/run/php",
+		IniDir:     filepath.Join(f.root, "etc/php/8.4/fpm/conf.d"),
+	}
+	for _, d := range []string{php84.PoolDir, php84.IniDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Write env.json after Server startup with 8.4 as the new default.
+	if err := store.WriteEnv(state.EnvInput{
+		Family: "debian", OSID: "ubuntu", OSVersion: "24.04",
+		NginxDir: filepath.Join(f.root, "etc/nginx"), WebUser: isolation.WebUser,
+		PHP: []state.PHP{php84, php83},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. cronPHPBin("") uses the new default version from env.json.
+	bin, err := f.s.cronPHPBin("")
+	if err != nil {
+		t.Fatalf("cronPHPBin: %v", err)
+	}
+	if bin != "/usr/bin/php8.4" {
+		t.Fatalf("cronPHPBin(\"\") = %q, want /usr/bin/php8.4", bin)
+	}
+
+	// 2. siteManager(inv) wires PHP, PHPService, and Labels from env.json.
+	inv, err := f.s.loadPHPInventory()
+	if err != nil {
+		t.Fatalf("loadPHPInventory: %v", err)
+	}
+	mgr := f.s.siteManager(inv)
+	if len(mgr.Env.PHP) != 2 || mgr.Env.PHP[0].Ver != "8.4" {
+		t.Fatalf("siteManager Env.PHP = %+v, want 8.4 first", mgr.Env.PHP)
+	}
+	if got := mgr.Isolation.PHPService("8.4"); got != php84.FPMService {
+		t.Fatalf("Isolation.PHPService(8.4) = %q, want %q", got, php84.FPMService)
+	}
+	if got := mgr.Distro.PHPPoolFile("8.4"); got != filepath.Join(php84.PoolDir, "www.conf") {
+		t.Fatalf("Distro.PHPPoolFile(8.4) = %q, want %q", got, filepath.Join(php84.PoolDir, "www.conf"))
+	}
+
+	// 3. writePoolStep / EnsureOPcache works for the newly added PHP version.
+	ctx := context.Background()
+	wantCode(t, do(f.s, rpc.ActionSiteCreate, rpc.SiteCreateArgs{Domain: "example.com"}), "")
+	p, step, err := f.s.writePoolStep(ctx, inv, rpc.PoolArgs{
+		Domain: "example.com", PHP: "8.4", PM: "dynamic", MaxChildren: 5,
+	})
+	if err != nil {
+		t.Fatalf("writePoolStep(8.4): %v", err)
+	}
+	if p == nil || p.Ver != "8.4" {
+		t.Fatalf("writePoolStep returned %+v, want 8.4", p)
+	}
+	if _, _, err := step(); err != nil {
+		t.Fatalf("pool step: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(php84.IniDir, "99-meow-isolation.ini")); err != nil {
+		t.Fatalf("EnsureOPcache did not write ini for 8.4: %v", err)
+	}
+	if !slices.ContainsFunc(f.runner.calls, func(c call) bool {
+		return len(c) == 2 && c[0] == php84.FPMBin && c[1] == "-t"
+	}) {
+		t.Fatalf("EnsureOPcache did not test %s; calls = %v", php84.FPMBin, f.runner.calls)
+	}
+	if !slices.ContainsFunc(f.runner.calls, func(c call) bool {
+		return len(c) == 3 && c[0] == "systemctl" && c[1] == "restart" && c[2] == php84.FPMService
+	}) {
+		t.Fatalf("EnsureOPcache did not restart %s; calls = %v", php84.FPMService, f.runner.calls)
 	}
 }

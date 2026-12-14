@@ -30,7 +30,11 @@ func TestCLIAndPanelRenderTheSameServingConfiguration(t *testing.T) {
 	} {
 		t.Run(c.typ, func(t *testing.T) {
 			f := newIsoFixture(t, true)
-			mgr := f.s.siteManager(f.s.cfg.PHP)
+			inv, err := f.s.loadPHPInventory()
+			if err != nil {
+				t.Fatal(err)
+			}
+			mgr := f.s.siteManager(inv)
 			// Both adapters include meow's PHP snippet when it exists.
 			mgr.PHPCfg = php.Cfg{Layout: mgr.Layout}
 			if err := os.MkdirAll(filepath.Dir(mgr.PHPCfg.Snippet()), 0o755); err != nil {

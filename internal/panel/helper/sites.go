@@ -217,22 +217,23 @@ func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error
 	if err != nil {
 		return nil, err
 	}
-	p, step, err := s.writePoolStep(ctx, a)
+	inv, err := s.loadPHPInventory()
+	if err != nil {
+		return nil, err
+	}
+	p, step, err := s.writePoolStep(ctx, inv, a)
 	if err != nil {
 		return nil, err
 	}
 	change := site.ServingChange{Pool: site.ServingPoolChange{Version: p.Ver, Edit: step}}
-	return struct{}{}, (helperTxn{s: s, php: p}).transactServing(ctx, change)
+	return struct{}{}, (helperTxn{s: s, php: inv}).transactServing(ctx, change)
 }
 
-func (s *Server) writePoolStep(ctx context.Context, a rpc.PoolArgs) (*state.PHP, txn.Step, error) {
+func (s *Server) writePoolStep(ctx context.Context, inv phpInventory, a rpc.PoolArgs) (*state.PHP, txn.Step, error) {
 	if err := checkPool(a); err != nil {
 		return nil, nil, err
 	}
-	p, err := s.phpInfo(a.PHP)
-	if err != nil {
-		return nil, nil, err
-	}
+	p := inv.info(a.PHP)
 	if p == nil {
 		return nil, nil, errf(rpc.CodeInvalidArgs, "php version not installed")
 	}
@@ -240,7 +241,7 @@ func (s *Server) writePoolStep(ctx context.Context, a rpc.PoolArgs) (*state.PHP,
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := s.isolationHost().EnsureOPcache(ctx, p.Ver); err != nil {
+	if err := s.isolationHost(inv).EnsureOPcache(ctx, p.Ver); err != nil {
 		if he, ok := busyError(err); ok {
 			return nil, nil, he
 		}
@@ -258,15 +259,16 @@ func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.phpInfo(a.PHP)
+	inv, err := s.loadPHPInventory()
 	if err != nil {
 		return nil, err
 	}
+	p := inv.info(a.PHP)
 	if !rpc.ValidDomain(a.Domain) || p == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "invalid domain or php version")
 	}
 	change := site.ServingChange{RetiredPool: site.ServingPoolChange{Version: p.Ver, Edit: s.remove(p.PoolDir, site.PoolName(a.Domain))}}
-	return struct{}{}, (helperTxn{s: s, php: p}).transactServing(ctx, change)
+	return struct{}{}, (helperTxn{s: s, php: inv}).transactServing(ctx, change)
 }
 
 func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -274,10 +276,11 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.phpInfo(a.PHP)
+	inv, err := s.loadPHPInventory()
 	if err != nil {
 		return nil, err
 	}
+	p := inv.info(a.PHP)
 	if p == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "php version not installed")
 	}
@@ -292,7 +295,7 @@ func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error)
 		}
 		st = s.put(p.IniDir, IniFile, conf, 0o644, -1)
 	}
-	return struct{}{}, (helperTxn{s: s, php: p}).transact(ctx, []txn.Step{st}, "php-fpm:"+p.Ver)
+	return struct{}{}, (helperTxn{s: s, php: inv}).transact(ctx, []txn.Step{st}, "php-fpm:"+p.Ver)
 }
 
 // prepareDocRoot creates the requested directories within public_html. On

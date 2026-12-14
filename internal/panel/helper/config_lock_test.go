@@ -97,7 +97,11 @@ func TestPanelReloadsAndTestsWaitForTheConfigLock(t *testing.T) {
 
 func TestPanelTransactionsTakeTheConfigLock(t *testing.T) {
 	f := newSiteFix(t)
-	if !f.s.txn().Locking() || !f.s.isolationHost().Txn.Locking() || !f.s.siteManager(f.s.cfg.PHP).Txn.Locking() {
+	inv, err := f.s.loadPHPInventory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.s.txn().Locking() || !f.s.isolationHost(inv).Txn.Locking() || !f.s.siteManager(inv).Txn.Locking() {
 		t.Fatal("helper transactions do not take the config lock")
 	}
 

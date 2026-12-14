@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"meow/internal/core/stack/site"
-	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/txn"
 	"meow/internal/panel/helper/rpc"
@@ -17,8 +16,7 @@ import (
 
 type helperTxn struct {
 	s                *Server
-	php              *state.PHP
-	sitePHP          map[string]*state.PHP
+	php              phpInventory
 	afterNginxReload func(context.Context) error
 }
 
@@ -36,33 +34,11 @@ func (h helperTxn) NginxFixLabels(ctx context.Context) error {
 }
 
 func (h helperTxn) PHPFPMBin(ver string) string {
-	if p := h.sitePHP[ver]; p != nil {
-		return p.FPMBin
-	}
-	if h.php != nil && h.php.Ver == ver {
-		return h.php.FPMBin
-	}
-	for _, p := range h.s.cfg.PHP {
-		if p.Ver == ver {
-			return p.FPMBin
-		}
-	}
-	return "php-fpm" + ver
+	return h.php.bin(ver)
 }
 
 func (h helperTxn) PHPFPMService(ver string) string {
-	if p := h.sitePHP[ver]; p != nil {
-		return p.FPMService
-	}
-	if h.php != nil && h.php.Ver == ver {
-		return h.php.FPMService
-	}
-	for _, p := range h.s.cfg.PHP {
-		if p.Ver == ver {
-			return p.FPMService
-		}
-	}
-	return "php" + ver + "-fpm"
+	return h.php.service(ver)
 }
 
 func (h *helperTxn) Reload(ctx context.Context, svc string) error {

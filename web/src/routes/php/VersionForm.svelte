@@ -1,16 +1,14 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import { defaults, setError, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { ChevronRight, Plus, Save, Search, Star, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import IniFields from '#lib/components/IniFields.svelte';
 	import Modal from '#lib/components/Modal.svelte';
-	import { ApiError } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import { createJobPoller } from '#lib/jobs.svelte.js';
+	import { createJobAction } from '#lib/jobs.svelte.js';
 	import { toast } from '#lib/toast.js';
 	import { countLabel, iniDirty } from '#lib/php-ini.js';
 	import { iniFromApi, iniSchema, iniToApi } from '#lib/schemas/php.js';
@@ -34,23 +32,19 @@
 	} = $props();
 	// svelte-ignore state_referenced_locally
 	let expanded = $state(version.default);
-	let formError = $state('');
 	let saved = $state(false);
 	let current = $derived(version.current_ini);
 
 	let catalog = $state<PhpPackageCatalog>();
 	let extensions = $state<string[]>();
 	let inventoryError = $state('');
-	let extError = $state('');
 	let extFilter = $state('');
 	let extView = $state('available');
-	let extBusy = $state(false);
 	let inventoryLoading = $state(false);
 	let requested = false;
 	let extToRemove = $state<PhpPackage | null>(null);
 
-	const extPoller = createJobPoller();
-	const extJobState = $derived(extPoller.job?.state ?? (extPoller.running ? 'running' : null));
+	const extJob = createJobAction();
 	const query = $derived(extFilter.trim().toLowerCase());
 	const installedNames = $derived(new Set(catalog?.installed.map((pkg) => pkg.name)));
 	const tabs = $derived([
@@ -91,44 +85,19 @@
 		}
 	});
 
-	async function pollExtJob(jobId: string) {
-		const result = await extPoller.start(jobId, { intervalMs: 800 });
-		if (result.kind === 'cancelled') return result.kind;
-
-		await loadExtensions();
-		switch (result.kind) {
-			case 'failed':
-			case 'timeout':
-				extError = `Job ${STATE_LABEL[result.kind].toLowerCase()}`;
-				break;
-			case 'gone':
-				extError = 'Job no longer exists';
-				break;
-			case 'error':
-				extError = result.message;
-				break;
-		}
-		return result.kind;
-	}
-
 	async function changePackage(pkg: PhpPackage, remove = false) {
-		if (extBusy) return;
-		extBusy = true;
-		extError = '';
-		try {
-			const run = remove ? removePhpPackage : installPhpPackage;
-			const res = await run(version.version, pkg.name);
-			extToRemove = null;
-			const outcome = await pollExtJob(res.job);
-			if (outcome === 'cancelled') return;
-			if (outcome === 'ok') toast.success(`${remove ? 'Removed' : 'Installed'} ${pkg.name}`);
-			else toast.error(extError || `Could not ${remove ? 'remove' : 'install'} ${pkg.name}`);
-		} catch (e) {
-			extError = requestError(e);
-			toast.error(extError);
-		} finally {
-			extBusy = false;
-		}
+		if (extJob.busy) return;
+		await extJob.run({
+			pollOptions: { intervalMs: 800 },
+			start: () => (remove ? removePhpPackage : installPhpPackage)(version.version, pkg.name),
+			onStarted: () => {
+				extToRemove = null;
+			},
+			refresh: loadExtensions,
+			invalidate: 'always',
+			onSuccess: () => toast.success(`${remove ? 'Removed' : 'Installed'} ${pkg.name}`),
+			onError: (msg) => toast.error(msg || `Could not ${remove ? 'remove' : 'install'} ${pkg.name}`)
+		});
 	}
 
 	// svelte-ignore state_referenced_locally
@@ -136,38 +105,31 @@
 	// svelte-ignore state_referenced_locally
 	let baseline = $state(iniFromApi(version.ini, Object.keys(limits)));
 	// svelte-ignore state_referenced_locally
-	const { form, errors, enhance, submitting } = superForm(defaults(iniFromApi(version.ini, Object.keys(limits)), zod4(schema)), {
+	const pf = panelForm(schema, {
 		id: `php-${version.version}`,
-		SPA: true,
-		dataType: 'json',
-		validators: zod4Client(schema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
+		initial: iniFromApi(version.ini, Object.keys(limits)),
+		rename: (f) => f.replace(/^ini\./, ''),
+		invalidate: 'never',
+		beforeSubmit() {
 			saved = false;
-			if (!form.valid) return;
-			try {
-				await updatePhpIni(version.version, { ini: iniToApi(form.data) });
-			} catch (e) {
-				if (!(e instanceof ApiError)) throw e;
-				if (e.fields.length) for (const f of e.fields) setError(form, f.field.replace(/^ini\./, '') as never, f.message);
-				else formError = e.message;
-				return;
-			}
+		},
+		submit: (d) => updatePhpIni(version.version, { ini: iniToApi(d) }),
+		async onSuccess(_r, f) {
 			try {
 				current = (await getPhpInfo()).versions.find((v) => v.version === version.version)?.current_ini;
 			} catch {
 				current = undefined;
 			}
-			baseline = { ...form.data };
+			baseline = { ...f.data };
 			saved = true;
-			toast.success(`Saved PHP ${version.version} settings`);
-		}
+		},
+		toast: `Saved PHP ${version.version} settings`
 	});
+	const { form, errors, enhance, submitting } = pf;
 	const dirty = $derived(iniDirty($form, baseline));
 	function discard() {
 		$form = { ...baseline };
-		formError = '';
+		pf.clearError();
 	}
 </script>
 
@@ -187,7 +149,7 @@
 					<span class="size-1.5 {version.active === false ? 'bg-muted-foreground/50' : 'bg-ok'}" aria-hidden="true"></span>
 					{version.active === false ? 'Inactive' : 'Active'}
 				</span>
-				{#if extBusy && !expanded}<span class="text-xs font-normal text-muted-foreground">Extension job running…</span>{/if}
+				{#if extJob.busy && !expanded}<span class="text-xs font-normal text-muted-foreground">Extension job running…</span>{/if}
 			</button>
 		</h2>
 		<div class="flex items-center gap-2">
@@ -205,10 +167,10 @@
 				<div class="grid content-start gap-4 p-4">
 					<div>
 						<h3 class="text-sm font-semibold">PHP settings</h3>
-						<p class="mt-1 text-xs text-muted-foreground">Leave a field blank to use its default. The placeholder shows the value in effect now.</p>
+						<p class="mt-1 text-xs text-muted-foreground">Leave a field blank to use the default. Each card shows the live PHP value in effect now.</p>
 					</div>
 					<IniFields {current} bind:ini={$form} errors={$errors as never} {limits} prefix="php{version.version}" />
-					{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+					{#if pf.error}<Alert.Root variant="destructive">{pf.error}</Alert.Root>{/if}
 					{#if saved && !dirty}<p role="status" class="text-xs text-ok">Saved</p>{/if}
 				</div>
 				{#if dirty}
@@ -229,17 +191,17 @@
 					</Alert.Root>
 				{/if}
 
-				{#if extError}<Alert.Root variant="destructive">{extError}</Alert.Root>{/if}
-				{#if extJobState !== null}
+				{#if extJob.error}<Alert.Root variant="destructive">{extJob.error}</Alert.Root>{/if}
+				{#if extJob.state !== null}
 					<div class="border bg-background p-2.5 text-xs">
 						<div class="mb-1 flex items-center justify-between text-muted-foreground">
 							<span>Extension job</span>
-							<span class={extJobState === 'ok' ? 'text-ok' : extJobState === 'failed' || extJobState === 'timeout' ? 'text-destructive' : ''}>{STATE_LABEL[extJobState]}</span>
+							<span class={extJob.state === 'ok' ? 'text-ok' : extJob.state === 'failed' || extJob.state === 'timeout' ? 'text-destructive' : ''}>{STATE_LABEL[extJob.state]}</span>
 						</div>
-						{#if extPoller.output}
-							<details open={extJobState !== 'ok'}>
+						{#if extJob.output}
+							<details open={extJob.state !== 'ok'}>
 								<summary class="cursor-pointer text-muted-foreground">Job output</summary>
-								<pre class="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">{extPoller.output}</pre>
+								<pre class="mt-2 max-h-36 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">{extJob.output}</pre>
 							</details>
 						{/if}
 					</div>
@@ -274,9 +236,9 @@
 										<span class="shrink-0 text-xs text-muted-foreground tabular-nums">{pkg.version}</span>
 										<div class="flex w-24 shrink-0 justify-end">
 											{#if extView === 'available'}
-												<Button variant="outline" size="sm" disabled={extBusy} aria-label="Install {pkg.name}" onclick={() => changePackage(pkg)}><Plus />Install</Button>
+												<Button variant="outline" size="sm" disabled={extJob.busy} aria-label="Install {pkg.name}" onclick={() => changePackage(pkg)}><Plus />Install</Button>
 											{:else if pkg.removable}
-												<Button variant="outline" size="sm" disabled={extBusy} aria-label="Remove {pkg.name}" onclick={() => (extToRemove = pkg)}>Remove</Button>
+												<Button variant="outline" size="sm" disabled={extJob.busy} aria-label="Remove {pkg.name}" onclick={() => (extToRemove = pkg)}>Remove</Button>
 											{:else}
 												<span class="text-xs text-muted-foreground">Protected</span>
 											{/if}
@@ -293,14 +255,14 @@
 	</div>
 </section>
 
-<Modal bind:open={() => extToRemove !== null, (v) => { if (!v && !extBusy) extToRemove = null; }} title="Remove package">
+<Modal bind:open={() => extToRemove !== null, (v) => { if (!v && !extJob.busy) extToRemove = null; }} title="Remove package">
 	<div class="grid gap-4">
 		<p class="text-sm">Remove <strong>{extToRemove?.name}</strong> from <strong>PHP {version.version}</strong>?</p>
 		{#if extToRemove?.modules?.length}<p class="text-sm text-muted-foreground">This package supplies {extToRemove.modules.join(', ')}.</p>{/if}
 		<div class="flex justify-end gap-2">
-			<Button variant="outline" disabled={extBusy} onclick={() => (extToRemove = null)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
-			<Button disabled={extBusy} onclick={() => extToRemove && changePackage(extToRemove, true)} class="bg-destructive text-[11px] tracking-[0.14em] text-background uppercase hover:bg-destructive/80">
-				<Trash2 />{extBusy ? 'Removing…' : 'Remove package'}
+			<Button variant="outline" disabled={extJob.busy} onclick={() => (extToRemove = null)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
+			<Button disabled={extJob.busy} onclick={() => extToRemove && changePackage(extToRemove, true)} class="bg-destructive text-[11px] tracking-[0.14em] text-background uppercase hover:bg-destructive/80">
+				<Trash2 />{extJob.busy ? 'Removing…' : 'Remove package'}
 			</Button>
 		</div>
 	</div>

@@ -1,39 +1,27 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { invalidateAll } from '$app/navigation';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
 	import Panel from '#lib/components/Panel.svelte';
-	import { formError as mapFormError } from '#lib/errors.js';
 	import { settingsSchema } from '#lib/schemas/monitoring.js';
 	import { updateMonitoringSettings, type MonitorSettings } from '#lib/api/monitoring.js';
 
 	let { settings }: { settings: MonitorSettings } = $props();
 	let saved = $state(false);
-	let formError = $state('');
 	// Initial values only; a save re-reads the page data.
 	// svelte-ignore state_referenced_locally
-	const sf = superForm(defaults(settings, zod4(settingsSchema)), {
-		SPA: true,
-		validators: zod4Client(settingsSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
+	const sf = panelForm(settingsSchema, {
+		initial: settings,
+		beforeSubmit() {
 			saved = false;
-			if (!form.valid) return;
-			try {
-				await updateMonitoringSettings(form.data);
-			} catch (e) {
-				formError = mapFormError(form, e);
-				return;
-			}
+		},
+		submit: (d) => updateMonitoringSettings(d),
+		onSuccess() {
 			saved = true;
-			await invalidateAll();
 		}
 	});
 	const { form, errors, enhance, submitting } = sf;
@@ -60,7 +48,7 @@
 			</Field>
 		</div>
 		<p class="text-xs text-muted-foreground">Site probes are switched on per site under Sites, General.</p>
-		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+		{#if sf.error}<Alert.Root variant="destructive">{sf.error}</Alert.Root>{/if}
 		<div class="flex items-center gap-3">
 			<Button type="submit" disabled={$submitting} class="text-xs"><Save />{$submitting ? 'Saving…' : 'Save settings'}</Button>
 			{#if saved}<span role="status" class="text-xs text-ok">Saved.</span>{/if}

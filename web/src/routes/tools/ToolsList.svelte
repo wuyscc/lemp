@@ -1,6 +1,8 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { Play } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -9,7 +11,7 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import ToolRunDialog from '#lib/components/ToolRunDialog.svelte';
-	import { duration, GROUPS, jobSubject, toolLabel, type Tool } from '#lib/api/tools.js';
+	import { duration, GROUPS, jobSubject, toolLabel, type Tool, type ToolJob } from '#lib/api/tools.js';
 
 	import type { PageData } from './$types';
 
@@ -60,30 +62,23 @@
 		{#if data.jobs.length === 0}
 			<p class="text-sm text-muted-foreground">{data.error ? 'Jobs cannot be listed while the helper is unavailable.' : 'No jobs since the helper started. Jobs are kept in memory only.'}</p>
 		{:else}
-			<div class="overflow-x-auto border">
-				<Table.Root>
-					<Table.Header>
-						<Table.Row>
-							<Table.Head>Tool</Table.Head>
-							<Table.Head>Domain</Table.Head>
-							<Table.Head>State</Table.Head>
-							<Table.Head>Started</Table.Head>
-							<Table.Head>Duration</Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						{#each data.jobs as j (j.id)}
-							<Table.Row>
-								<Table.Cell><a href="/tools/jobs/{j.id}" class="font-medium text-primary underline-offset-4 hover:underline">{toolLabel(data.tools, j.tool)}</a></Table.Cell>
-								<Table.Cell class="text-muted-foreground">{jobSubject(j.tool, j.domain) ?? ''}</Table.Cell>
-								<Table.Cell><JobStateBadge state={j.state} /></Table.Cell>
-								<Table.Cell class="whitespace-nowrap text-muted-foreground"><time datetime={j.started_at}>{new Date(j.started_at).toLocaleString()}</time></Table.Cell>
-								<Table.Cell class="whitespace-nowrap text-muted-foreground">{duration(j.started_at, j.finished_at)}</Table.Cell>
-							</Table.Row>
-						{/each}
-					</Table.Body>
-				</Table.Root>
-			</div>
+			{#snippet jobToolCell(j: ToolJob)}
+				<a href="/tools/jobs/{j.id}" class="font-medium text-primary underline-offset-4 hover:underline">{toolLabel(data.tools, j.tool)}</a>
+			{/snippet}
+			{#snippet jobStateCell(j: ToolJob)}
+				<JobStateBadge state={j.state} />
+			{/snippet}
+			{#snippet jobStartedCell(j: ToolJob)}
+				<time datetime={j.started_at}>{new Date(j.started_at).toLocaleString()}</time>
+			{/snippet}
+			{@const jobColumns: ColumnDef<ToolJob, unknown>[] = [
+				{ id: 'tool', header: 'Tool', cell: ({ row }) => renderSnippet(jobToolCell, row.original) },
+				{ id: 'domain', header: 'Domain', meta: { cellClass: 'text-muted-foreground' }, accessorFn: (row) => jobSubject(row.tool, row.domain) ?? '' },
+				{ id: 'state', header: 'State', cell: ({ row }) => renderSnippet(jobStateCell, row.original) },
+				{ id: 'started', header: 'Started', meta: { cellClass: 'whitespace-nowrap text-muted-foreground' }, cell: ({ row }) => renderSnippet(jobStartedCell, row.original) },
+				{ id: 'duration', header: 'Duration', meta: { cellClass: 'whitespace-nowrap text-muted-foreground' }, accessorFn: (row) => duration(row.started_at, row.finished_at) }
+			]}
+			<DataTable data={data.jobs} columns={jobColumns} responsive={false} getRowId={(j) => j.id} class="overflow-x-auto" />
 		{/if}
 	</Panel>
 </div>

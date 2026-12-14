@@ -55,9 +55,24 @@ export type ReleaseStatus = {
 	server_time: string;
 };
 
+export type ReleaseNotes = {
+	version: string;
+	release_url?: string;
+	notes: string;
+	notes_unavailable?: boolean;
+};
+
+export type SelfUpdateStart = {
+	unit: string;
+	from_version: string;
+	target_version: string;
+};
+
 export const getReleaseStatus = () => api<ReleaseStatus>('GET', 'system/version');
 export const checkRelease = (mode: 'if_due' | 'force') =>
 	api<ReleaseStatus>('POST', 'system/version/check', { mode });
+export const getReleaseNotes = () => api<ReleaseNotes>('GET', 'system/version/notes');
+export const startSelfUpdate = () => api<SelfUpdateStart>('POST', 'system/version/update');
 
 export type PackageStatus = {
 	checked_at?: string;

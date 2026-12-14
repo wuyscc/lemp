@@ -24,35 +24,35 @@ function bindLabel(bind: string): string {
 export function firewallNote(ra: RemoteAccess): string {
 	const p = port(ra);
 	const fw = ra.firewall;
-	if (!fw) return `Could not check the firewall. Make sure port ${p} is only open to the hosts that need it.`;
+	if (!fw) return `Could not inspect the firewall. Verify port ${p} is only reachable from trusted hosts.`;
 	if (!fw.active)
-		return `No active ufw or firewalld was found, so port ${p} may be reachable from the internet. Rules set directly in nftables or iptables, or a cloud provider's firewall, can still block it: check them.`;
+		return `No active ufw or firewalld detected. Verify nftables, iptables, or your cloud firewall blocks port ${p} from the public internet.`;
 	const name = fw.backend ?? 'The firewall';
-	if (fw.port_rule) return `${name} has a rule for port ${p} (or the mysql service). Check that it only allows the hosts that need it.`;
-	return `${name} is active and shows no rule for port ${p}, so other hosts are probably blocked until you allow them.`;
+	if (fw.port_rule) return `${name} allows port ${p} (or the mysql service). Verify it is restricted to trusted hosts.`;
+	return `${name} is active with no rule for port ${p}, so external hosts are blocked unless allowed.`;
 }
 
 /** Turns the GET /db-server remote_access state into what the page shows. */
 export function remoteAccessView(ra: RemoteAccess): RemoteAccessView {
 	const notes: string[] = [];
 	if (ra.setting === 'custom') {
-		notes.push(`${ra.file} was edited by hand, so the panel leaves it alone. Change it on the server.`);
+		notes.push(`${ra.file} was edited by hand, so the panel leaves it alone.`);
 	}
 	if (!ra.server_reachable) {
 		return {
 			tone: 'unknown',
-			status: 'Could not ask the database server which addresses it listens on. Is it running?',
+			status: 'Could not query the database server for its listening address. Check that it is running.',
 			notes,
 			restrict: ra.enabled
 		};
 	}
 	if (ra.x_plugin && ra.listening_public) {
-		notes.push(`MySQL's X Protocol also listens on port ${ra.x_port || 33060}. Restricting turns it off.`);
+		notes.push(`MySQL X Protocol is also exposed on port ${ra.x_port || 33060}; restricting disables it.`);
 	}
 	if (!ra.listening_public) {
 		return {
 			tone: 'ok',
-			status: `Local only: the database server accepts connections from this server only (${ra.bind_address || '127.0.0.1'}, port ${port(ra)}).`,
+			status: `Local only: listening on ${ra.bind_address || '127.0.0.1'}, port ${port(ra)}.`,
 			notes,
 			restrict: false
 		};
@@ -60,11 +60,11 @@ export function remoteAccessView(ra: RemoteAccess): RemoteAccessView {
 	notes.push(firewallNote(ra));
 	const where = `${bindLabel(ra.bind_address)}, port ${port(ra)}`;
 	if (ra.enabled) {
-		return { tone: 'warn', status: `Remote access is on: the database server accepts connections from other hosts (${where}).`, notes, restrict: true };
+		return { tone: 'warn', status: `Remote access is on: listening on ${where}.`, notes, restrict: true };
 	}
 	return {
 		tone: 'warn',
-		status: `The database server accepts connections from other hosts (${where}), but the panel never turned Remote access on. Its default settings expose it.`,
+		status: `Listening on ${where} via database defaults, even though remote access is off here.`,
 		notes,
 		restrict: ra.setting !== 'custom'
 	};
@@ -73,11 +73,11 @@ export function remoteAccessView(ra: RemoteAccess): RemoteAccessView {
 /** The card's description, true for the state the server is in. */
 export function remoteAccessIntro(ra: RemoteAccess): string {
 	const p = port(ra);
-	const restart = 'Changing it restarts the database server, so sites lose their database connection for a few seconds.';
-	if (ra.enabled) return `Apps on other servers may connect to this database server on port ${p}. Turn it off to accept connections from this server only (127.0.0.1), which is all sites on this server need. ${restart}`;
+	const restart = 'Changing this restarts the database server briefly.';
+	if (ra.enabled) return `External apps can connect on port ${p}. Turn off to bind 127.0.0.1 only (sufficient for all sites on this server). ${restart}`;
 	if (ra.server_reachable && ra.listening_public)
-		return `Remote access is off in the panel, but the database server's own settings make it listen beyond this server on port ${p}. Restricting it makes it listen on 127.0.0.1 only, which is all sites on this server need. ${restart}`;
-	return `Off: the database server listens on 127.0.0.1 only, which is all sites on this server need. Turn it on to let apps on other servers connect on port ${p}. ${restart}`;
+		return `The database server's own defaults expose port ${p} beyond localhost. Restrict it to 127.0.0.1 (sufficient for all sites on this server). ${restart}`;
+	return `Bound to 127.0.0.1 only, which is all local sites need. Turn on to allow external apps on port ${p}. ${restart}`;
 }
 
 const localHosts = new Set(['localhost', '127.0.0.1', '::1']);

@@ -14,16 +14,15 @@
 	import { installPhpVersion, listLegacyPhpVersions, removePhpVersion, setDefaultPhpVersion, type LegacyPhpVersion } from '#lib/api/php.js';
 	import { STATE_LABEL } from '#lib/api/tools.js';
 	import { requestError } from '#lib/errors.js';
-	import { createJobPoller, type JobPollResult } from '#lib/jobs.svelte.js';
+	import { createJobAction } from '#lib/jobs.svelte.js';
 	import { toast } from '#lib/toast.js';
 
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData & NonNullable<Awaited<PageData['request']>['value']> } = $props();
 	let selectedVer = $state('');
-	let busy = $state(false);
-	let actionError = $state('');
-	let jobLabel = $state('');
+	let defaultBusy = $state(false);
+	let defaultError = $state('');
 	let toRemove = $state<string | null>(null);
 	let removeError = $state('');
 	let forceTarget = $state<string | null>(null);
@@ -36,39 +35,15 @@
 	let legacyError = $state('');
 	let legacyLoad = 0;
 
-	const poller = createJobPoller();
-	const jobState = $derived(poller.job?.state ?? (poller.running ? 'running' : null));
+	const job = createJobAction();
+	const busy = $derived(defaultBusy || job.busy);
+	const actionError = $derived(job.error || defaultError);
 
 	$effect(() => {
 		const avail = data.available_versions ?? [];
 		if (avail.length > 0 && !avail.includes(selectedVer)) selectedVer = avail[0];
 		else if (avail.length === 0) selectedVer = '';
 	});
-
-	async function pollJob(jobId: string, label: string): Promise<JobPollResult> {
-		jobLabel = label;
-		const result = await poller.start(jobId);
-		switch (result.kind) {
-			case 'ok':
-				try {
-					await invalidateAll();
-				} catch (e) {
-					actionError = `Could not refresh PHP versions. ${requestError(e)}`;
-				}
-				break;
-			case 'failed':
-			case 'timeout':
-				actionError = `${label} ${STATE_LABEL[result.kind].toLowerCase()}`;
-				break;
-			case 'gone':
-				actionError = 'Job no longer exists';
-				break;
-			case 'error':
-				actionError = result.message;
-				break;
-		}
-		return result;
-	}
 
 	async function loadLegacyVersions() {
 		const request = ++legacyLoad;
@@ -101,21 +76,18 @@
 			if (!legacyAcknowledged || !legacyVersions.some((v) => v.version === ver)) return;
 			closeLegacyPicker();
 		}
-		busy = true;
-		actionError = '';
+		defaultError = '';
 		forceTarget = null;
-		try {
-			const res = await installPhpVersion(ver, allowEol);
-			const result = await pollJob(res.job, `Install PHP ${ver}`);
-			if (result.kind === 'cancelled') return;
-			if (result.kind === 'ok') toast.success(`PHP ${ver} installed`);
-			else toast.error(actionError || `Failed to install PHP ${ver}`);
-		} catch (e) {
-			actionError = requestError(e);
-			toast.error(actionError);
-		} finally {
-			busy = false;
-		}
+		await job.run({
+			label: `Install PHP ${ver}`,
+			start: () => installPhpVersion(ver, allowEol),
+			refresh: invalidateAll,
+			refreshErrorPrefix: 'Could not refresh PHP versions. ',
+			onSuccess: () => toast.success(`PHP ${ver} installed`),
+			onError: (msg, ctx) => {
+				if (ctx.phase !== 'refresh') toast.error(msg || `Failed to install PHP ${ver}`);
+			}
+		});
 	}
 
 	function promptRemove(ver: string) {
@@ -126,45 +98,48 @@
 
 	async function handleRemove(ver: string, force = false) {
 		if (busy) return;
-		busy = true;
-		actionError = '';
+		defaultError = '';
 		removeError = '';
 		if (force) forceTarget = null;
-		try {
-			const res = await removePhpVersion(ver, force);
-			toRemove = null;
-			const result = await pollJob(res.job, `Remove PHP ${ver}`);
-			if (result.kind === 'cancelled') return;
-			if (result.kind === 'ok') {
-				toast.success(`PHP ${ver} removed`);
-			} else {
-				if (!force && result.kind === 'failed' && result.status.error_code === 'php_in_use') forceTarget = ver;
-				toast.error(actionError || `Failed to remove PHP ${ver}`);
+		await job.run({
+			label: `Remove PHP ${ver}`,
+			start: () => removePhpVersion(ver, force),
+			onStarted: () => {
+				toRemove = null;
+			},
+			refresh: invalidateAll,
+			refreshErrorPrefix: 'Could not refresh PHP versions. ',
+			recordError: (ctx) => !(ctx.phase === 'start' && toRemove !== null),
+			onSuccess: () => toast.success(`PHP ${ver} removed`),
+			onError: (msg, ctx) => {
+				if (ctx.phase === 'start' && toRemove !== null) {
+					removeError = msg;
+					toast.error(msg);
+					return;
+				}
+				if (ctx.phase === 'poll' && !force && ctx.result.kind === 'failed' && ctx.result.status.error_code === 'php_in_use') {
+					forceTarget = ver;
+				}
+				if (ctx.phase !== 'refresh') toast.error(msg || `Failed to remove PHP ${ver}`);
 			}
-		} catch (e) {
-			const msg = requestError(e);
-			if (toRemove !== null) removeError = msg;
-			else actionError = msg;
-			toast.error(msg);
-		} finally {
-			busy = false;
-		}
+		});
 	}
 
 	async function handleDefault(ver: string) {
 		if (busy) return;
-		busy = true;
-		actionError = '';
+		defaultBusy = true;
+		defaultError = '';
+		job.clearError();
 		forceTarget = null;
 		try {
 			await setDefaultPhpVersion(ver);
 			await invalidateAll();
 			toast.success(`PHP ${ver} set as default`);
 		} catch (e) {
-			actionError = requestError(e);
-			toast.error(actionError);
+			defaultError = requestError(e);
+			toast.error(defaultError);
 		} finally {
-			busy = false;
+			defaultBusy = false;
 		}
 	}
 </script>
@@ -206,16 +181,16 @@
 	</Alert.Root>
 {/if}
 
-{#if jobState !== null}
+{#if job.state !== null}
 	<div class="mb-4 border bg-card p-3 text-xs">
 		<div class="mb-1.5 flex items-center justify-between text-[10px] tracking-[0.14em] text-muted-foreground uppercase">
-			<span>{jobLabel}</span>
-			<span class={jobState === 'ok' ? 'text-ok' : jobState === 'failed' || jobState === 'timeout' ? 'text-destructive' : ''}>{STATE_LABEL[jobState]}</span>
+			<span>{job.label}</span>
+			<span class={job.state === 'ok' ? 'text-ok' : job.state === 'failed' || job.state === 'timeout' ? 'text-destructive' : ''}>{STATE_LABEL[job.state]}</span>
 		</div>
-		{#if poller.output}
-			<details open={jobState !== 'ok'}>
+		{#if job.output}
+			<details open={job.state !== 'ok'}>
 				<summary class="cursor-pointer text-muted-foreground">Job output</summary>
-				<pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">{poller.output}</pre>
+				<pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px] text-muted-foreground">{job.output}</pre>
 			</details>
 		{/if}
 	</div>

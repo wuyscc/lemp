@@ -1,9 +1,10 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { untrack } from 'svelte';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { invalidate } from '$app/navigation';
 	import { Ban, CircleCheck, KeyRound, Plus, Trash2, UserRound } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -16,7 +17,7 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PasswordFields from '#lib/components/PasswordFields.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
-	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import { requestError } from '#lib/errors.js';
 	import { stamp } from '#lib/api/backups.js';
 	import { toast } from '#lib/toast.js';
 	import type { Role, User } from '#lib/api/auth.js';
@@ -37,7 +38,7 @@
 		PANEL_PASSWORD_MIN,
 		resetPanelPasswordSchema
 	} from '#lib/schemas/users.js';
-	import { btn, td } from '#lib/table-classes.js';
+	import { btn } from '#lib/table-classes.js';
 
 	let { users, me }: { users: ManagedUser[]; me: User | null } = $props();
 
@@ -49,30 +50,16 @@
 
 	// --- create ---
 	let createOpen = $state(false);
-	let createError = $state('');
 	const createInitial = { username: '', role: 'operator' as Role, generate: true, password: '' };
-	const create = superForm(defaults(createInitial, zod4(createPanelUserSchema)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(createPanelUserSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			createError = '';
-			if (!form.valid) return;
-			const d = form.data;
-			let u: ManagedUser & { password?: string };
-			try {
-				u = await createUser({ username: d.username, role: d.role, ...(d.generate ? {} : { password: d.password }) });
-			} catch (e) {
-				createError = mapFormError(form, e);
-				return;
-			}
+	const create = panelForm(createPanelUserSchema, {
+		initial: createInitial,
+		refresh,
+		submit: (d) => createUser({ username: d.username, role: d.role, ...(d.generate ? {} : { password: d.password }) }),
+		onSuccess(u) {
 			create.form.update((f) => ({ ...f, password: '' }), { taint: false });
 			if (u.password) secret = { user: u.username, password: u.password };
 			else toast.success(`Added ${u.username}`);
 			createOpen = false;
-			await refresh();
 		}
 	});
 	const { form: cf, errors: ce, enhance: cenhance, submitting: csub } = create;
@@ -80,7 +67,6 @@
 		if (createOpen)
 			untrack(() => {
 				create.reset({ data: createInitial });
-				createError = '';
 			});
 		else untrack(() => ($cf.password = ''));
 	});
@@ -137,29 +123,16 @@
 
 	// --- reset password ---
 	let pwUser = $state<ManagedUser | null>(null);
-	let pwError = $state('');
-	const pw = superForm(defaults({ generate: true, password: '' }, zod4(resetPanelPasswordSchema)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(resetPanelPasswordSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			pwError = '';
-			if (!form.valid || !pwUser) return;
-			const d = form.data;
-			let out: { password?: string };
-			try {
-				out = await resetUserPassword(pwUser.id, d.generate ? {} : { password: d.password });
-			} catch (e) {
-				pwError = mapFormError(form, e);
-				return;
-			}
+	const pw = panelForm(resetPanelPasswordSchema, {
+		initial: { generate: true, password: '' },
+		refresh,
+		beforeSubmit: () => pwUser !== null,
+		submit: (d) => resetUserPassword(pwUser!.id, d.generate ? {} : { password: d.password }),
+		onSuccess(out) {
 			pw.form.update((f) => ({ ...f, password: '' }), { taint: false });
-			if (out.password) secret = { user: pwUser.username, password: out.password };
-			else toast.success(`Password reset for ${pwUser.username}`);
+			if (out.password) secret = { user: pwUser!.username, password: out.password };
+			else toast.success(`Password reset for ${pwUser!.username}`);
 			pwUser = null;
-			await refresh();
 		}
 	});
 	const { form: pf, errors: pe, enhance: penhance, submitting: psub } = pw;
@@ -168,7 +141,6 @@
 	});
 	function openPassword(u: ManagedUser) {
 		pw.reset();
-		pwError = '';
 		pwUser = u;
 	}
 
@@ -208,60 +180,50 @@
 		{/snippet}
 	</EmptyState>
 {:else}
-	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<Table.Head>Username</Table.Head>
-					<Table.Head>Role</Table.Head>
-					<Table.Head>2FA</Table.Head>
-					<Table.Head>Status</Table.Head>
-					<Table.Head>Created</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each users as u (u.id)}
-					{@const self = u.id === me?.id}
-					{@const last = isLastAdmin(u, users)}
-					<Table.Row class="max-md:block max-md:p-3 {u.disabled ? 'text-muted-foreground' : ''}">
-						<Table.Cell class="{td} font-medium">
-							{u.username}
-							{#if self}<span class="text-xs font-normal text-muted-foreground">(you)</span>{/if}
-						</Table.Cell>
-						<Table.Cell class={td}><Chip>{u.role}</Chip></Table.Cell>
-						<Table.Cell class="{td} text-xs">
-							{#if u.totp_enabled || (u.passkey_count ?? 0) > 0}
-								{[u.totp_enabled ? 'Code' : '', (u.passkey_count ?? 0) > 0 ? `${u.passkey_count} passkey${u.passkey_count === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}
-							{:else}
-								<span class="text-muted-foreground">Off</span>
-							{/if}
-						</Table.Cell>
-						<Table.Cell class="{td} text-xs">
-							{#if u.disabled}<Chip>disabled</Chip>{:else if u.must_change}Must change password{:else}Active{/if}
-						</Table.Cell>
-						<Table.Cell class="{td} text-xs text-muted-foreground">{stamp(u.created_at)}</Table.Cell>
-						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							{#if canManage}
-								<div class="inline-flex flex-wrap gap-1.5">
-									<Button variant="outline" size="sm" class={btn} onclick={() => openRole(u)}
-										disabled={last} title={last ? 'The panel needs at least one enabled admin' : undefined}>Role</Button>
-									<Button variant="outline" size="icon-sm" aria-label="Reset password for {u.username}" title="Reset password"
-										disabled={self} onclick={() => openPassword(u)}><KeyRound /></Button>
-									<Button variant="outline" size="icon-sm" aria-label="{u.disabled ? 'Enable' : 'Disable'} {u.username}" title={u.disabled ? 'Enable' : 'Disable'}
-										disabled={self || last} onclick={() => { toggleError = ''; toggleUser = u; }}>
-										{#if u.disabled}<CircleCheck />{:else}<Ban />{/if}
-									</Button>
-									<Button variant="outline" size="icon-sm" aria-label="Delete {u.username}" title="Delete"
-										disabled={self || last} onclick={() => { delError = ''; toDelete = u; }}><Trash2 /></Button>
-								</div>
-							{/if}
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet panelUserCell(u: ManagedUser)}
+		{u.username}
+		{#if u.id === me?.id}<span class="text-xs font-normal text-muted-foreground">(you)</span>{/if}
+	{/snippet}
+	{#snippet panelRoleCell(u: ManagedUser)}
+		<Chip>{u.role}</Chip>
+	{/snippet}
+	{#snippet panel2faCell(u: ManagedUser)}
+		{#if u.totp_enabled || (u.passkey_count ?? 0) > 0}
+			{[u.totp_enabled ? 'Code' : '', (u.passkey_count ?? 0) > 0 ? `${u.passkey_count} passkey${u.passkey_count === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}
+		{:else}
+			<span class="text-muted-foreground">Off</span>
+		{/if}
+	{/snippet}
+	{#snippet panelStatusCell(u: ManagedUser)}
+		{#if u.disabled}<Chip variant="muted">disabled</Chip>{:else if u.must_change}Must change password{:else}Active{/if}
+	{/snippet}
+	{#snippet panelActionsCell(u: ManagedUser)}
+		{@const self = u.id === me?.id}
+		{@const last = isLastAdmin(u, users)}
+		{#if canManage}
+			<div class="inline-flex flex-wrap gap-1.5">
+				<Button variant="outline" size="sm" class={btn} onclick={() => openRole(u)}
+					disabled={last} title={last ? 'The panel needs at least one enabled admin' : undefined}>Role</Button>
+				<Button variant="outline" size="icon-sm" aria-label="Reset password for {u.username}" title="Reset password"
+					disabled={self} onclick={() => openPassword(u)}><KeyRound /></Button>
+				<Button variant="outline" size="icon-sm" aria-label="{u.disabled ? 'Enable' : 'Disable'} {u.username}" title={u.disabled ? 'Enable' : 'Disable'}
+					disabled={self || last} onclick={() => { toggleError = ''; toggleUser = u; }}>
+					{#if u.disabled}<CircleCheck />{:else}<Ban />{/if}
+				</Button>
+				<Button variant="outline" size="icon-sm" aria-label="Delete {u.username}" title="Delete"
+					disabled={self || last} onclick={() => { delError = ''; toDelete = u; }}><Trash2 /></Button>
+			</div>
+		{/if}
+	{/snippet}
+	{@const columns: ColumnDef<ManagedUser, unknown>[] = [
+		{ id: 'username', header: 'Username', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(panelUserCell, row.original) },
+		{ id: 'role', header: 'Role', cell: ({ row }) => renderSnippet(panelRoleCell, row.original) },
+		{ id: 'twofa', header: '2FA', meta: { cellClass: 'text-xs' }, cell: ({ row }) => renderSnippet(panel2faCell, row.original) },
+		{ id: 'status', header: 'Status', meta: { cellClass: 'text-xs' }, cell: ({ row }) => renderSnippet(panelStatusCell, row.original) },
+		{ id: 'created', header: 'Created', meta: { cellClass: 'text-xs text-muted-foreground' }, accessorFn: (row) => stamp(row.created_at) },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(panelActionsCell, row.original) }
+	]}
+	<DataTable data={users} {columns} getRowId={(u) => String(u.id)} rowClass={(u) => (u.disabled ? 'text-muted-foreground' : '')} />
 {/if}
 
 <p class="pt-3 text-xs text-muted-foreground">
@@ -287,7 +249,7 @@
 		{@render roleHelp()}
 		<PasswordFields prefix="nu" bind:generate={$cf.generate} bind:password={$cf.password} error={$ce.password}
 			min={PANEL_PASSWORD_MIN} max={PANEL_PASSWORD_MAX} rule="" />
-		{#if createError}<Alert.Root variant="destructive">{createError}</Alert.Root>{/if}
+		{#if create.error}<Alert.Root variant="destructive">{create.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (createOpen = false)}>Cancel</Button>
 			<Button type="submit" class={btn} disabled={$csub}>Add user</Button>
@@ -336,7 +298,7 @@
 		<p class="text-sm">Set a new password for <strong>{pwUser?.username}</strong>. They are signed out and must change it at their next sign-in.</p>
 		<PasswordFields prefix="rp" bind:generate={$pf.generate} bind:password={$pf.password} error={$pe.password}
 			min={PANEL_PASSWORD_MIN} max={PANEL_PASSWORD_MAX} rule="" />
-		{#if pwError}<Alert.Root variant="destructive">{pwError}</Alert.Root>{/if}
+		{#if pw.error}<Alert.Root variant="destructive">{pw.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (pwUser = null)}>Cancel</Button>
 			<Button type="submit" class={btn} disabled={$psub}>Reset password</Button>

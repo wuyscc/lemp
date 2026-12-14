@@ -1,6 +1,8 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { ShieldBan } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
@@ -9,7 +11,7 @@
 	import { stamp } from '#lib/api/backups.js';
 	import { toast } from '#lib/toast.js';
 	import { unbanIp, type IpBan } from '#lib/api/security.js';
-	import { btn, td } from '#lib/table-classes.js';
+	import { btn } from '#lib/table-classes.js';
 
 	let { bans }: { bans: IpBan[] } = $props();
 
@@ -36,32 +38,20 @@
 	<EmptyState icon={ShieldBan} title="No login bans"
 		description="An address that fails to sign in 10 times in 15 minutes, under any username, is banned from signing in for an hour. Repeat bans double, up to 24 hours." />
 {:else}
-	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<Table.Head>IP address</Table.Head>
-					<Table.Head>Banned until</Table.Head>
-					<Table.Head>Strikes</Table.Head>
-					<Table.Head>Since</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each bans as b (b.ip)}
-					<Table.Row class="max-md:block max-md:p-3">
-						<Table.Cell class="{td} font-medium"><code>{b.ip}</code></Table.Cell>
-						<Table.Cell class="{td} text-xs">{stamp(b.until)} UTC</Table.Cell>
-						<Table.Cell class="{td} text-xs">{b.strikes}</Table.Cell>
-						<Table.Cell class="{td} text-xs text-muted-foreground">{stamp(b.created_at)} UTC</Table.Cell>
-						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							<Button variant="outline" size="sm" class={btn} aria-label="Unban {b.ip}" onclick={() => { actionError = ''; toUnban = b; }}>Unban</Button>
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet banIpCell(b: IpBan)}
+		<code>{b.ip}</code>
+	{/snippet}
+	{#snippet banActionsCell(b: IpBan)}
+		<Button variant="outline" size="sm" class={btn} aria-label="Unban {b.ip}" onclick={() => { actionError = ''; toUnban = b; }}>Unban</Button>
+	{/snippet}
+	{@const banColumns: ColumnDef<IpBan, unknown>[] = [
+		{ id: 'ip', header: 'IP address', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(banIpCell, row.original) },
+		{ id: 'until', header: 'Banned until', meta: { cellClass: 'text-xs' }, accessorFn: (row) => `${stamp(row.until)} UTC` },
+		{ id: 'strikes', header: 'Strikes', meta: { cellClass: 'text-xs' }, accessorKey: 'strikes' },
+		{ id: 'created_at', header: 'Since', meta: { cellClass: 'text-xs text-muted-foreground' }, accessorFn: (row) => `${stamp(row.created_at)} UTC` },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(banActionsCell, row.original) }
+	]}
+	<DataTable data={bans} columns={banColumns} getRowId={(b) => b.ip} />
 {/if}
 
 <p class="pt-3 text-xs text-muted-foreground">

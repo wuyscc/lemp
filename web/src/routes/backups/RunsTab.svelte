@@ -4,12 +4,13 @@
 	import Pager from '#lib/components/Pager.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
+	import type { ColumnDef } from '@tanstack/table-core';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { invalidate } from '$app/navigation';
 	import { RotateCcw, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -18,7 +19,6 @@
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
 	import type { Meta } from '#lib/api/client.js';
-	import { formError } from '#lib/errors.js';
 	import { runAction } from '#lib/run-action.js';
 	import { toast } from '#lib/toast.js';
 	import { restoreSchema } from '#lib/schemas/backups.js';
@@ -80,44 +80,35 @@
 
 	let restoring = $state<BackupRun | null>(null);
 	let confirm = $state('');
-	let restoreError = $state('');
-	const rf = superForm(defaults({ files: true, db: false, passphrase: '' }, zod4(restoreSch)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(restoreSch),
-		resetForm: false,
-		async onUpdate({ form }) {
-			restoreError = '';
-			if (!form.valid || !restoring || confirm !== restoring.domain) return;
-			const domain = restoring.domain;
-			try {
-				await restoreBackupRun(restoring.id, form.data);
-			} catch (e) {
-				restoreError = formError(form, e);
-				return;
-			}
+	const rf = panelForm(restoreSch, {
+		initial: { files: true, db: false, passphrase: '' },
+		refresh: () => invalidate('app:backups'),
+		beforeSubmit: () => restoring !== null && confirm === restoring.domain,
+		async submit(d) {
+			const domain = restoring!.domain;
+			await restoreBackupRun(restoring!.id, d);
+			return domain;
+		},
+		onSuccess() {
 			restoring = null;
-			await invalidate('app:backups');
-			toast.success(`Restore started for ${domain}`);
-		}
+		},
+		toast: (domain) => `Restore started for ${domain}`
 	});
 	const { form: rForm, errors: rErrors, enhance: rEnhance, submitting: rSubmitting, reset: rReset } = rf;
 	function openRestore(r: BackupRun) {
 		restoring = r;
 		confirm = '';
-		restoreError = '';
 		rReset({ data: { files: true, db: r.databases.length > 0, passphrase: '' } });
 	}
 </script>
 
-<div class="flex flex-wrap items-end gap-3 pb-4">
-	<div class="grid gap-1.5">
-		<label for="f-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<SitePicker id="f-site" initial={sites} value={params.get('site') ?? ''} emptyLabel="All" onpick={(v) => ongo({ site: v || null })} />
+<div class="mb-4 flex flex-wrap items-end gap-3 border bg-card p-3">
+	<div class="grid min-w-0 flex-1 basis-52 gap-1.5 sm:max-w-xs">
+		<label for="f-site" class="text-xs font-medium text-muted-foreground">Site</label>
+		<SitePicker id="f-site" initial={sites} value={params.get('site') ?? ''} emptyLabel="All sites" onpick={(v) => ongo({ site: v || null })} />
 	</div>
 	<div class="grid gap-1.5">
-		<label for="f-status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
+		<label for="f-status" class="text-xs font-medium text-muted-foreground">Status</label>
 		<NativeSelect id="f-status" class="w-36" value={params.get('status') ?? ''} onchange={(e) => ongo({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="ok">OK</option>
@@ -132,66 +123,55 @@
 	<EmptyState title={filtered ? 'No backup runs match' : 'No backup runs yet'}
 		description={filtered ? 'No run matches these filters. Widen or clear them to see more.' : 'Runs appear here once a backup job has run or you back up a site by hand.'} />
 {:else}
-	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<Table.Head>Site</Table.Head>
-					<Table.Head>Status</Table.Head>
-					<Table.Head>Started</Table.Head>
-					<Table.Head>Size</Table.Head>
-					<Table.Head>Duration</Table.Head>
-					<Table.Head>Remote</Table.Head>
-					<Table.Head>Restore</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each runs as r (r.id)}
-					<Table.Row class="max-md:block max-md:p-3">
-						<Table.Cell class="{td} font-medium">
-							{r.domain}
-							<Chip>{r.source === 'schedule' ? 'Scheduled' : 'Manual'}</Chip>
-							{#if r.encrypted}<Chip>Encrypted</Chip>{/if}
-						</Table.Cell>
-						<Table.Cell class={td}>
-							<span class="inline-flex items-center gap-1.5 text-xs">
-								<span class="size-1.5 {RUN_STATUS_DOT[r.status]}" aria-hidden="true"></span>
-								{STATUS_LABEL[r.status]}
-							</span>
-							{#if r.error}<span class="block text-xs text-destructive">{errorText(r.error, backupRules.error_labels)}</span>{/if}
-						</Table.Cell>
-						<Table.Cell class="{td} text-muted-foreground"><time datetime={r.started_at}>{stamp(r.started_at)}</time></Table.Cell>
-						<Table.Cell class="{td} tabular-nums">{r.status === 'ok' ? sizeText(r.size) : '—'}</Table.Cell>
-						<Table.Cell class="{td} tabular-nums">{r.finished_at ? durationText(r.duration_ms) : '—'}</Table.Cell>
-						<Table.Cell class={td}>
-							{#if r.remote_status}
-								<span class="text-xs {r.remote_status === 'failed' ? 'text-destructive' : ''}">
-									{r.remote_status === 'failed' ? `${REMOTE_LABEL.failed} · ${errorText(r.remote_error, backupRules.error_labels)}` : REMOTE_LABEL[r.remote_status]}
-								</span>
-								<span class="block text-xs text-muted-foreground">{r.target_name}{r.local_present ? '' : ' · remote only'}</span>
-							{:else}<span class="text-xs text-muted-foreground">—</span>{/if}
-						</Table.Cell>
-						<Table.Cell class={td}>
-							{#if r.restore_status}
-								<span class="text-xs {r.restore_status === 'failed' ? 'text-destructive' : ''}">
-									{r.restore_status === 'running' ? 'Restoring…' : r.restore_status === 'ok' ? 'Restored' : errorText(r.restore_error, backupRules.error_labels)}
-								</span>
-							{:else}<span class="text-xs text-muted-foreground">—</span>{/if}
-						</Table.Cell>
-						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							<span class="inline-flex gap-1">
-								{#if r.status === 'ok' && r.archive_id}
-									<Button variant="outline" size="icon-sm" aria-label="Restore {r.domain} backup from {stamp(r.started_at)}" disabled={r.restore_status === 'running'} onclick={() => openRestore(r)}><RotateCcw /></Button>
-								{/if}
-								<Button variant="outline" size="icon-sm" aria-label="Delete backup run of {r.domain} from {stamp(r.started_at)}" disabled={r.status === 'running'} onclick={() => { actionError = ''; runToDelete = r; }}><Trash2 /></Button>
-							</span>
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet runSiteCell(r: BackupRun)}
+		{r.domain}
+		<Chip>{r.source === 'schedule' ? 'Scheduled' : 'Manual'}</Chip>
+		{#if r.encrypted}<Chip>Encrypted</Chip>{/if}
+	{/snippet}
+	{#snippet runStatusCell(r: BackupRun)}
+		<span class="inline-flex items-center gap-1.5 text-xs">
+			<span class="size-1.5 {RUN_STATUS_DOT[r.status]}" aria-hidden="true"></span>
+			{STATUS_LABEL[r.status]}
+		</span>
+		{#if r.error}<span class="block text-xs text-destructive">{errorText(r.error, backupRules.error_labels)}</span>{/if}
+	{/snippet}
+	{#snippet runStartedCell(r: BackupRun)}
+		<time datetime={r.started_at}>{stamp(r.started_at)}</time>
+	{/snippet}
+	{#snippet runRemoteCell(r: BackupRun)}
+		{#if r.remote_status}
+			<span class="text-xs {r.remote_status === 'failed' ? 'text-destructive' : ''}">
+				{r.remote_status === 'failed' ? `${REMOTE_LABEL.failed} · ${errorText(r.remote_error, backupRules.error_labels)}` : REMOTE_LABEL[r.remote_status]}
+			</span>
+			<span class="block text-xs text-muted-foreground">{r.target_name}{r.local_present ? '' : ' · remote only'}</span>
+		{:else}<span class="text-xs text-muted-foreground">—</span>{/if}
+	{/snippet}
+	{#snippet runRestoreCell(r: BackupRun)}
+		{#if r.restore_status}
+			<span class="text-xs {r.restore_status === 'failed' ? 'text-destructive' : ''}">
+				{r.restore_status === 'running' ? 'Restoring…' : r.restore_status === 'ok' ? 'Restored' : errorText(r.restore_error, backupRules.error_labels)}
+			</span>
+		{:else}<span class="text-xs text-muted-foreground">—</span>{/if}
+	{/snippet}
+	{#snippet runActionsCell(r: BackupRun)}
+		<span class="inline-flex gap-1">
+			{#if r.status === 'ok' && r.archive_id}
+				<Button variant="outline" size="icon-sm" aria-label="Restore {r.domain} backup from {stamp(r.started_at)}" disabled={r.restore_status === 'running'} onclick={() => openRestore(r)}><RotateCcw /></Button>
+			{/if}
+			<Button variant="outline" size="icon-sm" aria-label="Delete backup run of {r.domain} from {stamp(r.started_at)}" disabled={r.status === 'running'} onclick={() => { actionError = ''; runToDelete = r; }}><Trash2 /></Button>
+		</span>
+	{/snippet}
+	{@const runColumns: ColumnDef<BackupRun, unknown>[] = [
+		{ id: 'site', header: 'Site', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(runSiteCell, row.original) },
+		{ id: 'status', header: 'Status', cell: ({ row }) => renderSnippet(runStatusCell, row.original) },
+		{ id: 'started', header: 'Started', meta: { cellClass: 'text-muted-foreground' }, cell: ({ row }) => renderSnippet(runStartedCell, row.original) },
+		{ id: 'size', header: 'Size', meta: { cellClass: 'tabular-nums' }, accessorFn: (row) => (row.status === 'ok' ? sizeText(row.size) : '—') },
+		{ id: 'duration', header: 'Duration', meta: { cellClass: 'tabular-nums' }, accessorFn: (row) => (row.finished_at ? durationText(row.duration_ms) : '—') },
+		{ id: 'remote', header: 'Remote', cell: ({ row }) => renderSnippet(runRemoteCell, row.original) },
+		{ id: 'restore', header: 'Restore', cell: ({ row }) => renderSnippet(runRestoreCell, row.original) },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(runActionsCell, row.original) }
+	]}
+	<DataTable data={runs} columns={runColumns} getRowId={(r) => String(r.id)} />
 	<Pager {meta} noun="run" {ongo} />
 {/if}
 
@@ -228,7 +208,7 @@
 		<Field id="rs-confirm" label="Type the domain to confirm">
 			<Input id="rs-confirm" bind:value={confirm} autocomplete="off" spellcheck="false" placeholder={restoring?.domain} />
 		</Field>
-		{#if restoreError}<Alert.Root variant="destructive">{restoreError}</Alert.Root>{/if}
+		{#if rf.error}<Alert.Root variant="destructive">{rf.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (restoring = null)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$rSubmitting || confirm !== restoring?.domain} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><RotateCcw />Restore</Button>

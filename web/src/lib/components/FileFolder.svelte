@@ -1,10 +1,11 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { onMount } from 'svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { File as FileIcon, Folder, FolderPlus, Link, Pencil, RefreshCw, Save, TextCursorInput, Trash2, Upload } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -31,7 +32,7 @@
 		type FileListing
 	} from '#lib/api/files.js';
 	import { newFolderSchema, renameSchema, MAX_EDIT_BYTES, MAX_UPLOAD_BYTES } from '#lib/schemas/files.js';
-	import { formError, requestError } from '#lib/errors.js';
+	import { requestError } from '#lib/errors.js';
 	import { btn, td } from '#lib/table-classes.js';
 
 	let { siteId: selectedSite, path: selectedPath, onopen }: { siteId: number; path: string; onopen: (path: string) => void } = $props();
@@ -134,61 +135,36 @@
 
 	// --- new folder ---
 	let folderOpen = $state(false);
-	let folderError = $state('');
-	const folder = superForm(defaults({ name: '' }, zod4(newFolderSchema)), {
+	const folder = panelForm(newFolderSchema, {
 		id: formId + '-new-folder',
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(newFolderSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			folderError = '';
-			if (!form.valid) return;
-			try {
-				await createDir(siteId, join(path, form.data.name));
-			} catch (e) {
-				folderError = formError(form, e);
-				return;
-			}
+		initial: { name: '' },
+		refresh: reload,
+		submit: (d) => createDir(siteId, join(path, d.name)),
+		onSuccess() {
 			folderOpen = false;
-			await reload();
 		}
 	});
 	const { form: fForm, errors: fErrors, enhance: fEnhance, submitting: fSubmitting, reset: fReset } = folder;
 	function openFolder() {
 		fReset();
-		folderError = '';
 		folderOpen = true;
 	}
 
 	// --- rename ---
 	let renaming = $state<FileEntry | null>(null);
-	let renameError = $state('');
-	const rename = superForm(defaults({ name: '' }, zod4(renameSchema)), {
+	const rename = panelForm(renameSchema, {
 		id: formId + '-rename-entry',
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(renameSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			renameError = '';
-			if (!form.valid || !renaming) return;
-			try {
-				await renameFile(siteId, join(path, renaming.name), join(path, form.data.name));
-			} catch (e) {
-				renameError = formError(form, e);
-				return;
-			}
+		initial: { name: '' },
+		refresh: reload,
+		beforeSubmit: () => renaming !== null,
+		submit: (d) => renameFile(siteId, join(path, renaming!.name), join(path, d.name)),
+		onSuccess() {
 			renaming = null;
-			await reload();
 		}
 	});
 	const { form: rForm, errors: rErrors, enhance: rEnhance, submitting: rSubmitting, reset: rReset } = rename;
 	function startRename(e: FileEntry) {
 		rReset({ data: { name: e.name } });
-		renameError = '';
 		renaming = e;
 	}
 
@@ -290,7 +266,7 @@
 	<Button variant="outline" class="h-9 {btn}" disabled={uploading} onclick={() => picker?.click()}><Upload />{uploading ? 'Uploading…' : 'Upload'}</Button>
 	<Button variant="outline" class="h-9 {btn}" disabled={uploading} onclick={openFolder}><FolderPlus />New folder</Button>
 	<Button variant="outline" class="h-9 {btn}" disabled={loading} onclick={reload}><RefreshCw />Refresh</Button>
-	<span class="text-xs text-muted-foreground">Uploads up to {fmtSize(MAX_UPLOAD_BYTES)}; the editor opens text files up to {fmtSize(MAX_EDIT_BYTES)}.</span>
+	<span class="text-xs text-muted-foreground">Uploads up to {fmtSize(MAX_UPLOAD_BYTES)} · Text editor up to {fmtSize(MAX_EDIT_BYTES)}.</span>
 </div>
 
 {/if}
@@ -310,49 +286,38 @@
 {#if listing && listing.entries.length === 0}
 	<EmptyState title="This folder is empty" description="Upload files or create a file or folder to add content here." />
 {:else if listing}
-	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<Table.Head>Name</Table.Head>
-					<Table.Head>Size</Table.Head>
-					<Table.Head>Modified</Table.Head>
-					<Table.Head>Mode</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each listing.entries as e (e.name)}
-					<Table.Row class="max-md:block max-md:p-3">
-						<Table.Cell class="{td} font-medium">
-							<span class="inline-flex items-center gap-2">
-								{#if e.type === 'dir'}
-									<Folder class="size-4 shrink-0 text-primary" aria-label="Folder" />
-									<button type="button" class="text-left hover:underline" onclick={() => open(e)}>{e.name}</button>
-								{:else if e.type === 'symlink'}
-									<Link class="size-4 shrink-0 text-muted-foreground" aria-label="Symbolic link" />
-									<span>{e.name}</span><Chip>link</Chip>
-								{:else}
-									<FileIcon class="size-4 shrink-0 text-muted-foreground" aria-label="File" />
-									{#if canEdit(e)}<button type="button" class="text-left hover:underline" onclick={() => edit(e)}>{e.name}</button>{:else}<span>{e.name}</span>{/if}
-								{/if}
-							</span>
-						</Table.Cell>
-						<Table.Cell class="{td} text-muted-foreground">{e.type === 'dir' ? '' : fmtSize(e.size)}</Table.Cell>
-						<Table.Cell class="{td} text-muted-foreground"><time datetime={e.modified}>{fmtDate(e.modified)}</time></Table.Cell>
-						<Table.Cell class="{td} text-muted-foreground tabular-nums">{e.mode}</Table.Cell>
-						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							<span class="inline-flex gap-1">
-								{#if canEdit(e)}<Button variant="outline" size="icon-sm" aria-label="Edit {e.name}" onclick={() => edit(e)}><Pencil /></Button>{/if}
-								{#if e.type !== 'other'}<Button variant="outline" size="icon-sm" aria-label="Rename {e.name}" onclick={() => startRename(e)}><TextCursorInput /></Button>{/if}
-								<Button variant="outline" size="icon-sm" aria-label="Delete {e.name}" onclick={() => startDelete(e)}><Trash2 /></Button>
-							</span>
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet fileNameCell(e: FileEntry)}
+		<span class="inline-flex items-center gap-2">
+			{#if e.type === 'dir'}
+				<Folder class="size-4 shrink-0 text-primary" aria-label="Folder" />
+				<button type="button" class="text-left hover:underline" onclick={() => open(e)}>{e.name}</button>
+			{:else if e.type === 'symlink'}
+				<Link class="size-4 shrink-0 text-muted-foreground" aria-label="Symbolic link" />
+				<span>{e.name}</span><Chip>link</Chip>
+			{:else}
+				<FileIcon class="size-4 shrink-0 text-muted-foreground" aria-label="File" />
+				{#if canEdit(e)}<button type="button" class="text-left hover:underline" onclick={() => edit(e)}>{e.name}</button>{:else}<span>{e.name}</span>{/if}
+			{/if}
+		</span>
+	{/snippet}
+	{#snippet fileModifiedCell(e: FileEntry)}
+		<time datetime={e.modified}>{fmtDate(e.modified)}</time>
+	{/snippet}
+	{#snippet fileActionsCell(e: FileEntry)}
+		<span class="inline-flex gap-1">
+			{#if canEdit(e)}<Button variant="outline" size="icon-sm" aria-label="Edit {e.name}" onclick={() => edit(e)}><Pencil /></Button>{/if}
+			{#if e.type !== 'other'}<Button variant="outline" size="icon-sm" aria-label="Rename {e.name}" onclick={() => startRename(e)}><TextCursorInput /></Button>{/if}
+			<Button variant="outline" size="icon-sm" aria-label="Delete {e.name}" onclick={() => startDelete(e)}><Trash2 /></Button>
+		</span>
+	{/snippet}
+	{@const fileColumns: ColumnDef<FileEntry, unknown>[] = [
+		{ id: 'name', header: 'Name', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(fileNameCell, row.original) },
+		{ id: 'size', header: 'Size', meta: { cellClass: 'text-muted-foreground' }, accessorFn: (row) => (row.type === 'dir' ? '' : fmtSize(row.size)) },
+		{ id: 'modified', header: 'Modified', meta: { cellClass: 'text-muted-foreground' }, cell: ({ row }) => renderSnippet(fileModifiedCell, row.original) },
+		{ id: 'mode', header: 'Mode', meta: { cellClass: 'text-muted-foreground tabular-nums' }, accessorKey: 'mode' },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(fileActionsCell, row.original) }
+	]}
+	<DataTable data={listing.entries} columns={fileColumns} getRowId={(e) => e.name} />
 	{#if listing.truncated}<p class="pt-2 text-xs text-muted-foreground">Only the first entries are shown.</p>{/if}
 {:else if loading}
 	<LoadingPlaceholder label="Loading files" />
@@ -363,7 +328,7 @@
 		<Field id="fb-folder" label="Folder name" error={$fErrors.name} hint="Created in /{path}">
 			<Input id="fb-folder" bind:value={$fForm.name} autocomplete="off" spellcheck="false" aria-invalid={$fErrors.name ? 'true' : undefined} aria-describedby="fb-folder-hint{$fErrors.name ? ' fb-folder-err' : ''}" />
 		</Field>
-		{#if folderError}<Alert.Root variant="destructive">{folderError}</Alert.Root>{/if}
+		{#if folder.error}<Alert.Root variant="destructive">{folder.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (folderOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$fSubmitting} class={btn}><FolderPlus />Create</Button>
@@ -376,7 +341,7 @@
 		<Field id="fb-rename" label="New name" error={$rErrors.name} hint="Renaming {renaming?.name}. Same folder only; an existing name is never replaced.">
 			<Input id="fb-rename" bind:value={$rForm.name} autocomplete="off" spellcheck="false" aria-invalid={$rErrors.name ? 'true' : undefined} aria-describedby="fb-rename-hint{$rErrors.name ? ' fb-rename-err' : ''}" />
 		</Field>
-		{#if renameError}<Alert.Root variant="destructive">{renameError}</Alert.Root>{/if}
+		{#if rename.error}<Alert.Root variant="destructive">{rename.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (renaming = null)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$rSubmitting} class={btn}>Rename</Button>

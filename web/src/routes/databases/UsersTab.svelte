@@ -1,16 +1,16 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { untrack } from 'svelte';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { invalidate } from '$app/navigation';
 	import { KeyRound, Plus, ShieldCheck, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
-	import SortHeader from '#lib/components/SortHeader.svelte';
 	import PasswordFields from '#lib/components/PasswordFields.svelte';
 	import AdoptList from '#lib/components/AdoptList.svelte';
 	import GrantsEditor from '#lib/components/GrantsEditor.svelte';
@@ -29,7 +29,7 @@
 		type DbLive,
 		type DbServer
 	} from '#lib/api/databases.js';
-	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import { requestError } from '#lib/errors.js';
 	import { btn, td } from '#lib/table-classes.js';
 
 	let {
@@ -48,37 +48,24 @@
 		Object.entries(v).map(([id, privileges]) => ({ database_id: Number(id), privileges }));
 
 	// --- create ---
-	let formError = $state('');
 	let newGrants = $state<Record<number, string>>({});
 	// /db-server data is static for the page's lifetime, so schemas and defaults are built once.
 	const boot = untrack(() => info);
 	const createSchema = createUserSchema(boot, boot);
-	const create = superForm(defaults({ name: '', host: boot.hosts[0] ?? 'localhost', generate: true, password: '' }, zod4(createSchema)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(createSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
-			if (!form.valid) return;
-			const d = form.data;
-			let u: DBUser;
-			try {
-				u = await createDbUser({
-					name: d.name,
-					host: d.host,
-					...(d.generate ? { generate_password: true } : { password: d.password }),
-					grants: grantsBody(newGrants)
-				});
-			} catch (e) {
-				formError = mapFormError(form, e);
-				return;
-			}
+	const create = panelForm(createSchema, {
+		initial: { name: '', host: boot.hosts[0] ?? 'localhost', generate: true, password: '' },
+		refresh: () => invalidate('app:database-registry'),
+		submit: (d) =>
+			createDbUser({
+				name: d.name,
+				host: d.host,
+				...(d.generate ? { generate_password: true } : { password: d.password }),
+				grants: grantsBody(newGrants)
+			}),
+		onSuccess(u) {
 			create.form.update((f) => ({ ...f, password: '' }), { taint: false });
 			if (u.password) secret = { user: `${u.name}@${u.host}`, password: u.password };
 			createOpen = false;
-			await invalidate('app:database-registry');
 		}
 	});
 	const { form: cf, errors: ce, enhance: cenhance, submitting: csub } = create;
@@ -87,7 +74,6 @@
 			untrack(() => {
 				create.reset();
 				newGrants = {};
-				formError = '';
 			});
 	});
 
@@ -97,29 +83,16 @@
 
 	// --- change password ---
 	let pwUser = $state<DBUser | null>(null);
-	let pwError = $state('');
 	const pwSchema = setPasswordSchema(boot);
-	const pw = superForm(defaults({ generate: true, password: '' }, zod4(pwSchema)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(pwSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			pwError = '';
-			if (!form.valid || !pwUser) return;
-			const d = form.data;
-			let u: DBUser;
-			try {
-				u = await resetDbUserPassword(pwUser.id, d.generate ? { generate_password: true } : { password: d.password });
-			} catch (e) {
-				pwError = mapFormError(form, e);
-				return;
-			}
+	const pw = panelForm(pwSchema, {
+		initial: { generate: true, password: '' },
+		refresh: () => invalidate('app:database-registry'),
+		beforeSubmit: () => pwUser !== null,
+		submit: (d) => resetDbUserPassword(pwUser!.id, d.generate ? { generate_password: true } : { password: d.password }),
+		onSuccess(u) {
 			pw.form.update((f) => ({ ...f, password: '' }), { taint: false });
 			if (u.password) secret = { user: `${u.name}@${u.host}`, password: u.password };
 			pwUser = null;
-			await invalidate('app:database-registry');
 		}
 	});
 	const { form: pf, errors: pe, enhance: penhance, submitting: psub } = pw;
@@ -128,7 +101,6 @@
 	});
 	function openPassword(u: DBUser) {
 		pw.reset();
-		pwError = '';
 		pwUser = u;
 	}
 
@@ -197,40 +169,32 @@
 </script>
 
 {#if rows.length > 0}
-<div class="border bg-card">
-	<Table.Root class="max-md:block">
-		<Table.Header class="max-md:sr-only">
-			<Table.Row>
-				<SortHeader field="name" label="User" {sort} {ontoggle} />
-				<SortHeader field="host" label="Host" {sort} {ontoggle} />
-				<Table.Head>Databases</Table.Head>
-				<SortHeader field="updated_at" label="Updated" {sort} {ontoggle} />
-				<Table.Head><span class="sr-only">Actions</span></Table.Head>
-			</Table.Row>
-		</Table.Header>
-		<Table.Body class="max-md:block">
-			{#each rows as u (u.id)}
-				<Table.Row class="max-md:block max-md:p-3">
-					<Table.Cell class="{td} font-medium">{u.name}</Table.Cell>
-					<Table.Cell class={td}><span class="text-muted-foreground md:hidden">Host </span>{u.host}</Table.Cell>
-					<Table.Cell class={td}>
-						{#if u.grants.length === 0}<span class="text-muted-foreground">none</span>{:else}
-							{u.grants.map((g) => `${g.database} (${privLabel(g.privileges)})`).join(', ')}
-						{/if}
-					</Table.Cell>
-					<Table.Cell class="{td} text-muted-foreground"><span class="md:hidden">Updated </span><time datetime={u.updated_at}>{u.updated_at.slice(0, 10)}</time></Table.Cell>
-					<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-						<span class="inline-flex gap-1">
-							<Button variant="outline" size="icon-sm" aria-label="Grants for {u.name}@{u.host}" onclick={() => openGrants(u)}><ShieldCheck /></Button>
-							<Button variant="outline" size="icon-sm" aria-label="Change password for {u.name}@{u.host}" onclick={() => openPassword(u)}><KeyRound /></Button>
-							<Button variant="outline" size="icon-sm" aria-label="Delete user {u.name}@{u.host}" onclick={() => { delError = ''; delBusy = false; toDelete = u; }}><Trash2 /></Button>
-						</span>
-					</Table.Cell>
-				</Table.Row>
-			{/each}
-		</Table.Body>
-	</Table.Root>
-</div>
+	{#snippet userHostCell(u: DBUser)}
+		<span class="text-muted-foreground md:hidden">Host </span>{u.host}
+	{/snippet}
+	{#snippet userDbsCell(u: DBUser)}
+		{#if u.grants.length === 0}<span class="text-muted-foreground">none</span>{:else}
+			{u.grants.map((g) => `${g.database} (${privLabel(g.privileges)})`).join(', ')}
+		{/if}
+	{/snippet}
+	{#snippet userUpdatedCell(u: DBUser)}
+		<span class="md:hidden">Updated </span><time datetime={u.updated_at}>{u.updated_at.slice(0, 10)}</time>
+	{/snippet}
+	{#snippet userActionsCell(u: DBUser)}
+		<span class="inline-flex gap-1">
+			<Button variant="outline" size="icon-sm" aria-label="Grants for {u.name}@{u.host}" onclick={() => openGrants(u)}><ShieldCheck /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Change password for {u.name}@{u.host}" onclick={() => openPassword(u)}><KeyRound /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete user {u.name}@{u.host}" onclick={() => { delError = ''; delBusy = false; toDelete = u; }}><Trash2 /></Button>
+		</span>
+	{/snippet}
+	{@const columns: ColumnDef<DBUser, unknown>[] = [
+		{ id: 'name', header: 'User', meta: { sortField: 'name', cellClass: 'font-medium' }, accessorKey: 'name' },
+		{ id: 'host', header: 'Host', meta: { sortField: 'host' }, cell: ({ row }) => renderSnippet(userHostCell, row.original) },
+		{ id: 'databases', header: 'Databases', cell: ({ row }) => renderSnippet(userDbsCell, row.original) },
+		{ id: 'updated_at', header: 'Updated', meta: { sortField: 'updated_at', cellClass: 'text-muted-foreground' }, cell: ({ row }) => renderSnippet(userUpdatedCell, row.original) },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(userActionsCell, row.original) }
+	]}
+	<DataTable data={rows} {columns} getRowId={(u) => String(u.id)} {sort} onSort={ontoggle} />
 {/if}
 
 <AdoptList title="Found on server, not managed" noun="user" items={found} onadopt={adopt} />
@@ -246,7 +210,7 @@
   </Field>
 		<PasswordFields bind:generate={$cf.generate} bind:password={$cf.password} error={$ce.password} min={info.password.min} max={info.password.max} prefix="new-user" />
 		<GrantsEditor databases={options} bind:value={newGrants} privileges={info.privileges} privilegeList={info.privilege_list} prefix="new-grant" />
-		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+		{#if create.error}<Alert.Root variant="destructive">{create.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (createOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$csub} class={btn}><Plus />Create user</Button>
@@ -258,7 +222,7 @@
 	<form method="POST" use:penhance novalidate class="grid gap-4">
 		<p class="text-sm">New password for <strong>{pwUser?.name}@{pwUser?.host}</strong></p>
 		<PasswordFields bind:generate={$pf.generate} bind:password={$pf.password} error={$pe.password} min={info.password.min} max={info.password.max} prefix="chg-user" />
-		{#if pwError}<Alert.Root variant="destructive">{pwError}</Alert.Root>{/if}
+		{#if pw.error}<Alert.Root variant="destructive">{pw.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (pwUser = null)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$psub} class={btn}><KeyRound />Change password</Button>

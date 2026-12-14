@@ -1,6 +1,8 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { FileCheck2, Play, RefreshCw, RotateCw, Square, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -12,7 +14,7 @@
 	import { runAction } from '#lib/run-action.js';
 	import { serviceAction, testServiceConfig, type Service, type ServiceAction } from '#lib/api/system.js';
 	import { toast } from '#lib/toast.js';
-	import { btn, td } from '#lib/table-classes.js';
+	import { btn } from '#lib/table-classes.js';
 
 	import type { PageData } from './$types';
 
@@ -99,40 +101,35 @@
 {#if data.error}
 	<HelperUnavailable />
 {:else}
-<div class="border bg-card">
-	<Table.Root class="max-md:block">
-		<Table.Header class="max-md:sr-only">
-			<Table.Row>
-				<Table.Head>Service</Table.Head>
-				<Table.Head>Type</Table.Head>
-				<Table.Head>Status</Table.Head>
-				<Table.Head><span class="sr-only">Actions</span></Table.Head>
-			</Table.Row>
-		</Table.Header>
-		<Table.Body class="max-md:block">
-			{#each data.services as s (s.unit)}
-				<Table.Row class="max-md:block max-md:p-3">
-					<Table.Cell class="{td} font-medium">{s.name}<span class="ml-2 text-xs font-normal text-muted-foreground">{s.unit}</span></Table.Cell>
-					<Table.Cell class={td}><Chip>{KIND[s.kind]}</Chip></Table.Cell>
-					<Table.Cell class={td}><ServiceBadge status={s.status} /></Table.Cell>
-					<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-						<span class="inline-flex flex-wrap gap-1 max-md:mt-1">
-							{#if s.kind === 'nginx' || s.kind === 'php-fpm'}
-								<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => testConfig(s)} class={btn}>
-									<FileCheck2 />{busy === `${s.unit} test` ? 'Testing…' : 'Test config'}
-								</Button>
-							{/if}
-							<Button variant="outline" size="sm" disabled={isBusy(s) || s.status === 'active'} onclick={() => run(s, 'start')} class={btn}><Play />Start</Button>
-							<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => run(s, 'restart')} class={btn}><RotateCw />Restart</Button>
-							<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => run(s, 'reload')} class={btn}><RefreshCw />Reload</Button>
-							<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => { error = ''; toStop = s; }} class={btn}><Square />Stop</Button>
-						</span>
-					</Table.Cell>
-				</Table.Row>
-			{/each}
-		</Table.Body>
-	</Table.Root>
-</div>
+	{#snippet serviceNameCell(s: Service)}
+		{s.name}<span class="ml-2 text-xs font-normal text-muted-foreground">{s.unit}</span>
+	{/snippet}
+	{#snippet serviceTypeCell(s: Service)}
+		<Chip>{KIND[s.kind]}</Chip>
+	{/snippet}
+	{#snippet serviceStatusCell(s: Service)}
+		<ServiceBadge status={s.status} />
+	{/snippet}
+	{#snippet serviceActionsCell(s: Service)}
+		<span class="inline-flex flex-wrap gap-1 max-md:mt-1">
+			{#if s.kind === 'nginx' || s.kind === 'php-fpm'}
+				<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => testConfig(s)} class={btn}>
+					<FileCheck2 />{busy === `${s.unit} test` ? 'Testing…' : 'Test config'}
+				</Button>
+			{/if}
+			<Button variant="outline" size="sm" disabled={isBusy(s) || s.status === 'active'} onclick={() => run(s, 'start')} class={btn}><Play />Start</Button>
+			<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => run(s, 'restart')} class={btn}><RotateCw />Restart</Button>
+			<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => run(s, 'reload')} class={btn}><RefreshCw />Reload</Button>
+			<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => { error = ''; toStop = s; }} class={btn}><Square />Stop</Button>
+		</span>
+	{/snippet}
+	{@const columns: ColumnDef<Service, unknown>[] = [
+		{ id: 'service', header: 'Service', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(serviceNameCell, row.original) },
+		{ id: 'type', header: 'Type', cell: ({ row }) => renderSnippet(serviceTypeCell, row.original) },
+		{ id: 'status', header: 'Status', cell: ({ row }) => renderSnippet(serviceStatusCell, row.original) },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(serviceActionsCell, row.original) }
+	]}
+	<DataTable data={data.services} {columns} getRowId={(s) => s.unit} />
 {/if}
 
 <Modal bind:open={() => toStop !== null, (v) => { if (!v) toStop = null; }} title="Stop service">

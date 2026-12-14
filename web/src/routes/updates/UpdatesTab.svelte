@@ -1,9 +1,11 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import { goto } from '$app/navigation';
 	import { ArrowRight, ArrowUpCircle, PackageCheck, PackageSearch, RefreshCw } from '@lucide/svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import { ApiError } from '#lib/api/client.js';
@@ -32,6 +34,8 @@
 	const command = $derived(upgradeCommand(scope));
 	const confirm = $derived(upgradeConfirm(scope, count));
 	const failure = $derived(checkError || status.error || '');
+
+	type PkgUpdate = PackageStatus['updates'][number];
 
 	// Re-render the relative check time while the page stays open.
 	let now = $state(Date.now());
@@ -108,27 +112,32 @@
 	{/if}
 
 	{#if count > 0}
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<Table.Head class="pl-4">Package</Table.Head>
-					<Table.Head>Installed</Table.Head>
-					<Table.Head class="w-6 px-0"><span class="sr-only">Changes to</span></Table.Head>
-					<Table.Head class="pr-4">Candidate</Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each status.updates as row (row.name)}
-					{@const d = versionDiff(row.installed, row.candidate)}
-					<Table.Row class="max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] max-md:gap-x-2 max-md:px-4 max-md:py-2.5">
-						<Table.Cell class="font-medium wrap-anywhere whitespace-normal md:pl-4 max-md:col-span-3 max-md:p-0 max-md:pb-1">{row.name}</Table.Cell>
-						<Table.Cell class="font-mono text-xs wrap-anywhere whitespace-normal max-md:p-0"><span class="text-muted-foreground">{d.common}</span>{d.installed}</Table.Cell>
-						<Table.Cell class="w-6 px-0 text-muted-foreground max-md:p-0" aria-hidden="true"><ArrowRight class="size-3.5" /></Table.Cell>
-						<Table.Cell class="font-mono text-xs wrap-anywhere whitespace-normal md:pr-4 max-md:p-0"><span class="text-muted-foreground">{d.common}</span><span class="font-semibold text-primary">{d.candidate}</span></Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
+		{#snippet installedCell(row: PkgUpdate)}
+			{@const d = versionDiff(row.installed, row.candidate)}
+			<span class="text-muted-foreground">{d.common}</span>{d.installed}
+		{/snippet}
+		{#snippet arrowCell()}
+			<ArrowRight class="size-3.5" aria-hidden="true" />
+		{/snippet}
+		{#snippet candidateCell(row: PkgUpdate)}
+			{@const d = versionDiff(row.installed, row.candidate)}
+			<span class="text-muted-foreground">{d.common}</span><span class="font-semibold text-primary">{d.candidate}</span>
+		{/snippet}
+		{@const columns: ColumnDef<PkgUpdate, unknown>[] = [
+			{ id: 'name', header: 'Package', meta: { headClass: 'pl-4', cellClass: 'font-medium wrap-anywhere whitespace-normal md:pl-4 max-md:col-span-3 max-md:p-0 max-md:pb-1' }, accessorKey: 'name' },
+			{ id: 'installed', header: 'Installed', meta: { cellClass: 'font-mono text-xs wrap-anywhere whitespace-normal max-md:p-0' }, cell: ({ row }) => renderSnippet(installedCell, row.original) },
+			{ id: 'arrow', header: 'Changes to', meta: { srOnlyHeader: true, headClass: 'w-6 px-0', cellClass: 'w-6 px-0 text-muted-foreground max-md:p-0' }, cell: () => renderSnippet(arrowCell, undefined) },
+			{ id: 'candidate', header: 'Candidate', meta: { headClass: 'pr-4', cellClass: 'font-mono text-xs wrap-anywhere whitespace-normal md:pr-4 max-md:p-0' }, cell: ({ row }) => renderSnippet(candidateCell, row.original) }
+		]}
+		<DataTable
+			data={status.updates}
+			{columns}
+			bordered={false}
+			responsive={false}
+			getRowId={(r) => r.name}
+			tableClass="max-md:block"
+			rowClass={() => 'max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] max-md:gap-x-2 max-md:px-4 max-md:py-2.5'}
+		/>
 	{:else if status.checked_at}
 		<EmptyState bare icon={PackageCheck} title="Nothing to upgrade"
 			description={scope === 'lemp' ? 'The last check found no newer nginx, PHP or database packages.' : 'The last check found no newer packages on this server.'} />

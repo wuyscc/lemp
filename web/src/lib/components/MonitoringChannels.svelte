@@ -1,19 +1,20 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
-	import { defaults, setError, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { invalidateAll } from '$app/navigation';
+	import { setError } from 'sveltekit-superforms';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { Pencil, Plus, Send, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import { requestError } from '#lib/errors.js';
 	import { runAction } from '#lib/run-action.js';
 	import type { SiteRules } from '#lib/api/rules.js';
 	import { channelBody, channelSchema, type ChannelForm } from '#lib/schemas/monitoring.js';
@@ -27,13 +28,12 @@
 		type Channel,
 		type ChannelType
 	} from '#lib/api/monitoring.js';
-	import { btn, td } from '#lib/table-classes.js';
+	import { btn } from '#lib/table-classes.js';
 
 	let { channels, siteRules }: { channels: Channel[]; siteRules: SiteRules } = $props();
 
 	let open = $state(false);
 	let editing = $state<Channel | null>(null);
-	let formError = $state('');
 
 	const initial: ChannelForm = {
 		name: '', type: 'webhook', enabled: true, host: '', port: 587, security: 'starttls', username: '', password: '', from: '', to: '',
@@ -47,41 +47,30 @@
 
 	// svelte-ignore state_referenced_locally
 	const schema = channelSchema(siteRules);
-	const cf = superForm(defaults(initial, zod4(schema)), {
-		SPA: true,
-		dataType: 'json',
-		validators: zod4Client(schema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
-			if (!form.valid) return;
-			const d = form.data;
+	const cf = panelForm(schema, {
+		initial,
+		rename: stripPrefix,
+		beforeSubmit(d, form) {
 			// Secrets are write-only: required for a new channel, optional (keep) when editing the same type.
 			const need = secretField(d.type);
 			if (need && !d[need] && !(editing && editing.type === d.type)) {
 				setError(form, need, 'is required');
-				return;
+				return false;
 			}
 			if (d.type === 'email' && d.username && !d.password && !(editing && editing.type === 'email' && editing.secrets_set.password)) {
 				setError(form, 'password', 'is required with a username');
-				return;
+				return false;
 			}
-			try {
-				if (editing) await updateChannel(editing.id, channelBody(d));
-				else await createChannel(channelBody(d));
-			} catch (e) {
-				formError = mapFormError(form, e, { rename: stripPrefix });
-				return;
-			}
+		},
+		submit: (d) => (editing ? updateChannel(editing.id, channelBody(d)) : createChannel(channelBody(d))),
+		onSuccess() {
 			open = false;
-			await invalidateAll();
 		}
 	});
 	const { form, errors, enhance, submitting, reset } = cf;
 
 	function openChannel(c: Channel | null) {
 		editing = c;
-		formError = '';
 		const k = c?.config;
 		reset({
 			data: c
@@ -135,39 +124,31 @@
 	</EmptyState>
 {:else}
 	<div class="flex justify-end pb-3"><Button onclick={() => openChannel(null)} class="h-9 {btn}"><Plus />Add channel</Button></div>
-	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<Table.Head>Name</Table.Head>
-					<Table.Head>Type</Table.Head>
-					<Table.Head>Destination</Table.Head>
-					<Table.Head>State</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each channels as c (c.id)}
-					<Table.Row class="max-md:block max-md:p-3">
-						<Table.Cell class="{td} font-medium">
-							{c.name}
-							{#if result?.id === c.id}<span class="block text-xs font-normal {result.ok ? 'text-ok' : 'text-destructive'}" role="status">{result.text}</span>{/if}
-						</Table.Cell>
-						<Table.Cell class={td}><Chip>{CHANNEL_LABEL[c.type]}</Chip></Table.Cell>
-						<Table.Cell class="{td} text-xs break-all">{where(c)}</Table.Cell>
-						<Table.Cell class={td}><Chip>{c.enabled ? 'Enabled' : 'Disabled'}</Chip></Table.Cell>
-						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							<span class="inline-flex gap-1">
-								<Button variant="outline" size="icon-sm" disabled={testing === c.id} aria-label="Send test to {c.name}" onclick={() => test(c)}><Send /></Button>
-								<Button variant="outline" size="icon-sm" aria-label="Edit channel {c.name}" onclick={() => openChannel(c)}><Pencil /></Button>
-								<Button variant="outline" size="icon-sm" aria-label="Delete channel {c.name}" onclick={() => { delError = ''; toDelete = c; }}><Trash2 /></Button>
-							</span>
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet channelNameCell(c: Channel)}
+		{c.name}
+		{#if result?.id === c.id}<span class="block text-xs font-normal {result.ok ? 'text-ok' : 'text-destructive'}" role="status">{result.text}</span>{/if}
+	{/snippet}
+	{#snippet channelTypeCell(c: Channel)}
+		<Chip>{CHANNEL_LABEL[c.type]}</Chip>
+	{/snippet}
+	{#snippet channelStateCell(c: Channel)}
+		<Chip variant={c.enabled ? 'ok' : 'muted'}>{c.enabled ? 'Enabled' : 'Disabled'}</Chip>
+	{/snippet}
+	{#snippet channelActionsCell(c: Channel)}
+		<span class="inline-flex gap-1">
+			<Button variant="outline" size="icon-sm" disabled={testing === c.id} aria-label="Send test to {c.name}" onclick={() => test(c)}><Send /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Edit channel {c.name}" onclick={() => openChannel(c)}><Pencil /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete channel {c.name}" onclick={() => { delError = ''; toDelete = c; }}><Trash2 /></Button>
+		</span>
+	{/snippet}
+	{@const channelColumns: ColumnDef<Channel, unknown>[] = [
+		{ id: 'name', header: 'Name', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(channelNameCell, row.original) },
+		{ id: 'type', header: 'Type', cell: ({ row }) => renderSnippet(channelTypeCell, row.original) },
+		{ id: 'destination', header: 'Destination', meta: { cellClass: 'text-xs break-all' }, accessorFn: (row) => where(row) },
+		{ id: 'state', header: 'State', cell: ({ row }) => renderSnippet(channelStateCell, row.original) },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(channelActionsCell, row.original) }
+	]}
+	<DataTable data={channels} columns={channelColumns} getRowId={(c) => String(c.id)} />
 {/if}
 
 <Modal bind:open title={editing ? `Edit channel · ${editing.name}` : 'Add channel'}>
@@ -231,7 +212,7 @@
 		{/if}
 
 		<label class="flex items-center gap-2 text-sm"><Checkbox bind:checked={$form.enabled} />Enabled</label>
-		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+		{#if cf.error}<Alert.Root variant="destructive">{cf.error}</Alert.Root>{/if}
 		<div class="flex flex-wrap justify-end gap-2">
 			<Button variant="outline" onclick={() => (open = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$submitting} class={btn}>{editing ? 'Save channel' : 'Add channel'}</Button>

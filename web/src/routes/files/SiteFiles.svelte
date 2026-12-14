@@ -28,9 +28,11 @@
 		{#snippet actions()}<Button href="/sites">Go to sites</Button>{/snippet}
 	</EmptyState>
 {:else}
-	<div class="grid max-w-sm gap-1.5 pb-4">
-		<label for="fm-site" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Site</label>
-		<SitePicker id="fm-site" initial={data.sites} value={data.site?.id ?? ''} selectedLabel={data.site?.domain} onpick={pick} />
+	<div class="mb-4 flex flex-wrap items-end gap-3 border bg-card p-3">
+		<div class="grid min-w-0 flex-1 basis-56 gap-1.5 sm:max-w-sm">
+			<label for="fm-site" class="text-xs font-medium text-muted-foreground">Site</label>
+			<SitePicker id="fm-site" initial={data.sites} value={data.site?.id ?? ''} selectedLabel={data.site?.domain} onpick={pick} />
+		</div>
 	</div>
 	{#if data.site}
 		<Panel title="Files">

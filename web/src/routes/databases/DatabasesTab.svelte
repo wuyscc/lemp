@@ -1,22 +1,21 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { invalidate } from '$app/navigation';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
-	import SortHeader from '#lib/components/SortHeader.svelte';
 	import AdoptList from '#lib/components/AdoptList.svelte';
 	import { createDbSchema } from '#lib/schemas/databases.js';
 	import { adoptDbObject, createDatabase, deleteDatabase, privLabel, type Database, type DbLive, type DbServer } from '#lib/api/databases.js';
-	import { formError as mapFormError, requestError } from '#lib/errors.js';
-	import { td } from '#lib/table-classes.js';
+	import { requestError } from '#lib/errors.js';
 
 	let {
 		rows,
@@ -27,36 +26,24 @@
 		createOpen = $bindable()
 	}: { rows: Database[]; info: DbServer; live: DbLive | null; sort: string; ontoggle: (f: string) => void; createOpen: boolean } = $props();
 
-	let formError = $state('');
 	const defaultCharset = 'utf8mb4';
 
 	// /db-server data is static for the page's lifetime, so the schema and defaults are built once.
 	const boot = untrack(() => info);
 	const schema = createDbSchema(boot);
-	const { form, errors, enhance, submitting, reset } = superForm(defaults({ name: '', charset: defaultCharset, collation: boot.charsets[defaultCharset]?.[0] ?? '' }, zod4(schema)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(schema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
-			if (!form.valid) return;
-			try {
-				await createDatabase({ name: form.data.name, charset: form.data.charset, collation: form.data.collation });
-			} catch (e) {
-				formError = mapFormError(form, e);
-				return;
-			}
+	const df = panelForm(schema, {
+		initial: { name: '', charset: defaultCharset, collation: boot.charsets[defaultCharset]?.[0] ?? '' },
+		refresh: () => invalidate('app:database-registry'),
+		submit: (d) => createDatabase({ name: d.name, charset: d.charset, collation: d.collation }),
+		onSuccess() {
 			createOpen = false;
-			await invalidate('app:database-registry');
 		}
 	});
+	const { form, errors, enhance, submitting, reset } = df;
 	$effect(() => {
 		if (createOpen)
 			untrack(() => {
 				reset();
-				formError = '';
 			});
 	});
 	const charsets = $derived(Object.keys(info.charsets));
@@ -97,40 +84,32 @@
 </script>
 
 {#if rows.length > 0}
-<div class="border bg-card">
-	<Table.Root class="max-md:block">
-		<Table.Header class="max-md:sr-only">
-			<Table.Row>
-				<SortHeader field="name" label="Name" {sort} {ontoggle} />
-				<SortHeader field="charset" label="Charset" {sort} {ontoggle} />
-				<Table.Head>Site</Table.Head>
-				<Table.Head>Users</Table.Head>
-				<SortHeader field="created_at" label="Created" {sort} {ontoggle} />
-				<Table.Head><span class="sr-only">Actions</span></Table.Head>
-			</Table.Row>
-		</Table.Header>
-		<Table.Body class="max-md:block">
-			{#each rows as d (d.id)}
-				<Table.Row class="max-md:block max-md:p-3">
-					<Table.Cell class="{td} font-medium">{d.name}</Table.Cell>
-					<Table.Cell class={td}>{d.charset} <span class="text-muted-foreground">{d.collation}</span></Table.Cell>
-					<Table.Cell class={td}>
-						{#if d.site}<a href="/sites/{d.site.id}" class="text-primary underline-offset-4 hover:underline">{d.site.domain}</a>{:else}<span class="text-muted-foreground">—</span>{/if}
-					</Table.Cell>
-					<Table.Cell class={td}>
-						{#if d.grants.length === 0}<span class="text-muted-foreground">none</span>{:else}
-							{d.grants.map((g) => `${g.user}@${g.host} (${privLabel(g.privileges)})`).join(', ')}
-						{/if}
-					</Table.Cell>
-					<Table.Cell class="{td} text-muted-foreground"><span class="md:hidden">Created </span><time datetime={d.created_at}>{d.created_at.slice(0, 10)}</time></Table.Cell>
-					<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-						<Button variant="outline" size="icon-sm" aria-label="Delete database {d.name}" onclick={() => { confirm = ''; delError = ''; delBusy = false; toDelete = d; }}><Trash2 /></Button>
-					</Table.Cell>
-				</Table.Row>
-			{/each}
-		</Table.Body>
-	</Table.Root>
-</div>
+	{#snippet dbCharsetCell(d: Database)}
+		{d.charset} <span class="text-muted-foreground">{d.collation}</span>
+	{/snippet}
+	{#snippet dbSiteCell(d: Database)}
+		{#if d.site}<a href="/sites/{d.site.id}" class="text-primary underline-offset-4 hover:underline">{d.site.domain}</a>{:else}<span class="text-muted-foreground">—</span>{/if}
+	{/snippet}
+	{#snippet dbUsersCell(d: Database)}
+		{#if d.grants.length === 0}<span class="text-muted-foreground">none</span>{:else}
+			{d.grants.map((g) => `${g.user}@${g.host} (${privLabel(g.privileges)})`).join(', ')}
+		{/if}
+	{/snippet}
+	{#snippet dbCreatedCell(d: Database)}
+		<span class="md:hidden">Created </span><time datetime={d.created_at}>{d.created_at.slice(0, 10)}</time>
+	{/snippet}
+	{#snippet dbActionsCell(d: Database)}
+		<Button variant="outline" size="icon-sm" aria-label="Delete database {d.name}" onclick={() => { confirm = ''; delError = ''; delBusy = false; toDelete = d; }}><Trash2 /></Button>
+	{/snippet}
+	{@const columns: ColumnDef<Database, unknown>[] = [
+		{ id: 'name', header: 'Name', meta: { sortField: 'name', cellClass: 'font-medium' }, accessorKey: 'name' },
+		{ id: 'charset', header: 'Charset', meta: { sortField: 'charset' }, cell: ({ row }) => renderSnippet(dbCharsetCell, row.original) },
+		{ id: 'site', header: 'Site', cell: ({ row }) => renderSnippet(dbSiteCell, row.original) },
+		{ id: 'users', header: 'Users', cell: ({ row }) => renderSnippet(dbUsersCell, row.original) },
+		{ id: 'created_at', header: 'Created', meta: { sortField: 'created_at', cellClass: 'text-muted-foreground' }, cell: ({ row }) => renderSnippet(dbCreatedCell, row.original) },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(dbActionsCell, row.original) }
+	]}
+	<DataTable data={rows} {columns} getRowId={(d) => String(d.id)} {sort} onSort={ontoggle} />
 {/if}
 
 <AdoptList title="Found on server, not managed" noun="database" items={found} onadopt={adopt} />
@@ -153,7 +132,7 @@
 			</Field>
 		</div>
 		<p class="text-xs text-muted-foreground">Grant access to a database from the Users tab.</p>
-		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+		{#if df.error}<Alert.Root variant="destructive">{df.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (createOpen = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 			<Button type="submit" disabled={$submitting} class="text-[11px] tracking-[0.14em] uppercase"><Plus />Create database</Button>

@@ -1,8 +1,6 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { invalidateAll } from '$app/navigation';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { KeyRound, RefreshCw, ShieldCheck, ShieldOff } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -13,7 +11,7 @@
 	import QrCode from '#lib/components/QrCode.svelte';
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
 	import { disable2fa, enable2fa, regenerateRecoveryCodes, setup2fa, type TotpSetup } from '#lib/api/auth.js';
-	import { formError, requestError } from '#lib/errors.js';
+	import { requestError } from '#lib/errors.js';
 	import { disableSchema, enableSchema, regenSchema } from '#lib/schemas/security.js';
 	import type { TotpStatus } from '#lib/api/security.js';
 	import { btn } from '#lib/table-classes.js';
@@ -25,82 +23,48 @@
 	// ---- setup ----
 	let setupOpen = $state(false);
 	let setup = $state<TotpSetup | null>(null);
-	let setupError = $state('');
-	const sf = superForm(defaults({ code: '' }, zod4(enableSchema)), {
+	const sf = panelForm(enableSchema, {
 		id: 'enable-two-factor',
-		SPA: true,
-		validators: zod4Client(enableSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			setupError = '';
-			if (!form.valid) return;
-			try {
-				const r = await enable2fa(form.data);
-				codes = r.recovery_codes;
-			} catch (e) {
-				setupError = formError(form, e);
-				return;
-			}
+		initial: { code: '' },
+		submit: (data) => enable2fa(data),
+		onSuccess(r) {
+			codes = r.recovery_codes;
 			setupOpen = false;
 			setup = null;
-			await invalidateAll();
 		}
 	});
 	const { form: sForm, errors: sErrors, enhance: sEnhance, submitting: sSubmitting, reset: sReset } = sf;
 	async function openSetup() {
-		setupError = '';
 		setup = null;
 		sReset({ data: { code: '' } });
 		setupOpen = true;
 		try {
 			setup = await setup2fa();
 		} catch (e) {
-			setupError = requestError(e);
+			sf.error = requestError(e);
 		}
 	}
 
 	// ---- disable ----
 	let disableOpen = $state(false);
-	let disableError = $state('');
-	const df = superForm(defaults({ password: '', code: '' }, zod4(disableSchema)), {
-		SPA: true,
-		validators: zod4Client(disableSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			disableError = '';
-			if (!form.valid) return;
-			try {
-				await disable2fa(form.data);
-			} catch (e) {
-				disableError = formError(form, e);
-				return;
-			}
+	const df = panelForm(disableSchema, {
+		initial: { password: '', code: '' },
+		submit: (data) => disable2fa(data),
+		onSuccess() {
 			disableOpen = false;
-			await invalidateAll();
 		}
 	});
 	const { form: dForm, errors: dErrors, enhance: dEnhance, submitting: dSubmitting, reset: dReset } = df;
 
 	// ---- regenerate recovery codes ----
 	let regenOpen = $state(false);
-	let regenError = $state('');
-	const rf = superForm(defaults({ code: '' }, zod4(regenSchema)), {
+	const rf = panelForm(regenSchema, {
 		id: 'regenerate-recovery-codes',
-		SPA: true,
-		validators: zod4Client(regenSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			regenError = '';
-			if (!form.valid) return;
-			try {
-				const r = await regenerateRecoveryCodes(form.data);
-				codes = r.recovery_codes;
-			} catch (e) {
-				regenError = formError(form, e);
-				return;
-			}
+		initial: { code: '' },
+		submit: (data) => regenerateRecoveryCodes(data),
+		onSuccess(r) {
+			codes = r.recovery_codes;
 			regenOpen = false;
-			await invalidateAll();
 		}
 	});
 	const { form: rForm, errors: rErrors, enhance: rEnhance, submitting: rSubmitting, reset: rReset } = rf;
@@ -120,8 +84,8 @@
 		</p>
 		<div class="flex flex-wrap gap-2">
 			{#if status.enabled}
-				<Button variant="outline" class={btn} onclick={() => { disableError = ''; dReset({ data: { password: '', code: '' } }); disableOpen = true; }}><ShieldOff />Disable</Button>
-				<Button variant="outline" class={btn} onclick={() => { regenError = ''; rReset({ data: { code: '' } }); regenOpen = true; }}><RefreshCw />New recovery codes</Button>
+				<Button variant="outline" class={btn} onclick={() => { dReset({ data: { password: '', code: '' } }); disableOpen = true; }}><ShieldOff />Disable</Button>
+				<Button variant="outline" class={btn} onclick={() => { rReset({ data: { code: '' } }); regenOpen = true; }}><RefreshCw />New recovery codes</Button>
 			{:else}
 				<Button class={btn} onclick={openSetup}><ShieldCheck />Enable 2FA</Button>
 			{/if}
@@ -141,13 +105,13 @@
 					<span class="text-muted-foreground">Time-based, SHA-1, 6 digits, 30 seconds.</span>
 				</div>
 			</div>
-		{:else if !setupError}
+		{:else if !sf.error}
 			<p class="text-xs text-muted-foreground">Preparing…</p>
 		{/if}
 		<Field id="en-code" label="Code" error={$sErrors.code}>
 			<Input id="en-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={7} bind:value={$sForm.code} aria-invalid={$sErrors.code ? 'true' : undefined} disabled={!setup} />
 		</Field>
-		{#if setupError}<Alert.Root variant="destructive">{setupError}</Alert.Root>{/if}
+		{#if sf.error}<Alert.Root variant="destructive">{sf.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (setupOpen = false)}>Cancel</Button>
 			<Button type="submit" class={btn} disabled={$sSubmitting || !setup}><KeyRound />Verify and enable</Button>
@@ -164,7 +128,7 @@
 		<Field id="dis-code" label="Code or recovery code" error={$dErrors.code}>
 			<Input id="dis-code" name="code" autocomplete="one-time-code" bind:value={$dForm.code} aria-invalid={$dErrors.code ? 'true' : undefined} />
 		</Field>
-		{#if disableError}<Alert.Root variant="destructive">{disableError}</Alert.Root>{/if}
+		{#if df.error}<Alert.Root variant="destructive">{df.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (disableOpen = false)}>Cancel</Button>
 			<Button type="submit" variant="destructive" class={btn} disabled={$dSubmitting}>Disable 2FA</Button>
@@ -178,7 +142,7 @@
 		<Field id="rg-code" label="Code" error={$rErrors.code}>
 			<Input id="rg-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength={7} bind:value={$rForm.code} aria-invalid={$rErrors.code ? 'true' : undefined} />
 		</Field>
-		{#if regenError}<Alert.Root variant="destructive">{regenError}</Alert.Root>{/if}
+		{#if rf.error}<Alert.Root variant="destructive">{rf.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (regenOpen = false)}>Cancel</Button>
 			<Button type="submit" class={btn} disabled={$rSubmitting}>Generate</Button>

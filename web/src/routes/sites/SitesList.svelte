@@ -3,11 +3,13 @@
 	import { untrack } from 'svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
+	import type { ColumnDef } from '@tanstack/table-core';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
-	import { defaults, setError, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { setError } from 'sveltekit-superforms';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { LayoutGrid, List, MoreHorizontal, Plus, Power, Search, Trash2 } from '@lucide/svelte';
@@ -20,7 +22,6 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
-	import SortHeader from '#lib/components/SortHeader.svelte';
 	import RedirectsEditor from '#lib/components/RedirectsEditor.svelte';
 	import AuthFields from '#lib/components/AuthFields.svelte';
 	import DeleteSiteDialog from '#lib/components/DeleteSiteDialog.svelte';
@@ -40,7 +41,6 @@
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import { sitesEmpty } from '#lib/sites-empty.js';
-	import { td } from '#lib/table-classes.js';
 
 	import type { PageData } from './$types';
 
@@ -108,7 +108,6 @@
 	}
 	let createOpen = $state(false);
 	let toDelete = $state<Site | null>(null);
-	let formError = $state('');
 	let createDB = $state(false);
 	let dbName = $state('');
 	let dbUser = $state('');
@@ -149,47 +148,70 @@
 		}
 	}
 
-	const cols = [
-		['domain', 'Domain'],
-		['php_version', 'PHP'],
-		['status', 'Status'],
-		['created_at', 'Created']
-	] as const;
+	const siteColumns: ColumnDef<Site, unknown>[] = [
+		{
+			id: 'domain',
+			header: 'Domain',
+			meta: { sortField: 'domain' },
+			cell: ({ row }) => renderSnippet(siteDomainCell, row.original)
+		},
+		{
+			id: 'php_version',
+			header: 'PHP',
+			meta: { sortField: 'php_version' },
+			cell: ({ row }) => renderSnippet(sitePhpCell, row.original)
+		},
+		{
+			id: 'status',
+			header: 'Status',
+			meta: { sortField: 'status' },
+			cell: ({ row }) => renderSnippet(siteStatusCell, row.original)
+		},
+		{
+			id: 'created_at',
+			header: 'Created',
+			meta: { sortField: 'created_at', cellClass: 'text-muted-foreground' },
+			cell: ({ row }) => renderSnippet(siteCreatedCell, row.original)
+		},
+		{
+			id: 'certificate',
+			header: 'Certificate',
+			cell: ({ row }) => renderSnippet(siteCertCell, row.original)
+		},
+		{
+			id: 'actions',
+			header: 'Actions',
+			meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' },
+			cell: ({ row }) => renderSnippet(siteActionsCell, row.original)
+		}
+	];
 
-	const { form, errors, enhance, submitting, reset } = superForm(defaults(zod4(createSchema)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(createSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
+	const sf = panelForm(createSchema, {
+		invalidate: 'never',
+		beforeSubmit() {
 			dbError = {};
-			if (!form.valid) return;
-			const d = form.data;
-			let site: Awaited<ReturnType<typeof createSite>>;
-			try {
-				site = await createSite({
-					domain: d.domain,
-					user: d.user,
-					php_version: preset === 'static' ? '' : selectedPHP,
-					root: d.root,
-					redirects: d.redirects,
-					basic_auth: authBody(d),
-					www: serveWWW,
-					...(preset === 'php' && createDB && databaseAvailable ? { db: true, ...databaseNames() } : {}),
-					...(d.enable_https ? { lets_encrypt: { email: d.https_email.trim() } } : {})
-				});
-			} catch (e) {
-				if (!handleDBError(e)) formError = siteFormError(form, e);
-				return;
-			}
+		},
+		submit: (d) =>
+			createSite({
+				domain: d.domain,
+				user: d.user,
+				php_version: preset === 'static' ? '' : selectedPHP,
+				root: d.root,
+				redirects: d.redirects,
+				basic_auth: authBody(d),
+				www: serveWWW,
+				...(preset === 'php' && createDB && databaseAvailable ? { db: true, ...databaseNames() } : {}),
+				...(d.enable_https ? { lets_encrypt: { email: d.https_email.trim() } } : {})
+			}),
+		mapError: (form, e) => (handleDBError(e) ? '' : siteFormError(form, e)),
+		async onSuccess(site, f) {
 			createOpen = false;
-			createdSiteHref = `/sites/${site.id}${d.enable_https ? '?tab=network' : ''}`;
+			createdSiteHref = `/sites/${site.id}${f.data.enable_https ? '?tab=network' : ''}`;
 			if (site.database) credentials = site.database;
 			else await goto(createdSiteHref);
 		}
 	});
+	const { form, errors, enhance, submitting, reset } = sf;
 	// Presets. Static and PHP use the panel's own create flow. WordPress and Laravel run the installer
 	// (`meow wp install` / `meow laravel new`, see /tools) INSTEAD of creating the site here: those commands
 	// are `meow site add` underneath and refuse a domain whose nginx config already exists, so a
@@ -218,7 +240,8 @@
 	function setPreset(v: string) {
 		preset = v as Preset;
 		if (preset !== 'static' && !selectedPHP) selectedPHP = php?.[0] ?? '';
-		pError = pDomainError = pEmailError = formError = '';
+		pError = pDomainError = pEmailError = '';
+		sf.clearError();
 	}
 	async function startPreset(e: SubmitEvent) {
 		e.preventDefault();
@@ -259,7 +282,6 @@
 	}
 	function openCreate() {
 		reset();
-		formError = '';
 		pError = pDomainError = pEmailError = '';
 		selectedPHP = php?.[0] ?? '';
 		pDb = true;
@@ -329,7 +351,7 @@
 
 <form
 	role="search"
-	class="flex flex-wrap items-end gap-3 pb-4"
+	class="mb-4 flex flex-wrap items-end gap-3 border bg-card p-3"
 	onsubmit={(e) => {
 		e.preventDefault();
 		list.go({ q: q.trim() || null });
@@ -337,7 +359,10 @@
 >
 	<div class="grid min-w-0 basis-full gap-1.5 sm:min-w-48 sm:max-w-sm sm:flex-1">
 		<label for="q" class="text-xs font-medium text-muted-foreground">Search domains</label>
-		<Input id="q" type="search" bind:value={q} placeholder="example.com" autocomplete="off" />
+		<div class="relative">
+			<Search class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+			<Input id="q" type="search" bind:value={q} class="pl-8" placeholder="example.com" autocomplete="off" />
+		</div>
 	</div>
 	<div class="grid gap-1.5">
 		<label for="status" class="text-xs font-medium text-muted-foreground">Status</label>
@@ -348,22 +373,29 @@
 		</NativeSelect>
 	</div>
 	<Button type="submit" variant="outline" class="text-xs"><Search />Search</Button>
-	<ToggleGroup.Root type="single" aria-label="View mode" bind:value={() => view, setView} class="h-9 rounded-none border border-input">
+	<ToggleGroup.Root type="single" aria-label="View mode" bind:value={() => view, setView} class="h-9 rounded-none border border-input sm:ml-auto">
 		<ToggleGroup.Item value="cards" class="h-full gap-1.5 rounded-none px-3 text-xs text-muted-foreground data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:hover:bg-foreground data-[state=on]:hover:text-background"><LayoutGrid class="size-3.5" />Cards</ToggleGroup.Item>
 		<ToggleGroup.Item value="table" class="h-full gap-1.5 rounded-none px-3 text-xs text-muted-foreground data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:hover:bg-foreground data-[state=on]:hover:text-background"><List class="size-3.5" />Table</ToggleGroup.Item>
 	</ToggleGroup.Root>
 </form>
 
-{#snippet tableHead()}
-	<Table.Header class="max-md:sr-only">
-		<Table.Row>
-			{#each cols as [f, label]}
-				<SortHeader field={f} {label} sort={list.sort} ontoggle={list.toggleSort} />
-			{/each}
-			<Table.Head>Certificate</Table.Head>
-			<Table.Head><span class="sr-only">Actions</span></Table.Head>
-		</Table.Row>
-	</Table.Header>
+{#snippet siteDomainCell(s: Site)}
+	<a href="/sites/{s.id}" class="wrap-anywhere font-medium text-primary underline-offset-4 hover:underline">{s.domain}</a>
+{/snippet}
+{#snippet sitePhpCell(s: Site)}
+	<span class="text-muted-foreground md:hidden">PHP </span>{s.php_version || 'none'}
+{/snippet}
+{#snippet siteStatusCell(s: Site)}
+	<StatusBadge status={s.status} />
+{/snippet}
+{#snippet siteCreatedCell(s: Site)}
+	<span class="md:hidden">Created </span><time datetime={s.created_at}>{s.created_at.slice(0, 10)}</time>
+{/snippet}
+{#snippet siteCertCell(s: Site)}
+	{@render certificate(s.domain)}
+{/snippet}
+{#snippet siteActionsCell(s: Site)}
+	{@render siteActions(s)}
 {/snippet}
 
 {#snippet emptyState(bare: boolean)}
@@ -386,9 +418,7 @@
 	{@render emptyState(false)}
 {:else if data.sites.length === 0}
 	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			{@render tableHead()}
-		</Table.Root>
+		<DataTable data={[]} columns={siteColumns} bordered={false} sort={list.sort} onSort={list.toggleSort} />
 		<div class="border-t">{@render emptyState(true)}</div>
 	</div>
 {:else}
@@ -428,31 +458,7 @@
 			{/each}
 		</div>
 	{:else}
-		<div class="border bg-card">
-			<Table.Root class="max-md:block">
-				{@render tableHead()}
-				<Table.Body class="max-md:block">
-					{#each data.sites as s (s.id)}
-						<Table.Row class="max-md:block max-md:p-3">
-							<Table.Cell class={td}>
-								<a href="/sites/{s.id}" class="wrap-anywhere font-medium text-primary underline-offset-4 hover:underline">{s.domain}</a>
-							</Table.Cell>
-							<Table.Cell class={td}>
-								<span class="text-muted-foreground md:hidden">PHP </span>{s.php_version || 'none'}
-							</Table.Cell>
-							<Table.Cell class={td}><StatusBadge status={s.status} /></Table.Cell>
-							<Table.Cell class="{td} text-muted-foreground">
-								<span class="md:hidden">Created </span><time datetime={s.created_at}>{s.created_at.slice(0, 10)}</time>
-							</Table.Cell>
-							<Table.Cell class={td}>{@render certificate(s.domain)}</Table.Cell>
-							<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-								{@render siteActions(s)}
-							</Table.Cell>
-						</Table.Row>
-					{/each}
-				</Table.Body>
-			</Table.Root>
-		</div>
+		<DataTable data={data.sites} columns={siteColumns} getRowId={(s) => String(s.id)} sort={list.sort} onSort={list.toggleSort} />
 	{/if}
 	{#if data.meta.total_pages > 1}
 		<Pager meta={data.meta} noun="site" ongo={list.go} />
@@ -544,7 +550,7 @@
 		<RedirectsEditor bind:redirects={$form.redirects} maxRedirects={siteRules.max_redirects} errors={$errors.redirects as never} prefix="new-redirect" />
 		<AuthFields bind:enabled={$form.auth_enabled} bind:user={$form.auth_user} bind:password={$form.auth_password} errors={$errors} prefix="new-auth" />
 		{@render letsEncryptFields($errors.https_email)}
-		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+		{#if sf.error}<Alert.Root variant="destructive">{sf.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" disabled={pBusy || $submitting} onclick={() => (createOpen = false)} class="text-[11px] tracking-[0.14em] uppercase">Cancel</Button>
 			<Button type="submit" disabled={$submitting} class="text-[11px] tracking-[0.14em] uppercase"><Plus />{$submitting ? 'Creating site…' : 'Add site'}</Button>

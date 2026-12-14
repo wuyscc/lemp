@@ -1,8 +1,7 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { untrack } from 'svelte';
-	import { defaults, setError, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { KeyRound, Eye, EyeOff, Check, Circle, ShieldCheck, ShieldAlert, UserPen } from '@lucide/svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -11,12 +10,9 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { changePassword, changeUsername } from '#lib/api/auth.js';
-	import { ApiError } from '#lib/api/client.js';
 	import { passwordSchema, usernameSchema } from '#lib/schemas/auth.js';
 
 	let { data } = $props();
-	let formError = $state('');
-	let userError = $state('');
 	let userSuccess = $state('');
 	let showUserPw = $state(false);
 	let show = $state<Record<'current' | 'new' | 'confirm', boolean>>({
@@ -25,55 +21,28 @@
 		confirm: false
 	});
 
-	const { form, errors, enhance, submitting } = superForm(defaults(zod4(passwordSchema)), {
-		SPA: true,
-		validators: zod4Client(passwordSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
-			if (!form.valid) return;
-			try {
-				await changePassword({ current: form.data.current, new: form.data.new });
-			} catch (e) {
-				if (!(e instanceof ApiError)) throw e;
-				if (e.fields.length) for (const f of e.fields) setError(form, f.field as 'current' | 'new', f.message);
-				else formError = e.message;
-				return;
-			}
+	const pw = panelForm(passwordSchema, {
+		invalidate: 'never',
+		submit: (d) => changePassword({ current: d.current, new: d.new }),
+		async onSuccess() {
 			await invalidateAll();
 			await goto('/');
 		}
 	});
+	const { form, errors, enhance, submitting } = pw;
 
-	const {
-		form: userForm,
-		errors: userErrors,
-		enhance: userEnhance,
-		submitting: userSubmitting
-	} = superForm(defaults({ username: untrack(() => data.user?.username ?? ''), current: '' }, zod4(usernameSchema)), {
-		SPA: true,
-		validators: zod4Client(usernameSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			userError = '';
+	const uf = panelForm(usernameSchema, {
+		initial: { username: untrack(() => data.user?.username ?? ''), current: '' },
+		beforeSubmit() {
 			userSuccess = '';
-			if (!form.valid) return;
-			try {
-				await changeUsername({
-					username: form.data.username,
-					current: form.data.current
-				});
-			} catch (e) {
-				if (!(e instanceof ApiError)) throw e;
-				if (e.fields.length) for (const f of e.fields) setError(form, f.field as 'username' | 'current', f.message);
-				else userError = e.message;
-				return;
-			}
+		},
+		submit: (d) => changeUsername({ username: d.username, current: d.current }),
+		onSuccess(_res, f) {
 			$userForm.current = '';
-			userSuccess = `Username updated to ${form.data.username}.`;
-			await invalidateAll();
+			userSuccess = `Username updated to ${f.data.username}.`;
 		}
 	});
+	const { form: userForm, errors: userErrors, enhance: userEnhance, submitting: userSubmitting } = uf;
 
 	const hasLength = $derived($form.new.length >= 12);
 	const hasMixedCase = $derived(/[a-z]/.test($form.new) && /[A-Z]/.test($form.new));
@@ -180,7 +149,7 @@
 				</ul>
 			</div>
 
-			{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+			{#if pw.error}<Alert.Root variant="destructive">{pw.error}</Alert.Root>{/if}
 
 			<div class="flex flex-col gap-2 sm:flex-row sm:items-center">
 				<Button type="submit" disabled={$submitting} class="h-9 text-[11px] sm:flex-1 tracking-[0.14em] uppercase transition-opacity duration-150">
@@ -243,7 +212,7 @@
 						</div>
 						{#if $userErrors.current}<p id="username-current-pw-err" class="text-xs text-destructive">{$userErrors.current}</p>{/if}
 					</div>
-					{#if userError}<Alert.Root variant="destructive">{userError}</Alert.Root>{/if}
+					{#if uf.error}<Alert.Root variant="destructive">{uf.error}</Alert.Root>{/if}
 					{#if userSuccess}<Alert.Root role="status" variant="success" class="bg-ok/10">{userSuccess}</Alert.Root>{/if}
 					<Button type="submit" disabled={$userSubmitting} class="h-9 text-[11px] tracking-[0.14em] uppercase">
 						<UserPen />{$userSubmitting ? 'Updating…' : 'Update username'}

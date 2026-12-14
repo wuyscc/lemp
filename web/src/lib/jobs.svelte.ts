@@ -2,6 +2,12 @@ import { onDestroy } from 'svelte';
 import { ApiError } from '#lib/api/client.js';
 import { getToolJob, STATE_LABEL, type JobState, type ToolJobStatus, type ToolSecret } from '#lib/api/tools.js';
 import { requestError } from '#lib/errors.js';
+import {
+	runJobActionCore,
+	type JobActionErrorContext,
+	type JobActionOptions,
+	type JobActionOutcome
+} from '#lib/job-action.js';
 
 export const MAX_OUTPUT = 256 * 1024;
 const DEFAULT_INTERVAL_MS = 1000;
@@ -149,5 +155,76 @@ export function createJobPoller(fetchJob: FetchJob = getToolJob) {
 		},
 		start,
 		cancel
+	};
+}
+
+export type JobActionRunOptions<TStart extends { job: string } = { job: string }> = Omit<
+	JobActionOptions<TStart>,
+	'poller' | 'busy'
+> & {
+	/** Display label for the job status header; defaults to `label`. */
+	displayLabel?: string;
+	/** Whether an error should be stored on `action.error` (defaults to true). */
+	recordError?: (context: JobActionErrorContext) => boolean;
+};
+
+/**
+ * Reactive Svelte 5 runner for tool-job actions. Wraps `createJobPoller` and
+ * `runJobActionCore` with reactive `busy`, `error`, `label`, and `state`.
+ */
+export function createJobAction(fetchJob: FetchJob = getToolJob) {
+	const poller = createJobPoller(fetchJob);
+	let busy = $state(false);
+	let error = $state('');
+	let label = $state('');
+	const state = $derived<JobState | null>(poller.job?.state ?? (poller.running ? 'running' : null));
+
+	function clearError() {
+		error = '';
+	}
+
+	async function run<TStart extends { job: string } = { job: string }>(
+		opts: JobActionRunOptions<TStart>
+	): Promise<JobActionOutcome> {
+		error = '';
+		label = opts.displayLabel ?? opts.label ?? '';
+		return runJobActionCore({
+			...opts,
+			poller,
+			busy: (value) => {
+				busy = value;
+			},
+			onError: (message, context) => {
+				if (opts.recordError?.(context) ?? true) error = message;
+				opts.onError?.(message, context);
+			}
+		});
+	}
+
+	return {
+		get busy() {
+			return busy;
+		},
+		get error() {
+			return error;
+		},
+		get label() {
+			return label;
+		},
+		get state() {
+			return state;
+		},
+		get output() {
+			return poller.output;
+		},
+		get job() {
+			return poller.job;
+		},
+		get poller() {
+			return poller;
+		},
+		clearError,
+		cancel: poller.cancel,
+		run
 	};
 }

@@ -1,8 +1,7 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { onMount } from 'svelte';
-	import { defaults, setError, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { Fingerprint, KeyRound, LogIn } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -15,7 +14,6 @@
 	import { authenticateWithPasskey, isWebAuthnSupported } from '#lib/webauthn.js';
 	import MeowLogo from '#lib/components/MeowLogo.svelte';
 
-	let formError = $state('');
 	// Second step: set once the password was accepted and the account has 2FA.
 	let mfaToken = $state<string | null>(null);
 	let mfaMethods = $state<string[]>([]);
@@ -30,49 +28,34 @@
 	const canUsePasskey = $derived(mfaMethods.includes('passkey') && webAuthnSupported);
 	const showTotpForm = $derived(mfaMethods.includes('totp') || !canUsePasskey);
 
-	const { form, errors, enhance, submitting } = superForm(defaults(zod4(loginSchema)), {
-		SPA: true,
-		validators: zod4Client(loginSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
-			if (!form.valid) return;
-			try {
-				const r = await login(form.data);
-				if (r.mfa_required && r.mfa_token) {
-					mfaToken = r.mfa_token;
-					mfaMethods = r.mfa_methods ?? ['totp'];
-					recovery = !mfaMethods.includes('totp') && !webAuthnSupported;
-					mReset({ data: { code: '' } });
-					return;
-				}
-			} catch (e) {
-				if (!(e instanceof ApiError)) throw e;
-				if (e.fields.length) for (const f of e.fields) setError(form, f.field as 'username' | 'password', f.message);
-				else formError = e.message;
+	const lf = panelForm(loginSchema, {
+		invalidate: 'never',
+		submit: (d) => login(d),
+		async onSuccess(r) {
+			if (r.mfa_required && r.mfa_token) {
+				mfaToken = r.mfa_token;
+				mfaMethods = r.mfa_methods ?? ['totp'];
+				recovery = !mfaMethods.includes('totp') && !webAuthnSupported;
+				mReset({ data: { code: '' } });
 				return;
 			}
 			await invalidateAll();
 			await goto('/');
 		}
 	});
+	const { form, errors, enhance, submitting } = lf;
 
-	const mf = superForm(defaults(zod4(mfaSchema)), {
-		SPA: true,
-		validators: zod4Client(mfaSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
-			if (!form.valid || !mfaToken) return;
-			const code = form.data.code.trim();
-			try {
-				await login2fa({ mfa_token: mfaToken, ...(recovery ? { recovery_code: code } : { code }) });
-			} catch (e) {
-				if (!(e instanceof ApiError)) throw e;
-				if (e.code === 'invalid_mfa_token') mfaToken = null; // expired: back to the password step
-				formError = e.message;
-				return;
-			}
+	const mf = panelForm(mfaSchema, {
+		invalidate: 'never',
+		beforeSubmit: () => mfaToken !== null,
+		submit(d) {
+			const code = d.code.trim();
+			return login2fa({ mfa_token: mfaToken!, ...(recovery ? { recovery_code: code } : { code }) });
+		},
+		onError(e) {
+			if (e instanceof ApiError && e.code === 'invalid_mfa_token') mfaToken = null; // expired: back to the password step
+		},
+		async onSuccess() {
 			await invalidateAll();
 			await goto('/');
 		}
@@ -81,7 +64,7 @@
 
 	async function usePasskey() {
 		if (!mfaToken || passkeyPending) return;
-		formError = '';
+		mf.clearError();
 		passkeyPending = true;
 		try {
 			await authenticateWithPasskey(mfaToken);
@@ -89,7 +72,7 @@
 			await goto('/');
 		} catch (e) {
 			if (e instanceof ApiError && e.code === 'invalid_mfa_token') mfaToken = null;
-			formError = e instanceof Error ? e.message : 'Passkey sign-in failed.';
+			mf.error = e instanceof Error ? e.message : 'Passkey sign-in failed.';
 		} finally {
 			passkeyPending = false;
 		}
@@ -120,7 +103,7 @@
 						{#if $errors[name]}<p id="{name}-err" class="text-xs text-destructive">{$errors[name]}</p>{/if}
 					</div>
 				{/each}
-				{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+				{#if lf.error}<Alert.Root variant="destructive">{lf.error}</Alert.Root>{/if}
 				<Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase">
 					<LogIn />Sign in
 				</Button>
@@ -162,19 +145,19 @@
 						<p class="text-xs text-muted-foreground">{recovery ? 'Enter one of your unused recovery codes.' : 'Enter the 6-digit code from your authenticator app.'}</p>
 					</div>
 				{/if}
-				{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+				{#if mf.error}<Alert.Root variant="destructive">{mf.error}</Alert.Root>{/if}
 				{#if showTotpForm}
 					<Button type="submit" disabled={$mSubmitting || passkeyPending} class="h-9 text-[11px] tracking-[0.14em] uppercase"><KeyRound />Verify</Button>
 				{/if}
 				<div class="flex justify-between text-xs">
 					{#if showTotpForm && mfaMethods.includes('totp')}
-						<button type="button" class="text-primary underline-offset-4 hover:underline" onclick={() => { recovery = !recovery; mReset({ data: { code: '' } }); formError = ''; }}>
+						<button type="button" class="text-primary underline-offset-4 hover:underline" onclick={() => { recovery = !recovery; mReset({ data: { code: '' } }); }}>
 							{recovery ? 'Use authenticator code' : 'Use a recovery code'}
 						</button>
 					{:else}
 						<span></span>
 					{/if}
-					<button type="button" class="text-muted-foreground underline-offset-4 hover:underline" onclick={() => { mfaToken = null; mfaMethods = []; formError = ''; }}>Back</button>
+					<button type="button" class="text-muted-foreground underline-offset-4 hover:underline" onclick={() => { mfaToken = null; mfaMethods = []; mf.clearError(); }}>Back</button>
 				</div>
 			</div>
 		</form>

@@ -2,8 +2,7 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { ExternalLink, Save, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -16,32 +15,28 @@
 	import { toast } from '#lib/toast.js';
 
 	let { site, rules, saved, ondelete }: { site: Site; rules: SiteRules; saved: () => Promise<void>; ondelete: () => void } = $props();
-	let formError = $state('');
 
 	// Initial values only: the parent remounts this tab when the site changes.
 	// svelte-ignore state_referenced_locally
 	const schema = generalSchema(rules);
 	// svelte-ignore state_referenced_locally
-	const { form, errors, enhance, submitting } = superForm(defaults({ status: site.status, root: site.root, monitor: site.monitor, monitor_path: site.monitor_path }, zod4(schema)), {
-		SPA: true,
-		validators: zod4Client(schema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
-			if (!form.valid) return;
-			const reenabling = site.status !== 'active' && form.data.status === 'active';
-			let wwwMessage = '';
-			try {
-				const next = await updateSite(site.id, siteBody(site, { status: form.data.status, root: form.data.root, monitor: form.data.monitor, monitor_path: form.data.monitor_path || '/' }));
-				if (reenabling) wwwMessage = enableWWWMessage(next);
-			} catch (e) {
-				formError = siteFormError(form, e);
-				return;
-			}
-			await saved();
+	const gf = panelForm(schema, {
+		initial: { status: site.status, root: site.root, monitor: site.monitor, monitor_path: site.monitor_path },
+		mapError: siteFormError,
+		refresh: () => saved(),
+		async submit(d) {
+			const reenabling = site.status !== 'active' && d.status === 'active';
+			const next = await updateSite(
+				site.id,
+				siteBody(site, { status: d.status, root: d.root, monitor: d.monitor, monitor_path: d.monitor_path || '/' })
+			);
+			return reenabling ? enableWWWMessage(next) : '';
+		},
+		onSuccess(wwwMessage) {
 			if (wwwMessage) toast.info(wwwMessage);
 		}
 	});
+	const { form, errors, enhance, submitting } = gf;
 </script>
 
 <form method="POST" use:enhance novalidate class="grid gap-4 xl:grid-cols-2">
@@ -83,7 +78,7 @@
 			<Input id="g-mpath" bind:value={$form.monitor_path} autocomplete="off" spellcheck="false" aria-invalid={$errors.monitor_path ? 'true' : undefined} aria-describedby="g-mpath-hint{$errors.monitor_path ? ' g-mpath-err' : ''}" />
 		</Field>
 	{/if}
-	{#if formError}<Alert.Root variant="destructive" class="xl:col-span-2">{formError}</Alert.Root>{/if}
+	{#if gf.error}<Alert.Root variant="destructive" class="xl:col-span-2">{gf.error}</Alert.Root>{/if}
 	<div class="flex flex-wrap items-center justify-between gap-3 xl:col-span-2">
 		<Button type="submit" disabled={$submitting} class="h-9 text-[11px] tracking-[0.14em] uppercase"><Save />Save</Button>
 		<Button variant="outline" onclick={ondelete} class="h-9 text-[11px] tracking-[0.14em] text-destructive uppercase"><Trash2 />Delete site</Button>

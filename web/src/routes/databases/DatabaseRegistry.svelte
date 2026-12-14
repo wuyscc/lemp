@@ -75,11 +75,14 @@
 {:else}
 	{#if engine}<RemoteAccessCard access={remoteAccess} accounts={accountsElsewhere} {user} />{/if}
 	<SegTabs manual tabs={[{ value: 'databases', label: 'Databases' }, { value: 'users', label: 'Users' }]} label="Databases and users" bind:value={() => tabs.tab, pick}>
-		<form role="search" class="mb-4 flex flex-wrap items-end gap-3"
+		<form role="search" class="mb-4 flex flex-wrap items-end gap-3 border bg-card p-3"
 			onsubmit={(e) => { e.preventDefault(); tabs.update({ q: q.trim() || null }); }}>
 			<div class="grid min-w-0 basis-40 grow gap-1.5 sm:max-w-md">
 				<label for="db-q" class="text-xs font-medium text-muted-foreground">Search {noun}s</label>
-				<Input id="db-q" type="search" bind:value={q} autocomplete="off" />
+				<div class="relative">
+					<Search class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+					<Input id="db-q" type="search" bind:value={q} class="pl-8" placeholder="Filter by name…" autocomplete="off" />
+				</div>
 			</div>
 			<Button type="submit" variant="outline"><Search />Search</Button>
 			{#if params.has('q')}

@@ -1,13 +1,20 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
-	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
+	import Combobox, { type ComboboxItem } from '#lib/components/Combobox.svelte';
 	import { siteSelection, type SiteSelectionPage } from '#lib/site-selection.svelte.js';
 
 	let {
-		id, initial, value, onpick, byDomain = false,
-		emptyLabel, selectedLabel, disabled = false, invalid = false, describedby
+		id,
+		initial,
+		value,
+		onpick,
+		byDomain = false,
+		emptyLabel,
+		selectedLabel,
+		disabled = false,
+		invalid = false,
+		describedby
 	}: {
 		id: string;
 		initial: SiteSelectionPage;
@@ -25,29 +32,51 @@
 	$effect(() => { void selection.refreshInitial(); });
 	$effect(() => { void selection.resolveSelected(); });
 	onDestroy(selection.dispose);
+
+	const displayLabel = $derived(
+		selection.current
+			? selection.selectedLabel
+			: (emptyLabel ?? 'Select a site…')
+	);
+
+	const items = $derived<ComboboxItem[]>([
+		...(emptyLabel ? [{ value: '', label: emptyLabel, filterValue: '__empty__' }] : []),
+		...selection.options.map((option) => ({ value: option.key, label: option.label }))
+	]);
+
+	function choose(key: string) {
+		selection.pick(key);
+		onpick(key);
+	}
 </script>
 
-<div class="grid gap-1.5">
-	{#if !disabled}
-		<Input aria-label="Search sites" placeholder="Search domains" type="search" value={selection.query}
-			oninput={(event) => selection.search(event.currentTarget.value)}
-			onkeydown={(event) => { if (event.key === 'Enter') event.preventDefault(); }} />
-	{/if}
-	<NativeSelect {id} class="w-full" value={selection.current} {disabled} aria-invalid={invalid || undefined} aria-describedby={describedby}
-		onchange={(event) => {
-			const key = event.currentTarget.value;
-			selection.pick(key);
-			onpick(key);
-		}}>
-		{#if emptyLabel}<option value="">{emptyLabel}</option>{/if}
-		{#if selection.current && !selection.options.some((option) => option.key === selection.current)}<option value={selection.current}>{selection.selectedLabel}</option>{/if}
-		{#each selection.options as option (option.key)}
-			<option value={option.key}>{option.label}</option>
-		{/each}
-	</NativeSelect>
-	{#if !disabled && selection.hasMore}
-		<Button type="button" variant="outline" size="sm" disabled={selection.busy} onclick={() => selection.more()}>More sites</Button>
-	{/if}
+<div class="grid gap-1">
+	<Combobox
+		{id}
+		value={selection.current}
+		{displayLabel}
+		muted={!selection.current}
+		placeholder="Search domains…"
+		emptyText="No matching sites."
+		showEmpty={selection.noMatches}
+		{items}
+		shouldFilter={false}
+		query={selection.query}
+		onQueryChange={(q) => selection.search(q)}
+		onSelect={choose}
+		{disabled}
+		{invalid}
+		{describedby}
+	>
+		{#snippet listFooter()}
+			{#if selection.hasMore}
+				<div class="border-t p-1.5">
+					<Button type="button" variant="ghost" size="sm" class="w-full text-xs" disabled={selection.busy} onclick={() => selection.more()}>
+						{selection.busy ? 'Loading…' : 'Load more sites'}
+					</Button>
+				</div>
+			{/if}
+		{/snippet}
+	</Combobox>
 	{#if selection.error}<p role="alert" class="text-xs text-destructive">{selection.error}</p>{/if}
-	{#if selection.noMatches}<p class="text-xs text-muted-foreground">No matching sites.</p>{/if}
 </div>

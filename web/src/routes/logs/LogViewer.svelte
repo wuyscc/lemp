@@ -1,6 +1,10 @@
 <script lang="ts">
 	import EmptyState from '#lib/components/EmptyState.svelte';
+	import type { ColumnDef } from '@tanstack/table-core';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
+	import Combobox from '#lib/components/Combobox.svelte';
 	import { tick } from 'svelte';
 	import { ArrowDown, Radio, Search } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -22,6 +26,18 @@
 		(Object.keys(GROUP_LABEL) as LogFile['group'][])
 			.map((g) => ({ group: g, files: logs.filter((l: LogFile) => l.group === g) }))
 			.filter((g) => g.files.length > 0)
+	);
+
+	const comboboxGroups = $derived(
+		groups.map((g) => ({
+			key: g.group,
+			label: GROUP_LABEL[g.group],
+			items: g.files.map((f) => ({
+				value: f.id,
+				label: f.label,
+				filterValue: `${GROUP_LABEL[g.group]} ${f.label} ${f.id}`
+			}))
+		}))
 	);
 
 	let id = $derived(data.logs[0]?.id ?? '');
@@ -163,14 +179,21 @@
 	>
 		<div class="grid min-w-0 basis-full gap-1.5 sm:min-w-48 sm:max-w-sm sm:flex-1">
 			<label for="log-file" class={label}>Log file</label>
-			<NativeSelect id="log-file" class="w-full" bind:value={id} onchange={() => (refreshError = '')}>
-				{#if !id}<option value="" disabled>Choose a log file</option>{/if}
-				{#each groups as g (g.group)}
-					<optgroup label={GROUP_LABEL[g.group]}>
-						{#each g.files as f (f.id)}<option value={f.id}>{f.label}</option>{/each}
-					</optgroup>
-				{/each}
-			</NativeSelect>
+			<Combobox
+				id="log-file"
+				value={id}
+				displayLabel={selected?.label ?? 'Choose a log file…'}
+				muted={!selected}
+				placeholder="Filter log files…"
+				emptyText="No matching log files."
+				groups={comboboxGroups}
+				contentClass="w-(--bits-popover-anchor-width) min-w-60 p-0"
+				listClass="max-h-72"
+				onSelect={(next) => {
+					id = next;
+					refreshError = '';
+				}}
+			/>
 		</div>
 		<div class="grid gap-1.5">
 			<label for="log-lines" class={label}>Lines</label>
@@ -180,7 +203,10 @@
 		</div>
 		<div class="grid min-w-0 flex-1 basis-36 gap-1.5 sm:max-w-md">
 			<label for="log-q" class={label}>Search</label>
-			<Input id="log-q" type="search" bind:value={query} maxlength={MAX_QUERY} placeholder="Find text in the log" autocomplete="off" spellcheck="false" />
+			<div class="relative">
+				<Search class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+				<Input id="log-q" type="search" bind:value={query} class="pl-8" maxlength={MAX_QUERY} placeholder="Find text in the log" autocomplete="off" spellcheck="false" />
+			</div>
 		</div>
 		<Button type="submit" variant="outline" class="text-xs"><Search />Search</Button>
 		<Button variant={follow ? 'default' : 'outline'} aria-pressed={follow} disabled={!id || missing}
@@ -238,24 +264,31 @@
 					{#if shownEntries.length === 0}
 						<p class="p-3 text-xs text-muted-foreground">No lines match the filters.</p>
 					{:else}
-						<table class="w-full text-xs">
-							<thead class="sticky top-0 bg-card text-left text-muted-foreground">
-								<tr><th class="px-3 py-1.5 font-medium">Time</th><th class="px-2 py-1.5 font-medium">Status</th><th class="px-2 py-1.5 font-medium">Method</th><th class="px-2 py-1.5 font-medium">Host</th><th class="px-2 py-1.5 font-medium">Path</th><th class="px-2 py-1.5 text-right font-medium">Size</th><th class="px-3 py-1.5 text-right font-medium">Time taken</th></tr>
-							</thead>
-							<tbody>
-								{#each shownEntries as e, i (i)}
-									<tr class="border-t align-top" title={`${e.ip} · ${e.agent}${e.referer && e.referer !== '-' ? ' · ' + e.referer : ''}`}>
-										<td class="px-3 py-1 whitespace-nowrap tabular-nums text-muted-foreground" title={e.time}>{#if i === 0 || dayOf(e.time) !== dayOf(shownEntries[i - 1].time)}<span class="mr-1">{dayOf(e.time)}</span>{/if}{clockTime(e.time)}</td>
-										<td class="px-2 py-1 font-medium tabular-nums {STATUS_TONE[statusClass(e.status)]}">{e.status}</td>
-										<td class="px-2 py-1">{e.method}</td>
-										<td class="px-2 py-1 wrap-anywhere">{e.host}</td>
-										<td class="px-2 py-1 font-mono wrap-anywhere">{e.uri}</td>
-										<td class="px-2 py-1 text-right whitespace-nowrap tabular-nums">{humanBytes(e.bytes)}</td>
-										<td class="px-3 py-1 text-right whitespace-nowrap tabular-nums">{(e.seconds * 1000).toFixed(0)} ms</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
+						{#snippet logTimeCell({ entry, index }: { entry: AccessEntry; index: number })}
+							<span title={entry.time}>{#if index === 0 || dayOf(entry.time) !== dayOf(shownEntries[index - 1].time)}<span class="mr-1">{dayOf(entry.time)}</span>{/if}{clockTime(entry.time)}</span>
+						{/snippet}
+						{#snippet logStatusCell(e: AccessEntry)}
+							<span class={STATUS_TONE[statusClass(e.status)]}>{e.status}</span>
+						{/snippet}
+						{@const logColumns: ColumnDef<AccessEntry, unknown>[] = [
+							{ id: 'time', header: 'Time', meta: { headClass: 'px-3 py-1.5', cellClass: 'px-3 py-1 whitespace-nowrap tabular-nums text-muted-foreground' }, cell: ({ row }) => renderSnippet(logTimeCell, { entry: row.original, index: row.index }) },
+							{ id: 'status', header: 'Status', meta: { headClass: 'px-2 py-1.5', cellClass: 'px-2 py-1 font-medium tabular-nums' }, cell: ({ row }) => renderSnippet(logStatusCell, row.original) },
+							{ id: 'method', header: 'Method', meta: { headClass: 'px-2 py-1.5', cellClass: 'px-2 py-1' }, accessorKey: 'method' },
+							{ id: 'host', header: 'Host', meta: { headClass: 'px-2 py-1.5', cellClass: 'px-2 py-1 wrap-anywhere' }, accessorKey: 'host' },
+							{ id: 'uri', header: 'Path', meta: { headClass: 'px-2 py-1.5', cellClass: 'px-2 py-1 font-mono wrap-anywhere' }, accessorKey: 'uri' },
+							{ id: 'bytes', header: 'Size', meta: { headClass: 'px-2 py-1.5 text-right', cellClass: 'px-2 py-1 text-right whitespace-nowrap tabular-nums' }, accessorFn: (row) => humanBytes(row.bytes) },
+							{ id: 'seconds', header: 'Time taken', meta: { headClass: 'px-3 py-1.5 text-right', cellClass: 'px-3 py-1 text-right whitespace-nowrap tabular-nums' }, accessorFn: (row) => `${(row.seconds * 1000).toFixed(0)} ms` }
+						]}
+						<DataTable
+							data={shownEntries}
+							columns={logColumns}
+							bordered={false}
+							responsive={false}
+							stickyHeader
+							tableClass="text-xs"
+							rowClass={() => 'align-top'}
+							rowTitle={(e) => `${e.ip} · ${e.agent}${e.referer && e.referer !== '-' ? ' · ' + e.referer : ''}`}
+						/>
 					{/if}
 				</div>
 			{:else}

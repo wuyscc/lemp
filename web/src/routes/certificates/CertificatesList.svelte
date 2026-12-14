@@ -4,12 +4,13 @@
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import { untrack } from 'svelte';
 	import Pager from '#lib/components/Pager.svelte';
+	import type { ColumnDef } from '@tanstack/table-core';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { panelForm } from '#lib/panel-form.svelte.js';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Paperclip, Plus, RefreshCw, Search, Trash2, Upload } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -20,13 +21,11 @@
 	import Field from '#lib/components/Field.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import SortHeader from '#lib/components/SortHeader.svelte';
 	import { wwwSkippedMessage } from '#lib/www.js';
 	import { certAccept, readCertFile, type CertFileKind } from '#lib/cert-files.js';
 	import { daysText, deleteCert, issueCert, listCerts, meterValue, renewCert, SOURCE_LABEL, STATUS_LABEL, uploadCert, type Cert } from '#lib/api/certs.js';
 	import { CERT_STATUS_DOT } from '#lib/status.js';
 	import { issueSchema, uploadSchema } from '#lib/schemas/certs.js';
-	import { formError } from '#lib/errors.js';
 	import { runAction } from '#lib/run-action.js';
 	import { toast } from '#lib/toast.js';
 	import { btn, td } from '#lib/table-classes.js';
@@ -43,62 +42,36 @@
 	let q = $derived(page.url.searchParams.get('q') ?? '');
 	let issueOpen = $state(false);
 	let uploadOpen = $state(false);
-	let issueError = $state('');
 	let skippedNotice = $state('');
-	let uploadError = $state('');
 
-	const issue = superForm(defaults({ domain: '', email: '' }, zod4(issueSch)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(issueSch),
-		resetForm: false,
-		async onUpdate({ form }) {
-			issueError = '';
+	const issue = panelForm(issueSch, {
+		initial: { domain: '', email: '' },
+		beforeSubmit() {
 			skippedNotice = '';
-			if (!form.valid) return;
-			try {
-				const issued = await issueCert({ domain: form.data.domain, email: form.data.email });
-				skippedNotice = wwwSkippedMessage(form.data.domain, issued?.www_skipped);
-			} catch (e) {
-				issueError = formError(form, e);
-				return;
-			}
+		},
+		submit: (d) => issueCert({ domain: d.domain, email: d.email }),
+		onSuccess(issued, f) {
+			skippedNotice = wwwSkippedMessage(f.data.domain, issued?.www_skipped);
 			issueOpen = false;
-			await invalidateAll();
-			toast.success(`Issued certificate for ${form.data.domain}`);
-		}
+		},
+		toast: (_r, d) => `Issued certificate for ${d.domain}`
 	});
-	const upload = superForm(defaults({ domain: '', cert: '', key: '' }, zod4(uploadSch)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(uploadSch),
-		resetForm: false,
-		async onUpdate({ form }) {
-			uploadError = '';
-			if (!form.valid) return;
-			try {
-				await uploadCert({ domain: form.data.domain, cert: form.data.cert, key: form.data.key });
-			} catch (e) {
-				uploadError = formError(form, e);
-				return;
-			}
+	const upload = panelForm(uploadSch, {
+		initial: { domain: '', cert: '', key: '' },
+		submit: (d) => uploadCert({ domain: d.domain, cert: d.cert, key: d.key }),
+		onSuccess() {
 			uploadOpen = false;
-			await invalidateAll();
-			toast.success(`Uploaded certificate for ${form.data.domain}`);
-		}
+		},
+		toast: (_r, d) => `Uploaded certificate for ${d.domain}`
 	});
 	const { form: iForm, errors: iErrors, enhance: iEnhance, submitting: iSubmitting, reset: iReset } = issue;
 	const { form: uForm, errors: uErrors, enhance: uEnhance, submitting: uSubmitting, reset: uReset } = upload;
 	function openIssue() {
 		iReset();
-		issueError = '';
 		issueOpen = true;
 	}
 	function openUpload() {
 		uReset();
-		uploadError = '';
 		fileError = { cert: '', key: '' };
 		replaceExisting = false;
 		uploadOpen = true;
@@ -181,18 +154,21 @@
 
 <form
 	role="search"
-	class="flex flex-wrap items-end gap-3 pb-4"
+	class="mb-4 flex flex-wrap items-end gap-3 border bg-card p-3"
 	onsubmit={(e) => {
 		e.preventDefault();
 		list.go({ q: q.trim() || null });
 	}}
 >
 	<div class="grid min-w-48 flex-1 gap-1.5 sm:max-w-sm">
-		<label for="q" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Search domains</label>
-		<Input id="q" type="search" bind:value={q} placeholder="example.com" autocomplete="off" />
+		<label for="q" class="text-xs font-medium text-muted-foreground">Search domains</label>
+		<div class="relative">
+			<Search class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+			<Input id="q" type="search" bind:value={q} class="pl-8" placeholder="example.com" autocomplete="off" />
+		</div>
 	</div>
 	<div class="grid gap-1.5">
-		<label for="status" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Status</label>
+		<label for="status" class="text-xs font-medium text-muted-foreground">Status</label>
 		<NativeSelect id="status" class="w-36" value={params.get('status') ?? ''} onchange={(e) => list.go({ status: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="valid">Valid</option>
@@ -201,7 +177,7 @@
 		</NativeSelect>
 	</div>
 	<div class="grid gap-1.5">
-		<label for="source" class="text-[10px] tracking-[0.14em] text-muted-foreground uppercase">Source</label>
+		<label for="source" class="text-xs font-medium text-muted-foreground">Source</label>
 		<NativeSelect id="source" class="w-40" value={params.get('source') ?? ''} onchange={(e) => list.go({ source: e.currentTarget.value || null })}>
 			<option value="">All</option>
 			<option value="acme">Let's Encrypt</option>
@@ -224,55 +200,49 @@
 		</EmptyState>
 	{/if}
 {:else}
-	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<SortHeader field="domain" label="Domain" sort={list.sort} ontoggle={list.toggleSort} />
-					<SortHeader field="status" label="Status" sort={list.sort} ontoggle={list.toggleSort} />
-					<SortHeader field="not_after" label="Days left" sort={list.sort} ontoggle={list.toggleSort} />
-					<SortHeader field="source" label="Source" sort={list.sort} ontoggle={list.toggleSort} />
-					<Table.Head>Issued</Table.Head>
-					<Table.Head>Expires</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each data.certs as c (c.domain)}
-					<Table.Row class="max-md:block max-md:p-3">
-						<Table.Cell class="{td} font-medium">{c.domain}</Table.Cell>
-						<Table.Cell class={td}>
-							<span class="inline-flex items-center gap-1.5 text-xs">
-								<span class="size-1.5 {CERT_STATUS_DOT[c.status]}" aria-hidden="true"></span>
-								{c.status === 'expiring' ? 'Expiring <14d' : STATUS_LABEL[c.status]}
-							</span>
-						</Table.Cell>
-						<Table.Cell class={td}>
-							<div class="flex items-center gap-2 md:w-40">
-								<Progress
-									value={meterValue(c.days_left)}
-									aria-label="Days left for {c.domain}"
-									class="h-1 flex-1 rounded-none {c.status === 'expired' ? '[&_[data-slot=progress-indicator]]:bg-destructive' : c.status === 'valid' ? '[&_[data-slot=progress-indicator]]:bg-ok' : ''}"
-								/>
-								<span class="w-12 text-right text-xs tabular-nums">{daysText(c)}</span>
-							</div>
-						</Table.Cell>
-						<Table.Cell class={td}><Chip>{SOURCE_LABEL[c.source]}</Chip></Table.Cell>
-						<Table.Cell class="{td} text-muted-foreground"><span class="md:hidden">Issued </span><time datetime={c.not_before}>{fmt(c.not_before)}</time></Table.Cell>
-						<Table.Cell class="{td} text-muted-foreground"><span class="md:hidden">Expires </span><time datetime={c.not_after}>{fmt(c.not_after)}</time></Table.Cell>
-						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							<span class="inline-flex gap-1">
-								{#if c.source === 'acme'}
-									<Button variant="outline" size="icon-sm" aria-label="Renew {c.domain}" onclick={() => { actionError = ''; toRenew = c; }}><RefreshCw /></Button>
-								{/if}
-								<Button variant="outline" size="icon-sm" aria-label="Delete certificate for {c.domain}" onclick={() => { confirm = ''; actionError = ''; toDelete = c; }}><Trash2 /></Button>
-							</span>
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet certStatusCell(c: Cert)}
+		<span class="inline-flex items-center gap-1.5 text-xs">
+			<span class="size-1.5 {CERT_STATUS_DOT[c.status]}" aria-hidden="true"></span>
+			{c.status === 'expiring' ? 'Expiring <14d' : STATUS_LABEL[c.status]}
+		</span>
+	{/snippet}
+	{#snippet certDaysCell(c: Cert)}
+		<div class="flex items-center gap-2 md:w-40">
+			<Progress
+				value={meterValue(c.days_left)}
+				aria-label="Days left for {c.domain}"
+				class="h-1 flex-1 rounded-none {c.status === 'expired' ? '[&_[data-slot=progress-indicator]]:bg-destructive' : c.status === 'valid' ? '[&_[data-slot=progress-indicator]]:bg-ok' : ''}"
+			/>
+			<span class="w-12 text-right text-xs tabular-nums">{daysText(c)}</span>
+		</div>
+	{/snippet}
+	{#snippet certSourceCell(c: Cert)}
+		<Chip>{SOURCE_LABEL[c.source]}</Chip>
+	{/snippet}
+	{#snippet certIssuedCell(c: Cert)}
+		<span class="md:hidden">Issued </span><time datetime={c.not_before}>{fmt(c.not_before)}</time>
+	{/snippet}
+	{#snippet certExpiresCell(c: Cert)}
+		<span class="md:hidden">Expires </span><time datetime={c.not_after}>{fmt(c.not_after)}</time>
+	{/snippet}
+	{#snippet certActionsCell(c: Cert)}
+		<span class="inline-flex gap-1">
+			{#if c.source === 'acme'}
+				<Button variant="outline" size="icon-sm" aria-label="Renew {c.domain}" onclick={() => { actionError = ''; toRenew = c; }}><RefreshCw /></Button>
+			{/if}
+			<Button variant="outline" size="icon-sm" aria-label="Delete certificate for {c.domain}" onclick={() => { confirm = ''; actionError = ''; toDelete = c; }}><Trash2 /></Button>
+		</span>
+	{/snippet}
+	{@const columns: ColumnDef<Cert, unknown>[] = [
+		{ id: 'domain', header: 'Domain', meta: { sortField: 'domain', cellClass: 'font-medium' }, accessorKey: 'domain' },
+		{ id: 'status', header: 'Status', meta: { sortField: 'status' }, cell: ({ row }) => renderSnippet(certStatusCell, row.original) },
+		{ id: 'not_after', header: 'Days left', meta: { sortField: 'not_after' }, cell: ({ row }) => renderSnippet(certDaysCell, row.original) },
+		{ id: 'source', header: 'Source', meta: { sortField: 'source' }, cell: ({ row }) => renderSnippet(certSourceCell, row.original) },
+		{ id: 'issued', header: 'Issued', meta: { cellClass: 'text-muted-foreground' }, cell: ({ row }) => renderSnippet(certIssuedCell, row.original) },
+		{ id: 'expires', header: 'Expires', meta: { cellClass: 'text-muted-foreground' }, cell: ({ row }) => renderSnippet(certExpiresCell, row.original) },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(certActionsCell, row.original) }
+	]}
+	<DataTable data={data.certs} {columns} getRowId={(c) => c.domain} sort={list.sort} onSort={list.toggleSort} />
 	<Pager meta={data.meta} noun="certificate" ongo={list.go} />
 {/if}
 
@@ -284,7 +254,7 @@
 		<Field id="issue-email" label="Contact email" error={$iErrors.email} hint="Used by Let's Encrypt for expiry notices.">
 			<Input id="issue-email" type="email" bind:value={$iForm.email} autocomplete="email" spellcheck="false" aria-invalid={$iErrors.email ? 'true' : undefined} aria-describedby="issue-email-hint{$iErrors.email ? ' issue-email-err' : ''}" />
 		</Field>
-		{#if issueError}<Alert.Root variant="destructive">{issueError}</Alert.Root>{/if}
+		{#if issue.error}<Alert.Root variant="destructive">{issue.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (issueOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$iSubmitting} class={btn}><Plus />{$iSubmitting ? 'Issuing…' : 'Issue certificate'}</Button>
@@ -330,7 +300,7 @@
 			</label>
 			<Textarea id="up-key" bind:value={$uForm.key} rows={6} spellcheck="false" autocomplete="off" class="font-mono text-xs" aria-invalid={$uErrors.key ? 'true' : undefined} aria-describedby="up-key-hint{$uErrors.key ? ' up-key-err' : ''}" />
 		</Field>
-		{#if uploadError}<Alert.Root variant="destructive">{uploadError}</Alert.Root>{/if}
+		{#if upload.error}<Alert.Root variant="destructive">{upload.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (uploadOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$uSubmitting || blocked} class={btn}><Upload />Upload</Button>

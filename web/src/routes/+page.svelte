@@ -1,5 +1,7 @@
 <script lang="ts">
-	import * as Table from '#lib/components/ui/table/index.js';
+	import type { ColumnDef } from '@tanstack/table-core';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { onMount } from 'svelte';
 	import { Code, Database, Server, Cpu, MemoryStick, HardDrive, Activity, Clock, ChevronDown, PackageCheck } from '@lucide/svelte';
 	import LoadingPlaceholder from '#lib/components/LoadingPlaceholder.svelte';
@@ -20,7 +22,6 @@
 	import { dashboardUpdates } from '#lib/package-updates.js';
 	import { bytes, pct, uptime } from '#lib/format.js';
 	import { CERT_STATUS_DOT, RUN_STATUS_DOT } from '#lib/status.js';
-	import { td } from '#lib/table-classes.js';
 
 	let { data } = $props();
 	const attentionKey = $derived(data.user ? 'meow-attention-' + data.user.id : '');
@@ -351,30 +352,20 @@
 			{:else if audit.length === 0}
 				<p class="text-xs text-muted-foreground">No activity yet.</p>
 			{:else}
-				<Table.Root class="max-md:block">
-					<Table.Header class="max-md:sr-only">
-						<Table.Row>
-							<Table.Head>Request</Table.Head>
-							<Table.Head>Actor</Table.Head>
-							<Table.Head>IP</Table.Head>
-							<Table.Head>Time</Table.Head>
-							<Table.Head class="text-right">Status</Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body class="max-md:block">
-						{#each audit as a (a.id)}
-							<Table.Row class="max-md:block max-md:py-2.5">
-								<Table.Cell class="{td} wrap-anywhere"><span class="text-muted-foreground">{a.method}</span> {a.path}</Table.Cell>
-								<Table.Cell class="{td} text-xs">{a.username || 'unknown'}</Table.Cell>
-								<Table.Cell class="{td} text-xs text-muted-foreground tabular-nums">{a.ip || '—'}</Table.Cell>
-								<Table.Cell class="{td} text-xs text-muted-foreground whitespace-nowrap">{new Date(a.ts).toLocaleString()}</Table.Cell>
-								<Table.Cell class="{td} md:text-right">
-									<span class="inline-block border px-1.5 py-0.5 text-[10px] tabular-nums {a.status >= 400 ? 'border-destructive text-destructive' : 'border-ok text-ok'}">{a.status}</span>
-								</Table.Cell>
-							</Table.Row>
-						{/each}
-					</Table.Body>
-				</Table.Root>
+				{#snippet auditRequestCell(a: AuditEntry)}
+					<span class="text-muted-foreground">{a.method}</span> {a.path}
+				{/snippet}
+				{#snippet auditStatusCell(a: AuditEntry)}
+					<span class="inline-block border px-1.5 py-0.5 text-[10px] tabular-nums {a.status >= 400 ? 'border-destructive text-destructive' : 'border-ok text-ok'}">{a.status}</span>
+				{/snippet}
+				{@const auditColumns: ColumnDef<AuditEntry, unknown>[] = [
+					{ id: 'request', header: 'Request', meta: { cellClass: 'wrap-anywhere' }, cell: ({ row }) => renderSnippet(auditRequestCell, row.original) },
+					{ id: 'actor', header: 'Actor', meta: { cellClass: 'text-xs' }, accessorFn: (row) => row.username || 'unknown' },
+					{ id: 'ip', header: 'IP', meta: { cellClass: 'text-xs text-muted-foreground tabular-nums' }, accessorFn: (row) => row.ip || '—' },
+					{ id: 'time', header: 'Time', meta: { cellClass: 'text-xs text-muted-foreground whitespace-nowrap' }, accessorFn: (row) => new Date(row.ts).toLocaleString() },
+					{ id: 'status', header: 'Status', meta: { headClass: 'text-right', cellClass: 'md:text-right' }, cell: ({ row }) => renderSnippet(auditStatusCell, row.original) }
+				]}
+				<DataTable data={audit} columns={auditColumns} bordered={false} getRowId={(a) => String(a.id)} rowClass={() => 'max-md:py-2.5'} />
 			{/if}
 		</Panel>
 	</div>

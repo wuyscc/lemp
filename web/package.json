@@ -37,6 +37,7 @@
 		"vite": "^8.3.8"
 	},
 	"dependencies": {
+		"@tanstack/table-core": "^8.21.3",
 		"mode-watcher": "^1.1.0",
 		"qrcode": "^1.5.4",
 		"sveltekit-superforms": "^3.1.0",

@@ -1,19 +1,18 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
-	import { invalidateAll } from '$app/navigation';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { Check, Copy, Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { formError } from '#lib/errors.js';
 	import { runAction } from '#lib/run-action.js';
 	import { stamp } from '#lib/api/backups.js';
 	import { tokenSchema } from '#lib/schemas/security.js';
@@ -27,7 +26,7 @@
 		type ApiToken,
 		type CreatedToken
 	} from '#lib/api/security.js';
-	import { btn, td } from '#lib/table-classes.js';
+	import { btn } from '#lib/table-classes.js';
 
 	let {
 		tokens,
@@ -38,29 +37,18 @@
 	} = $props();
 
 	let actionError = $state('');
-	let createError = $state('');
 	let created = $state<CreatedToken | null>(null);
 	let copied = $state(false);
 	let copyFailed = $state(false);
 
 	const initial = { name: '', scope: 'read' as 'read' | 'write', expires_in_days: 90 };
-	const tf = superForm(defaults(initial, zod4(tokenSchema)), {
-		SPA: true,
-		dataType: 'json',
-		validators: zod4Client(tokenSchema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			createError = '';
-			if (!form.valid) return;
-			try {
-				created = await createToken(form.data);
-			} catch (e) {
-				createError = formError(form, e);
-				return;
-			}
+	const tf = panelForm(tokenSchema, {
+		initial,
+		submit: (d) => createToken(d),
+		onSuccess(r) {
+			created = r;
 			copied = copyFailed = false;
 			createOpen = false;
-			await invalidateAll();
 		}
 	});
 	const { form, errors, enhance, submitting, reset } = tf;
@@ -68,7 +56,6 @@
 	$effect(() => {
 		if (createOpen) {
 			untrack(() => {
-				createError = '';
 				reset({ data: initial });
 			});
 		}
@@ -100,42 +87,29 @@
 		{#snippet actions()}<Button onclick={() => (createOpen = true)}><Plus />Create token</Button>{/snippet}
 	</EmptyState>
 {:else}
-	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<Table.Head>Name</Table.Head>
-					<Table.Head>Token</Table.Head>
-					<Table.Head>Scope</Table.Head>
-					<Table.Head>Created</Table.Head>
-					<Table.Head>Last used</Table.Head>
-					<Table.Head>Expires</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each tokens as t (t.id)}
-					{@const state = tokenState(t)}
-					<Table.Row class="max-md:block max-md:p-3">
-						<Table.Cell class="{td} font-medium">
-							{t.name}
-							{#if state !== 'active'}<Chip>{state}</Chip>{/if}
-						</Table.Cell>
-						<Table.Cell class="{td} text-xs"><code>{t.prefix}…</code></Table.Cell>
-						<Table.Cell class="{td} text-xs">{SCOPE_LABEL[t.scope]}</Table.Cell>
-						<Table.Cell class="{td} text-xs text-muted-foreground">{stamp(t.created_at)}</Table.Cell>
-						<Table.Cell class="{td} text-xs text-muted-foreground">{t.last_used_at ? stamp(t.last_used_at) : 'Never'}</Table.Cell>
-						<Table.Cell class="{td} text-xs text-muted-foreground">{t.expires_at ? stamp(t.expires_at) : 'Never'}</Table.Cell>
-						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							{#if state === 'active'}
-								<Button variant="outline" size="icon-sm" aria-label="Revoke token {t.name}" onclick={() => { actionError = ''; toRevoke = t; }}><Trash2 /></Button>
-							{/if}
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet tokenNameCell(t: ApiToken)}
+		{@const state = tokenState(t)}
+		{t.name}
+		{#if state !== 'active'}<Chip variant={state === 'revoked' ? 'bad' : 'muted'}>{state}</Chip>{/if}
+	{/snippet}
+	{#snippet tokenPrefixCell(t: ApiToken)}
+		<code>{t.prefix}…</code>
+	{/snippet}
+	{#snippet tokenActionsCell(t: ApiToken)}
+		{#if tokenState(t) === 'active'}
+			<Button variant="outline" size="icon-sm" aria-label="Revoke token {t.name}" onclick={() => { actionError = ''; toRevoke = t; }}><Trash2 /></Button>
+		{/if}
+	{/snippet}
+	{@const tokenColumns: ColumnDef<ApiToken, unknown>[] = [
+		{ id: 'name', header: 'Name', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(tokenNameCell, row.original) },
+		{ id: 'token', header: 'Token', meta: { cellClass: 'text-xs' }, cell: ({ row }) => renderSnippet(tokenPrefixCell, row.original) },
+		{ id: 'scope', header: 'Scope', meta: { cellClass: 'text-xs' }, accessorFn: (row) => SCOPE_LABEL[row.scope] },
+		{ id: 'created', header: 'Created', meta: { cellClass: 'text-xs text-muted-foreground' }, accessorFn: (row) => stamp(row.created_at) },
+		{ id: 'last_used', header: 'Last used', meta: { cellClass: 'text-xs text-muted-foreground' }, accessorFn: (row) => (row.last_used_at ? stamp(row.last_used_at) : 'Never') },
+		{ id: 'expires', header: 'Expires', meta: { cellClass: 'text-xs text-muted-foreground' }, accessorFn: (row) => (row.expires_at ? stamp(row.expires_at) : 'Never') },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(tokenActionsCell, row.original) }
+	]}
+	<DataTable data={tokens} columns={tokenColumns} getRowId={(t) => String(t.id)} />
 {/if}
 
 <p class="pt-3 text-xs text-muted-foreground">
@@ -158,7 +132,7 @@
 				{#each EXPIRY_CHOICES as [v, l]}<option value={v}>{l}</option>{/each}
 			</NativeSelect>
 		</Field>
-		{#if createError}<Alert.Root variant="destructive">{createError}</Alert.Root>{/if}
+		{#if tf.error}<Alert.Root variant="destructive">{tf.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (createOpen = false)}>Cancel</Button>
 			<Button type="submit" class={btn} disabled={$submitting}>Create</Button>

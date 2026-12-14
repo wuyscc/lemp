@@ -1,11 +1,13 @@
 <script lang="ts">
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
+	import type { ColumnDef } from '@tanstack/table-core';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
-	import { defaults, setError, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { setError } from 'sveltekit-superforms';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { invalidate } from '$app/navigation';
 	import { ListChecks, Pencil, Plus, ShieldCheck, Trash2, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -14,7 +16,7 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { formError as mapFormError, requestError } from '#lib/errors.js';
+	import { requestError } from '#lib/errors.js';
 	import { runAction } from '#lib/run-action.js';
 	import type { BackupRules } from '#lib/api/rules.js';
 	import { targetBody, targetSchema, type TargetForm } from '#lib/schemas/backups.js';
@@ -34,7 +36,6 @@
 
 	let open = $state(false);
 	let editing = $state<BackupTarget | null>(null);
-	let formError = $state('');
 	let testing = $state(false);
 	let result = $state<{ ok: boolean; text: string } | null>(null);
 	let fingerprint = $state(''); // an unpinned sftp host key awaiting the admin's decision
@@ -49,38 +50,27 @@
 
 	// svelte-ignore state_referenced_locally
 	const schema = targetSchema(rules);
-	const tf = superForm(defaults(initial, zod4(schema)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(schema),
-		resetForm: false,
-		async onUpdate({ form }) {
-			formError = '';
-			if (!form.valid) return;
-			const d = form.data;
+	const tf = panelForm(schema, {
+		initial,
+		rename: stripPrefix,
+		refresh: () => invalidate('app:backups'),
+		beforeSubmit(d, form) {
 			// Credentials are write-only: required for a new target, optional (keep) when editing the same type.
 			const secret = d.type === 's3' ? 'secret_key' : d.auth === 'password' ? 'password' : 'private_key';
 			if ((!editing || editing.type !== d.type) && !d[secret]) {
 				setError(form, secret, 'is required');
-				return;
+				return false;
 			}
-			try {
-				if (editing) await updateBackupTarget(editing.id, targetBody(d));
-				else await createBackupTarget(targetBody(d));
-			} catch (e) {
-				formError = mapFormError(form, e, { rename: stripPrefix });
-				return;
-			}
+		},
+		submit: (d) => (editing ? updateBackupTarget(editing.id, targetBody(d)) : createBackupTarget(targetBody(d))),
+		onSuccess() {
 			open = false;
-			await invalidate('app:backups');
 		}
 	});
 	const { form, errors, enhance, submitting, reset } = tf;
 
 	function openTarget(t: BackupTarget | null) {
 		editing = t;
-		formError = '';
 		result = null;
 		const c = t?.config;
 		reset({
@@ -105,7 +95,7 @@
 	 */
 	async function test() {
 		result = null;
-		formError = '';
+		tf.clearError();
 		const probeOnly = $form.type === 'sftp' && !$form.host_key;
 		if (!schema.safeParse(probeOnly ? { ...$form, host_key: 'SHA256:' + 'A'.repeat(43) } : $form).success) {
 			result = { ok: false, text: 'Fix the highlighted fields first.' };
@@ -123,7 +113,7 @@
 			else if (r.fingerprint && !r.pinned && $form.type === 'sftp') fingerprint = r.fingerprint;
 			else result = { ok: r.ok, text: 'Connection works: a test file was written and removed.' };
 		} catch (e) {
-			formError = requestError(e, true);
+			tf.error = requestError(e, true);
 		} finally {
 			testing = false;
 		}
@@ -173,39 +163,31 @@
 	</EmptyState>
 {:else}
 	<div class="flex justify-end pb-3"><Button onclick={() => openTarget(null)} class="h-9 {btn}"><Plus />Add target</Button></div>
-	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<Table.Head>Name</Table.Head>
-					<Table.Head>Type</Table.Head>
-					<Table.Head>Location</Table.Head>
-					<Table.Head>Used by</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each targets as t (t.id)}
-					<Table.Row class="max-md:block max-md:p-3">
-						<Table.Cell class="{td} font-medium">
-							{t.name}
-							{#if rowResult?.id === t.id}<span class="block text-xs font-normal {rowResult.ok ? 'text-ok' : 'text-destructive'}" role="status">{rowResult.text}</span>{/if}
-						</Table.Cell>
-						<Table.Cell class={td}><Chip>{TARGET_LABEL[t.type]}</Chip></Table.Cell>
-						<Table.Cell class="{td} text-xs break-all"><code>{where(t)}</code></Table.Cell>
-						<Table.Cell class="{td} text-xs">{t.jobs} {t.jobs === 1 ? 'job' : 'jobs'} · {t.remote_copies} {t.remote_copies === 1 ? 'copy' : 'copies'}</Table.Cell>
-						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							<span class="inline-flex gap-1">
-								<Button variant="outline" size="icon-sm" aria-label="Test connection to {t.name}" onclick={() => testSaved(t)}><ListChecks /></Button>
-								<Button variant="outline" size="icon-sm" aria-label="Edit target {t.name}" onclick={() => openTarget(t)}><Pencil /></Button>
-								<Button variant="outline" size="icon-sm" aria-label="Delete target {t.name}" onclick={() => { delError = ''; toDelete = t; }}><Trash2 /></Button>
-							</span>
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet targetNameCell(t: BackupTarget)}
+		{t.name}
+		{#if rowResult?.id === t.id}<span class="block text-xs font-normal {rowResult.ok ? 'text-ok' : 'text-destructive'}" role="status">{rowResult.text}</span>{/if}
+	{/snippet}
+	{#snippet targetTypeCell(t: BackupTarget)}
+		<Chip>{TARGET_LABEL[t.type]}</Chip>
+	{/snippet}
+	{#snippet targetLocationCell(t: BackupTarget)}
+		<code>{where(t)}</code>
+	{/snippet}
+	{#snippet targetActionsCell(t: BackupTarget)}
+		<span class="inline-flex gap-1">
+			<Button variant="outline" size="icon-sm" aria-label="Test connection to {t.name}" onclick={() => testSaved(t)}><ListChecks /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Edit target {t.name}" onclick={() => openTarget(t)}><Pencil /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete target {t.name}" onclick={() => { delError = ''; toDelete = t; }}><Trash2 /></Button>
+		</span>
+	{/snippet}
+	{@const targetColumns: ColumnDef<BackupTarget, unknown>[] = [
+		{ id: 'name', header: 'Name', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(targetNameCell, row.original) },
+		{ id: 'type', header: 'Type', cell: ({ row }) => renderSnippet(targetTypeCell, row.original) },
+		{ id: 'location', header: 'Location', meta: { cellClass: 'text-xs break-all' }, cell: ({ row }) => renderSnippet(targetLocationCell, row.original) },
+		{ id: 'used_by', header: 'Used by', meta: { cellClass: 'text-xs' }, accessorFn: (row) => `${row.jobs} ${row.jobs === 1 ? 'job' : 'jobs'} · ${row.remote_copies} ${row.remote_copies === 1 ? 'copy' : 'copies'}` },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(targetActionsCell, row.original) }
+	]}
+	<DataTable data={targets} columns={targetColumns} getRowId={(t) => String(t.id)} />
 {/if}
 
 <Modal bind:open title={editing ? `Edit target · ${editing.name}` : 'Add target'}>
@@ -288,7 +270,7 @@
 		{/if}
 
 		{#if result}<Alert.Root role="status" variant={result.ok ? 'success' : 'destructive'}>{result.text}</Alert.Root>{/if}
-		{#if formError}<Alert.Root variant="destructive">{formError}</Alert.Root>{/if}
+		{#if tf.error}<Alert.Root variant="destructive">{tf.error}</Alert.Root>{/if}
 		<div class="flex flex-wrap justify-end gap-2">
 			<Button variant="outline" onclick={() => (open = false)} class={btn}>Cancel</Button>
 			<Button variant="outline" disabled={testing} onclick={test} class={btn}><ListChecks />{testing ? 'Testing…' : 'Test connection'}</Button>

@@ -1,6 +1,9 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { ChevronDown, ChevronRight, ShieldBan, ShieldOff } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -24,6 +27,7 @@
 	let banError = $state('');
 
 	const jails = $derived(fail2ban ? sortJails(fail2ban.jails) : []);
+	type Fail2banJail = (typeof jails)[number];
 	const problems = $derived(banFormError(jail, ip));
 
 	function openBan(name = '') {
@@ -78,56 +82,50 @@
 		<p class="text-xs text-muted-foreground">Expand a jail to see its banned IPs.</p>
 		<Button onclick={() => openBan()} class="text-xs"><ShieldBan />Ban an IP</Button>
 	</div>
-	<div class="overflow-x-auto border bg-card">
-		<Table.Root>
-			<Table.Header>
-				<Table.Row>
-					<Table.Head>Jail</Table.Head>
-					<Table.Head class="text-right">Banned</Table.Head>
-					<Table.Head class="text-right">Total</Table.Head>
-					<Table.Head class="text-right">Failing</Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body>
-				{#each jails as j (j.name)}
-					{@const open = !!expanded[j.name]}
-					<Table.Row>
-						<Table.Cell class="font-medium">
-							<button type="button" class="flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring"
-								aria-expanded={open} aria-controls="jail-{j.name}-ips"
-								onclick={() => (expanded[j.name] = !open)}>
-								{#if open}<ChevronDown class="size-4" />{:else}<ChevronRight class="size-4" />{/if}
-								{j.name}
-							</button>
-						</Table.Cell>
-						<Table.Cell class="text-right tabular-nums">{j.currently_banned}</Table.Cell>
-						<Table.Cell class="text-right text-muted-foreground tabular-nums">{j.total_banned}</Table.Cell>
-						<Table.Cell class="text-right text-muted-foreground tabular-nums">{j.currently_failed}</Table.Cell>
-					</Table.Row>
-					{#if open}
-						<Table.Row id="jail-{j.name}-ips" class="bg-muted/30">
-							<Table.Cell colspan={4}>
-								{#if j.banned_ips.length === 0}
-									<p class="text-xs text-muted-foreground">No IPs are banned in this jail.</p>
-								{:else}
-									<ul class="grid gap-2">
-										{#each j.banned_ips as address (address)}
-											<li class="flex items-center justify-between gap-3 text-sm">
-												<code class="min-w-0 wrap-anywhere">{address}</code>
-												<Button type="button" size="sm" variant="outline" disabled={busy}
-													aria-label="Unban {address} from {j.name}" onclick={() => unban(j.name, address)}>Unban</Button>
-											</li>
-										{/each}
-									</ul>
-									{#if j.ips_truncated}<p class="mt-2 text-xs text-muted-foreground">Only the first banned IPs are listed.</p>{/if}
-								{/if}
-							</Table.Cell>
-						</Table.Row>
-					{/if}
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet jailNameCell(j: Fail2banJail)}
+		{@const open = !!expanded[j.name]}
+		<button type="button" class="flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-ring"
+			aria-expanded={open} aria-controls="jail-{j.name}-ips"
+			onclick={() => (expanded[j.name] = !open)}>
+			{#if open}<ChevronDown class="size-4" />{:else}<ChevronRight class="size-4" />{/if}
+			{j.name}
+		</button>
+	{/snippet}
+	{#snippet jailExpandedRow(j: Fail2banJail)}
+		<Table.Row id="jail-{j.name}-ips" class="bg-muted/30">
+			<Table.Cell colspan={4}>
+				{#if j.banned_ips.length === 0}
+					<p class="text-xs text-muted-foreground">No IPs are banned in this jail.</p>
+				{:else}
+					<ul class="grid gap-2">
+						{#each j.banned_ips as address (address)}
+							<li class="flex items-center justify-between gap-3 text-sm">
+								<code class="min-w-0 wrap-anywhere">{address}</code>
+								<Button type="button" size="sm" variant="outline" disabled={busy}
+									aria-label="Unban {address} from {j.name}" onclick={() => unban(j.name, address)}>Unban</Button>
+							</li>
+						{/each}
+					</ul>
+					{#if j.ips_truncated}<p class="mt-2 text-xs text-muted-foreground">Only the first banned IPs are listed.</p>{/if}
+				{/if}
+			</Table.Cell>
+		</Table.Row>
+	{/snippet}
+	{@const jailColumns: ColumnDef<Fail2banJail, unknown>[] = [
+		{ id: 'jail', header: 'Jail', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(jailNameCell, row.original) },
+		{ id: 'currently_banned', header: 'Banned', meta: { headClass: 'text-right', cellClass: 'text-right tabular-nums' }, accessorKey: 'currently_banned' },
+		{ id: 'total_banned', header: 'Total', meta: { headClass: 'text-right', cellClass: 'text-right text-muted-foreground tabular-nums' }, accessorKey: 'total_banned' },
+		{ id: 'currently_failed', header: 'Failing', meta: { headClass: 'text-right', cellClass: 'text-right text-muted-foreground tabular-nums' }, accessorKey: 'currently_failed' }
+	]}
+	<DataTable
+		data={jails}
+		columns={jailColumns}
+		responsive={false}
+		getRowId={(j) => j.name}
+		isExpanded={(j) => !!expanded[j.name]}
+		expandedRow={jailExpandedRow}
+		class="overflow-x-auto"
+	/>
 	{#if fail2ban.truncated}<p class="pt-3 text-xs text-muted-foreground">Only the first jails are shown.</p>{/if}
 
 	<Modal bind:open={banOpen} title="Ban an IP" description="The address is blocked until it is unbanned or the jail's ban time ends." {busy}>

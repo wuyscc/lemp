@@ -136,13 +136,13 @@
 		{#each data.snippets as s (s.name)}
 			{@const id = `sn-${s.name}`}
 			<li class="bg-card">
-				<div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-					<div class="min-w-0">
-						<p class="flex items-center gap-2 text-sm font-medium">{s.title}{#if s.enabled}<Chip>Enabled</Chip>{/if}</p>
+				<div class="flex items-start justify-between gap-4 px-4 py-3 sm:items-center">
+					<div class="min-w-0 flex-1">
+						<p class="flex items-center gap-2 text-sm font-medium">{s.title}{#if s.enabled}<Chip variant="ok">Enabled</Chip>{/if}</p>
 						<p class="text-xs text-muted-foreground">{s.description}</p>
 						{#if s.drift}<p role="alert" class="mt-1 text-xs text-destructive">{s.drift_message}</p>{/if}
 					</div>
-					<Button variant="outline" size="sm" aria-expanded={openName === s.name} aria-controls="{id}-body" onclick={() => toggleOpen(s)} class={btn}>
+					<Button variant="outline" size="sm" aria-expanded={openName === s.name} aria-controls="{id}-body" onclick={() => toggleOpen(s)} class="shrink-0 {btn}">
 						{openName === s.name ? 'Close' : s.enabled ? 'Settings' : 'Set up'}
 					</Button>
 				</div>

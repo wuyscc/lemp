@@ -1,7 +1,9 @@
 <script lang="ts">
+	import type { ColumnDef } from '@tanstack/table-core';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Pager from '#lib/components/Pager.svelte';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -11,7 +13,7 @@
 	import type { loadSecurityTab } from './load-tab.js';
 	import { stamp } from '#lib/api/backups.js';
 	import { auditStatusDot } from '#lib/status.js';
-	import { td } from '#lib/table-classes.js';
+	import type { AuditEntry } from '#lib/api/security.js';
 
 	let {
 		source, params,
@@ -83,40 +85,35 @@
 			<EmptyState title={filtered ? 'No audit entries match' : 'No audit entries yet'}
 				description={filtered ? 'No entries match these filters. Widen or clear them to see more.' : 'Sign-ins and changes made in the panel are recorded here.'} />
 		{:else}
-			<div class="border bg-card">
-				<Table.Root class="max-md:block">
-					<Table.Header class="max-md:sr-only">
-						<Table.Row>
-							<Table.Head>Time (UTC)</Table.Head>
-							<Table.Head>Actor</Table.Head>
-							<Table.Head>Action</Table.Head>
-							<Table.Head>Request</Table.Head>
-							<Table.Head>Status</Table.Head>
-							<Table.Head>IP</Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body class="max-md:block">
-						{#each result.audit as a (a.id)}
-							<Table.Row class="max-md:block max-md:p-3">
-								<Table.Cell class="{td} text-muted-foreground"><span class="mr-2 text-muted-foreground md:hidden">Time (UTC)</span><time datetime={a.ts}>{stamp(a.ts)}</time></Table.Cell>
-								<Table.Cell class={td}>
-									<span class="mr-2 text-muted-foreground md:hidden">Actor</span>{a.username || '—'}
-									{#if a.token_id !== null}<Chip>token {a.token_id}</Chip>{/if}
-								</Table.Cell>
-								<Table.Cell class={td}>
-									<span class="mr-2 text-muted-foreground md:hidden">Action</span>{a.action || '—'}
-									{#if a.detail}<span class="block text-xs text-muted-foreground">{a.detail}</span>{/if}
-								</Table.Cell>
-								<Table.Cell class="{td} text-xs"><span class="mr-2 text-muted-foreground md:hidden">Request</span><span class="font-medium">{a.method}</span> <code class="break-all">{a.path}</code></Table.Cell>
-								<Table.Cell class={td}>
-									<span class="mr-2 text-muted-foreground md:hidden">Status</span><span class="inline-flex items-center gap-1.5 text-xs tabular-nums"><span class="size-1.5 {auditStatusDot(a.status)}" aria-hidden="true"></span>{a.status}</span>
-								</Table.Cell>
-								<Table.Cell class="{td} text-xs text-muted-foreground"><span class="mr-2 text-muted-foreground md:hidden">IP</span>{a.ip || '—'}</Table.Cell>
-							</Table.Row>
-						{/each}
-					</Table.Body>
-				</Table.Root>
-			</div>
+			{#snippet auditTimeCell(a: AuditEntry)}
+				<span class="mr-2 text-muted-foreground md:hidden">Time (UTC)</span><time datetime={a.ts}>{stamp(a.ts)}</time>
+			{/snippet}
+			{#snippet auditActorCell(a: AuditEntry)}
+				<span class="mr-2 text-muted-foreground md:hidden">Actor</span>{a.username || '—'}
+				{#if a.token_id !== null}<Chip>token {a.token_id}</Chip>{/if}
+			{/snippet}
+			{#snippet auditActionCell(a: AuditEntry)}
+				<span class="mr-2 text-muted-foreground md:hidden">Action</span>{a.action || '—'}
+				{#if a.detail}<span class="block text-xs text-muted-foreground">{a.detail}</span>{/if}
+			{/snippet}
+			{#snippet auditReqCell(a: AuditEntry)}
+				<span class="mr-2 text-muted-foreground md:hidden">Request</span><span class="font-medium">{a.method}</span> <code class="break-all">{a.path}</code>
+			{/snippet}
+			{#snippet auditStatusCell(a: AuditEntry)}
+				<span class="mr-2 text-muted-foreground md:hidden">Status</span><span class="inline-flex items-center gap-1.5 text-xs tabular-nums"><span class="size-1.5 {auditStatusDot(a.status)}" aria-hidden="true"></span>{a.status}</span>
+			{/snippet}
+			{#snippet auditIpCell(a: AuditEntry)}
+				<span class="mr-2 text-muted-foreground md:hidden">IP</span>{a.ip || '—'}
+			{/snippet}
+			{@const auditColumns: ColumnDef<AuditEntry, unknown>[] = [
+				{ id: 'ts', header: 'Time (UTC)', meta: { cellClass: 'text-muted-foreground' }, cell: ({ row }) => renderSnippet(auditTimeCell, row.original) },
+				{ id: 'actor', header: 'Actor', cell: ({ row }) => renderSnippet(auditActorCell, row.original) },
+				{ id: 'action', header: 'Action', cell: ({ row }) => renderSnippet(auditActionCell, row.original) },
+				{ id: 'request', header: 'Request', meta: { cellClass: 'text-xs' }, cell: ({ row }) => renderSnippet(auditReqCell, row.original) },
+				{ id: 'status', header: 'Status', cell: ({ row }) => renderSnippet(auditStatusCell, row.original) },
+				{ id: 'ip', header: 'IP', meta: { cellClass: 'text-xs text-muted-foreground' }, cell: ({ row }) => renderSnippet(auditIpCell, row.original) }
+			]}
+			<DataTable data={result.audit} columns={auditColumns} getRowId={(a) => String(a.id)} />
 			{#if result.meta.total_pages > 1}
 				<Pager meta={result.meta} noun="entry" plural="entries" {ongo} />
 			{:else}

@@ -4,12 +4,13 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { FieldSet, FieldLegend } from '#lib/components/ui/field/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
+	import type { ColumnDef } from '@tanstack/table-core';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import { untrack } from 'svelte';
-	import { defaults, superForm } from 'sveltekit-superforms';
-	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
+	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { invalidate } from '$app/navigation';
 	import { Pencil, Play, Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -17,7 +18,7 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { formError, requestError } from '#lib/errors.js';
+	import { requestError } from '#lib/errors.js';
 	import { runAction } from '#lib/run-action.js';
 	import { toast } from '#lib/toast.js';
 	import { CUSTOM, PRESETS, describeSchedule } from '#lib/api/cron.js';
@@ -60,36 +61,26 @@
 
 	let jobOpen = $state(false);
 	let editing = $state<BackupJob | null>(null);
-	let jobError = $state('');
 	let preset = $state('@daily');
 	const initial = { site_id: 0, schedule: '@daily', keep_last: 7, keep_days: 0, databases: [] as string[], encrypted: false, passphrase: '', target_id: null as number | null, keep_local: true, enabled: true };
-	const jf = superForm(defaults(initial, zod4(jobSch)), {
-		SPA: true,
-		invalidateAll: false,
-		dataType: 'json',
-		validators: zod4Client(jobSch),
-		resetForm: false,
-		async onUpdate({ form }) {
-			jobError = '';
-			if (!form.valid) return;
+	const jf = panelForm(jobSch, {
+		initial,
+		refresh: () => invalidate('app:backups'),
+		async submit(d) {
 			const wasEditing = editing !== null;
-			try {
-				if (editing) await updateBackupJob(editing.id, form.data);
-				else await createBackupJob(form.data);
-			} catch (e) {
-				jobError = formError(form, e);
-				return;
-			}
+			if (editing) await updateBackupJob(editing.id, d);
+			else await createBackupJob(d);
+			return wasEditing;
+		},
+		onSuccess() {
 			jobOpen = false;
-			await invalidate('app:backups');
-			toast.success(wasEditing ? 'Backup job updated' : 'Backup job created');
-		}
+		},
+		toast: (wasEditing) => (wasEditing ? 'Backup job updated' : 'Backup job created')
 	});
 	const { form, errors, enhance, submitting, reset } = jf;
 
 	function openJob(j: BackupJob | null) {
 		editing = j;
-		jobError = '';
 		const v = j
 			? { site_id: j.site_id, schedule: j.schedule, keep_last: j.keep_last, keep_days: j.keep_days, databases: [...j.databases], encrypted: j.encrypted, passphrase: '', target_id: j.target_id, keep_local: j.keep_local, enabled: j.enabled }
 			: { ...initial, site_id: sites.items[0]?.id ?? 0 };
@@ -191,64 +182,53 @@
 		</EmptyState>
 	{/if}
 {:else}
-	<div class="border bg-card">
-		<Table.Root class="max-md:block">
-			<Table.Header class="max-md:sr-only">
-				<Table.Row>
-					<Table.Head>Site</Table.Head>
-					<Table.Head>Schedule</Table.Head>
-					<Table.Head>Keep</Table.Head>
-					<Table.Head>Last run</Table.Head>
-					<Table.Head>Enabled</Table.Head>
-					<Table.Head><span class="sr-only">Actions</span></Table.Head>
-				</Table.Row>
-			</Table.Header>
-			<Table.Body class="max-md:block">
-				{#each jobs as j (j.id)}
-					<Table.Row class="max-md:block max-md:p-3">
-						<Table.Cell class="{td} font-medium">
-							{j.domain}
-							{#if j.databases.length > 0}<span class="block text-xs font-normal text-muted-foreground">+ {j.databases.join(', ')}</span>{/if}
-							{#if j.encrypted}<Chip>Encrypted</Chip>{/if}
-							{#if j.target_name}<Chip>→ {j.target_name}{j.keep_local ? '' : ' only'}</Chip>{/if}
-						</Table.Cell>
-						<Table.Cell class={td}>
-							<code class="text-xs">{j.schedule}</code>
-							<span class="block text-xs text-muted-foreground">{describeSchedule(j.schedule)}</span>
-							{#if j.next_run}<span class="block text-xs text-muted-foreground">Next {stamp(j.next_run)} UTC</span>{/if}
-						</Table.Cell>
-						<Table.Cell class="{td} text-xs">
-							{j.keep_last ? `${j.keep_last} newest` : ''}{j.keep_last && j.keep_days ? ', ' : ''}{j.keep_days ? `${j.keep_days} days` : ''}
-						</Table.Cell>
-						<Table.Cell class={td}>
-							{#if j.last_run}
-								<span class="inline-flex items-center gap-1.5 text-xs">
-									<span class="size-1.5 {RUN_STATUS_DOT[j.last_run.status]}" aria-hidden="true"></span>
-									{STATUS_LABEL[j.last_run.status]}
-								</span>
-								<span class="block text-xs text-muted-foreground">
-									{stamp(j.last_run.started_at)}{j.last_run.error ? ` · ${errorText(j.last_run.error, rules.backup.error_labels)}` : ''}
-								</span>
-								{#if j.last_run.remote_status === 'failed'}<span class="block text-xs text-destructive">Upload failed · {errorText(j.last_run.remote_error, rules.backup.error_labels)}</span>{/if}
-							{:else}
-								<span class="text-xs text-muted-foreground">Never</span>
-							{/if}
-						</Table.Cell>
-						<Table.Cell class={td}>
-							<Switch bind:checked={() => j.enabled, () => toggle(j)} aria-label="Backups for {j.domain}" />
-						</Table.Cell>
-						<Table.Cell class="text-right max-md:block max-md:px-0 max-md:py-1 max-md:text-left">
-							<span class="inline-flex gap-1">
-								<Button variant="outline" size="icon-sm" aria-label="Run backup of {j.domain} now" disabled={j.last_run?.status === 'running'} onclick={() => runNow(j)}><Play /></Button>
-								<Button variant="outline" size="icon-sm" aria-label="Edit backup job for {j.domain}" onclick={() => openJob(j)}><Pencil /></Button>
-								<Button variant="outline" size="icon-sm" aria-label="Delete backup job for {j.domain}" onclick={() => { actionError = ''; jobToDelete = j; }}><Trash2 /></Button>
-							</span>
-						</Table.Cell>
-					</Table.Row>
-				{/each}
-			</Table.Body>
-		</Table.Root>
-	</div>
+	{#snippet jobSiteCell(j: BackupJob)}
+		{j.domain}
+		{#if j.databases.length > 0}<span class="block text-xs font-normal text-muted-foreground">+ {j.databases.join(', ')}</span>{/if}
+		{#if j.encrypted}<Chip>Encrypted</Chip>{/if}
+		{#if j.target_name}<Chip>→ {j.target_name}{j.keep_local ? '' : ' only'}</Chip>{/if}
+	{/snippet}
+	{#snippet jobScheduleCell(j: BackupJob)}
+		<code class="text-xs">{j.schedule}</code>
+		<span class="block text-xs text-muted-foreground">{describeSchedule(j.schedule)}</span>
+		{#if j.next_run}<span class="block text-xs text-muted-foreground">Next {stamp(j.next_run)} UTC</span>{/if}
+	{/snippet}
+	{#snippet jobKeepCell(j: BackupJob)}
+		{j.keep_last ? `${j.keep_last} newest` : ''}{j.keep_last && j.keep_days ? ', ' : ''}{j.keep_days ? `${j.keep_days} days` : ''}
+	{/snippet}
+	{#snippet jobLastRunCell(j: BackupJob)}
+		{#if j.last_run}
+			<span class="inline-flex items-center gap-1.5 text-xs">
+				<span class="size-1.5 {RUN_STATUS_DOT[j.last_run.status]}" aria-hidden="true"></span>
+				{STATUS_LABEL[j.last_run.status]}
+			</span>
+			<span class="block text-xs text-muted-foreground">
+				{stamp(j.last_run.started_at)}{j.last_run.error ? ` · ${errorText(j.last_run.error, rules.backup.error_labels)}` : ''}
+			</span>
+			{#if j.last_run.remote_status === 'failed'}<span class="block text-xs text-destructive">Upload failed · {errorText(j.last_run.remote_error, rules.backup.error_labels)}</span>{/if}
+		{:else}
+			<span class="text-xs text-muted-foreground">Never</span>
+		{/if}
+	{/snippet}
+	{#snippet jobEnabledCell(j: BackupJob)}
+		<Switch bind:checked={() => j.enabled, () => toggle(j)} aria-label="Backups for {j.domain}" />
+	{/snippet}
+	{#snippet jobActionsCell(j: BackupJob)}
+		<span class="inline-flex gap-1">
+			<Button variant="outline" size="icon-sm" aria-label="Run backup of {j.domain} now" disabled={j.last_run?.status === 'running'} onclick={() => runNow(j)}><Play /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Edit backup job for {j.domain}" onclick={() => openJob(j)}><Pencil /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete backup job for {j.domain}" onclick={() => { actionError = ''; jobToDelete = j; }}><Trash2 /></Button>
+		</span>
+	{/snippet}
+	{@const jobColumns: ColumnDef<BackupJob, unknown>[] = [
+		{ id: 'site', header: 'Site', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(jobSiteCell, row.original) },
+		{ id: 'schedule', header: 'Schedule', cell: ({ row }) => renderSnippet(jobScheduleCell, row.original) },
+		{ id: 'keep', header: 'Keep', meta: { cellClass: 'text-xs' }, cell: ({ row }) => renderSnippet(jobKeepCell, row.original) },
+		{ id: 'last_run', header: 'Last run', cell: ({ row }) => renderSnippet(jobLastRunCell, row.original) },
+		{ id: 'enabled', header: 'Enabled', cell: ({ row }) => renderSnippet(jobEnabledCell, row.original) },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(jobActionsCell, row.original) }
+	]}
+	<DataTable data={jobs} columns={jobColumns} getRowId={(j) => String(j.id)} />
 {/if}
 
 <Modal bind:open={jobOpen} title={editing ? `Edit backup job · ${editing.domain}` : 'Add backup job'}>
@@ -316,7 +296,7 @@
 			<Checkbox bind:checked={$form.enabled} />
 			Enabled
 		</label>
-		{#if jobError}<Alert.Root variant="destructive">{jobError}</Alert.Root>{/if}
+		{#if jf.error}<Alert.Root variant="destructive">{jf.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (jobOpen = false)} class={btn}>Cancel</Button>
 			<Button type="submit" disabled={$submitting} class={btn}>{editing ? 'Save job' : 'Add job'}</Button>

@@ -29,10 +29,10 @@ test('an existing host exposed by the engine defaults warns and offers to restri
 	const v = m.remoteAccessView({ ...base, setting: 'unset', bind_address: '*', listening_public: true, x_plugin: true, x_port: 33060 });
 	assert.equal(v.tone, 'warn');
 	assert.equal(v.restrict, true);
-	assert.match(v.status, /never turned Remote access on/);
+	assert.match(v.status, /remote access is off here/);
 	assert.match(v.status, /every interface, port 3306/);
 	assert.ok(v.notes.some((n) => n.includes('X Protocol') && n.includes('33060')));
-	assert.ok(v.notes.some((n) => n.startsWith('No active ufw or firewalld was found') && n.includes('cloud provider')));
+	assert.ok(v.notes.some((n) => n.startsWith('No active ufw or firewalld detected') && n.includes('cloud firewall')));
 });
 
 test('remote access on warns, names the firewall state and offers to restrict', () => {
@@ -41,9 +41,9 @@ test('remote access on warns, names the firewall state and offers to restrict', 
 	assert.equal(v.tone, 'warn');
 	assert.equal(v.restrict, true);
 	assert.match(v.status, /^Remote access is on/);
-	assert.ok(v.notes.includes('ufw is active and shows no rule for port 3306, so other hosts are probably blocked until you allow them.'));
+	assert.ok(v.notes.includes('ufw is active with no rule for port 3306, so external hosts are blocked unless allowed.'));
 	v = m.remoteAccessView({ ...on, firewall: { active: true, backend: 'firewalld', port_rule: true } });
-	assert.ok(v.notes.some((n) => n.startsWith('firewalld has a rule for port 3306')));
+	assert.ok(v.notes.some((n) => n.startsWith('firewalld allows port 3306')));
 });
 
 test('a hand-edited file is reported and never offered for restricting', () => {
@@ -60,15 +60,15 @@ test('a server that cannot be asked is unknown, restrict only when the panel tur
 });
 
 test('the firewall note says when the firewall could not be checked', () => {
-	assert.match(m.firewallNote({ ...base, firewall: null }), /^Could not check the firewall/);
+	assert.match(m.firewallNote({ ...base, firewall: null }), /^Could not inspect the firewall/);
 });
 
 test('the description is true for the server state', () => {
-	assert.match(m.remoteAccessIntro(base), /^Off: the database server listens on 127\.0\.0\.1 only/);
+	assert.match(m.remoteAccessIntro(base), /^Bound to 127\.0\.0\.1 only/);
 	const exposed = m.remoteAccessIntro({ ...base, setting: 'unset', bind_address: '*', listening_public: true });
-	assert.match(exposed, /off in the panel, but the database server's own settings make it listen beyond this server/);
-	assert.doesNotMatch(exposed, /listens on 127\.0\.0\.1 only/);
-	assert.match(m.remoteAccessIntro({ ...base, enabled: true, setting: 'remote', bind_address: '0.0.0.0', listening_public: true }), /^Apps on other servers may connect/);
+	assert.match(exposed, /own defaults expose port 3306 beyond localhost/);
+	assert.doesNotMatch(exposed, /^Bound to 127\.0\.0\.1 only/);
+	assert.match(m.remoteAccessIntro({ ...base, enabled: true, setting: 'remote', bind_address: '0.0.0.0', listening_public: true }), /^External apps can connect/);
 	for (const t of [base, { ...base, enabled: true }]) assert.match(m.remoteAccessIntro(t), /restarts the database server/);
 });
 

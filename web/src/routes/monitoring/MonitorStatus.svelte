@@ -1,5 +1,7 @@
 <script lang="ts">
-	import * as Table from '#lib/components/ui/table/index.js';
+	import type { ColumnDef } from '@tanstack/table-core';
+	import DataTable from '#lib/components/DataTable.svelte';
+	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { Activity, Bell, Clock } from '@lucide/svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import StatCard from '#lib/components/StatCard.svelte';
@@ -7,13 +9,14 @@
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import { KIND_LABEL, STATUS_LABEL, ago, duration, errorText, stamp, type MonitoringStatus } from '#lib/api/monitoring.js';
 	import { MONITOR_STATUS_DOT } from '#lib/status.js';
-	import { td } from '#lib/table-classes.js';
 
 	let { status: st, interval }: { status: MonitoringStatus; interval?: number } = $props();
 
 	const failing = $derived(st.checks.filter((c) => c.status === 'failing').length);
 	const helperDown = $derived(st.checks.some((c) => c.kind === 'helper' && c.status === 'failing'));
 	const nameOf = (key: string) => st.checks.find((c) => c.key === key)?.name ?? key.split(':').slice(1).join(':');
+
+	type MonitorCheck = MonitoringStatus['checks'][number];
 
 </script>
 
@@ -31,30 +34,23 @@
 		{#if st.checks.length === 0}
 			<p class="text-xs text-muted-foreground">{st.enabled ? 'No check has run yet.' : 'Monitoring is turned off in Settings.'}</p>
 		{:else}
-			<Table.Root class="max-md:block">
-				<Table.Header class="max-md:sr-only">
-					<Table.Row>
-						<Table.Head>Check</Table.Head>
-						<Table.Head>Status</Table.Head>
-						<Table.Head>Detail</Table.Head>
-						<Table.Head>Since</Table.Head>
-						<Table.Head>Last checked</Table.Head>
-					</Table.Row>
-				</Table.Header>
-				<Table.Body class="max-md:block">
-					{#each st.checks as c (c.key)}
-						<Table.Row class="max-md:block max-md:py-2">
-							<Table.Cell class="{td} font-medium">{c.name} <span class="ml-1 align-middle"><Chip>{KIND_LABEL[c.kind]}</Chip></span></Table.Cell>
-							<Table.Cell class={td}>
-								<span class="inline-flex items-center gap-1.5 text-xs"><span class="size-1.5 {MONITOR_STATUS_DOT[c.status]}" aria-hidden="true"></span>{STATUS_LABEL[c.status]}</span>
-							</Table.Cell>
-							<Table.Cell class="{td} text-xs {c.status === 'failing' ? 'text-destructive' : 'text-muted-foreground'}">{c.status === 'unknown' ? 'Cannot be determined right now' : errorText(c.error) || '—'}</Table.Cell>
-							<Table.Cell class="{td} text-xs tabular-nums">{stamp(c.since)}</Table.Cell>
-							<Table.Cell class="{td} text-xs tabular-nums text-muted-foreground">{ago(c.last_checked)} ago</Table.Cell>
-						</Table.Row>
-					{/each}
-				</Table.Body>
-			</Table.Root>
+			{#snippet checkNameCell(c: MonitorCheck)}
+				{c.name} <span class="ml-1 align-middle"><Chip>{KIND_LABEL[c.kind]}</Chip></span>
+			{/snippet}
+			{#snippet checkStatusCell(c: MonitorCheck)}
+				<span class="inline-flex items-center gap-1.5 text-xs"><span class="size-1.5 {MONITOR_STATUS_DOT[c.status]}" aria-hidden="true"></span>{STATUS_LABEL[c.status]}</span>
+			{/snippet}
+			{#snippet checkDetailCell(c: MonitorCheck)}
+				<span class="text-xs {c.status === 'failing' ? 'text-destructive' : 'text-muted-foreground'}">{c.status === 'unknown' ? 'Cannot be determined right now' : errorText(c.error) || '—'}</span>
+			{/snippet}
+			{@const checkColumns: ColumnDef<MonitorCheck, unknown>[] = [
+				{ id: 'check', header: 'Check', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(checkNameCell, row.original) },
+				{ id: 'status', header: 'Status', cell: ({ row }) => renderSnippet(checkStatusCell, row.original) },
+				{ id: 'detail', header: 'Detail', cell: ({ row }) => renderSnippet(checkDetailCell, row.original) },
+				{ id: 'since', header: 'Since', meta: { cellClass: 'text-xs tabular-nums' }, accessorFn: (row) => stamp(row.since) },
+				{ id: 'last_checked', header: 'Last checked', meta: { cellClass: 'text-xs tabular-nums text-muted-foreground' }, accessorFn: (row) => `${ago(row.last_checked)} ago` }
+			]}
+			<DataTable data={st.checks} columns={checkColumns} bordered={false} getRowId={(c) => c.key} rowClass={() => 'max-md:py-2'} />
 		{/if}
 	</Panel>
 

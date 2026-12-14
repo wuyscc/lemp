@@ -124,7 +124,7 @@
 		<a href="/" class="flex shrink-0 items-center gap-1 pr-1 text-base sm:gap-2 sm:pr-2 font-semibold">
 			<MeowLogo class="size-4 text-primary" />meow
 		</a>
-		<ReleaseStatus />
+		<ReleaseStatus user={data.user} />
 		<div class="ml-auto flex items-center gap-1 sm:gap-2">
 			<button class={cell} aria-label="Search" aria-keyshortcuts="Control+K Meta+K" type="button" onclick={() => (searchOpen = true)}>
 				<Search class="size-4" /><span class="hidden sm:inline">Search</span><Kbd keys="mod+k" class="ml-1 hidden md:inline-flex" />

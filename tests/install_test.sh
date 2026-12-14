@@ -53,6 +53,29 @@ swap_rel() {
 has() { [ -x "$T/bin/$1" ]; }
 contains() { printf '%s' "$OUT" | grep -q "$1"; }
 
+# Simulate a minimal host without exposing any real package manager.
+minimal="$T/minimal"
+mkdir "$minimal"
+for tool in curl gzip mktemp mkdir rm cut install mv ln; do
+  ln -s "$(command -v "$tool")" "$minimal/$tool"
+done
+ln -s "$T/stub/uname" "$minimal/uname"
+if command -v sha256sum >/dev/null 2>&1; then checksum=sha256sum; else checksum=shasum; fi
+ln -s "$(command -v "$checksum")" "$minimal/$checksum"
+cat >"$minimal/apt-get" <<'STUB'
+#!/bin/sh
+echo "apt-get $*"
+[ "$1" = update ] || ln -s "$REAL_TAR" "$PATH/tar"
+STUB
+chmod +x "$minimal/apt-get"
+run PATH="$minimal" REAL_TAR="$(command -v tar)" "$(command -v "$SH")" "$ROOT/install.sh"
+check "missing tar is installed before download" '[ $RC = 0 ] && contains "apt-get update" && contains "apt-get install -y --no-install-recommends tar$" && has meow'
+run PATH="$minimal" "$(command -v "$SH")" "$ROOT/install.sh"
+check "existing tools skip package installation" '[ $RC = 0 ] && ! contains apt-get'
+rm "$minimal/tar" "$minimal/apt-get"
+run PATH="$minimal" "$(command -v "$SH")" "$ROOT/install.sh"
+check "missing package manager fails before download" '[ $RC != 0 ] && contains "install these packages first: tar" && ! contains Downloading'
+
 run MEOW_EDITION=cli "$SH" "$ROOT/install.sh" site add x.com
 check "a cli installs meow only and execs" '[ $RC = 0 ] && has meow && ! has meow-panel && contains "fake-meow site add x.com"'
 

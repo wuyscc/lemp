@@ -37,7 +37,35 @@ info() { printf '%s%s%s %s\n' "$c_cyan" "$sym_info" "$c_reset" "$*" >&2; }
 ok()   { printf '%s%s%s %s\n' "$c_green" "$sym_ok" "$c_reset" "$*" >&2; }
 die()  { printf '%s%s%s %sinstall.sh:%s %s\n' "$c_red" "$sym_err" "$c_reset" "$c_bold" "$c_reset" "$*" >&2; exit 1; }
 [ -n "${MEOW_BIN_DIR:-}" ] || [ "$(id -u)" = 0 ] || die "run as root (use sudo)"
-command -v curl >/dev/null 2>&1 || die "curl is required"
+available() { command -v "$1" >/dev/null 2>&1; }
+
+ensure_dependencies() {
+  for tool in curl tar gzip; do
+    available "$tool" || set -- "$@" "$tool"
+  done
+  if ! available sha256sum && ! available shasum; then
+    set -- "$@" coreutils
+  fi
+  [ "$#" -gt 0 ] || return 0
+
+  info "Installing required packages: $*"
+  # Keep package managers from reading the rest of a piped installer.
+  if available apt-get; then
+    apt-get update || die "could not refresh apt package lists"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@" || die "could not install $*"
+  elif available dnf; then
+    dnf install -y "$@" || die "could not install $*"
+  elif available yum; then
+    yum install -y "$@" || die "could not install $*"
+  else
+    die "install these packages first: $*"
+  fi </dev/null
+
+  for tool in curl tar gzip; do
+    available "$tool" || die "$tool still missing after package installation"
+  done
+  available sha256sum || available shasum || die "sha256sum or shasum is required"
+}
 
 bootstrap_log=
 if [ -z "${MEOW_BIN_DIR:-}" ]; then
@@ -71,6 +99,7 @@ case ${ed:-cli} in
   *) die "unknown edition '$ed' (use cli or full)" ;;
 esac
 
+ensure_dependencies
 tmp=$(mktemp -d)
 cleanup() { rm -rf "$tmp"; for b in ${files:-}; do rm -f "$BIN/.$b.new.$$"; done; }
 finish() {

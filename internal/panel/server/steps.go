@@ -138,14 +138,6 @@ func (p *stepPlan) call(name string, do func(context.Context) error, undo func(c
 	p.addCall(name, false, p.mapErr, do, undo)
 }
 
-func (p *stepPlan) callWithErr(name string, mapErr func(error) error, do func(context.Context) error, undo func(context.Context) error) {
-	p.addCall(name, false, mapErr, do, undo)
-}
-
-func (p *stepPlan) callReversible(name string, do func(context.Context) error, undo func(context.Context) error) {
-	p.addCall(name, true, p.mapErr, do, undo)
-}
-
 func (p *stepPlan) addCall(name string, undoFailed bool, mapErr func(error) error, do func(context.Context) error, undo func(context.Context) error) {
 	p.steps = append(p.steps, step{
 		name: name,

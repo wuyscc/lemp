@@ -10,10 +10,10 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-// nginxCfg serves the nginx editor (/nginx/*) and the per-site snippets.
+// nginxCfg serves the host-wide nginx editor and snippet catalogue (/nginx/*).
 type nginxCfg struct {
-	h    *rpc.Client
-	snip *snippetState
+	h       *rpc.Client
+	records *siteRecords
 }
 
 // --- files ---
@@ -61,13 +61,22 @@ func (n *nginxCfg) testFile(c fiber.Ctx) error {
 	return api.OK(c, fiber.Map{"ok": true, "output": out.Output})
 }
 
-// saveFile stages, writes, reloads and rolls back on failure (all in the helper).
+// saveFile stages, writes, reloads and rolls back on failure under the panel site mutex.
 func (n *nginxCfg) saveFile(c fiber.Ctx) error {
 	in, err := api.Bind[nginxFileReq](c)
 	if err != nil {
 		return err
 	}
-	out, err := n.snip.saveFile(in.Name, in.Content)
+	out, err := mutateSites(n.records, func(ctx context.Context) (*rpc.NginxFileReadResult, error) {
+		if err := n.h.NginxFileSave(ctx, rpc.NginxFileSaveArgs{Name: in.Name, Content: in.Content}); err != nil {
+			return nil, nginxErr(err)
+		}
+		res, err := n.h.NginxFileRead(ctx, in.Name)
+		if err != nil {
+			return nil, nginxErr(err)
+		}
+		return &res, nil
+	})
 	if err != nil {
 		return err
 	}
@@ -80,11 +89,6 @@ type snippetReq struct {
 	Domain string            `json:"domain" validate:"required,domain"`
 	Name   string            `json:"name" validate:"required,snippet_name"`
 	Vars   map[string]string `json:"vars" validate:"max=40,dive,keys,max=64,endkeys,max=512"`
-}
-
-type siteSnippetReq struct {
-	Vars  map[string]string `json:"vars" validate:"max=40,dive,keys,max=64,endkeys,max=512"`
-	Reset bool              `json:"reset"` // take over a snippet file that was edited by hand
 }
 
 func (n *nginxCfg) catalogue(c fiber.Ctx) error {
@@ -114,78 +118,4 @@ func (n *nginxCfg) previewAny(c fiber.Ctx) error {
 		return err
 	}
 	return api.OK(c, &out)
-}
-
-// --- per-site snippets ---
-
-func (n *nginxCfg) siteList(c fiber.Ctx) error {
-	out, err := n.snip.list(actingUser(c), c.Params("id"))
-	if err != nil {
-		return err
-	}
-	return api.OK(c, out)
-}
-
-// siteSnippetName validates the :name route parameter against the catalogue.
-func siteSnippetName(c fiber.Ctx) (string, error) {
-	name := c.Params("name")
-	if _, ok := snippets.Lookup(name); !ok {
-		return "", api.Err(fiber.StatusNotFound, "not_found", "no such snippet")
-	}
-	return name, nil
-}
-
-func (n *nginxCfg) sitePreview(c fiber.Ctx) error {
-	name, err := siteSnippetName(c)
-	if err != nil {
-		return err
-	}
-	in, err := api.Bind[siteSnippetReq](c)
-	if err != nil {
-		return err
-	}
-	out, err := n.snip.preview(actingUser(c), c.Params("id"), name, in.Vars)
-	if err != nil {
-		return err
-	}
-	return api.OK(c, out)
-}
-
-// enable turns a snippet on or changes its variables (snippetState.enable).
-func (n *nginxCfg) enable(c fiber.Ctx) error {
-	name, err := siteSnippetName(c)
-	if err != nil {
-		return err
-	}
-	in, err := api.Bind[siteSnippetReq](c)
-	if err != nil {
-		return err
-	}
-	out, err := n.snip.enable(actingUser(c), c.Params("id"), name, in.Vars, in.Reset)
-	if err != nil {
-		return err
-	}
-	return api.OK(c, out)
-}
-
-// disable turns a snippet off (snippetState.disable).
-func (n *nginxCfg) disable(c fiber.Ctx) error {
-	name, err := siteSnippetName(c)
-	if err != nil {
-		return err
-	}
-	out, err := n.snip.disable(actingUser(c), c.Params("id"), name, c.Query("reset") == "true")
-	if err != nil {
-		return err
-	}
-	return api.OK(c, out)
-}
-
-// resetVhost renders the site's vhost from the template again, discarding
-// hand edits (the "reset to template" action).
-func (n *nginxCfg) resetVhost(c fiber.Ctx) error {
-	if err := n.snip.resetVhost(actingUser(c), c.Params("id")); err != nil {
-		return err
-	}
-	return api.OK(c, fiber.Map{"warning": "", "warning_message": ""})
 }

@@ -8,8 +8,8 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/panel/api"
-	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -19,20 +19,6 @@ const (
 	warnUserEdited = "vhost_user_edited" // the vhost file was edited by hand
 	warnImported   = "vhost_imported"    // the installer's vhost, not yet managed by the panel
 )
-
-// snippetState is the one owner of per-site nginx & snippet state:
-// "is this snippet applied on this site" and "is the vhost panel-managed".
-// Two sources answer snippet state: the site's store row (sites.snippets: the
-// panel's intent and the resolved variables) and the files on disk, which the
-// helper reports through nginx.snippet.list (Applied: the server-block file
-// exists and still carries the snippet header). enable and disable serialize
-// under the panel site mutex and change both in the orders documented with
-// nginx.snippet.* in helper/protocol.go, using stepPlan/runSteps so failures
-// undo in reverse; list reads both and reports where they disagree (reconcile).
-type snippetState struct {
-	sites *sites
-	h     *rpc.Client
-}
 
 // drift is how the row and the files of one snippet disagree.
 type drift string
@@ -115,30 +101,44 @@ type snippetDisableResult struct {
 	WarningMessage string `json:"warning_message"`
 }
 
-// catalogue reads the catalogue with the files' state for domain.
-func (o *snippetState) catalogue(ctx context.Context, domain string) ([]rpc.NginxSnippetInfo, error) {
-	cat, err := o.h.NginxSnippetList(ctx, domain)
+type siteSnippetReq struct {
+	Vars  map[string]string `json:"vars" validate:"max=40,dive,keys,max=64,endkeys,max=512"`
+	Reset bool              `json:"reset"` // take over a snippet file that was edited by hand
+}
+
+// siteSnippetName validates the :name route parameter against the catalogue.
+func siteSnippetName(c fiber.Ctx) (string, error) {
+	name := c.Params("name")
+	if _, ok := snippets.Lookup(name); !ok {
+		return "", api.Err(fiber.StatusNotFound, "not_found", "no such snippet")
+	}
+	return name, nil
+}
+
+// snippetCatalogue reads the catalogue with the files' state for domain.
+func (s *sites) snippetCatalogue(ctx context.Context, domain string) ([]rpc.NginxSnippetInfo, error) {
+	cat, err := s.h.NginxSnippetList(ctx, domain)
 	if err != nil {
 		return nil, nginxErr(err)
 	}
 	return cat.Snippets, nil
 }
 
-// list reads both sources for every catalogue entry of siteID and reconciles them.
-func (o *snippetState) list(u *auth.User, siteID string) (*siteSnippetList, error) {
-	st, err := o.sites.records.find(u, siteID)
+// listSnippets reads both sources for every catalogue entry of siteID and reconciles them.
+func (s *sites) listSnippets(c fiber.Ctx) error {
+	st, err := s.records.find(actingUser(c), c.Params("id"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	cat, err := o.catalogue(ctx, st.Domain)
+	cat, err := s.snippetCatalogue(ctx, st.Domain)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	state, err := o.vhostState(ctx, st.Domain)
+	state, err := s.vhostState(ctx, st.Domain)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	w := vhostWarning(st, state)
 	out := &siteSnippetList{Snippets: make([]SiteSnippetInfo, 0, len(cat)), VhostState: state, Warning: w, WarningMessage: warningText[w]}
@@ -151,22 +151,30 @@ func (o *snippetState) list(u *auth.User, siteID string) (*siteSnippetList, erro
 		info.DriftMessage = driftText[info.Drift]
 		out.Snippets = append(out.Snippets, info)
 	}
-	return out, nil
+	return api.OK(c, out)
 }
 
-// preview renders a snippet for siteID without writing files.
-func (o *snippetState) preview(u *auth.User, siteID, name string, vars map[string]string) (*rpc.NginxSnippetResult, error) {
-	st, err := o.sites.records.find(u, siteID)
+// previewSnippet renders a snippet for siteID without writing files.
+func (s *sites) previewSnippet(c fiber.Ctx) error {
+	name, err := siteSnippetName(c)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	in, err := api.Bind[siteSnippetReq](c)
+	if err != nil {
+		return err
+	}
+	st, err := s.records.find(actingUser(c), c.Params("id"))
+	if err != nil {
+		return err
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	out, err := o.h.NginxSnippetPreview(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars})
+	out, err := s.h.NginxSnippetPreview(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: in.Vars})
 	if err != nil {
-		return nil, nginxErr(err)
+		return nginxErr(err)
 	}
-	return &out, nil
+	return api.OK(c, &out)
 }
 
 func rowIndex(list []SiteSnippet, name string) int {
@@ -174,8 +182,8 @@ func rowIndex(list []SiteSnippet, name string) int {
 }
 
 // vhostState reads the site vhost's ownership state ("" when there is none).
-func (o *snippetState) vhostState(ctx context.Context, domain string) (string, error) {
-	out, err := o.h.NginxFileRead(ctx, domain+".conf")
+func (s *sites) vhostState(ctx context.Context, domain string) (string, error) {
+	out, err := s.h.NginxFileRead(ctx, domain+".conf")
 	var he *rpc.Error
 	switch {
 	case errors.As(err, &he) && he.Code == rpc.CodeNotFound:
@@ -188,28 +196,36 @@ func (o *snippetState) vhostState(ctx context.Context, domain string) (string, e
 
 // rerender writes the site's vhost with the given snippet list. It is a
 // no-op (false) when the vhost is not the panel's to re-render.
-func (o *snippetState) rerender(ctx context.Context, st *Site, list []SiteSnippet, state string) (bool, error) {
+func (s *sites) rerender(ctx context.Context, st *Site, list []SiteSnippet, state string) (bool, error) {
 	if st.Status != "active" || vhostWarning(st, state) != "" {
 		return false, nil
 	}
 	cp := *st
 	cp.Snippets, cp.resetEdited = list, false
-	if err := o.h.WriteVhost(ctx, vhostArgs(&cp, cp.PHPVersion, false)); err != nil {
+	if err := s.h.WriteVhost(ctx, vhostArgs(&cp, cp.PHPVersion, false)); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-// enable turns a snippet on (or changes its variables). Order: write the
+// enableSnippet turns a snippet on (or changes its variables). Order: write the
 // snippet files, store the row with the resolved variables, re-render the
 // vhost; a failure undoes the earlier steps in reverse.
-func (o *snippetState) enable(u *auth.User, siteID, name string, vars map[string]string, reset bool) (*snippetEnableResult, error) {
-	return mutateSites(o.sites.records, func(ctx context.Context) (*snippetEnableResult, error) {
-		st, err := o.sites.records.find(u, siteID)
+func (s *sites) enableSnippet(c fiber.Ctx) error {
+	name, err := siteSnippetName(c)
+	if err != nil {
+		return err
+	}
+	in, err := api.Bind[siteSnippetReq](c)
+	if err != nil {
+		return err
+	}
+	out, err := mutateSites(s.records, func(ctx context.Context) (*snippetEnableResult, error) {
+		st, err := s.records.find(actingUser(c), c.Params("id"))
 		if err != nil {
 			return nil, err
 		}
-		state, err := o.vhostState(ctx, st.Domain)
+		state, err := s.vhostState(ctx, st.Domain)
 		if err != nil {
 			return nil, err
 		}
@@ -217,12 +233,12 @@ func (o *snippetState) enable(u *auth.User, siteID, name string, vars map[string
 		prevIdx := rowIndex(prev, name)
 		// undoFiles puts the snippet files back to the state before this request.
 		undoFiles := func(ctx context.Context) error {
-			return o.h.NginxSnippetRemove(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
+			return s.h.NginxSnippetRemove(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: true})
 		}
 		if prevIdx >= 0 {
 			prevVars := prev[prevIdx].Vars
 			undoFiles = func(ctx context.Context) error {
-				_, err := o.h.NginxSnippetApply(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: prevVars, Reset: true})
+				_, err := s.h.NginxSnippetApply(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: prevVars, Reset: true})
 				return err
 			}
 		}
@@ -233,7 +249,7 @@ func (o *snippetState) enable(u *auth.User, siteID, name string, vars map[string
 		label := stepLabel(st.Domain, name)
 		plan := newStepPlan(ctx, nginxErr)
 		plan.do(label("apply files"), func() (err error) {
-			if res, err = o.h.NginxSnippetApply(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: vars, Reset: reset}); err != nil {
+			if res, err = s.h.NginxSnippetApply(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: in.Vars, Reset: in.Reset}); err != nil {
 				return nginxErr(err)
 			}
 			return nil
@@ -246,10 +262,10 @@ func (o *snippetState) enable(u *auth.User, siteID, name string, vars map[string
 			} else {
 				list = append(list, entry)
 			}
-			return o.sites.records.setSnippets(st.ID, list)
-		}, func(context.Context) error { return o.sites.records.setSnippets(st.ID, prev) })
+			return s.records.setSnippets(st.ID, list)
+		}, func(context.Context) error { return s.records.setSnippets(st.ID, prev) })
 		plan.do(label("re-render vhost"), func() (err error) {
-			if rendered, err = o.rerender(ctx, st, list, state); err != nil {
+			if rendered, err = s.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
 			}
 			return nil
@@ -265,21 +281,30 @@ func (o *snippetState) enable(u *auth.User, siteID, name string, vars map[string
 			WarningMessage:     warningText[w],
 		}, nil
 	})
+	if err != nil {
+		return err
+	}
+	return api.OK(c, out)
 }
 
-// disable turns a snippet off. Order: re-render the vhost without it, store
-// the row, remove the files; a failure undoes the earlier steps in reverse.
-// A snippet with no row but its file on disk (driftFileWithoutRow) only has
-// its file removed; with neither it is not found.
-func (o *snippetState) disable(u *auth.User, siteID, name string, reset bool) (*snippetDisableResult, error) {
-	return mutateSites(o.sites.records, func(ctx context.Context) (*snippetDisableResult, error) {
-		st, err := o.sites.records.find(u, siteID)
+// disableSnippet turns a snippet off. Order: re-render the vhost without it,
+// store the row, remove the files; a failure undoes the earlier steps in
+// reverse. A snippet with no row but its file on disk (driftFileWithoutRow)
+// only has its file removed; with neither it is not found.
+func (s *sites) disableSnippet(c fiber.Ctx) error {
+	name, err := siteSnippetName(c)
+	if err != nil {
+		return err
+	}
+	reset := c.Query("reset") == "true"
+	out, err := mutateSites(s.records, func(ctx context.Context) (*snippetDisableResult, error) {
+		st, err := s.records.find(actingUser(c), c.Params("id"))
 		if err != nil {
 			return nil, err
 		}
 		prev := st.Snippets
 		i := rowIndex(prev, name)
-		state, err := o.vhostState(ctx, st.Domain)
+		state, err := s.vhostState(ctx, st.Domain)
 		if err != nil {
 			return nil, err
 		}
@@ -287,14 +312,14 @@ func (o *snippetState) disable(u *auth.User, siteID, name string, reset bool) (*
 		label := stepLabel(st.Domain, name)
 		removeArgs := rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Reset: reset}
 		if i < 0 {
-			cat, err := o.catalogue(ctx, st.Domain)
+			cat, err := s.snippetCatalogue(ctx, st.Domain)
 			if err != nil {
 				return nil, err
 			}
 			if j := slices.IndexFunc(cat, func(x rpc.NginxSnippetInfo) bool { return x.Name == name }); j < 0 || !cat[j].Applied {
 				return nil, api.Err(fiber.StatusNotFound, "not_found", "this snippet is not enabled for the site")
 			}
-			if err := o.h.NginxSnippetRemove(ctx, removeArgs); err != nil {
+			if err := s.h.NginxSnippetRemove(ctx, removeArgs); err != nil {
 				return nil, nginxErr(err)
 			}
 			return &snippetDisableResult{Name: name, Warning: w, WarningMessage: warningText[w]}, nil
@@ -305,19 +330,19 @@ func (o *snippetState) disable(u *auth.User, siteID, name string, reset bool) (*
 			if !rendered {
 				return nil
 			}
-			_, err := o.rerender(ctx, st, prev, state)
+			_, err := s.rerender(ctx, st, prev, state)
 			return err
 		}
 		plan := newStepPlan(ctx, nginxErr)
 		plan.do(label("re-render vhost"), func() (err error) {
-			if rendered, err = o.rerender(ctx, st, list, state); err != nil {
+			if rendered, err = s.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
 			}
 			return nil
 		}, restoreVhost)
-		plan.do(label("store row"), func() error { return o.sites.records.setSnippets(st.ID, list) },
-			func(context.Context) error { return o.sites.records.setSnippets(st.ID, prev) })
-		plan.call(label("remove files"), func(ctx context.Context) error { return o.h.NginxSnippetRemove(ctx, removeArgs) }, nil)
+		plan.do(label("store row"), func() error { return s.records.setSnippets(st.ID, list) },
+			func(context.Context) error { return s.records.setSnippets(st.ID, prev) })
+		plan.call(label("remove files"), func(ctx context.Context) error { return s.h.NginxSnippetRemove(ctx, removeArgs) }, nil)
 		if err := plan.run(); err != nil {
 			return nil, err
 		}
@@ -328,12 +353,17 @@ func (o *snippetState) disable(u *auth.User, siteID, name string, reset bool) (*
 			WarningMessage: warningText[w],
 		}, nil
 	})
+	if err != nil {
+		return err
+	}
+	return api.OK(c, out)
 }
 
-// resetVhost renders the site's vhost from the template again, discarding hand edits.
-func (o *snippetState) resetVhost(u *auth.User, siteID string) error {
-	return o.sites.records.mutate(func(ctx context.Context) error {
-		st, err := o.sites.records.find(u, siteID)
+// resetVhost renders the site's vhost from the template again, discarding hand
+// edits (the "reset to template" action).
+func (s *sites) resetVhost(c fiber.Ctx) error {
+	err := s.records.mutate(func(ctx context.Context) error {
+		st, err := s.records.find(actingUser(c), c.Params("id"))
 		if err != nil {
 			return err
 		}
@@ -345,25 +375,15 @@ func (o *snippetState) resetVhost(u *auth.User, siteID string) error {
 		}
 		cp := *st
 		cp.resetEdited = true
-		if err := o.h.WriteVhost(ctx, vhostArgs(&cp, cp.PHPVersion, false)); err != nil {
+		if err := s.h.WriteVhost(ctx, vhostArgs(&cp, cp.PHPVersion, false)); err != nil {
 			return nginxErr(err)
 		}
 		return nil
 	})
-}
-
-// saveFile stages, writes, reloads and rolls back an nginx file under the panel site mutex.
-func (o *snippetState) saveFile(name, content string) (*rpc.NginxFileReadResult, error) {
-	return mutateSites(o.sites.records, func(ctx context.Context) (*rpc.NginxFileReadResult, error) {
-		if err := o.h.NginxFileSave(ctx, rpc.NginxFileSaveArgs{Name: name, Content: content}); err != nil {
-			return nil, nginxErr(err)
-		}
-		out, err := o.h.NginxFileRead(ctx, name)
-		if err != nil {
-			return nil, nginxErr(err)
-		}
-		return &out, nil
-	})
+	if err != nil {
+		return err
+	}
+	return api.OK(c, fiber.Map{"warning": "", "warning_message": ""})
 }
 
 // stepLabel names a step for runSteps' log line: which snippet of which site.

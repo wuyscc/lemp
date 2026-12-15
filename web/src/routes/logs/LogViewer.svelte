@@ -6,17 +6,17 @@
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import Combobox from '#lib/components/Combobox.svelte';
 	import { tick } from 'svelte';
-	import { ArrowDown, Radio, Search } from '@lucide/svelte';
+	import { ArrowDown, Radio, RefreshCw, Search } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import LoadingPlaceholder from '#lib/components/LoadingPlaceholder.svelte';
 	import RetryMessage from '#lib/components/RetryMessage.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
-	import { ApiError } from '#lib/api/client.js';
 	import { requestError } from '#lib/errors.js';
-	import { listLogs, tailLog, type LogFile } from '#lib/api/system.js';
+	import { listLogs, type LogFile } from '#lib/api/system.js';
 	import { clockTime, dayOf, filterEntries, humanBytes, looksLikeAccessLog, parseAccessLine, statusClass, type AccessEntry, type StatusClass } from '#lib/access-log.js';
-	import { GROUP_LABEL, LINE_CHOICES, MAX_BUFFER, MAX_QUERY } from '#lib/format.js';
+	import { GROUP_LABEL, LINE_CHOICES, MAX_QUERY } from '#lib/format.js';
+	import { createLogStreamController } from '#lib/log-viewer.js';
 
 	import type { PageData } from './$types';
 
@@ -45,28 +45,39 @@
 	let query = $state(''); // text box
 	let q = $state(''); // committed search
 	let follow = $state(false);
-	let result = $state<{ key: string; rows: string[] }>();
 	let retryCount = $state(0);
-	const key = $derived(JSON.stringify([id, q, lines]));
-	const rows = $derived(result?.key === key ? result.rows : []);
 	// Access logs in the meow_json format get a table with filters; the raw text stays one click away.
 	let mode = $state<'table' | 'raw'>('table');
 	let statusF = $state<StatusClass>('all');
 	let methodF = $state('');
+	let refreshing = $state(false);
+	let refreshError = $state('');
+	const selected = $derived(logs.find((log) => log.id === id));
+	let view: HTMLElement | undefined = $state();
+
+	const controller = createLogStreamController({
+		onChange: (next, reason) => {
+			if (reason === 'tail') {
+				stream = next;
+				toBottom();
+			} else if (reason === 'lines') {
+				const stick = !view || view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+				stream = next;
+				if (stick) toBottom();
+			} else {
+				stream = next;
+			}
+		}
+	});
+	let stream = $state(controller.state);
+	const key = $derived(stream.key);
+	const rows = $derived(stream.rows);
 	const structured = $derived(looksLikeAccessLog(rows));
 	const entries = $derived(structured ? rows.map(parseAccessLine).filter((e): e is AccessEntry => e !== null) : []);
 	const methods = $derived([...new Set(entries.map((e) => e.method).filter(Boolean))].sort());
 	const shownEntries = $derived(filterEntries(entries, statusF, methodF));
 	const showTable = $derived(structured && mode === 'table');
 	const STATUS_TONE: Record<string, string> = { '2xx': 'text-ok', '3xx': 'text-muted-foreground', '4xx': 'text-primary', '5xx': 'text-destructive', other: '' };
-	let loading = $state(false);
-	let error = $state('');
-	let missing = $state(false);
-	let refreshing = $state(false);
-	let refreshError = $state('');
-	const selected = $derived(logs.find((log) => log.id === id));
-	let live = $state(false);
-	let view: HTMLElement | undefined = $state();
 
 	async function refreshLogs() {
 		refreshing = true;
@@ -95,63 +106,9 @@
 		const search = q;
 		const n = lines;
 		const following = follow;
-		const requestedKey = key;
 		void retryCount;
-		error = '';
-		missing = false;
-		live = false;
-		loading = !!file;
-		if (!file) {
-			result = undefined;
-			return;
-		}
-		let cancelled = false;
-		let es: EventSource | undefined;
-		const current = () => !cancelled && requestedKey === key;
-		const qs = new URLSearchParams({ lines: String(n) });
-		if (search) qs.set('q', search);
-		tailLog(file, qs.toString())
-			.then((r) => {
-				if (!current()) return;
-				result = { key: requestedKey, rows: r.lines };
-				toBottom();
-				if (!following) return;
-				const sq = search ? `?${new URLSearchParams({ q: search })}` : '';
-				es = new EventSource(`/api/v1/logs/${encodeURIComponent(file)}/stream${sq}`);
-				es.addEventListener('ready', () => { if (current()) live = true; });
-				es.addEventListener('lines', (ev) => {
-					if (!current()) return;
-					const stick = !view || view.scrollHeight - view.scrollTop - view.clientHeight < 40;
-					result = { key: requestedKey, rows: [...rows, ...(JSON.parse((ev as MessageEvent).data) as string[])].slice(-MAX_BUFFER) };
-					if (stick) toBottom();
-				});
-				es.addEventListener('fail', () => {
-					if (!current()) return;
-					error = 'The log can no longer be followed.';
-					live = false;
-					es?.close();
-				});
-				es.onerror = () => {
-					if (!current()) return;
-					live = false;
-					// CLOSED means the browser gave up (e.g. session expired); otherwise it reconnects.
-					if (es?.readyState === EventSource.CLOSED) error = 'Lost the connection to the log stream.';
-				};
-			})
-			.catch((e) => {
-				if (!current()) return;
-				if (e instanceof ApiError && e.status === 404 && e.code === 'not_found') {
-					missing = true;
-					result = undefined;
-				} else error = requestError(e);
-			})
-			.finally(() => {
-				if (current()) loading = false;
-			});
-		return () => {
-			cancelled = true;
-			es?.close();
-		};
+		controller.start({ file, query: search, lines: n, follow: following });
+		return () => controller.cancel();
 	});
 
 	const label = 'text-xs font-medium text-muted-foreground';
@@ -164,7 +121,7 @@
 {#if logs.length === 0}
 	<EmptyState title="No log files found" description="Nginx, site, PHP-FPM and database logs appear here once they exist.">
 		{#snippet actions()}
-			<Button variant="outline" disabled={refreshing} onclick={refreshLogs}>Refresh log list</Button>
+			<Button variant="outline" disabled={refreshing} onclick={refreshLogs}><RefreshCw />Refresh log list</Button>
 			{#if refreshError}<p role="alert" class="text-xs text-destructive">{refreshError}</p>{/if}
 		{/snippet}
 	</EmptyState>
@@ -209,26 +166,26 @@
 			</div>
 		</div>
 		<Button type="submit" variant="outline" class="text-xs"><Search />Search</Button>
-		<Button variant={follow ? 'default' : 'outline'} aria-pressed={follow} disabled={!id || missing}
+		<Button variant={follow ? 'default' : 'outline'} aria-pressed={follow} disabled={!id || stream.missing}
 			onclick={() => (follow = !follow)} class="text-xs">
 			<Radio />{follow ? 'Stop following' : 'Follow'}
 		</Button>
 	</form>
 
-	{#if missing}
+	{#if stream.missing}
 		<EmptyState title={`${selected?.label ?? 'This log'} is unavailable`} description="The file is missing or unreadable. Refresh the log list to check for it again.">
 			{#snippet actions()}
-				<Button variant="outline" disabled={refreshing} onclick={refreshLogs}>Refresh log list</Button>
+				<Button variant="outline" disabled={refreshing} onclick={refreshLogs}><RefreshCw />Refresh log list</Button>
 				{#if refreshError}<p role="alert" class="text-xs text-destructive">{refreshError}</p>{/if}
 			{/snippet}
 		</EmptyState>
-	{:else if error}
-		<div class="border bg-card px-4 py-2"><RetryMessage message={error} retry={() => retryCount++} /></div>
+	{:else if stream.error}
+		<div class="border bg-card px-4 py-2"><RetryMessage message={stream.error} retry={() => retryCount++} /></div>
 	{/if}
 
 	{#if !id}
 		<EmptyState title="Choose a log file" description="Pick a log from the list above to view its output." />
-	{:else if result?.key === key}
+	{:else if stream.result?.key === key}
 		<div class="relative border bg-card">
 			<!-- A scrollable region must be keyboard-focusable. -->
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -260,7 +217,7 @@
 			{/if}
 			{#if showTable}
 				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-				<div bind:this={view} tabindex="0" role="region" aria-label="Log output" aria-busy={loading} class="h-[max(16rem,calc(100dvh-22rem))] overflow-auto pb-12">
+				<div bind:this={view} tabindex="0" role="region" aria-label="Log output" aria-busy={stream.loading} class="h-[max(16rem,calc(100dvh-22rem))] overflow-auto pb-12">
 					{#if shownEntries.length === 0}
 						<p class="p-3 text-xs text-muted-foreground">No lines match the filters.</p>
 					{:else}
@@ -293,13 +250,13 @@
 				</div>
 			{:else}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<pre bind:this={view} tabindex="0" aria-label="Log output" aria-busy={loading}
+			<pre bind:this={view} tabindex="0" aria-label="Log output" aria-busy={stream.loading}
 				class="h-[max(16rem,calc(100dvh-18rem))] overflow-auto p-3 pb-12 text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">{#if rows.length === 0}<span class="text-muted-foreground">{q ? 'No matching lines.' : 'The log is empty.'}</span>{:else}{rows.join('\n')}{/if}</pre>
 			{/if}
 			<Button variant="outline" size="icon-sm" aria-label="Scroll to bottom" onclick={toBottom} class="absolute right-3 bottom-3 bg-card"><ArrowDown /></Button>
 		</div>
-		<p class="pt-2 text-xs text-muted-foreground">{showTable ? `${shownEntries.length} of ${rows.length}` : rows.length} {rows.length === 1 ? 'line' : 'lines'}{q ? ` matching “${q}”` : ''}{follow && live ? ' · Live' : follow && !error ? ' · Connecting…' : ''}</p>
-	{:else if !missing && (loading || !error)}
+		<p class="pt-2 text-xs text-muted-foreground">{showTable ? `${shownEntries.length} of ${rows.length}` : rows.length} {rows.length === 1 ? 'line' : 'lines'}{q ? ` matching “${q}”` : ''}{follow && stream.live ? ' · Live' : follow && !stream.error ? ' · Connecting…' : ''}</p>
+	{:else if !stream.missing && (stream.loading || !stream.error)}
 		{#key key}<LoadingPlaceholder label="Loading log output" kind="log" />{/key}
 	{/if}
 {/if}

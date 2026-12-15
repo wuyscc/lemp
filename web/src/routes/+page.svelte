@@ -13,14 +13,10 @@
 
 	import Chip from '#lib/components/Chip.svelte';
 	import ServiceBadge from '#lib/components/ServiceBadge.svelte';
-	import { daysText, listCerts, STATUS_LABEL, type Cert } from '#lib/api/certs.js';
-	import { listAudit, type AuditEntry } from '#lib/api/security.js';
-	import { failedJobs, listBackupJobs, type BackupJob } from '#lib/api/backups.js';
-	import { getMonitoringStatus, type MonitoringStatus } from '#lib/api/monitoring.js';
-	import { listSites, type Site } from '#lib/api/sites.js';
-	import { getEnv, getMetrics, getPackageStatus, getSystemPackageStatus, listServices, type Env, type Metrics, type PackageStatus, type Service } from '#lib/api/system.js';
-	import { dashboardUpdates } from '#lib/package-updates.js';
-	import { bytes, pct, uptime } from '#lib/format.js';
+	import { daysText, STATUS_LABEL } from '#lib/api/certs.js';
+	import type { AuditEntry } from '#lib/api/security.js';
+	import { createDashboardController, createDashboardData, summarizeDashboard } from '#lib/dashboard.js';
+	import { bytes, uptime } from '#lib/format.js';
 	import { CERT_STATUS_DOT, RUN_STATUS_DOT } from '#lib/status.js';
 
 	let { data } = $props();
@@ -33,19 +29,12 @@
 		attentionOpen = !attentionOpen;
 		if (attentionKey) writePreference(attentionKey, attentionOpen ? 'open' : 'closed');
 	}
-	type Check<T> = { value: T | null; failed: boolean };
 
-	const dashboardData = $state({
-		env: { value: null, failed: false } as Check<Env>,
-		metrics: { value: null, failed: false } as Check<Metrics>,
-		services: { value: null, failed: false } as Check<Service[]>,
-		sites: { value: null, failed: false } as Check<Site[]>,
-		certs: { value: null, failed: false } as Check<Cert[]>,
-		audit: { value: null, failed: false } as Check<AuditEntry[]>,
-		backupJobs: { value: null, failed: false } as Check<BackupJob[]>,
-		monitoring: { value: null, failed: false } as Check<MonitoringStatus>,
-		packages: { value: null, failed: false } as Check<{ lemp: PackageStatus | null; system: PackageStatus | null }>
-	});
+	const dashboardData = $state(createDashboardData());
+	const controller = createDashboardController({ data: dashboardData });
+	const requests = controller.requests;
+	const summary = $derived(summarizeDashboard(dashboardData, data.user));
+
 	const env = $derived(dashboardData.env.value);
 	const metrics = $derived(dashboardData.metrics.value);
 	const services = $derived(dashboardData.services.value);
@@ -53,88 +42,15 @@
 	const certs = $derived(dashboardData.certs.value);
 	const audit = $derived(dashboardData.audit.value);
 	const backupJobs = $derived(dashboardData.backupJobs.value);
-	const packageLine = $derived(dashboardData.packages.value ? dashboardUpdates(dashboardData.packages.value.lemp, dashboardData.packages.value.system) : null);
-	const incidents = $derived(dashboardData.monitoring.failed ? [] : dashboardData.monitoring.value?.open_incidents ?? []);
-	const failingChecks = $derived(dashboardData.monitoring.failed ? [] : (dashboardData.monitoring.value?.checks ?? [])
-		.filter((check) => check.status === 'failing' && !incidents.some((incident) => incident.key === check.key)));
-	const unknownChecks = $derived(!dashboardData.monitoring.failed && (dashboardData.monitoring.value?.checks ?? []).some((check) => check.status === 'unknown'));
-
-	const failedBackups = $derived(dashboardData.backupJobs.failed ? [] : failedJobs(backupJobs ?? []));
-	const lapsing = $derived(dashboardData.certs.failed ? [] : (certs ?? []).filter((c) => c.status !== 'valid'));
-	const failedServices = $derived(dashboardData.services.failed ? [] : (services ?? []).filter((s) => s.status === 'failed' || s.status === 'unknown'));
-	const noTotp = $derived(data.user !== null && !data.user.totp_enabled);
-	const expired = $derived(lapsing.filter((c) => c.status === 'expired').length);
-	const checks = [
-		{ key: 'monitoring', label: 'Monitoring', href: '/monitoring' },
-		{ key: 'services', label: 'Services', href: '/services' },
-		{ key: 'certs', label: 'Certificates', href: '/certificates' },
-		{ key: 'backupJobs', label: 'Backups', href: '/backups' }
-	] as const;
-	const unavailable = $derived(checks.filter(({ key }) => dashboardData[key].failed));
-	const monitoringOff = $derived(!dashboardData.monitoring.failed && dashboardData.monitoring.value?.enabled === false);
-	const monitoringStarting = $derived(!dashboardData.monitoring.failed && !!dashboardData.monitoring.value?.enabled && !dashboardData.monitoring.value.last_run);
-	const resourcesUnavailable = $derived(dashboardData.env.failed || dashboardData.metrics.failed);
-	const checking = $derived(checks.some(({ key }) => dashboardData[key].value === null && !dashboardData[key].failed)
-		|| monitoringStarting || (!env && !dashboardData.env.failed) || (!metrics && !dashboardData.metrics.failed));
-	const attention = $derived(incidents.length + failingChecks.length + lapsing.length + failedBackups.length + failedServices.length + Number(noTotp));
-	const displayedAttention = $derived(attention + unavailable.length + Number(resourcesUnavailable) + Number(monitoringOff) + Number(unknownChecks));
-	const memPct = $derived(metrics?.mem ? pct(metrics.mem.used, metrics.mem.total) : undefined);
-	const diskPct = $derived(metrics?.disk ? pct(metrics.disk.used, metrics.disk.total) : undefined);
 	const fmt = (n: number | null | undefined) => (n == null ? undefined : n.toFixed(0));
 
-	const busy = new Set<keyof typeof dashboardData>();
-
-	async function load<T>(key: keyof typeof dashboardData, check: Check<T>, request: () => Promise<T>) {
-		if (busy.has(key)) return;
-		busy.add(key);
-		try {
-			check.value = await request();
-			check.failed = false;
-		} catch {
-			check.failed = true;
-		} finally {
-			busy.delete(key);
-		}
-	}
-
-	async function allPages<T>(request: (page: number) => Promise<{ data: T[]; meta: { total_pages: number } }>) {
-		const first = await request(1);
-		const remaining = await Promise.all(Array.from({ length: Math.max(0, first.meta.total_pages - 1) }, (_, i) => request(i + 2)));
-		return [first, ...remaining].flatMap((result) => result.data);
-	}
-
-	const requests = {
-		env: () => load('env', dashboardData.env, getEnv),
-		metrics: () => load('metrics', dashboardData.metrics, getMetrics),
-		services: () => load('services', dashboardData.services, listServices),
-		sites: () => load('sites', dashboardData.sites, async () => (await listSites('sort=domain&per_page=8')).data),
-		certs: () => load('certs', dashboardData.certs, () => allPages((page) => listCerts(`sort=not_after&per_page=100&page=${page}`))),
-		audit: () => load('audit', dashboardData.audit, async () => (await listAudit('sort=-ts&per_page=8')).data),
-		backupJobs: () => load('backupJobs', dashboardData.backupJobs, () => allPages((page) => listBackupJobs(`per_page=100&page=${page}`))),
-		monitoring: () => load('monitoring', dashboardData.monitoring, getMonitoringStatus),
-		packages: () => load('packages', dashboardData.packages, async () => {
-			const [lemp, system] = await Promise.all([getPackageStatus().catch(() => null), getSystemPackageStatus().catch(() => null)]);
-			if (!lemp && !system) throw new Error('package status unavailable');
-			return { lemp, system };
-		})
-	};
-
-	onMount(() => {
-		Object.values(requests).forEach((request) => void request());
-		const timer = setInterval(() => {
-			if (document.hidden) return;
-			void requests.metrics();
-			void requests.services();
-			void requests.monitoring();
-		}, 5000);
-		return () => clearInterval(timer);
-	});
+	onMount(() => controller.start());
 </script>
 
 <PageHeader title="Dashboard">
 	<span class="flex items-center gap-2 border px-2.5 py-1 text-xs">
-		<span class="size-1.5 {dashboardData.env.failed || dashboardData.metrics.failed ? 'bg-destructive' : env && metrics ? 'bg-ok' : 'bg-muted-foreground'}" aria-hidden="true"></span>
-		{dashboardData.env.failed || dashboardData.metrics.failed ? 'Unavailable' : env && metrics ? 'Connected' : 'Checking connection'}
+		<span class="size-1.5 {summary.connectionStatus === 'unavailable' ? 'bg-destructive' : summary.connectionStatus === 'connected' ? 'bg-ok' : 'bg-muted-foreground'}" aria-hidden="true"></span>
+		{summary.connectionStatus === 'unavailable' ? 'Unavailable' : summary.connectionStatus === 'connected' ? 'Connected' : 'Checking connection'}
 	</span>
 </PageHeader>
 
@@ -143,7 +59,7 @@
 	<h2 id="attention-heading">
 		<button type="button" class="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left text-sm font-semibold hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
 			aria-expanded={attentionOpen} aria-controls="attention-content" onclick={toggleAttention}>
-			<span>Needs attention <span class="ml-2 font-normal text-muted-foreground" aria-label={displayedAttention + ' issues'}>{displayedAttention}</span></span>
+			<span>Needs attention <span class="ml-2 font-normal text-muted-foreground" aria-label={summary.displayedAttention + ' issues'}>{summary.displayedAttention}</span></span>
 			<span class="flex items-center gap-2 text-xs font-normal text-muted-foreground">
 				{attentionOpen ? 'Hide details' : 'Show details'}
 				<ChevronDown class="size-4 {attentionOpen ? 'rotate-180' : ''}" aria-hidden="true" />
@@ -151,43 +67,43 @@
 		</button>
 	</h2>
 	<div id="attention-content" hidden={!attentionOpen} class="space-y-2 border-t p-4">
-		{#if attention}
+		{#if summary.attention}
 			<ul class="grid gap-2 text-sm">
-				{#each incidents as incident (incident.id)}
+				{#each summary.incidents as incident (incident.id)}
 					<li><a href="/monitoring" class="text-primary underline-offset-4 hover:underline">{incident.message}</a></li>
 				{/each}
-				{#each failingChecks as check (check.key)}
+				{#each summary.failingChecks as check (check.key)}
 					<li><a href="/monitoring" class="text-primary underline-offset-4 hover:underline">{check.name} check failed</a></li>
 				{/each}
-				{#each failedServices as service (service.unit)}
+				{#each summary.failedServices as service (service.unit)}
 					<li><a href="/services" class="text-primary underline-offset-4 hover:underline">{service.name} · {service.status}</a></li>
 				{/each}
-				{#if lapsing.length}
-					<li><a href="/certificates" class="text-primary underline-offset-4 hover:underline">{expired} expired, {lapsing.length - expired} expiring in under 14 days</a></li>
+				{#if summary.lapsing.length}
+					<li><a href="/certificates" class="text-primary underline-offset-4 hover:underline">{summary.expired} expired, {summary.expiring} expiring in under 14 days</a></li>
 				{/if}
-				{#if failedBackups.length}
-					<li><a href="/backups?tab=runs&status=failed" class="text-primary underline-offset-4 hover:underline">Last backup failed for {failedBackups.map((job) => job.domain).join(', ')}</a></li>
+				{#if summary.failedBackups.length}
+					<li><a href="/backups?tab=runs&status=failed" class="text-primary underline-offset-4 hover:underline">Last backup failed for {summary.failedBackups.map((job) => job.domain).join(', ')}</a></li>
 				{/if}
-				{#if noTotp}
+				{#if summary.noTotp}
 					<li><a href="/security" class="text-primary underline-offset-4 hover:underline">Two-factor authentication is off for your account</a></li>
 				{/if}
 			</ul>
 		{/if}
-		{#each unavailable as check (check.key)}
+		{#each summary.unavailable as check (check.key)}
 			<RetryMessage message={check.label + ' check unavailable'} retry={requests[check.key]} />
 		{/each}
-		{#if resourcesUnavailable}
+		{#if summary.resourcesUnavailable}
 			<p class="py-2 text-sm"><a href="#resource-metrics" class="text-primary underline-offset-4 hover:underline">Resource checks unavailable</a></p>
 		{/if}
-		{#if monitoringOff}
+		{#if summary.monitoringOff}
 			<p class="py-2 text-sm"><a href="/monitoring" class="text-primary underline-offset-4 hover:underline">Monitoring is off</a></p>
 		{/if}
-		{#if unknownChecks}
+		{#if summary.unknownChecks}
 			<RetryMessage message="Some monitoring checks are unavailable." retry={requests.monitoring} />
 		{/if}
-		{#if checking}
+		{#if summary.checking}
 			<p class="text-sm text-muted-foreground">Checking server health</p>
-		{:else if !attention && unavailable.length === 0 && !unknownChecks && !resourcesUnavailable && !monitoringOff}
+		{:else if summary.healthy}
 			<p class="text-sm text-ok">Healthy. Nothing needs attention.</p>
 		{/if}
 	</div>
@@ -200,8 +116,8 @@
 {:else if metrics}
 	<div class="grid grid-cols-1 gap-px border bg-border sm:grid-cols-2 xl:grid-cols-5">
 		<StatCard label="CPU" icon={Cpu} value={fmt(metrics?.cpu_percent) ?? null} unit="%" meter={metrics?.cpu_percent ?? undefined} caption={metrics?.cores ? `${metrics.cores} ${metrics.cores === 1 ? 'core' : 'cores'}` : undefined} />
-		<StatCard label="RAM" icon={MemoryStick} value={fmt(memPct) ?? null} unit="%" meter={memPct} caption={metrics?.mem ? `${bytes(metrics.mem.used)} / ${bytes(metrics.mem.total)}${metrics.swap && metrics.swap.total > 0 ? ` · swap ${bytes(metrics.swap.used)} / ${bytes(metrics.swap.total)}` : ''}` : undefined} />
-		<StatCard label="Disk" icon={HardDrive} value={fmt(diskPct) ?? null} unit="%" meter={diskPct} caption={metrics?.disk ? `${bytes(metrics.disk.used)} / ${bytes(metrics.disk.total)}` : undefined} />
+		<StatCard label="RAM" icon={MemoryStick} value={fmt(summary.memPct) ?? null} unit="%" meter={summary.memPct} caption={metrics?.mem ? `${bytes(metrics.mem.used)} / ${bytes(metrics.mem.total)}${metrics.swap && metrics.swap.total > 0 ? ` · swap ${bytes(metrics.swap.used)} / ${bytes(metrics.swap.total)}` : ''}` : undefined} />
+		<StatCard label="Disk" icon={HardDrive} value={fmt(summary.diskPct) ?? null} unit="%" meter={summary.diskPct} caption={metrics?.disk ? `${bytes(metrics.disk.used)} / ${bytes(metrics.disk.total)}` : undefined} />
 		<StatCard label="Load" icon={Activity} value={metrics?.load?.[0].toFixed(2) ?? null} caption={metrics?.load ? `5m ${metrics.load[1].toFixed(2)} · 15m ${metrics.load[2].toFixed(2)}` : undefined} />
 		<StatCard label="Uptime" icon={Clock} value={metrics?.uptime_seconds == null ? null : uptime(metrics.uptime_seconds)} />
 	</div>
@@ -218,13 +134,13 @@
 	</div>
 {/if}
 
-{#if packageLine || dashboardData.packages.failed}
-	<a href={packageLine?.href ?? '/updates'} class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border bg-card px-4 py-2.5 text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+{#if summary.packageLine || dashboardData.packages.failed}
+	<a href={summary.packageLine?.href ?? '/updates'} class="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border bg-card px-4 py-2.5 text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
 		<span class="flex min-w-0 items-center gap-2">
-			<PackageCheck class="size-4 shrink-0 {packageLine?.pending ? 'text-primary' : 'text-muted-foreground'}" aria-hidden="true" />
-			{packageLine?.text ?? 'Package updates are unavailable'}
+			<PackageCheck class="size-4 shrink-0 {summary.packageLine?.pending ? 'text-primary' : 'text-muted-foreground'}" aria-hidden="true" />
+			{summary.packageLine?.text ?? 'Package updates are unavailable'}
 		</span>
-		<span class="text-xs text-primary">{packageLine?.pending ? 'Review updates' : 'Open updates'}</span>
+		<span class="text-xs text-primary">{summary.packageLine?.pending ? 'Review updates' : 'Open updates'}</span>
 	</a>
 {/if}
 

@@ -15,25 +15,10 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Chip from '#lib/components/Chip.svelte';
-	import { ApiError } from '#lib/api/client.js';
-	import {
-		createDir,
-		deleteFiles,
-		fmtDate,
-		fmtSize,
-		getFileContent,
-		join,
-		listFiles,
-		renameFile,
-		saveFileContent,
-		uploadFiles,
-		type FileContent,
-		type FileEntry,
-		type FileListing
-	} from '#lib/api/files.js';
+	import { createDir, fmtDate, fmtSize, join, renameFile, type FileEntry } from '#lib/api/files.js';
+	import { canEditFile, createFileFolderController, type FileFolderState } from '#lib/file-folder.js';
 	import { newFolderSchema, renameSchema, MAX_EDIT_BYTES, MAX_UPLOAD_BYTES } from '#lib/schemas/files.js';
-	import { requestError } from '#lib/errors.js';
-	import { btn, td } from '#lib/table-classes.js';
+	import { btn } from '#lib/table-classes.js';
 
 	let { siteId: selectedSite, path: selectedPath, onopen }: { siteId: number; path: string; onopen: (path: string) => void } = $props();
 	// svelte-ignore state_referenced_locally
@@ -42,95 +27,25 @@
 	const path = selectedPath;
 	const formId = $props.id();
 
-	let listing = $state<FileListing | null>(null);
-	let loading = $state(false);
-	let error = $state('');
-	let notice = $state('');
+	const controller = createFileFolderController({
+		siteId,
+		path,
+		onChange: (next) => (view = next)
+	});
+	let view = $state<FileFolderState>(controller.getState());
 
-	let listError = $state('');
-	let listRequest = 0;
-	let editRequest = 0;
-	let disposed = false;
 	onMount(() => {
-		void reload();
-		return () => { disposed = true; };
+		void controller.reload();
+		return () => controller.dispose();
 	});
 
-	async function reload() {
-		if (disposed) return;
-		const request = ++listRequest;
-		loading = true;
-		listError = '';
-		try {
-			const result = await listFiles(siteId, path);
-			if (!disposed && request === listRequest) listing = result;
-		} catch (e) {
-			if (!disposed && request === listRequest) listError = requestError(e);
-		} finally {
-			if (!disposed && request === listRequest) loading = false;
-		}
-	}
 	const open = (e: FileEntry) => onopen(join(path, e.name));
 
-	// --- upload ---
 	let picker: HTMLInputElement | undefined = $state();
-	let uploading = $state(false);
-	let replace = $state<File | null>(null);
-	let replaceError = $state('');
-
-	async function send(file: File, overwrite: boolean) {
-		const fd = new FormData();
-		fd.set('path', path);
-		fd.set('overwrite', String(overwrite));
-		fd.set('file', file, file.name);
-		await uploadFiles(siteId, fd);
-	}
-	async function uploadAll(files: File[]) {
-		error = notice = '';
-		uploading = true;
-		const failed: string[] = [];
-		try {
-			for (const f of files) {
-				if (f.size > MAX_UPLOAD_BYTES) {
-					failed.push(`${f.name}: larger than ${fmtSize(MAX_UPLOAD_BYTES)}`);
-					continue;
-				}
-				try {
-					await send(f, false);
-				} catch (e) {
-					if (e instanceof ApiError && e.code === 'exists') {
-						replaceError = '';
-						replace = f; // asks before replacing; later files wait for the next pick
-						break;
-					}
-					failed.push(`${f.name}: ${requestError(e)}`);
-				}
-			}
-		} finally {
-			uploading = false;
-		}
-		if (failed.length) error = failed.join('; ');
-		await reload();
-	}
 	function picked(e: Event & { currentTarget: HTMLInputElement }) {
 		const files = [...(e.currentTarget.files ?? [])];
 		e.currentTarget.value = '';
-		if (listing && files.length) void uploadAll(files);
-	}
-	async function confirmReplace() {
-		if (!replace) return;
-		uploading = true;
-		replaceError = '';
-		try {
-			await send(replace, true);
-		} catch (e) {
-			replaceError = requestError(e);
-			return;
-		} finally {
-			uploading = false;
-		}
-		replace = null;
-		await reload();
+		if (view.listing && files.length) void controller.uploadAll(files);
 	}
 
 	// --- new folder ---
@@ -138,7 +53,7 @@
 	const folder = panelForm(newFolderSchema, {
 		id: formId + '-new-folder',
 		initial: { name: '' },
-		refresh: reload,
+		refresh: controller.reload,
 		submit: (d) => createDir(siteId, join(path, d.name)),
 		onSuccess() {
 			folderOpen = false;
@@ -155,7 +70,7 @@
 	const rename = panelForm(renameSchema, {
 		id: formId + '-rename-entry',
 		initial: { name: '' },
-		refresh: reload,
+		refresh: controller.reload,
 		beforeSubmit: () => renaming !== null,
 		submit: (d) => renameFile(siteId, join(path, renaming!.name), join(path, d.name)),
 		onSuccess() {
@@ -167,125 +82,34 @@
 		rReset({ data: { name: e.name } });
 		renaming = e;
 	}
-
-	// --- delete: plain confirm first; a non-empty folder then needs its name typed ---
-	let toDelete = $state<FileEntry | null>(null);
-	let typed = $state('');
-	let needTyped = $state(false);
-	let busy = $state(false);
-	let deleteError = $state('');
-	function startDelete(e: FileEntry) {
-		toDelete = e;
-		typed = '';
-		needTyped = false;
-		deleteError = '';
-	}
-	async function remove() {
-		if (!toDelete) return;
-		busy = true;
-		deleteError = '';
-		try {
-			const q = new URLSearchParams({ path: join(path, toDelete.name) });
-			if (needTyped) q.set('recursive', 'true');
-			await deleteFiles(siteId, q.toString());
-		} catch (e) {
-			if (e instanceof ApiError && e.code === 'not_empty') needTyped = true;
-			else deleteError = requestError(e);
-			return;
-		} finally {
-			busy = false;
-		}
-		toDelete = null;
-		await reload();
-	}
-
-	// --- editor ---
-	let editing = $state<FileContent | null>(null);
-	let opening = $state<FileEntry | null>(null);
-	let failedEdit = $state<FileEntry | null>(null);
-	let text = $state('');
-	let saving = $state(false);
-	let editError = $state('');
-	let discardWarn = $state(false);
-	const dirty = $derived(editing !== null && text !== editing.content);
-
-	async function edit(e: FileEntry) {
-		const request = ++editRequest;
-		error = notice = '';
-		failedEdit = null;
-		opening = e;
-		try {
-			const res = await getFileContent(siteId, join(path, e.name));
-			if (disposed || request !== editRequest) return;
-			text = res.content;
-			editError = '';
-			discardWarn = false;
-			editing = res;
-		} catch (err) {
-			if (disposed || request !== editRequest) return;
-			failedEdit = e;
-			error = err instanceof ApiError && err.code === 'binary' ? `${e.name} is not a text file and cannot be edited.` : requestError(err);
-		} finally {
-			if (!disposed && request === editRequest) opening = null;
-		}
-	}
-	async function save() {
-		if (!editing || saving) return;
-		const file = editing;
-		const content = text;
-		saving = true;
-		editError = '';
-		try {
-			await saveFileContent(siteId, file.path, content);
-		} catch (e) {
-			editError = requestError(e);
-			return;
-		} finally {
-			saving = false;
-		}
-		editing = { ...file, content };
-		discardWarn = false;
-		notice = `Saved ${editing.path}`;
-		await reload();
-	}
-	// The first close with unsaved changes only warns; closing again discards them.
-	function closeEditor() {
-		if (saving) return;
-		if (dirty && !discardWarn) {
-			discardWarn = true;
-			return;
-		}
-		editing = null;
-	}
-	const canEdit = (e: FileEntry) => e.type === 'file' && e.size <= MAX_EDIT_BYTES;
 </script>
 
-{#if listing}
+{#if view.listing}
 <div class="flex flex-wrap items-center gap-2 pb-3">
 	<input bind:this={picker} type="file" multiple class="sr-only" tabindex="-1" aria-label="Choose files to upload" onchange={picked} />
-	<Button variant="outline" class="h-9 {btn}" disabled={uploading} onclick={() => picker?.click()}><Upload />{uploading ? 'Uploading…' : 'Upload'}</Button>
-	<Button variant="outline" class="h-9 {btn}" disabled={uploading} onclick={openFolder}><FolderPlus />New folder</Button>
-	<Button variant="outline" class="h-9 {btn}" disabled={loading} onclick={reload}><RefreshCw />Refresh</Button>
+	<Button variant="outline" class="h-9 {btn}" disabled={view.uploading} onclick={() => picker?.click()}><Upload />{view.uploading ? 'Uploading…' : 'Upload'}</Button>
+	<Button variant="outline" class="h-9 {btn}" disabled={view.uploading} onclick={openFolder}><FolderPlus />New folder</Button>
+	<Button variant="outline" class="h-9 {btn}" disabled={view.loading} onclick={controller.reload}><RefreshCw />Refresh</Button>
 	<span class="text-xs text-muted-foreground">Uploads up to {fmtSize(MAX_UPLOAD_BYTES)} · Text editor up to {fmtSize(MAX_EDIT_BYTES)}.</span>
 </div>
 
 {/if}
-{#if listError}<RetryMessage message={listError} retry={reload} />{/if}
-{#if error}
-	{#if failedEdit}
-		<RetryMessage message={error} retry={() => { if (failedEdit) void edit(failedEdit); }} />
+{#if view.listError}<RetryMessage message={view.listError} retry={controller.reload} />{/if}
+{#if view.error}
+	{#if view.failedEdit}
+		<RetryMessage message={view.error} retry={() => { if (view.failedEdit) void controller.edit(view.failedEdit); }} />
 	{:else}
-		<Alert.Root variant="destructive" class="mb-3">{error}</Alert.Root>
+		<Alert.Root variant="destructive" class="mb-3">{view.error}</Alert.Root>
 	{/if}
 {/if}
-{#if opening}
-	{#key opening.name}<LoadingPlaceholder label={'Loading ' + opening.name} kind="form" class="mb-3" />{/key}
+{#if view.opening}
+	{#key view.opening.name}<LoadingPlaceholder label={'Loading ' + view.opening.name} kind="form" class="mb-3" />{/key}
 {/if}
-{#if notice}<p role="status" class="mb-3 text-xs text-ok">{notice}</p>{/if}
+{#if view.notice}<p role="status" class="mb-3 text-xs text-ok">{view.notice}</p>{/if}
 
-{#if listing && listing.entries.length === 0}
+{#if view.listing && view.listing.entries.length === 0}
 	<EmptyState title="This folder is empty" description="Upload files or create a file or folder to add content here." />
-{:else if listing}
+{:else if view.listing}
 	{#snippet fileNameCell(e: FileEntry)}
 		<span class="inline-flex items-center gap-2">
 			{#if e.type === 'dir'}
@@ -296,7 +120,7 @@
 				<span>{e.name}</span><Chip>link</Chip>
 			{:else}
 				<FileIcon class="size-4 shrink-0 text-muted-foreground" aria-label="File" />
-				{#if canEdit(e)}<button type="button" class="text-left hover:underline" onclick={() => edit(e)}>{e.name}</button>{:else}<span>{e.name}</span>{/if}
+				{#if canEditFile(e)}<button type="button" class="text-left hover:underline" onclick={() => controller.edit(e)}>{e.name}</button>{:else}<span>{e.name}</span>{/if}
 			{/if}
 		</span>
 	{/snippet}
@@ -305,9 +129,9 @@
 	{/snippet}
 	{#snippet fileActionsCell(e: FileEntry)}
 		<span class="inline-flex gap-1">
-			{#if canEdit(e)}<Button variant="outline" size="icon-sm" aria-label="Edit {e.name}" onclick={() => edit(e)}><Pencil /></Button>{/if}
+			{#if canEditFile(e)}<Button variant="outline" size="icon-sm" aria-label="Edit {e.name}" onclick={() => controller.edit(e)}><Pencil /></Button>{/if}
 			{#if e.type !== 'other'}<Button variant="outline" size="icon-sm" aria-label="Rename {e.name}" onclick={() => startRename(e)}><TextCursorInput /></Button>{/if}
-			<Button variant="outline" size="icon-sm" aria-label="Delete {e.name}" onclick={() => startDelete(e)}><Trash2 /></Button>
+			<Button variant="outline" size="icon-sm" aria-label="Delete {e.name}" onclick={() => controller.startDelete(e)}><Trash2 /></Button>
 		</span>
 	{/snippet}
 	{@const fileColumns: ColumnDef<FileEntry, unknown>[] = [
@@ -317,9 +141,9 @@
 		{ id: 'mode', header: 'Mode', meta: { cellClass: 'text-muted-foreground tabular-nums' }, accessorKey: 'mode' },
 		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(fileActionsCell, row.original) }
 	]}
-	<DataTable data={listing.entries} columns={fileColumns} getRowId={(e) => e.name} />
-	{#if listing.truncated}<p class="pt-2 text-xs text-muted-foreground">Only the first entries are shown.</p>{/if}
-{:else if loading}
+	<DataTable data={view.listing.entries} columns={fileColumns} getRowId={(e) => e.name} />
+	{#if view.listing.truncated}<p class="pt-2 text-xs text-muted-foreground">Only the first entries are shown.</p>{/if}
+{:else if view.loading}
 	<LoadingPlaceholder label="Loading files" />
 {/if}
 
@@ -349,48 +173,48 @@
 	</form>
 </Modal>
 
-<Modal bind:open={() => toDelete !== null, (v) => { if (!v) toDelete = null; }} title="Delete {toDelete?.type === 'dir' ? 'folder' : 'file'}">
-	<form class="grid gap-4" onsubmit={(e) => { e.preventDefault(); if (!needTyped || typed === toDelete?.name) void remove(); }}>
-		{#if needTyped}
+<Modal bind:open={() => view.toDelete !== null, (v) => { if (!v) controller.cancelDelete(); }} title="Delete {view.toDelete?.type === 'dir' ? 'folder' : 'file'}">
+	<form class="grid gap-4" onsubmit={(e) => { e.preventDefault(); if (view.canConfirmDelete) void controller.confirmDelete(); }}>
+		{#if view.needTyped}
 			<Alert.Root variant="destructive">
-				<Alert.Description><strong>{toDelete?.name}</strong> is not empty. This permanently deletes the folder and everything inside it.</Alert.Description>
+				<Alert.Description><strong>{view.toDelete?.name}</strong> is not empty. This permanently deletes the folder and everything inside it.</Alert.Description>
 			</Alert.Root>
 			<Field id="fb-del-confirm" label="Type the folder name to confirm">
-				<Input id="fb-del-confirm" bind:value={typed} autocomplete="off" spellcheck="false" placeholder={toDelete?.name} />
+				<Input id="fb-del-confirm" bind:value={() => view.typed, (v) => controller.setDeleteTyped(v)} autocomplete="off" spellcheck="false" placeholder={view.toDelete?.name} />
 			</Field>
 		{:else}
-			<p class="text-sm">Delete <strong>{toDelete?.name}</strong>? This cannot be undone.</p>
+			<p class="text-sm">Delete <strong>{view.toDelete?.name}</strong>? This cannot be undone.</p>
 		{/if}
-		{#if deleteError}<Alert.Root variant="destructive">{deleteError}</Alert.Root>{/if}
+		{#if view.deleteError}<Alert.Root variant="destructive">{view.deleteError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (toDelete = null)} class={btn}>Cancel</Button>
-			<Button type="submit" disabled={busy || (needTyped && typed !== toDelete?.name)} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />{needTyped ? 'Delete everything' : 'Delete'}</Button>
+			<Button variant="outline" onclick={controller.cancelDelete} class={btn}>Cancel</Button>
+			<Button type="submit" disabled={view.deleting || !view.canConfirmDelete} class="bg-destructive text-background hover:bg-destructive/80 {btn}"><Trash2 />{view.needTyped ? 'Delete everything' : 'Delete'}</Button>
 		</div>
 	</form>
 </Modal>
 
-<Modal bind:open={() => replace !== null, (v) => { if (!v) replace = null; }} title="Replace file">
+<Modal bind:open={() => view.replace !== null, (v) => { if (!v) controller.cancelReplace(); }} title="Replace file">
 	<div class="grid gap-4">
-		<p class="text-sm"><strong>{replace?.name}</strong> already exists in this folder. Replace it? Its owner and permissions are kept.</p>
-		{#if replaceError}<Alert.Root variant="destructive">{replaceError}</Alert.Root>{/if}
+		<p class="text-sm"><strong>{view.replace?.name}</strong> already exists in this folder. Replace it? Its owner and permissions are kept.</p>
+		{#if view.replaceError}<Alert.Root variant="destructive">{view.replaceError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (replace = null)} class={btn}>Cancel</Button>
-			<Button disabled={uploading} onclick={confirmReplace} class={btn}><Upload />Replace</Button>
+			<Button variant="outline" onclick={controller.cancelReplace} class={btn}>Cancel</Button>
+			<Button disabled={view.uploading} onclick={controller.confirmReplace} class={btn}><Upload />Replace</Button>
 		</div>
 	</div>
 </Modal>
 
-<Modal wide busy={saving} bind:open={() => editing !== null, (v) => { if (!v) closeEditor(); }} title="Edit {editing?.path ?? ''}">
+<Modal wide busy={view.saving} bind:open={() => view.editing !== null, (v) => { if (!v) controller.closeEditor(); }} title="Edit {view.editing?.path ?? ''}">
 	<div class="grid gap-3">
-		<label for="fb-editor" class="sr-only">Contents of {editing?.path}</label>
-		<Textarea id="fb-editor" bind:value={text} disabled={saving} spellcheck="false" autocomplete="off" wrap="off" class="field-sizing-fixed h-[55vh] resize-none font-mono text-xs" />
-		{#if discardWarn}<Alert.Root variant="destructive">You have unsaved changes. Close again to discard them.</Alert.Root>{/if}
-		{#if editError}<Alert.Root variant="destructive">{editError}</Alert.Root>{/if}
+		<label for="fb-editor" class="sr-only">Contents of {view.editing?.path}</label>
+		<Textarea id="fb-editor" bind:value={() => view.text, (v) => controller.setText(v)} disabled={view.saving} spellcheck="false" autocomplete="off" wrap="off" class="field-sizing-fixed h-[55vh] resize-none font-mono text-xs" />
+		{#if view.discardWarn}<Alert.Root variant="destructive">You have unsaved changes. Close again to discard them.</Alert.Root>{/if}
+		{#if view.editError}<Alert.Root variant="destructive">{view.editError}</Alert.Root>{/if}
 		<div class="flex items-center justify-between gap-2">
-			<span class="text-xs text-muted-foreground">{dirty ? 'Unsaved changes' : 'No changes'} · mode {editing?.mode}</span>
+			<span class="text-xs text-muted-foreground">{view.dirty ? 'Unsaved changes' : 'No changes'} · mode {view.editing?.mode}</span>
 			<span class="flex gap-2">
-				<Button variant="outline" onclick={closeEditor} class={btn}>Close</Button>
-				<Button disabled={saving || !dirty} onclick={save} class={btn}><Save />{saving ? 'Saving…' : 'Save'}</Button>
+				<Button variant="outline" onclick={controller.closeEditor} class={btn}>Close</Button>
+				<Button disabled={view.saving || !view.dirty} onclick={controller.save} class={btn}><Save />{view.saving ? 'Saving…' : 'Save'}</Button>
 			</span>
 		</div>
 	</div>

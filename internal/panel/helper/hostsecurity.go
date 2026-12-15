@@ -2,10 +2,7 @@ package helper
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"os"
 
 	"meow/internal/core/hostsecurity"
 	"meow/internal/panel/helper/rpc"
@@ -19,137 +16,36 @@ func (s *Server) hostSecurity() hostsecurity.Manager {
 	return hostsecurity.Manager{Root: s.cfg.Root, Runner: s.cfg.Runner, Family: family}
 }
 
-func (s *Server) securitySSH(ctx context.Context, raw json.RawMessage) (any, error) {
-	if _, err := decodeArgs[struct{}](raw); err != nil {
-		return nil, err
+func hostSecRead[Out any](s *Server, fn func(hostsecurity.Manager, context.Context) (Out, error)) func(context.Context, json.RawMessage) (any, error) {
+	return func(ctx context.Context, raw json.RawMessage) (any, error) {
+		if _, err := decodeArgs[struct{}](raw); err != nil {
+			return nil, err
+		}
+		return coreErrResult(fn(s.hostSecurity(), ctx))
 	}
-	return s.hostSecurity().SSH(ctx)
 }
 
-func (s *Server) securitySSHStage(ctx context.Context, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[rpc.SSHArgs](raw)
-	if err != nil {
-		return nil, err
+func hostSecCall[In, Out any](s *Server, fn func(hostsecurity.Manager, context.Context, In) (Out, error)) func(context.Context, json.RawMessage) (any, error) {
+	return func(ctx context.Context, raw json.RawMessage) (any, error) {
+		args, err := decodeArgs[In](raw)
+		if err != nil {
+			return nil, err
+		}
+		return coreErrResult(fn(s.hostSecurity(), ctx, args))
 	}
-	if args.Password == nil || args.Interactive == nil {
-		return nil, errf(rpc.CodeInvalidArgs, "both SSH password and keyboard-interactive settings are required")
-	}
-	return coreErrResult(s.hostSecurity().StageSSH(ctx, hostsecurity.SSHSettings{
-		Port: args.Port, Password: *args.Password, Interactive: *args.Interactive,
-		RootLogin: args.RootLogin, MaxTries: args.MaxTries, Grace: args.Grace,
-	}))
 }
 
-func (s *Server) securityNFT(ctx context.Context, raw json.RawMessage) (any, error) {
-	if _, err := decodeArgs[struct{}](raw); err != nil {
-		return nil, err
-	}
-	return s.hostSecurity().NFT(ctx)
+func hostSecRun(s *Server, fn func(hostsecurity.Manager, context.Context) (string, error)) func(context.Context, json.RawMessage) (any, error) {
+	return hostSecRead(s, func(m hostsecurity.Manager, ctx context.Context) (rpc.ToolRunResult, error) {
+		id, err := fn(m, ctx)
+		return rpc.ToolRunResult{Job: id}, err
+	})
 }
 
-func (s *Server) securityNFTStage(ctx context.Context, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[rpc.NFTArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	return coreErrResult(s.hostSecurity().StageNFT(ctx, args.Ports))
-}
-
-func (s *Server) securityFinish(ctx context.Context, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[rpc.SecurityFinishArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := hex.DecodeString(args.ID); err != nil || len(args.ID) != 24 || (args.Decision != "confirm" && args.Decision != "cancel") {
-		return nil, errf(rpc.CodeInvalidArgs, "an operation ID and confirm or cancel are required")
-	}
-	return coreErrResult(struct{}{}, s.hostSecurity().Finish(ctx, args.ID, args.Decision == "confirm", false))
-}
-
-func (s *Server) securityProbes(_ context.Context, raw json.RawMessage) (any, error) {
-	if _, err := decodeArgs[struct{}](raw); err != nil {
-		return nil, err
-	}
-	return s.hostSecurity().Probes()
-}
-
-func (s *Server) securityProbesSet(ctx context.Context, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[hostsecurity.Probes](raw)
-	if err != nil {
-		return nil, err
-	}
-	host := s.hostSecurity()
-	if _, err := coreErrResult(struct{}{}, host.SetProbes(ctx, args)); err != nil {
-		return nil, err
-	}
-	return host.Probes()
-}
-
-func (s *Server) clamAV(ctx context.Context, raw json.RawMessage) (any, error) {
-	if _, err := decodeArgs[struct{}](raw); err != nil {
-		return nil, err
-	}
-	return s.hostSecurity().ClamAV(ctx)
-}
-
-func (s *Server) clamAVConfigure(ctx context.Context, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[hostsecurity.ClamAVConfig](raw)
-	if err != nil {
-		return nil, err
-	}
-	host := s.hostSecurity()
-	if err := host.ConfigureClamAV(ctx, args); err != nil {
-		return coreErrResult(struct{}{}, err)
-	}
-	return s.hostSecurity().ClamAV(ctx)
-}
-
-func (s *Server) clamAVInstall(ctx context.Context, raw json.RawMessage) (any, error) {
-	if _, err := decodeArgs[struct{}](raw); err != nil {
-		return nil, err
-	}
-	id, err := s.hostSecurity().StartClamAVInstall(ctx)
-	return coreErrResult(rpc.ToolRunResult{Job: id}, err)
-}
-
-func (s *Server) clamAVScan(ctx context.Context, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[rpc.ClamAVScanArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	if args.Domain != "" && !rpc.ValidDomain(args.Domain) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
-	}
-	id, err := s.hostSecurity().StartClamAVScan(ctx, args.Domain)
-	return coreErrResult(rpc.ToolRunResult{Job: id}, err)
-}
-
-func (s *Server) clamAVUpdate(ctx context.Context, raw json.RawMessage) (any, error) {
-	if _, err := decodeArgs[struct{}](raw); err != nil {
-		return nil, err
-	}
-	id, err := s.hostSecurity().StartClamAVUpdate(ctx)
-	return coreErrResult(rpc.ToolRunResult{Job: id}, err)
-}
-
-func (s *Server) clamAVJob(ctx context.Context, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[rpc.ToolStatusArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	if !rpc.ValidJobID(args.Job) || args.Offset < 0 {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid job or offset")
-	}
-	job, err := s.hostSecurity().ClamAVConsoleJob(ctx, args.Job, args.Offset)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, errf(rpc.CodeNotFound, "no such ClamAV job")
-	}
-	if err != nil {
-		return nil, errf(rpc.CodeIO, err.Error())
-	}
+func clamAVJobResult(id string, job hostsecurity.ClamAVConsole) rpc.ClamAVJobResult {
 	result := rpc.ToolStatusResult{
 		ToolJob: rpc.ToolJob{
-			ID: args.Job, Tool: "security.clamav." + job.Kind, Domain: job.Domain, State: "running", ExitCode: -1,
+			ID: id, Tool: "security.clamav." + job.Kind, Domain: job.Domain, State: "running", ExitCode: -1,
 			StartedAt: job.StartedAt, FinishedAt: job.FinishedAt,
 		},
 		Output: job.Output, Offset: job.Offset, NextOffset: job.NextOffset, Truncated: job.Truncated,
@@ -162,23 +58,5 @@ func (s *Server) clamAVJob(ctx context.Context, raw json.RawMessage) (any, error
 	case "interrupted":
 		result.State, result.ErrorCode = "failed", "interrupted"
 	}
-	return rpc.ClamAVJobResult{ToolStatusResult: result, Reports: job.Reports}, nil
-}
-
-func (s *Server) clamAVReport(_ context.Context, raw json.RawMessage) (any, error) {
-	args, err := decodeArgs[rpc.ClamAVReportArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	if !rpc.ValidClamAVReportID(args.ID) || args.Offset < 0 {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid report or offset")
-	}
-	page, err := s.hostSecurity().ClamAVReportFindings(args.ID, args.Offset)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, errf(rpc.CodeNotFound, "no such ClamAV report")
-	}
-	if err != nil {
-		return nil, errf(rpc.CodeIO, err.Error())
-	}
-	return page, nil
+	return rpc.ClamAVJobResult{ToolStatusResult: result, Reports: job.Reports}
 }

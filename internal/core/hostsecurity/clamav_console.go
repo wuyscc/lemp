@@ -162,13 +162,19 @@ func (m Manager) observeClamRun(ctx context.Context, id string) (clamRun, error)
 }
 
 func (m Manager) ClamAVConsoleJob(ctx context.Context, id string, offset int64) (ClamAVConsole, error) {
+	if !hostunit.ValidRunID(id) || offset < 0 {
+		return ClamAVConsole{}, validationError("invalid job or offset")
+	}
 	run, err := m.observeClamRun(ctx, id)
 	if err != nil {
-		return ClamAVConsole{}, err
+		if errors.Is(err, os.ErrNotExist) {
+			return ClamAVConsole{}, notFoundError("no such ClamAV job", err)
+		}
+		return ClamAVConsole{}, ioError(err)
 	}
 	out, err := os.ReadFile(m.path(clamRunLog(id)))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return ClamAVConsole{}, err
+		return ClamAVConsole{}, ioError(err)
 	}
 	// While a write is in progress, return only complete lines so offsets
 	// always fall on a UTF-8 boundary.
@@ -178,7 +184,7 @@ func (m Manager) ClamAVConsoleJob(ctx context.Context, id string, offset int64) 
 	if run.Kind == clamScan {
 		reports, err = m.clamReportSummaries(id)
 		if err != nil {
-			return ClamAVConsole{}, err
+			return ClamAVConsole{}, ioError(err)
 		}
 	}
 	return ClamAVConsole{

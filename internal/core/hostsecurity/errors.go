@@ -38,3 +38,11 @@ func validationSentinelError(field string, err error) error {
 func conflictError(msg string) error {
 	return &errs.Error{Kind: errs.KindConflict, Message: msg}
 }
+
+func notFoundError(msg string, err error) error {
+	return &errs.Error{Kind: errs.KindNotFound, Message: msg, Err: err}
+}
+
+func ioError(err error) error {
+	return &errs.Error{Kind: errs.KindIO, Message: err.Error(), Err: err}
+}

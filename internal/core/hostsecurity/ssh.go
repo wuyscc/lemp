@@ -23,6 +23,17 @@ type SSHSettings struct {
 	Grace       int    `json:"grace"`
 }
 
+// SSHArgs is the API/RPC input for staging SSH settings. Pointer booleans
+// distinguish omitted fields from explicit false during request validation.
+type SSHArgs struct {
+	Port        int    `json:"port" validate:"required,min=1,max=65535"`
+	Password    *bool  `json:"password" validate:"required"`
+	Interactive *bool  `json:"interactive" validate:"required"`
+	RootLogin   string `json:"root_login" validate:"required,oneof=no prohibit-password yes forced-commands-only"`
+	MaxTries    int    `json:"max_tries" validate:"required,min=1,max=20"`
+	Grace       int    `json:"grace" validate:"required,min=5,max=600"`
+}
+
 type SSHStatus struct {
 	SSHSettings
 	Installed  bool     `json:"installed"`
@@ -335,6 +346,16 @@ func (m Manager) inspectRetiredSSHPorts(ctx context.Context, retired []int) erro
 		}
 	}
 	return nil
+}
+
+func (m Manager) StageSSHArgs(ctx context.Context, args SSHArgs) (*Pending, error) {
+	if args.Password == nil || args.Interactive == nil {
+		return nil, validationError("both SSH password and keyboard-interactive settings are required")
+	}
+	return m.StageSSH(ctx, SSHSettings{
+		Port: args.Port, Password: *args.Password, Interactive: *args.Interactive,
+		RootLogin: args.RootLogin, MaxTries: args.MaxTries, Grace: args.Grace,
+	})
 }
 
 func (m Manager) StageSSH(ctx context.Context, u SSHSettings) (*Pending, error) {

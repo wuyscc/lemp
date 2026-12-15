@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+type NFTArgs struct {
+	Ports []int `json:"ports" validate:"max=32,dive,min=1,max=65535"`
+}
+
 type NFTStatus struct {
 	Installed  bool     `json:"installed"`
 	Managed    bool     `json:"managed"`
@@ -209,6 +213,10 @@ func (m Manager) LoadNft(ctx context.Context) error {
 		return conflictError("another firewall manages input traffic")
 	}
 	return m.loadNft(ctx, body)
+}
+
+func (m Manager) StageNFTArgs(ctx context.Context, args NFTArgs) (*Pending, error) {
+	return m.StageNFT(ctx, args.Ports)
 }
 
 func (m Manager) StageNFT(ctx context.Context, ports []int) (*Pending, error) {

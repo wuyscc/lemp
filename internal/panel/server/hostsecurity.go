@@ -56,7 +56,7 @@ func hostSecurityAction[In any](change func(context.Context, In) error) fiber.Ha
 func readClamAVReport(h *rpc.Client) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		id := c.Params("id")
-		if !rpc.ValidClamAVReportID(id) {
+		if !hostsecurity.ValidClamAVReportID(id) {
 			return api.Err(fiber.StatusNotFound, "not_found", "no such ClamAV report")
 		}
 		offset := 0
@@ -68,7 +68,7 @@ func readClamAVReport(h *rpc.Client) fiber.Handler {
 			}
 		}
 		page, err := callHelper(toolHelperTimeout, clamAVReportErr, func(ctx context.Context) (hostsecurity.ClamAVFindingPage, error) {
-			return h.ClamAVReport(ctx, rpc.ClamAVReportArgs{ID: id, Offset: offset})
+			return h.ClamAVReport(ctx, hostsecurity.ClamAVReportArgs{ID: id, Offset: offset})
 		})
 		if err != nil {
 			return err

@@ -12,8 +12,13 @@ import (
 
 	"meow/internal/core/hostlock"
 	"meow/internal/core/hostunit"
+	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 )
+
+type ClamAVScanArgs struct {
+	Domain string `json:"domain" validate:"omitempty,domain"`
+}
 
 const (
 	// ClamAVWorkerCommand is the hidden CLI command used by the systemd units.
@@ -52,6 +57,9 @@ func (m Manager) StartClamAVInstall(ctx context.Context) (string, error) {
 
 func (m Manager) StartClamAVScan(ctx context.Context, domain string) (string, error) {
 	if domain != "" {
+		if len(domain) > 253 || !site.ValidDomain(domain) {
+			return "", validationError("invalid domain")
+		}
 		if _, err := m.clamSite(domain); err != nil {
 			return "", err
 		}

@@ -89,7 +89,7 @@ func TestClamAVReportFindingsRead(t *testing.T) {
 		if action != rpc.ActionClamAVReport {
 			return nil, false
 		}
-		if args != (rpc.ClamAVReportArgs{ID: id, Offset: 20}) {
+		if args != (hostsecurity.ClamAVReportArgs{ID: id, Offset: 20}) {
 			t.Fatalf("unexpected findings request: %+v", args)
 		}
 		next := 21

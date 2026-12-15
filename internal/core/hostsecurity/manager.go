@@ -307,6 +307,18 @@ func (m Manager) revert(ctx context.Context, st *staged, boot bool) error {
 	return err
 }
 
+type FinishArgs struct {
+	ID       string `json:"id" validate:"required,len=24,hexadecimal"`
+	Decision string `json:"decision" validate:"required,oneof=confirm cancel"`
+}
+
+func (m Manager) FinishChange(ctx context.Context, args FinishArgs) (struct{}, error) {
+	if _, err := hex.DecodeString(args.ID); err != nil || len(args.ID) != 24 || (args.Decision != "confirm" && args.Decision != "cancel") {
+		return struct{}{}, validationError("an operation ID and confirm or cancel are required")
+	}
+	return struct{}{}, m.Finish(ctx, args.ID, args.Decision == "confirm", false)
+}
+
 func (m Manager) Finish(ctx context.Context, id string, confirm, boot bool) error {
 	ctx, unlock, err := hostlock.Acquire(ctx, hostlock.Config(m.Root), hostlock.Options{Wait: time.Minute})
 	if err != nil {

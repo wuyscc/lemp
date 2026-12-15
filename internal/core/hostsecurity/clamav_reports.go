@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"time"
 )
 
@@ -39,6 +40,15 @@ type ClamAVFindingPage struct {
 	NextOffset *int     `json:"next_offset,omitempty"`
 }
 
+type ClamAVReportArgs struct {
+	ID     string `json:"id"`
+	Offset int    `json:"offset,omitempty"`
+}
+
+var clamAVReportID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func ValidClamAVReportID(id string) bool { return clamAVReportID.MatchString(id) }
+
 func reportID(report ClamAVReport) string {
 	// The observation is immutable and scans run under the host ClamAV lock.
 	// Include the observation time and domain so fixed-name legacy jobs and
@@ -67,6 +77,9 @@ func (m Manager) clamReportSummaries(job string) ([]ClamAVReportSummary, error) 
 // ClamAVReportFindings reads one page from a still-retained report. Existing
 // bookmarks continue to address the report when newer observations arrive.
 func (m Manager) ClamAVReportFindings(id string, offset int) (ClamAVFindingPage, error) {
+	if !ValidClamAVReportID(id) || offset < 0 {
+		return ClamAVFindingPage{}, validationError("invalid report or offset")
+	}
 	var findings []string
 	found := false
 	err := m.visitClamReports(time.Now().UTC(), func(report ClamAVReport) bool {
@@ -78,10 +91,10 @@ func (m Manager) ClamAVReportFindings(id string, offset int) (ClamAVFindingPage,
 		return false
 	})
 	if err != nil {
-		return ClamAVFindingPage{}, err
+		return ClamAVFindingPage{}, ioError(err)
 	}
 	if !found {
-		return ClamAVFindingPage{}, os.ErrNotExist
+		return ClamAVFindingPage{}, notFoundError("no such ClamAV report", os.ErrNotExist)
 	}
 	start := min(max(0, offset), len(findings))
 	page := ClamAVFindingPage{Findings: []string{}}

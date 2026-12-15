@@ -701,6 +701,35 @@ func TestTypedHostSecurityErrors(t *testing.T) {
 
 	assertTyped(t, f.manager.ConfigureClamAV(ctx, ClamAVConfig{Hour: 24, Minute: 0}), KindValidation, "hour", nil)
 	assertTyped(t, f.manager.Finish(ctx, "0123456789abcdef01234567", true, false), KindConflict, "", nil)
+
+	_, err = f.manager.StageSSHArgs(ctx, SSHArgs{Port: 2222, RootLogin: "no", MaxTries: 3, Grace: 30})
+	assertTyped(t, err, KindValidation, "", nil)
+
+	_, err = f.manager.FinishChange(ctx, FinishArgs{ID: "bad", Decision: "confirm"})
+	assertTyped(t, err, KindValidation, "", nil)
+	_, err = f.manager.FinishChange(ctx, FinishArgs{ID: "0123456789abcdef01234567", Decision: "nope"})
+	assertTyped(t, err, KindValidation, "", nil)
+
+	_, err = f.manager.StartClamAVScan(ctx, "not a domain")
+	assertTyped(t, err, KindValidation, "", nil)
+
+	_, err = f.manager.ClamAVConsoleJob(ctx, "bad", 0)
+	assertTyped(t, err, KindValidation, "", nil)
+	_, err = f.manager.ClamAVConsoleJob(ctx, "0123456789abcdef", -1)
+	assertTyped(t, err, KindValidation, "", nil)
+	_, err = f.manager.ClamAVConsoleJob(ctx, "0123456789abcdef", 0)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing job error = %v, want os.ErrNotExist", err)
+	}
+
+	_, err = f.manager.ClamAVReportFindings("bad", 0)
+	assertTyped(t, err, KindValidation, "", nil)
+	_, err = f.manager.ClamAVReportFindings(strings.Repeat("a", 64), -1)
+	assertTyped(t, err, KindValidation, "", nil)
+	_, err = f.manager.ClamAVReportFindings(strings.Repeat("a", 64), 0)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing report error = %v, want os.ErrNotExist", err)
+	}
 }
 
 func TestApplyFreshNFT(t *testing.T) {

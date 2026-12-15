@@ -2,8 +2,10 @@ package sys
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,6 +45,23 @@ func TestParse(t *testing.T) {
 				t.Fatalf("got %+v %v want %+v", got, err, c.want)
 			}
 		})
+	}
+}
+
+func TestBootstrapOSCompatibility(t *testing.T) {
+	body, err := os.ReadFile("../../../tests/testdata/bootstrap-os.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(body)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			t.Fatalf("invalid bootstrap OS fixture %q", line)
+		}
+		release := fmt.Sprintf("ID='%s'\nVERSION_ID=%q\n", fields[0], fields[1])
+		if _, err := ParseOSRelease(release); (err == nil) != (fields[2] == "supported") {
+			t.Errorf("%s %s is %s in the bootstrap, Go reported %v", fields[0], fields[1], fields[2], err)
+		}
 	}
 }
 

@@ -103,12 +103,31 @@ func TestPkgInstalled(t *testing.T) {
 	e := newEnv(t, "debian", "bookworm")
 	q := `dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n `
 	e.f.On(q+"nginx", sys.Result{Stdout: []byte("ii  nginx\n")}, nil)
+	e.f.On(q+"apache2", sys.Result{Stdout: []byte("hi  apache2\n")}, nil)
 	e.f.On(q+"gone", sys.Result{Stdout: []byte("rc  gone\n")}, nil)
 	e.f.On(q+"nope", sys.Result{}, errors.New("no packages"))
 	ctx := context.Background()
-	if !e.d.PkgInstalled(ctx, "nginx") || e.d.PkgInstalled(ctx, "gone") || e.d.PkgInstalled(ctx, "nope") {
+	if !e.d.PkgInstalled(ctx, "nginx") || !e.d.PkgInstalled(ctx, "apache2") ||
+		e.d.PkgInstalled(ctx, "gone") || e.d.PkgInstalled(ctx, "nope") {
 		t.Fatal("PkgInstalled")
 	}
+}
+
+func TestDebianInstalledPackages(t *testing.T) {
+	e := newEnv(t, "debian", "bookworm")
+	query := `dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n`
+	output := sys.Result{Stdout: []byte("ii  nginx\nhi  apache2\nrc  gone\niU  unpacked\n")}
+	e.f.On(query, output, nil)
+	pkgs, err := e.d.InstalledPackages(t.Context())
+	if err != nil || !reflect.DeepEqual(pkgs, []string{"nginx", "apache2"}) {
+		t.Fatalf("installed packages: %v (%v)", pkgs, err)
+	}
+	failure := errors.New("unreadable dpkg database")
+	e.f.On(query, output, failure)
+	if pkgs, err := e.d.InstalledPackages(t.Context()); pkgs != nil || !errors.Is(err, failure) {
+		t.Fatalf("failed query: %v (%v)", pkgs, err)
+	}
+	eqLines(t, e.f.Lines(), []string{query, query})
 }
 
 func TestBase(t *testing.T) {

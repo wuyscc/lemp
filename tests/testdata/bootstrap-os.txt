@@ -1,0 +1,12 @@
+ubuntu 22.04 supported
+ubuntu 24.04 supported
+ubuntu 20.04 rejected
+ubuntu rolling rejected
+debian 11 supported
+debian 10 rejected
+rocky 8.9 supported
+rocky 7.9 rejected
+almalinux 9.4 supported
+rhel 9.4 supported
+centos 8 supported
+fedora 40 rejected

@@ -111,7 +111,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 			NumCPU:   func() int { return 2 },
 		})
 
-		for _, service := range []string{"nginx", "apache2", "httpd", "mariadb", "mysql", "mysqld", "php-fpm"} {
+		for _, service := range freshWebServices {
 			fake.On("systemctl is-active --quiet "+service, sys.Result{}, errors.New("inactive"))
 			fake.On("systemctl is-enabled --quiet "+service, sys.Result{}, errors.New("disabled"))
 		}

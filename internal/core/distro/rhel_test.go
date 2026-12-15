@@ -98,6 +98,23 @@ func TestELPkgQueries(t *testing.T) {
 	}
 }
 
+func TestELInstalledPackages(t *testing.T) {
+	e := newEL(t, "rocky", 9)
+	query := `rpm -qa --qf %{NAME}\n`
+	output := sys.Result{Stdout: []byte("MariaDB-server\nnginx\n")}
+	e.f.On(query, output, nil)
+	pkgs, err := e.d.InstalledPackages(t.Context())
+	if err != nil || !reflect.DeepEqual(pkgs, []string{"MariaDB-server", "nginx"}) {
+		t.Fatalf("installed packages: %v (%v)", pkgs, err)
+	}
+	failure := errors.New("unreadable rpm database")
+	e.f.On(query, output, failure)
+	if pkgs, err := e.d.InstalledPackages(t.Context()); pkgs != nil || !errors.Is(err, failure) {
+		t.Fatalf("failed query: %v (%v)", pkgs, err)
+	}
+	eqLines(t, e.f.Lines(), []string{query, query})
+}
+
 func TestELBase(t *testing.T) {
 	e := newEL(t, "rocky", 9)
 	if err := e.d.Base(bg); err != nil {

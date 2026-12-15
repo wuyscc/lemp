@@ -12,7 +12,9 @@ if command -v dash >/dev/null 2>&1; then SH=dash; fi
 
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi; }
 
-mkdir "$T/stub" "$T/rel"
+mkdir -p "$T/stub" "$T/rel" "$T/host/etc" "$T/host/proc/net"
+printf 'ID=ubuntu\nVERSION_ID="24.04"\n' >"$T/host/etc/os-release"
+printf 'sl local_address rem_address st\n' >"$T/host/proc/net/tcp"
 printf '#!/bin/sh\necho "fake-meow $*"\n' >"$T/meow"
 printf '#!/bin/sh\necho panel\n' >"$T/meow-panel"
 chmod +x "$T/meow" "$T/meow-panel"
@@ -27,9 +29,30 @@ done
 # Stub uname: reports $FAKE_ARCH for -m.
 cat >"$T/stub/uname" <<'STUB'
 #!/bin/sh
-[ "$1" = "-m" ] && echo "$FAKE_ARCH" || echo Linux
+[ "$1" = "-m" ] && echo "$FAKE_ARCH" || echo "${FAKE_KERNEL:-Linux}"
 STUB
-chmod +x "$T/stub/uname"
+cat >"$T/stub/systemctl" <<'STUB'
+#!/bin/sh
+case $1 in
+  show) [ "${FAKE_SYSTEMD:-yes}" = yes ] ;;
+  is-active|is-enabled) [ -n "${FAKE_SERVICE:-}" ] && [ "$3" = "$FAKE_SERVICE" ] ;;
+esac
+STUB
+cat >"$T/stub/dpkg-query" <<'STUB'
+#!/bin/sh
+[ "${FAKE_PACKAGE_DB:-yes}" = yes ] || exit 1
+printf '%s\n' "${FAKE_PACKAGE:-}"
+STUB
+cat >"$T/stub/rpm" <<'STUB'
+#!/bin/sh
+printf '%s\n' "${FAKE_PACKAGE:-}"
+STUB
+cat >"$T/stub/ss" <<'STUB'
+#!/bin/sh
+[ "${FAKE_SS:-yes}" = yes ] || exit 1
+printf '%s\n' "${FAKE_LISTENER:-}"
+STUB
+chmod +x "$T/stub/"*
 
 # run <name> [env assignments...] -- args ; sets OUT and RC, fresh bin dir
 run() {
@@ -39,7 +62,7 @@ run() {
   SEED=''
   SEED_FULL=''
   OUT=$(env PATH="$T/stub:$PATH" FAKE_ARCH=x86_64 MEOW_BASE_URL="file://$T/rel" \
-    TMPDIR="$T/tmp" MEOW_BIN_DIR="$T/bin" MEOW_TTY=/nonexistent "$@" 2>&1); RC=$?
+    TMPDIR="$T/tmp" MEOW_BIN_DIR="$T/bin" MEOW_PREFLIGHT_ROOT="$T/host" MEOW_TTY=/nonexistent "$@" 2>&1); RC=$?
 }
 check() { # name condition (evaluated)
   if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; echo "$OUT"; fails=$((fails+1)); fi
@@ -56,10 +79,10 @@ contains() { printf '%s' "$OUT" | grep -q "$1"; }
 # Simulate a minimal host without exposing any real package manager.
 minimal="$T/minimal"
 mkdir "$minimal"
-for tool in curl gzip mktemp mkdir rm cut install mv ln; do
+for tool in awk curl gzip mktemp mkdir rm cut install mv ln; do
   ln -s "$(command -v "$tool")" "$minimal/$tool"
 done
-ln -s "$T/stub/uname" "$minimal/uname"
+for tool in uname systemctl dpkg-query ss; do ln -s "$T/stub/$tool" "$minimal/$tool"; done
 if command -v sha256sum >/dev/null 2>&1; then checksum=sha256sum; else checksum=shasum; fi
 ln -s "$(command -v "$checksum")" "$minimal/$checksum"
 cat >"$minimal/apt-get" <<'STUB'
@@ -75,6 +98,17 @@ check "existing tools skip package installation" '[ $RC = 0 ] && ! contains apt-
 rm "$minimal/tar" "$minimal/apt-get"
 run PATH="$minimal" "$(command -v "$SH")" "$ROOT/install.sh"
 check "missing package manager fails before download" '[ $RC != 0 ] && contains "install these packages first: tar" && ! contains Downloading'
+
+while read -r distro version verdict; do
+  printf "ID='%s'\nVERSION_ID=\"%s\"\n" "$distro" "$version" >"$T/host/etc/os-release"
+  run MEOW_NO_EXEC=1 "$SH" "$ROOT/install.sh"
+  if [ "$verdict" = supported ]; then
+    check "$distro $version is supported" '[ $RC = 0 ] && has meow'
+  else
+    check "$distro $version is rejected early" '[ $RC != 0 ] && ! contains Downloading && ! has meow'
+  fi
+done <"$ROOT/tests/testdata/bootstrap-os.txt"
+printf 'ID=ubuntu\nVERSION_ID="24.04"\n' >"$T/host/etc/os-release"
 
 run MEOW_EDITION=cli "$SH" "$ROOT/install.sh" site add x.com
 check "a cli installs meow only and execs" '[ $RC = 0 ] && has meow && ! has meow-panel && contains "fake-meow site add x.com"'
@@ -101,6 +135,53 @@ cp "$T/sha.bak" "$T/rel/meowlemp-cli-linux-amd64.tar.gz.sha256"
 
 run FAKE_ARCH=armv7l MEOW_EDITION=cli "$SH" "$ROOT/install.sh" v
 check "f unsupported arch" '[ $RC != 0 ] && contains "unsupported architecture"'
+
+SEED=1; run FAKE_KERNEL=Darwin "$SH" "$ROOT/install.sh"
+check "non-Linux fails before download" '[ $RC != 0 ] && contains "Linux is required" && ! contains Downloading && sentinel'
+SEED=1; run FAKE_PACKAGE='ii  nginx-core' MEOW_NO_EXEC=1 "$SH" "$ROOT/install.sh"
+check "installed packages block binary-only bootstrap" '[ $RC != 0 ] && contains "Package installed: nginx-core" && ! contains Downloading && sentinel'
+SEED=1; run FAKE_SERVICE=caddy FAKE_LISTENER='LISTEN 0 4096 [::]:443 [::]:*' "$SH" "$ROOT/install.sh"
+check "service and port findings are both reported" '[ $RC != 0 ] && contains "Service active or enabled: caddy" && contains "Port 443 is listening" && sentinel'
+while IFS='|' read -r kind evidence expected; do
+  SEED=1
+  case $kind in
+    package) run FAKE_PACKAGE="ii  $evidence" "$SH" "$ROOT/install.sh" ;;
+    held) run FAKE_PACKAGE="hi  $evidence" "$SH" "$ROOT/install.sh" ;;
+    package-db) run FAKE_PACKAGE_DB=no "$SH" "$ROOT/install.sh" ;;
+    systemd) run FAKE_SYSTEMD=no "$SH" "$ROOT/install.sh" ;;
+    service) run FAKE_SERVICE="$evidence" "$SH" "$ROOT/install.sh" ;;
+    proc)
+      printf 'sl local_address rem_address st\n0: 00000000:%04X 00000000:0000 0A\n' "$evidence" >"$T/host/proc/net/tcp"
+      run FAKE_SS=no "$SH" "$ROOT/install.sh"
+      printf 'sl local_address rem_address st\n' >"$T/host/proc/net/tcp"
+      ;;
+    unavailable)
+      mv "$T/host/proc/net/tcp" "$T/tcp"
+      run FAKE_SS=no "$SH" "$ROOT/install.sh"
+      mv "$T/tcp" "$T/host/proc/net/tcp"
+      ;;
+    content|checkpoint)
+      mkdir -p "$(dirname "$T/host$evidence")"
+      touch "$T/host$evidence"
+      run "$SH" "$ROOT/install.sh"
+      rm "$T/host$evidence"
+      ;;
+    symlink)
+      mkdir -p "$(dirname "$T/host$evidence")"
+      ln -s "$T/host/missing-site" "$T/host$evidence"
+      run "$SH" "$ROOT/install.sh"
+      rm "$T/host$evidence"
+      ;;
+    *) echo "Unknown fresh server fixture: $kind"; exit 1 ;;
+  esac
+  check "fresh server fixture $kind $evidence" '[ "$RC" != 0 ] && printf "%s\n" "$OUT" | grep -Fqi "$expected" && ! contains Downloading && sentinel'
+done <"$ROOT/tests/testdata/fresh-server.txt"
+mkdir -p "$T/host/var/www" "$T/host/etc/meow-lemp"
+touch "$T/host/var/www/index.html"
+touch "$T/host/etc/meow-lemp/state" "$T/host/etc/meow-lemp/install-checkpoint.json"
+run "$SH" "$ROOT/install.sh" update
+check "web files and Meow state block bootstrap" '[ $RC != 0 ] && contains "holds site content" && contains "sudo meow update" && contains "sudo meow install --resume" && ! contains Downloading'
+rm "$T/host/var/www/index.html" "$T/host/etc/meow-lemp/state" "$T/host/etc/meow-lemp/install-checkpoint.json"
 
 run MEOW_EDITION=bogus "$SH" "$ROOT/install.sh" v
 check "g bogus edition fails" '[ $RC != 0 ] && contains "unknown edition" && [ -z "$(ls -A "$T/bin")" ]'

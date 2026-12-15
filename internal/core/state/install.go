@@ -23,6 +23,13 @@ func (s Store) installCheckpointFile() string {
 	return filepath.Join(filepath.Dir(s.File()), "install-checkpoint.json")
 }
 
+// HasInstallCheckpoint reports whether fresh setup must leave a checkpoint for resume.
+// LoadInstallCheckpoint verifies that the checkpoint can actually be resumed.
+func (s Store) HasInstallCheckpoint() bool {
+	_, err := os.Lstat(s.installCheckpointFile())
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 func (s Store) installDir() string { return filepath.Dir(s.File()) }
 
 // LockInstall excludes concurrent installs and resumes for this state

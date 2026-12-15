@@ -29,6 +29,7 @@ type Distro interface {
 	PkgRefresh(ctx context.Context) error // warn-only on failure for Debian (bash parity); error on EL
 	PkgExists(ctx context.Context, pkg string) bool
 	PkgInstalled(ctx context.Context, pattern string) bool
+	InstalledPackages(ctx context.Context) ([]string, error)
 	Base(ctx context.Context) error
 
 	// nginx

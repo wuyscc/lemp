@@ -1,0 +1,13 @@
+package|nginx-core|package installed: nginx-core
+package|php8.4-fpm|package installed: php
+package|MariaDB-server|package installed: MariaDB-server
+held|nginx|package installed: nginx
+package-db|unavailable|cannot read the installed package database
+systemd|unavailable|a running systemd manager is required
+service|caddy|service active or enabled: caddy
+proc|443|port 443 is listening
+unavailable|tcp|cannot inspect TCP listeners
+content|/var/www/index.html|/var/www holds site content
+content|/usr/share/nginx/html/logo.png|/usr/share/nginx/html holds site content
+symlink|/var/www/html|/var/www holds site content
+checkpoint|/etc/meow-lemp/install-checkpoint.json|an install checkpoint exists

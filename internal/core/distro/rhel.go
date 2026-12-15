@@ -99,6 +99,14 @@ func (d *rhel) PkgInstalled(ctx context.Context, pattern string) bool {
 	return err == nil && strings.TrimSpace(string(res.Stdout)) != ""
 }
 
+func (d *rhel) InstalledPackages(ctx context.Context) ([]string, error) {
+	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "rpm", Args: []string{"-qa", "--qf", `%{NAME}\n`}})
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(string(res.Stdout)), nil
+}
+
 func (d *rhel) Base(ctx context.Context) error {
 	return d.PkgInstall(ctx, "Installing base packages", "dnf-plugins-core", "openssl", "ca-certificates", "tar", "gzip", "unzip", "zip", "acl")
 }

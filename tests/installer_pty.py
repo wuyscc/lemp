@@ -28,6 +28,24 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def bootstrap_preflight(work):
+    host = work / "host"
+    (host / "etc").mkdir(parents=True)
+    (host / "etc/os-release").write_text('ID=debian\nVERSION_ID="12"\n')
+    stubs = work / "preflight-stubs"
+    stubs.mkdir()
+    for command, body in {
+        "uname": '[ "$1" != "-s" ] || { echo Linux; exit; }; exec ' + shlex.quote(shutil.which("uname")) + ' "$@"',
+        "systemctl": '[ "$1" = show ]',
+        "dpkg-query": "exit 0",
+        "ss": "exit 0",
+    }.items():
+        script = stubs / command
+        script.write_text(f"#!/bin/sh\n{body}\n")
+        script.chmod(0o755)
+    return {"MEOW_PREFLIGHT_ROOT": str(host), "PATH": str(stubs) + os.pathsep + os.environ["PATH"]}
+
+
 class Terminal:
     def __init__(self, test):
         self.test = test
@@ -267,6 +285,7 @@ class SetupTranscript(unittest.TestCase):
         archive.with_suffix(".gz.sha256").write_text(f"{checksum}  {archive.name}\n")
         sudo = shlex.join([
             "sudo", "-n", f"MEOW_BIN_DIR={release / 'bin'}", f"MEOW_BASE_URL={release.as_uri()}",
+            *(f"{key}={value}" for key, value in bootstrap_preflight(release).items()),
             "MEOW_TEST_INSTALL_TRANSCRIPT=setup", "NO_COLOR=1",
             "sh", "-s", "--", "-test.run", "^TestInstallTerminalDriver$",
         ])
@@ -336,6 +355,7 @@ class ShellBootstrap(unittest.TestCase):
         tty.start(
             ["sh", ROOT / "install.sh"],
             {
+                **bootstrap_preflight(Path(work.name)),
                 "TERM": term,
                 "MEOW_TTY": os.ttyname(tty.slave),
                 "MEOW_EDITION": edition,

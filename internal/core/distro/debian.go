@@ -93,16 +93,33 @@ func (d *debian) PkgExists(ctx context.Context, pkg string) bool {
 
 // PkgInstalled reports false when the lookup fails, including on a cancelled context.
 func (d *debian) PkgInstalled(ctx context.Context, pattern string) bool {
-	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "dpkg-query", Args: []string{"-W", `-f=${db:Status-Abbrev} ${Package}\n`, pattern}})
+	packages, err := d.installedPackages(ctx, pattern)
+	return err == nil && len(packages) != 0
+}
+
+func (d *debian) InstalledPackages(ctx context.Context) ([]string, error) {
+	return d.installedPackages(ctx)
+}
+
+func (d *debian) installedPackages(ctx context.Context, patterns ...string) ([]string, error) {
+	res, err := d.o.Runner.Run(ctx, sys.Cmd{
+		Name: "dpkg-query",
+		Args: append([]string{"-W", `-f=${db:Status-Abbrev} ${Package}\n`}, patterns...),
+	})
 	if err != nil {
-		return false
+		return nil, err
 	}
-	for _, l := range strings.Split(string(res.Stdout), "\n") {
-		if strings.HasPrefix(l, "ii") {
-			return true
+	var packages []string
+	for line := range strings.SplitSeq(string(res.Stdout), "\n") {
+		// The second character is the package status. The first is the
+		// operator's selection, which can be hold even when installed.
+		if len(line) >= 4 && line[1] == 'i' {
+			if fields := strings.Fields(line[3:]); len(fields) == 1 {
+				packages = append(packages, fields[0])
+			}
 		}
 	}
-	return false
+	return packages, nil
 }
 
 func (d *debian) Base(ctx context.Context) error {

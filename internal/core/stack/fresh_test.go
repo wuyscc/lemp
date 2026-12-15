@@ -3,9 +3,11 @@ package stack
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,9 +18,15 @@ import (
 
 type stubDistro struct {
 	pkg string
+	err error
 }
 
-func (s stubDistro) PkgInstalled(_ context.Context, p string) bool { return s.pkg != "" && s.pkg == p }
+func (s stubDistro) InstalledPackages(_ context.Context) ([]string, error) {
+	if s.pkg == "" {
+		return nil, s.err
+	}
+	return []string{s.pkg}, s.err
+}
 
 // stubRunner answers systemctl and ss like the bash PATH stubs.
 type stubRunner struct {
@@ -27,11 +35,15 @@ type stubRunner struct {
 	port    string
 	ssErr   error
 	ssOut   string // overrides the default ss output when set
+	mgrErr  error
 }
 
 func (r stubRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 	switch c.Name {
 	case "systemctl":
+		if len(c.Args) > 0 && c.Args[0] == "show" {
+			return sys.Result{}, r.mgrErr
+		}
 		if len(c.Args) == 3 && c.Args[1] == "--quiet" {
 			if (c.Args[0] == "is-active" && c.Args[2] == r.svcName && r.svcName != "") ||
 				(c.Args[0] == "is-enabled" && c.Args[2] == r.enabled && r.enabled != "") {
@@ -58,7 +70,6 @@ func (r stubRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 func setup(t *testing.T, pkg string, r stubRunner) (FreshChecker, string) {
 	t.Helper()
 	root := t.TempDir()
-	write(t, root, "/var/www/html/index.nginx-debian.html", "hi")
 	return mk(root, pkg, r), root
 }
 
@@ -93,9 +104,6 @@ func wantErr(t *testing.T, c FreshChecker, reasons ...string) {
 	if err == nil || err.Error() != want {
 		t.Fatalf("got %v\nwant %q", err, want)
 	}
-	if got := c.Reasons(context.Background()); !reflect.DeepEqual(got, reasons) {
-		t.Fatalf("reasons %q want %q", got, reasons)
-	}
 }
 
 func TestCleanServerPasses(t *testing.T) {
@@ -103,8 +111,75 @@ func TestCleanServerPasses(t *testing.T) {
 	if err := c.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if r := c.Reasons(context.Background()); len(r) != 0 {
-		t.Fatal(r)
+}
+
+func TestFreshInventory(t *testing.T) {
+	script, err := os.ReadFile("../../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string][]string{
+		"fresh_packages": freshPackages, "fresh_services": freshWebServices, "fresh_ports": freshWebPorts, "fresh_web_roots": freshWebRoots,
+	} {
+		line := key + "='" + strings.Join(want, " ") + "'"
+		if !strings.Contains("\n"+string(script)+"\n", "\n"+line+"\n") {
+			t.Errorf("standalone bootstrap inventory differs; expected %s", line)
+		}
+	}
+}
+
+func TestFreshServerEvidence(t *testing.T) {
+	body, err := os.ReadFile("../../../tests/testdata/fresh-server.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(body)), "\n") {
+		fields := strings.Split(line, "|")
+		if len(fields) != 3 {
+			t.Fatalf("invalid fresh server fixture %q", line)
+		}
+		kind, evidence, want := fields[0], fields[1], fields[2]
+		t.Run(kind+" "+evidence, func(t *testing.T) {
+			var packages stubDistro
+			var runner stubRunner
+			root := t.TempDir()
+			switch kind {
+			case "package", "held":
+				packages.pkg = evidence
+			case "package-db":
+				packages.err = errors.New("package database unavailable")
+			case "systemd":
+				runner.mgrErr = errors.New("systemd manager unavailable")
+			case "service":
+				runner.svcName = evidence
+			case "proc":
+				port, err := strconv.Atoi(evidence)
+				if err != nil {
+					t.Fatal(err)
+				}
+				runner.ssErr = errors.New("ss unavailable")
+				write(t, root, "/proc/net/tcp", fmt.Sprintf("0: 00000000:%04X 00000000:0000 0A\n", port))
+			case "unavailable":
+				runner.ssErr = errors.New("ss unavailable")
+			case "content", "checkpoint":
+				write(t, root, evidence, "data")
+			case "symlink":
+				link := filepath.Join(root, evidence)
+				if err := os.MkdirAll(filepath.Dir(link), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(root, "missing-site"), link); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				t.Fatalf("unknown fixture kind %q", kind)
+			}
+			check := mk(root, "", runner)
+			check.Distro = packages
+			if err := check.Check(t.Context()); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("expected %q, got %v", want, err)
+			}
+		})
 	}
 }
 
@@ -158,26 +233,36 @@ func TestListenerForms(t *testing.T) {
 	}
 	for _, tc := range cases {
 		c, _ := setup(t, "", stubRunner{ssOut: tc.out})
-		got := c.Reasons(context.Background())
-		if len(got) != len(tc.want) || (len(got) > 0 && !reflect.DeepEqual(got, tc.want)) {
-			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.want) == 0 {
+				if err := c.Check(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			wantErr(t, c, tc.want...)
+		})
 	}
 }
 
-func TestSsMissingOrFailing(t *testing.T) {
-	c, _ := setup(t, "", stubRunner{ssErr: errors.New("exec: ss: not found")})
+func TestProcFallbackIgnoresEstablishedConnections(t *testing.T) {
+	c, root := setup(t, "", stubRunner{ssErr: errors.New("exec: ss: not found")})
+	write(t, root, "/proc/net/tcp", "0: 00000000:0050 00000000:0000 01\n")
 	if err := c.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	write(t, root, "/proc/net/tcp6", "0: 00000000000000000000000000000000:01BB 00000000000000000000000000000000:0000 0A\n")
+	wantErr(t, c, "port 443 is listening")
 }
 
 func TestSsCommand(t *testing.T) {
 	f := sys.NewFake()
 	c, _ := setup(t, "", stubRunner{})
 	c.Runner = f
-	c.Reasons(context.Background())
-	if got := f.Lines(); !reflect.DeepEqual(got, []string{"ss -ltn"}) {
+	if err := c.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Lines(); !reflect.DeepEqual(got, []string{"systemctl show --property=Version --value", "ss -ltn"}) {
 		t.Fatal(got)
 	}
 }
@@ -194,19 +279,6 @@ func TestNginxHtmlContent(t *testing.T) {
 	wantErr(t, c, "/usr/share/nginx/html holds site content")
 }
 
-func TestDefaultPagesIgnored(t *testing.T) {
-	c, root := setup(t, "", stubRunner{})
-	write(t, root, "/var/www/html/index.html", "")
-	write(t, root, "/var/www/html/deep/index.debian.html", "")
-	write(t, root, "/usr/share/nginx/html/404.html", "")
-	write(t, root, "/usr/share/nginx/html/50x.html", "")
-	write(t, root, "/usr/share/nginx/html/img/logo.png", "")
-	write(t, root, "/usr/share/nginx/html/.hidden.png", "")
-	if err := c.Check(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestHiddenAndNearMissesFlagged(t *testing.T) {
 	for _, f := range []string{".htaccess", "index.php", "index.htm", "404.htm", "x.PNG", "index.html.bak"} {
 		c, root := setup(t, "", stubRunner{})
@@ -215,12 +287,9 @@ func TestHiddenAndNearMissesFlagged(t *testing.T) {
 	}
 }
 
-func TestEmptyDirsAndSymlinksIgnored(t *testing.T) {
+func TestEmptyDirsIgnored(t *testing.T) {
 	c, root := setup(t, "", stubRunner{})
 	if err := os.MkdirAll(filepath.Join(root, "/var/www/empty/sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("/etc/passwd", filepath.Join(root, "/var/www/link")); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Check(context.Background()); err != nil {
@@ -285,6 +354,8 @@ type cancelRunner struct {
 func (r cancelRunner) Run(_ context.Context, c sys.Cmd) (sys.Result, error) {
 	if c.Name == r.after {
 		r.cancel()
+	} else if c.Name == "systemctl" && c.Args[0] == "show" {
+		return sys.Result{}, nil
 	}
 	return sys.Result{}, &sys.ExitError{Cmd: c, Code: 1}
 }
@@ -322,7 +393,7 @@ func TestSitesRootPlainFileOrSymlink(t *testing.T) {
 	if err := c.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// find does not descend a symlinked root, so a symlink to a populated dir yields nothing.
+	// Both entry points follow a symlink on the web root itself.
 	if err := os.Remove(filepath.Join(root, "var/www")); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +401,5 @@ func TestSitesRootPlainFileOrSymlink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "srv/real"), filepath.Join(root, "var/www")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Check(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	wantErr(t, c, "/var/www holds site content")
 }

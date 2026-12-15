@@ -72,7 +72,7 @@ print the entry as JSON. Run it with sudo.`,
 		Example: `  meow isolation account add example.com
   meow isolation account add example.com --user example`,
 		Args: cobra.ExactArgs(1),
-		RunE: cliRun(h, func(e *cliEnv, args []string) error {
+		RunE: cliRunQuiet(h, func(e *cliEnv, args []string) error {
 			entry, _, err := accountProvisioner(e).ProvisionForCreation(e.ctx, args[0], wantUser, creationKey)
 			if err != nil {
 				switch {
@@ -101,7 +101,7 @@ stay unless you pass --delete-files with the site's --host-id. Run it with sudo.
 		Example: `  meow isolation account remove example.com
   meow isolation account remove example.com --host-id ID --delete-files`,
 		Args: cobra.ExactArgs(1),
-		RunE: cliRun(h, func(e *cliEnv, args []string) error {
+		RunE: cliRunQuiet(h, func(e *cliEnv, args []string) error {
 			return accountProvisioner(e).Retire(e.ctx, args[0], hostID, deleteFiles)
 		}),
 	}
@@ -120,7 +120,7 @@ stay unless you pass --delete-files with the site's --host-id. Run it with sudo.
 			Short: "create the meow-pma system user",
 			Long:  "Create the meow-pma system user if it does not exist. Run it with sudo.",
 			Args:  cobra.NoArgs,
-			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
+			RunE: cliRunQuiet(h, func(e *cliEnv, _ []string) error {
 				return sys.EnsureSystemUser(e.ctx, e.runner, "meow-pma", "")
 			}),
 		},
@@ -129,7 +129,7 @@ stay unless you pass --delete-files with the site's --host-id. Run it with sudo.
 			Short: "remove the meow-pma system user",
 			Long:  "Remove the meow-pma system user. Run it with sudo.",
 			Args:  cobra.NoArgs,
-			RunE: cliRun(h, func(e *cliEnv, _ []string) error {
+			RunE: cliRunQuiet(h, func(e *cliEnv, _ []string) error {
 				return sys.RemoveSystemUser(e.ctx, e.runner, "meow-pma")
 			}),
 		},

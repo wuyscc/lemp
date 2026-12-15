@@ -113,15 +113,19 @@ type cliEnv struct {
 	stack    *stack.Stack
 }
 
-func (h Host) openEnv(cmd *cobra.Command, needRoot bool) (*cliEnv, error) {
+func (h Host) openEnv(cmd *cobra.Command, needRoot, quietUI bool) (*cliEnv, error) {
 	h = h.withDefaults()
 	if needRoot && h.Geteuid() != 0 {
 		return nil, errors.New("run as root")
 	}
-	return newCLIEnvWithHost(cmd, h)
+	return newCLIEnvWithHostQuiet(cmd, h, quietUI)
 }
 
 func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
+	return newCLIEnvWithHostQuiet(cmd, h, false)
+}
+
+func newCLIEnvWithHostQuiet(cmd *cobra.Command, h Host, quietUI bool) (*cliEnv, error) {
 	h = h.withDefaults()
 	r := sys.NewRoot(h.Root)
 	root := r.String()
@@ -144,14 +148,24 @@ func newCLIEnvWithHost(cmd *cobra.Command, h Host) (*cliEnv, error) {
 		logDir = ""
 	}
 	isTTY := tty()
+	uiOut := out
+	uiTTY := isTTY && getenv("TERM") != "dumb"
+	uiColour := uiTTY && getenv("NO_COLOR") == ""
+	uiUnicode := uiTTY && isUTF8Locale(getenv)
+	if quietUI {
+		uiOut = io.Discard
+		uiTTY = false
+		uiColour = false
+		uiUnicode = false
+	}
 	u := ui.New(ui.Options{
-		Out:      out,
+		Out:      uiOut,
 		Err:      errOut,
 		LogDir:   logDir,
 		DebugDir: logDir,
-		TTY:      isTTY && getenv("TERM") != "dumb",
-		Colour:   isTTY && getenv("TERM") != "dumb" && getenv("NO_COLOR") == "",
-		Unicode:  isTTY && getenv("TERM") != "dumb" && isUTF8Locale(getenv),
+		TTY:      uiTTY,
+		Colour:   uiColour,
+		Unicode:  uiUnicode,
 		DryRun:   dry,
 		Version:  buildinfo.Version,
 		Runner:   runner,
@@ -283,17 +297,23 @@ func openCredsStore(root string) *secrets.Store {
 
 // cliRun wraps a command handler with h.openEnv(cmd, true).
 func cliRun(h Host, f func(e *cliEnv, args []string) error) func(*cobra.Command, []string) error {
-	return cliRunWithRoot(h, true, f)
+	return cliRunWithOptions(h, true, false, f)
+}
+
+// cliRunQuiet wraps a root-required command handler with UI stdout suppressed
+// so structured output on stdout stays clean.
+func cliRunQuiet(h Host, f func(e *cliEnv, args []string) error) func(*cobra.Command, []string) error {
+	return cliRunWithOptions(h, true, true, f)
 }
 
 // cliRunOptionalRoot wraps a command handler with h.openEnv(cmd, false).
 func cliRunOptionalRoot(h Host, f func(e *cliEnv, args []string) error) func(*cobra.Command, []string) error {
-	return cliRunWithRoot(h, false, f)
+	return cliRunWithOptions(h, false, false, f)
 }
 
-func cliRunWithRoot(h Host, needRoot bool, f func(e *cliEnv, args []string) error) func(*cobra.Command, []string) error {
+func cliRunWithOptions(h Host, needRoot, quietUI bool, f func(e *cliEnv, args []string) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
-		e, err := h.openEnv(cmd, needRoot)
+		e, err := h.openEnv(cmd, needRoot, quietUI)
 		if err != nil {
 			return err
 		}

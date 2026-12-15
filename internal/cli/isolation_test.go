@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"meow/internal/core/isolation"
 	"meow/internal/core/sys"
 )
 
@@ -128,5 +131,76 @@ func TestPMACommandFlags(t *testing.T) {
 	code, out, errs = runWith(h, "pma", "attach", "a.example.com")
 	if !strings.Contains(out+errs, "manage phpMyAdmin on its own domain") || strings.Contains(out+errs, "attach /pma") {
 		t.Errorf("pma attach should be unknown: code=%d out=%q err=%q", code, out, errs)
+	}
+}
+
+func TestIsolationAccountAddJSONCleanOnRHEL(t *testing.T) {
+	root, _ := setupIsolationRoot(t)
+	if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=\"rocky\"\nVERSION_ID=\"9.4\"\nID_LIKE=\"rhel centos fedora\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	envJSON, err := json.Marshal(map[string]any{
+		"family":         "rhel",
+		"os":             "rocky 9.4",
+		"nginx_conf_dir": filepath.Join(root, "etc/nginx"),
+		"sites_root":     filepath.Join(root, "var/www"),
+		"web_user":       "nginx",
+		"php":            []map[string]any{{"ver": "8.3", "fpm_service": "php-fpm"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc/lemp/env.json"), envJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	createdUsers := map[string]bool{}
+	fr := &fakeRunner{
+		fn: func(c sys.Cmd) (sys.Result, error) {
+			switch c.Name {
+			case "getenforce":
+				return sys.Result{Stdout: []byte("Enforcing\n")}, nil
+			case "id", "getent":
+				if len(c.Args) > 0 && !createdUsers[c.Args[len(c.Args)-1]] {
+					return sys.Result{}, &sys.ExitError{Code: 1}
+				}
+			case "useradd":
+				if len(c.Args) > 0 {
+					createdUsers[c.Args[len(c.Args)-1]] = true
+				}
+			}
+			return sys.Result{}, nil
+		},
+	}
+	h := testHost(root, nil, false, fr)
+	h.Lookup = func(name string) (int, int, error) {
+		if createdUsers[name] {
+			return 990, 990, nil
+		}
+		return 0, 0, user.UnknownUserError(name)
+	}
+
+	code, out, errs := runWith(h, "isolation", "account", "add", "wp.wuys.cc")
+	if code != 0 || errs != "" {
+		t.Fatalf("isolation account add: code=%d out=%q err=%q", code, out, errs)
+	}
+
+	var entry isolation.Entry
+	if err := json.Unmarshal([]byte(strings.TrimSpace(out)), &entry); err != nil {
+		t.Fatalf("unmarshal account entry from stdout %q: %v", out, err)
+	}
+	if entry.Domain != "wp.wuys.cc" || entry.UID != 990 {
+		t.Errorf("entry = %+v, want domain=wp.wuys.cc uid=990", entry)
+	}
+
+	var labeled bool
+	for _, c := range fr.calls {
+		if strings.Contains(c.String(), "semanage fcontext") && strings.Contains(c.String(), "restorecon") {
+			labeled = true
+			break
+		}
+	}
+	if !labeled {
+		t.Errorf("expected SELinux labeling command to run; calls=%v", fr.calls)
 	}
 }

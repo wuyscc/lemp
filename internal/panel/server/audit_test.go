@@ -238,17 +238,17 @@ var allowlistedSites = map[string]struct {
 	count int
 	why   string
 }{
-	"php.go: in.Version":         {1, "php.ValidVersion accepted it"},
-	"php.go: ver":                {2, "s.phpVersion found it among the installed versions"},
-	"security.go: t.Scope":       {1, "bound with a oneof=read write validation"},
-	"security.go: ip":            {1, "net.ParseIP accepted it"},
-	"security.go: args.Jail":     {1, "fail2ban.Validate accepted the jail"},
-	"security.go: addr.String()": {1, "the canonical form of the IP fail2ban.Validate parsed"},
-	"packages.go: in.Scope":      {1, "bound with a oneof validation"},
-	"timezone.go: info.Zone":     {1, "the zone the helper set, one it lists"},
-	"users.go: u.Role":           {1, "the role CreateUser stored"},
-	"users.go: string(*in.Role)": {3, "the role SetRole accepted"},
-	"tools.go: id":               {1, "a catalog id"},
+	"php.go: in.Version":             {1, "php.ValidVersion accepted it"},
+	"php.go: ver":                    {2, "s.phpVersion found it among the installed versions"},
+	"security.go: t.Scope":           {1, "bound with a oneof=read write validation"},
+	"security.go: ip":                {1, "net.ParseIP accepted it"},
+	"hostsecurity.go: args.Jail":     {1, "fail2ban.Validate accepted the jail"},
+	"hostsecurity.go: addr.String()": {1, "the canonical form of the IP fail2ban.Validate parsed"},
+	"packages.go: in.Scope":          {1, "bound with a oneof validation"},
+	"timezone.go: info.Zone":         {1, "the zone the helper set, one it lists"},
+	"users.go: u.Role":               {1, "the role CreateUser stored"},
+	"users.go: string(*in.Role)":     {3, "the role SetRole accepted"},
+	"tools.go: id":                   {1, "a catalog id"},
 }
 
 // requestAccessors are fiber.Ctx methods that return raw request input.

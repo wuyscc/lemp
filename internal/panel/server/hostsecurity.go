@@ -2,14 +2,63 @@ package server
 
 import (
 	"context"
+	"log"
 	"strconv"
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/fail2ban"
 	"meow/internal/core/hostsecurity"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
+
+type hostSecurity struct {
+	h *rpc.Client
+}
+
+func (s *hostSecurity) fail2ban(c fiber.Ctx) error {
+	return callSecurityStatus(c, "fail2ban", s.h.SecurityFail2ban)
+}
+
+func (s *hostSecurity) changeFail2ban(ban bool) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		args, err := api.Bind[struct {
+			Jail string `json:"jail" validate:"required"`
+			IP   string `json:"ip" validate:"required"`
+		}](c)
+		if err != nil {
+			return err
+		}
+		addr, err := fail2ban.Validate(args.Jail, args.IP)
+		if err != nil {
+			return api.Err(fiber.StatusUnprocessableEntity, "invalid_args", err.Error())
+		}
+		// Only a validated jail and canonical IP enter the audit record.
+		auditOf(c).note("%s %s", allowlisted(args.Jail), allowlisted(addr.String()))
+		ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
+		defer cancel()
+		if err := s.h.ChangeFail2ban(ctx, rpc.Fail2banChangeArgs{Jail: args.Jail, IP: addr.String(), Ban: ban}); err != nil {
+			return fail2banErr(err)
+		}
+		return api.OK(c, fiber.Map{})
+	}
+}
+
+func (s *hostSecurity) firewall(c fiber.Ctx) error {
+	return callSecurityStatus(c, "firewall", s.h.SecurityFirewall)
+}
+
+func callSecurityStatus[T any](c fiber.Ctx, name string, fn func(context.Context) (T, error)) error {
+	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
+	defer cancel()
+	res, err := fn(ctx)
+	if err != nil {
+		log.Printf("security: %s: %v", name, err)
+		return api.Err(fiber.StatusBadGateway, "helper_failed", "could not read the status")
+	}
+	return api.OK(c, res)
+}
 
 func readHostSecurity[T any](read func(context.Context) (T, error)) fiber.Handler {
 	return func(c fiber.Ctx) error {

@@ -36,11 +36,14 @@ func TestSecurityHarden(t *testing.T) {
 	}
 
 	code, out, errb := runWith(h, "security", "harden")
-	if code != 0 || errb != "" {
+	if code != 0 {
 		t.Fatalf("security harden: code=%d out=%q err=%q", code, out, errb)
 	}
 	if !strings.Contains(out, "Security hardening complete") {
 		t.Errorf("missing completion message in %q", out)
+	}
+	if !strings.Contains(errb, "port 2222") || !strings.Contains(errb, "lockout") {
+		t.Errorf("expected lockout warning with SSH port 2222 in %q", errb)
 	}
 	conf, err := os.ReadFile(filepath.Join(root, "etc/fail2ban/jail.d/99-meow.conf"))
 	if err != nil {
@@ -111,6 +114,9 @@ func TestSecurityHardenNativePackagesAndCancel(t *testing.T) {
 	id := regexp.MustCompile(`sudo meow security cancel ([a-f0-9]{24})`).FindStringSubmatch(out)
 	if code != 0 || len(id) != 2 || !nftInstalled {
 		t.Fatalf("staged native harden: code=%d out=%q err=%q nft installed=%v", code, out, errb, nftInstalled)
+	}
+	if !strings.Contains(errb, "port 22") || !strings.Contains(errb, "console recovery access") {
+		t.Errorf("expected lockout warning in native harden stderr %q", errb)
 	}
 	code, _, errb = runWith(h, "security", "cancel", id[1])
 	if code != 0 {

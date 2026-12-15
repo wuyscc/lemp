@@ -10,6 +10,7 @@ import (
 
 	"meow/internal/core/fail2ban"
 	"meow/internal/core/hostsecurity"
+	"meow/internal/core/stack"
 	"meow/internal/core/sys"
 )
 
@@ -34,11 +35,13 @@ Run it with sudo; use --dry-run to see the changes first.`,
 		Args: cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			e.ui.Title("Hardening security")
+			sshPort := stack.DetectSSHPort(e.root, e.ctx, e.runner)
 			switch firewall {
 			case "nftables":
 				if e.ui.DrySkip(fmt.Sprintf("stage native nftables with SSH, HTTP, HTTPS and extra TCP ports %v", ports)) {
 					return nil
 				}
+				e.ui.Warn("Native firewall hardening allows only SSH (port %d), HTTP (80), HTTPS (443), and any --allow-tcp ports. Keep this SSH session open and ensure you have console recovery access before confirming.", sshPort)
 				pending, err := e.stack.StageNativeFirewall(e.ctx, ports)
 				if err != nil {
 					return err
@@ -52,6 +55,9 @@ Run it with sudo; use --dry-run to see the changes first.`,
 				}
 			default:
 				return errors.New("--firewall must be auto or nftables")
+			}
+			if !e.ui.DryRun() {
+				e.ui.Warn("Firewall and Fail2ban hardening allows only SSH (port %d), HTTP (80), and HTTPS (443). Keep this SSH session open, verify a new SSH login before closing it, and ensure you have console recovery access to avoid lockout.", sshPort)
 			}
 			if err := e.stack.HardenSecurity(e.ctx, e.ui.DryRun()); err != nil {
 				return err

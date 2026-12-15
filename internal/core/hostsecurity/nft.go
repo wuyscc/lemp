@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type NFTStatus struct {
@@ -220,6 +221,116 @@ func (m Manager) StageNFTWithPackages(ctx context.Context, ports []int, prepare 
 	return m.stageNFT(ctx, ports, prepare)
 }
 
+func (m Manager) nftUnitBody() string {
+	return managed + "[Unit]\nDescription=Meow native nftables firewall\nDefaultDependencies=no\nAfter=local-fs.target meow-security-recover.service\nWants=network-pre.target\nBefore=network-pre.target fail2ban.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=" + m.bin() + " security nft-load\n[Install]\nWantedBy=multi-user.target\n"
+}
+
+func (m Manager) enabled(ctx context.Context, unit string) bool {
+	out, err := m.run(ctx, "systemctl", "is-enabled", unit)
+	if err != nil {
+		return false
+	}
+	state := strings.TrimSpace(out)
+	return state == "enabled" || state == "enabled-runtime"
+}
+
+func (m Manager) disableStockFirewalls(ctx context.Context) error {
+	if m.active(ctx, "firewalld.service") || m.enabled(ctx, "firewalld.service") {
+		if _, err := m.run(ctx, "systemctl", "disable", "--now", "firewalld.service"); err != nil {
+			return err
+		}
+		if _, err := m.run(ctx, "nft", "list", "table", "inet", "firewalld"); err == nil {
+			if _, err := m.run(ctx, "nft", "delete", "table", "inet", "firewalld"); err != nil {
+				return err
+			}
+		}
+	}
+	out, _ := m.run(ctx, "ufw", "status")
+	ufwActive := strings.Contains(out, "Status: active")
+	svcActive := m.active(ctx, "ufw.service")
+	svcEnabled := m.enabled(ctx, "ufw.service")
+	if ufwActive {
+		if _, err := m.run(ctx, "ufw", "disable"); err != nil {
+			return err
+		}
+	}
+	if ufwActive || svcActive || svcEnabled {
+		if _, err := m.run(ctx, "systemctl", "disable", "--now", "ufw.service"); err != nil && (svcActive || svcEnabled) {
+			return err
+		}
+	}
+	if m.active(ctx, "nftables.service") || m.enabled(ctx, "nftables.service") {
+		if _, err := m.run(ctx, "systemctl", "disable", "--now", "nftables.service"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m Manager) nftManagedFiles(sshPorts, extra []int, backend string) map[string]string {
+	files := map[string]string{
+		nftFile:     renderNft(sshPorts, extra),
+		nftJailFile: managed + "[DEFAULT]\nbanaction = nftables-multiport\n",
+		nftUnit:     m.nftUnitBody(),
+	}
+	if backend != "" {
+		maps.Copy(files, Fail2banFiles("nftables-multiport", backend, sshPorts[0]))
+	}
+	return files
+}
+
+// ApplyFreshNFT configures Meow's native nftables firewall and base Fail2ban
+// jails during a fresh installation, disabling any pre-enabled stock firewall.
+func (m Manager) ApplyFreshNFT(ctx context.Context, backend string, sshPort int) error {
+	return m.applyManagedFail2banTransaction(
+		ctx,
+		func(ctx context.Context) error {
+			if err := m.disableStockFirewalls(ctx); err != nil {
+				return err
+			}
+			rules, err := m.nftRules(ctx)
+			if err != nil {
+				return err
+			}
+			if rules.input {
+				return conflictError("an unmanaged nftables input policy is active")
+			}
+			return nil
+		},
+		func(ctx context.Context) map[string]string {
+			if sshPort <= 0 {
+				sshPort = 22
+			}
+			sshPorts := []int{sshPort}
+			if ssh, err := m.sshConfig(ctx); err == nil && len(ssh.Ports) > 0 {
+				sshPorts = append(sshPorts, ssh.Ports...)
+			}
+			slices.Sort(sshPorts)
+			sshPorts = slices.Compact(sshPorts)
+			return m.nftManagedFiles(sshPorts, nil, backend)
+		},
+		func(ctx context.Context, final, previous map[string]string) error {
+			if err := m.loadNft(ctx, final[nftFile]); err != nil {
+				return err
+			}
+			if _, err := m.run(ctx, "systemctl", "enable", "meow-nftables.service"); err != nil {
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+				defer cancel()
+				return errors.Join(err, m.restoreNft(rctx, previous[nftFile]))
+			}
+			return nil
+		},
+		func(rctx context.Context, previous map[string]string) error {
+			var rerr error
+			if previous[nftUnit] == "" {
+				_, dErr := m.run(rctx, "systemctl", "disable", "meow-nftables.service")
+				rerr = errors.Join(rerr, dErr)
+			}
+			return errors.Join(rerr, m.restoreNft(rctx, previous[nftFile]))
+		},
+	)
+}
+
 func (m Manager) stageNFT(ctx context.Context, ports []int, prepare func(context.Context) (string, error)) (*Pending, error) {
 	if len(ports) > 32 {
 		return nil, validationFieldError("ports", "at most 32 extra TCP ports are supported")
@@ -259,13 +370,9 @@ func (m Manager) stageNFT(ctx context.Context, ports []int, prepare func(context
 	if err != nil {
 		return nil, err
 	}
-	st := &staged{Pending: Pending{Kind: "nftables", Ports: ports}, Final: map[string]string{
-		nftFile:     renderNft(ssh.Ports, ports),
-		nftJailFile: managed + "[DEFAULT]\nbanaction = nftables-multiport\n",
-		nftUnit:     managed + "[Unit]\nDescription=Meow native nftables firewall\nDefaultDependencies=no\nAfter=local-fs.target meow-security-recover.service\nWants=network-pre.target\nBefore=network-pre.target fail2ban.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=" + m.bin() + " security nft-load\n[Install]\nWantedBy=multi-user.target\n",
-	}}
-	if backend != "" {
-		maps.Copy(st.Final, Fail2banFiles("nftables-multiport", backend, ssh.Ports[0]))
+	st := &staged{
+		Pending: Pending{Kind: "nftables", Ports: ports},
+		Final:   m.nftManagedFiles(ssh.Ports, ports, backend),
 	}
 	return m.stageTrial(ctx, st, func(ctx context.Context) error {
 		return m.loadNft(ctx, st.Final[nftFile])

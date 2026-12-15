@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/buildinfo"
+	"meow/internal/core/hostsecurity"
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/php"
 	"meow/internal/core/state"
@@ -177,8 +178,11 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 	}
 	e.ui.Summary(title, installCompletion(res, plan, finished.extras.panels, time.Since(start), next, e.ui.LogPath(), e.dry)...)
 	if !e.dry {
-		if active, _, err := e.stack.Distro.FirewallStatus(e.ctx); err == nil && !active {
-			e.ui.Info("The firewall is off. Turn it on with: sudo meow security harden")
+		managed, _ := (hostsecurity.Manager{Root: e.root, Runner: e.runner}).ManagesNFT()
+		if !managed {
+			if active, _, err := e.stack.Distro.FirewallStatus(e.ctx); err == nil && !active {
+				e.ui.Info("The firewall is off. Turn it on with: sudo meow security harden")
+			}
 		}
 	}
 	if handoffErr != nil {

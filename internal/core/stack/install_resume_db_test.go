@@ -45,6 +45,7 @@ func TestResumeInstallUsesPersistedDatabaseWithoutProvisioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := sys.NewFake()
+	runner.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil)
 	runner.On("mariadb -N -e SELECT @@innodb_buffer_pool_size/1048576", sys.Result{Stdout: []byte("704.0000\n")}, nil)
 	runner.On(netQuery, sys.Result{Stdout: []byte("127.0.0.1\t3306\t0\n")}, nil)
 	stk := New(Options{

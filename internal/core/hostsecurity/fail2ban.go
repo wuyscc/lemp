@@ -125,9 +125,13 @@ func (m Manager) activateFail2ban(ctx context.Context, previous *fail2banRuntime
 	return nil
 }
 
-// ApplyBaseFail2ban writes the managed base Fail2ban jails and filters,
-// validates them with fail2ban-client -t, and restarts/enables fail2ban.service.
-func (m Manager) ApplyBaseFail2ban(ctx context.Context, banaction, backend string, sshPort int) error {
+func (m Manager) applyManagedFail2banTransaction(
+	ctx context.Context,
+	prepare func(context.Context) error,
+	buildFiles func(context.Context) map[string]string,
+	beforeFail2ban func(ctx context.Context, final, previous map[string]string) error,
+	rollbackBefore func(rctx context.Context, previous map[string]string) error,
+) error {
 	ctx, unlock, err := m.lock(ctx)
 	if err != nil {
 		return err
@@ -136,33 +140,67 @@ func (m Manager) ApplyBaseFail2ban(ctx context.Context, banaction, backend strin
 	if pending, err := m.Pending(); err != nil {
 		return err
 	} else if pending != nil {
-		return fmt.Errorf("finish the pending %s change first", pending.Kind)
+		return conflictError(fmt.Sprintf("finish the pending %s change first", pending.Kind))
 	}
-	rendered := Fail2banFiles(banaction, backend, sshPort)
-	previous := make(map[string]string, len(rendered))
-	for _, name := range slices.Sorted(maps.Keys(rendered)) {
-		body, err := m.owned(name)
+	if prepare != nil {
+		if err := prepare(ctx); err != nil {
+			return err
+		}
+	}
+	final := buildFiles(ctx)
+	previous := make(map[string]string, len(final))
+	for _, name := range slices.Sorted(maps.Keys(final)) {
+		before, err := m.owned(name)
 		if err != nil {
 			return err
 		}
-		previous[name] = body
+		previous[name] = before
 	}
-	prevRuntime, err := m.fail2banRuntime(ctx)
+	prevFail2ban, err := m.fail2banRuntime(ctx)
 	if err != nil {
 		return err
 	}
-	if err := m.files(rendered); err != nil {
+	if err := m.files(final); err != nil {
 		return errors.Join(err, m.files(previous))
+	}
+	if beforeFail2ban != nil {
+		if err := beforeFail2ban(ctx, final, previous); err != nil {
+			return errors.Join(err, m.files(previous))
+		}
 	}
 	if _, err := m.run(ctx, "fail2ban-client", "-t"); err != nil {
-		return errors.Join(err, m.files(previous))
+		var rerr error
+		if rollbackBefore != nil {
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			rerr = rollbackBefore(rctx, previous)
+		}
+		return errors.Join(err, m.files(previous), rerr)
 	}
-	if err := m.activateFail2ban(ctx, prevRuntime); err != nil {
-		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	if err := m.activateFail2ban(ctx, prevFail2ban); err != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		return errors.Join(err, m.files(previous), m.restoreFail2ban(rollbackCtx, prevRuntime, false))
+		var rerr error
+		if rollbackBefore != nil {
+			rerr = rollbackBefore(rctx, previous)
+		}
+		return errors.Join(err, m.files(previous), m.restoreFail2ban(rctx, prevFail2ban, false), rerr)
 	}
 	return nil
+}
+
+// ApplyBaseFail2ban writes the managed base Fail2ban jails and filters,
+// validates them with fail2ban-client -t, and restarts/enables fail2ban.service.
+func (m Manager) ApplyBaseFail2ban(ctx context.Context, banaction, backend string, sshPort int) error {
+	return m.applyManagedFail2banTransaction(
+		ctx,
+		nil,
+		func(context.Context) map[string]string {
+			return Fail2banFiles(banaction, backend, sshPort)
+		},
+		nil,
+		nil,
+	)
 }
 
 func (m Manager) restoreFail2ban(ctx context.Context, previous *fail2banRuntime, boot bool) error {

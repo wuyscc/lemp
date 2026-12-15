@@ -220,6 +220,9 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		fake.On("mariadb -N -e SELECT @@innodb_buffer_pool_size/1048576", sys.Result{Stdout: []byte("704.0000\n")}, nil)
 		fake.On(netQuery, sys.Result{Stdout: []byte("127.0.0.1\t3306\t0\n")}, nil)
 		fake.On("apt-cache policy php8.3-fpm", sys.Result{Stdout: []byte("pkg:\n  Candidate: 1.0\n")}, nil)
+		fake.On("systemctl is-active firewalld.service", sys.Result{}, errors.New("inactive"))
+		fake.On("systemctl is-active nftables.service", sys.Result{}, errors.New("inactive"))
+		fake.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil)
 
 		var out bytes.Buffer
 		st := state.Store{Root: tmp, Version: "0.0.0-test"}
@@ -261,6 +264,12 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		if !strings.Contains(strings.Join(fake.Lines(), "\n"), "apt-get -o DPkg::Lock::Timeout=300 install -y -qq jq") {
 			t.Errorf("expected jq to be installed when missing from PATH; lines:\n%s", strings.Join(fake.Lines(), "\n"))
 		}
+		if _, err := os.Stat(filepath.Join(tmp, "etc/meow-lemp/security/nftables.nft")); err != nil {
+			t.Errorf("expected native nftables.nft to be written during fresh install: %v", err)
+		}
+		if body, err := os.ReadFile(filepath.Join(tmp, "etc/fail2ban/jail.d/99-meow-nftables.local")); err != nil || !strings.Contains(string(body), "nftables-multiport") {
+			t.Errorf("expected nftables-multiport banaction in 99-meow-nftables.local, got %q (%v)", string(body), err)
+		}
 	})
 
 	t.Run("reports the phase when final state cannot be written", func(t *testing.T) {
@@ -278,6 +287,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 			t.Fatal(err)
 		}
 		fake := sys.NewFake()
+		fake.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil)
 		stk := New(Options{
 			Root:     tmp,
 			Runner:   fake,
@@ -298,6 +308,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 			t.Fatal(err)
 		}
 		retryRunner := sys.NewFake()
+		retryRunner.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil)
 		retry := New(Options{
 			Root: tmp, State: st, Runner: retryRunner,
 			UI:       ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: retryRunner}),
@@ -390,6 +401,9 @@ func TestStackInstallDryAndReal(t *testing.T) {
 		fake := sys.NewFake()
 		fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.27.4\n")}, nil)
 		fake.On("apt-cache policy php8.3-fpm", sys.Result{Stdout: []byte("pkg:\n  Candidate: 1.0\n")}, nil)
+		fake.On("systemctl is-active firewalld.service", sys.Result{}, errors.New("inactive"))
+		fake.On("systemctl is-active nftables.service", sys.Result{}, errors.New("inactive"))
+		fake.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil)
 		fake.On("apt-cache policy php8.4-fpm", sys.Result{Stdout: []byte("pkg:\n  Candidate: 1.0\n")}, nil)
 
 		var out bytes.Buffer
@@ -538,6 +552,7 @@ func TestInstallRecoveryRequiresPublishedEnvironment(t *testing.T) {
 		t.Fatal("expected the environment rename to fail")
 	}
 	runner := sys.NewFake()
+	runner.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil)
 	stk := New(Options{Root: root, State: store, Runner: runner})
 	var interrupted *InstallInterruptedError
 	if err := stk.CheckInstallFresh(context.Background()); err == nil || errors.As(err, &interrupted) {
@@ -581,6 +596,7 @@ func TestInstallReportsVerifiedRecoveryAfterFinalizationFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := sys.NewFake()
+	runner.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil)
 	stk := New(Options{
 		Root: root, Runner: runner,
 		UI:       ui.New(ui.Options{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}, Runner: runner}),
@@ -623,6 +639,9 @@ func TestInstallEnablesIsolationAndChecksHardlinks(t *testing.T) {
 		fake := sys.NewFake()
 		fake.On("nginx -v", sys.Result{Stderr: []byte("nginx version: nginx/1.26.2\n")}, nil)
 		fake.On("apt-cache policy php8.3-fpm", sys.Result{Stdout: []byte("pkg:\n  Candidate: 1.0\n")}, nil)
+		fake.On("systemctl is-active firewalld.service", sys.Result{}, errors.New("inactive"))
+		fake.On("systemctl is-active nftables.service", sys.Result{}, errors.New("inactive"))
+		fake.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil)
 
 		st := state.Store{Root: tmp, Version: "0.0.0-test"}
 		stk := New(Options{

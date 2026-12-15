@@ -23,6 +23,11 @@ type hostFixture struct {
 	calls              []string
 	ownedTable         bool
 	unownedChain       bool
+	firewalld          bool
+	firewalldEnabled   bool
+	firewalldTable     bool
+	ufwActive          bool
+	ufwEnabled         bool
 	failLoad           bool
 	daemonReloads      int
 	sshMode            string
@@ -98,6 +103,49 @@ func (f *hostFixture) Run(ctx context.Context, cmd sys.Cmd) (sys.Result, error) 
 		}
 	case key == "systemctl disable fail2ban.service":
 		f.fail2banDisabled = true
+	case key == "systemctl is-active firewalld.service":
+		if f.firewalld {
+			return ok("active\n")
+		}
+		return sys.Result{}, errors.New("inactive")
+	case key == "systemctl is-enabled firewalld.service":
+		if f.firewalldEnabled {
+			return ok("enabled\n")
+		}
+		return sys.Result{}, errors.New("disabled")
+	case key == "systemctl disable --now firewalld.service":
+		f.firewalld = false
+		f.firewalldEnabled = false
+	case key == "nft list table inet firewalld":
+		if f.firewalldTable {
+			return ok("table inet firewalld {\n}\n")
+		}
+		return sys.Result{}, errors.New("No such file or directory")
+	case key == "nft delete table inet firewalld":
+		f.firewalldTable = false
+	case key == "ufw status":
+		if f.ufwActive {
+			return ok("Status: active\n")
+		}
+		return ok("Status: inactive\n")
+	case key == "ufw disable":
+		f.ufwActive = false
+	case key == "systemctl is-active ufw.service":
+		if f.ufwActive {
+			return ok("active\n")
+		}
+		return sys.Result{}, errors.New("inactive")
+	case key == "systemctl is-enabled ufw.service":
+		if f.ufwEnabled {
+			return ok("enabled\n")
+		}
+		return sys.Result{}, errors.New("disabled")
+	case key == "systemctl disable --now ufw.service":
+		f.ufwEnabled = false
+	case key == "systemctl is-active nftables.service":
+		return sys.Result{}, errors.New("inactive")
+	case key == "systemctl is-enabled nftables.service":
+		return sys.Result{}, errors.New("disabled")
 	case strings.HasPrefix(key, "systemctl is-active "):
 		return sys.Result{}, errors.New("inactive")
 	case key == "systemctl show -p DropInPaths --value "+f.sshMode:
@@ -535,6 +583,10 @@ func TestApplyBaseFail2banRejectsPendingTrial(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "finish the pending nftables change first") {
 		t.Fatalf("expected pending-trial error, got %v", err)
 	}
+	var he *Error
+	if !errors.As(err, &he) || he.Kind != KindConflict {
+		t.Fatalf("expected *hostsecurity.Error with KindConflict, got %T (%v)", err, err)
+	}
 	if len(f.calls) != 0 {
 		t.Fatalf("pending trial ran commands: %v", f.calls)
 	}
@@ -645,4 +697,101 @@ func TestTypedHostSecurityErrors(t *testing.T) {
 
 	assertTyped(t, f.manager.ConfigureClamAV(ctx, ClamAVConfig{Hour: 24, Minute: 0}), KindValidation, "hour", nil)
 	assertTyped(t, f.manager.Finish(ctx, "0123456789abcdef01234567", true, false), KindConflict, "", nil)
+}
+
+func TestApplyFreshNFT(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("fresh Debian-like host enables native nftables and fail2ban", func(t *testing.T) {
+		f := newHostFixture(t)
+		f.fail2banInactive, f.fail2banDisabled = true, true
+		if err := f.manager.ApplyFreshNFT(ctx, "systemd", 22); err != nil {
+			t.Fatalf("ApplyFreshNFT: %v", err)
+		}
+		if f.fail2banInactive || f.fail2banDisabled {
+			t.Fatalf("expected fail2ban active and enabled, got inactive=%v disabled=%v", f.fail2banInactive, f.fail2banDisabled)
+		}
+		status, err := f.manager.NFT(ctx)
+		if err != nil || !status.Managed || status.Blocked {
+			t.Fatalf("NFT status = %+v, err = %v", status, err)
+		}
+		if body, err := f.manager.owned(nftJailFile); err != nil || !strings.Contains(body, "banaction = nftables-multiport") {
+			t.Fatalf("nftJailFile = %q, err = %v", body, err)
+		}
+		if !slices.Contains(f.calls, "systemctl enable meow-nftables.service") {
+			t.Fatalf("expected meow-nftables.service to be enabled, calls=%v", f.calls)
+		}
+	})
+
+	t.Run("fresh RHEL-like host disables active firewalld before applying", func(t *testing.T) {
+		f := newHostFixture(t)
+		f.firewalld = true
+		if err := f.manager.ApplyFreshNFT(ctx, "systemd", 2222); err != nil {
+			t.Fatalf("ApplyFreshNFT: %v", err)
+		}
+		if f.firewalld {
+			t.Fatal("expected firewalld to be disabled and stopped")
+		}
+		if !slices.Contains(f.calls, "systemctl disable --now firewalld.service") {
+			t.Fatalf("expected firewalld disable --now, calls=%v", f.calls)
+		}
+		body, err := f.manager.owned(nftFile)
+		if err != nil || !strings.Contains(body, "2222") {
+			t.Fatalf("expected SSH port 2222 in nftFile, got %q (%v)", body, err)
+		}
+	})
+
+	t.Run("fresh Debian-like host disables active ufw before applying", func(t *testing.T) {
+		f := newHostFixture(t)
+		f.ufwActive, f.ufwEnabled = true, true
+		if err := f.manager.ApplyFreshNFT(ctx, "systemd", 22); err != nil {
+			t.Fatalf("ApplyFreshNFT: %v", err)
+		}
+		if f.ufwActive || f.ufwEnabled {
+			t.Fatalf("expected ufw disabled, got active=%v enabled=%v", f.ufwActive, f.ufwEnabled)
+		}
+		if !slices.Contains(f.calls, "ufw disable") || !slices.Contains(f.calls, "systemctl disable --now ufw.service") {
+			t.Fatalf("expected ufw cleanup calls, got %v", f.calls)
+		}
+	})
+
+	t.Run("enabled-but-inactive firewalld and leftover table are cleaned", func(t *testing.T) {
+		f := newHostFixture(t)
+		f.firewalldEnabled, f.firewalldTable = true, true
+		if err := f.manager.ApplyFreshNFT(ctx, "systemd", 22); err != nil {
+			t.Fatalf("ApplyFreshNFT: %v", err)
+		}
+		if f.firewalldEnabled || f.firewalldTable {
+			t.Fatalf("expected firewalld unit and table cleaned, got enabled=%v table=%v", f.firewalldEnabled, f.firewalldTable)
+		}
+		if !slices.Contains(f.calls, "nft delete table inet firewalld") {
+			t.Fatalf("expected nft delete table inet firewalld, got %v", f.calls)
+		}
+	})
+
+	t.Run("rolls back all files and nftables on fail2ban-client -t failure", func(t *testing.T) {
+		f := newHostFixture(t)
+		f.failFail2banTest = true
+		err := f.manager.ApplyFreshNFT(ctx, "systemd", 22)
+		if err == nil || !strings.Contains(err.Error(), "fail2ban-client") {
+			t.Fatalf("expected fail2ban-client error, got %v", err)
+		}
+		for _, p := range []string{nftFile, nftUnit, nftJailFile, Fail2banJailFile, Fail2banBadReqFilter} {
+			if _, statErr := os.Stat(f.manager.path(p)); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("expected %s to be rolled back, statErr=%v", p, statErr)
+			}
+		}
+		if f.ownedTable {
+			t.Fatal("expected inet meow_host table to be deleted on rollback")
+		}
+	})
+
+	t.Run("rejects unmanaged nftables input chain", func(t *testing.T) {
+		f := newHostFixture(t)
+		f.unownedChain = true
+		err := f.manager.ApplyFreshNFT(ctx, "systemd", 22)
+		if err == nil || !strings.Contains(err.Error(), "unmanaged nftables input policy") {
+			t.Fatalf("expected unmanaged input policy error, got %v", err)
+		}
+	})
 }

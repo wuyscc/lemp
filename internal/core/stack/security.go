@@ -111,3 +111,21 @@ func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firew
 	host := hostsecurity.Manager{Root: s.opts.Root, Runner: s.opts.Runner}
 	return host.ApplyBaseFail2ban(ctx, banaction, backend, sshPort)
 }
+
+func (s *Stack) configureFreshFirewallAndFail2ban(ctx context.Context, sshPort int, isDry bool) error {
+	if err := s.installFail2banPackages(ctx, true); err != nil {
+		return err
+	}
+	if isDry {
+		if s.opts.UI != nil {
+			s.opts.UI.DrySkip("configure native nftables firewall and fail2ban")
+		}
+		if err := s.Svc.Enable(ctx, "fail2ban"); err != nil {
+			return err
+		}
+		return s.Svc.Restart(ctx, "fail2ban")
+	}
+	_, backend := s.Distro.Fail2banConfig()
+	host := hostsecurity.Manager{Root: s.opts.Root, Runner: s.opts.Runner}
+	return host.ApplyFreshNFT(ctx, backend, sshPort)
+}

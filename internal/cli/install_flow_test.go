@@ -57,6 +57,9 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 				if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
 					return sys.Result{}, errors.New("inactive")
 				}
+				if c.Name == "nft" && len(c.Args) > 0 && c.Args[0] == "-j" {
+					return sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil
+				}
 				return sys.Result{}, nil
 			}}
 			env := map[string]string{"MEOW_DB_ENGINE": "none"}
@@ -185,6 +188,9 @@ func TestInstallAppliesReviewedLaravel(t *testing.T) {
 				}
 				if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
 					return sys.Result{}, errors.New("inactive")
+				}
+				if c.Name == "nft" && len(c.Args) > 0 && c.Args[0] == "-j" {
+					return sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil
 				}
 				if c.Name == "apt-cache" {
 					return sys.Result{Stdout: []byte("Candidate: 1.0\n")}, nil
@@ -442,6 +448,9 @@ func TestInstallFlagsSetUnattendedChoices(t *testing.T) {
 				if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
 					return sys.Result{}, errors.New("inactive")
 				}
+				if c.Name == "nft" && len(c.Args) > 0 && c.Args[0] == "-j" {
+					return sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil
+				}
 				return sys.Result{}, nil
 			}}
 			h := testHost(freshInstallRoot(t), tc.env, true, runner)
@@ -501,6 +510,9 @@ func TestInstallYesFlagReachesStack(t *testing.T) {
 				}
 				if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
 					return sys.Result{}, errors.New("inactive")
+				}
+				if c.Name == "nft" && len(c.Args) > 0 && c.Args[0] == "-j" {
+					return sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil
 				}
 				return sys.Result{}, nil
 			}}

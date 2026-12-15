@@ -380,10 +380,9 @@ func (s *Stack) finishInstall(ctx context.Context, plan InstallPlan, dry bool, p
 			return InstallResult{}, fmt.Errorf("preparing site isolation: %w", err)
 		}
 	}
-	active, _, _ := s.Distro.FirewallStatus(ctx)
 	sshPort := DetectSSHPort(s.opts.Root, ctx, s.opts.Runner)
 	progress.enter("fail2ban", fail2banPhaseName, "Finalize the core stack")
-	if err := s.configureFail2ban(ctx, sshPort, dry, active); err != nil {
+	if err := s.configureFreshFirewallAndFail2ban(ctx, sshPort, dry); err != nil {
 		return InstallResult{}, fmt.Errorf("configuring Fail2Ban: %w", err)
 	}
 	progress.enter(InstallFinalizePhase, "Finalizing the core stack", "")

@@ -55,7 +55,7 @@ var (
 
 const targetCols = `id, name, type, config, secret, created_at, updated_at,
 	(SELECT COUNT(*) FROM backup_jobs j WHERE j.target_id = backup_targets.id),
-	(SELECT COUNT(*) FROM backup_runs r WHERE r.target_id = backup_targets.id AND r.remote_status = 'ok')`
+	(SELECT COUNT(*) FROM backup_runs r WHERE r.target_id = backup_targets.id AND r.remote_status = 'ok' AND r.cleanup_pending = 0)`
 
 // Check references in the mutation itself so a new run cannot slip between
 // checking the destination and changing its type or deleting it.

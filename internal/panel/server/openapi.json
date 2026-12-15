@@ -11845,6 +11845,14 @@
      },
      "local_present": {
       "type": "boolean"
+     },
+     "cleanup_pending": {
+      "type": "boolean",
+      "description": "Whether archive deletion was started and still needs to finish"
+     },
+     "can_restore": {
+      "type": "boolean",
+      "description": "Whether the recorded copies and operation status allow this run to be restored"
      }
     }
    },
@@ -11909,6 +11917,19 @@
         "type": "null"
        }
       ]
+     },
+     "rotation_at": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "format": "date-time"
+     },
+     "rotation_removed": {
+      "type": "integer"
+     },
+     "rotation_error": {
+      "type": "string"
      },
      "created_at": {
       "type": "string",

@@ -1,0 +1,1 @@
+ALTER TABLE backup_runs ADD COLUMN cleanup_pending INTEGER NOT NULL DEFAULT 0;

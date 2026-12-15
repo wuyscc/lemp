@@ -96,30 +96,35 @@ type BackupRun struct {
 	RestoreError  string     `json:"restore_error"`
 	RestoredAt    *time.Time `json:"restored_at"`
 
-	TargetID     *int64 `json:"target_id"`
-	TargetName   string `json:"target_name"`
-	RemoteStatus string `json:"remote_status"` // "" (no target) | running | ok | failed
-	RemoteError  string `json:"remote_error"`  // fixed token
-	LocalPresent bool   `json:"local_present"` // false once the local archive was removed after a verified push
+	TargetID       *int64 `json:"target_id"`
+	TargetName     string `json:"target_name"`
+	RemoteStatus   string `json:"remote_status"` // "" (no target) | running | ok | failed
+	RemoteError    string `json:"remote_error"`  // fixed token
+	LocalPresent   bool   `json:"local_present"` // recorded local presence once an archive ID is assigned
+	CanRestore     bool   `json:"can_restore"`   // based on this run's recorded copies and operation status
+	CleanupPending bool   `json:"cleanup_pending"`
 }
 
 type BackupJob struct {
-	ID         int64      `json:"id"`
-	SiteID     int64      `json:"site_id"`
-	Domain     string     `json:"domain"`
-	Schedule   string     `json:"schedule"`
-	KeepLast   int        `json:"keep_last"`
-	KeepDays   int        `json:"keep_days"`
-	Databases  []string   `json:"databases"`
-	Encrypted  bool       `json:"encrypted"`
-	TargetID   *int64     `json:"target_id"`
-	TargetName string     `json:"target_name"`
-	KeepLocal  bool       `json:"keep_local"`
-	Enabled    bool       `json:"enabled"`
-	NextRun    *time.Time `json:"next_run"` // nil when disabled
-	LastRun    *BackupRun `json:"last_run"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	ID              int64      `json:"id"`
+	SiteID          int64      `json:"site_id"`
+	Domain          string     `json:"domain"`
+	Schedule        string     `json:"schedule"`
+	KeepLast        int        `json:"keep_last"`
+	KeepDays        int        `json:"keep_days"`
+	Databases       []string   `json:"databases"`
+	Encrypted       bool       `json:"encrypted"`
+	TargetID        *int64     `json:"target_id"`
+	TargetName      string     `json:"target_name"`
+	KeepLocal       bool       `json:"keep_local"`
+	Enabled         bool       `json:"enabled"`
+	NextRun         *time.Time `json:"next_run"` // nil when disabled
+	LastRun         *BackupRun `json:"last_run"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+	RotationAt      *time.Time `json:"rotation_at"`
+	RotationRemoved int        `json:"rotation_removed"`
+	RotationError   string     `json:"rotation_error"`
 
 	secret  []byte
 	lastRun int64
@@ -189,26 +194,27 @@ func (b *Backups) open(sealed []byte) (string, error) {
 
 const runCols = `id, job_id, site_id, domain, source, status, archive_id, size, sha256, encrypted, databases, error,
 	started_at, finished_at, restore_status, restore_error, restored_at,
-	target_id, COALESCE((SELECT name FROM backup_targets t WHERE t.id = backup_runs.target_id), ''), remote_status, remote_error, local_present`
+	target_id, COALESCE((SELECT name FROM backup_targets t WHERE t.id = backup_runs.target_id), ''), remote_status, remote_error, local_present, cleanup_pending`
 
 type scanner interface{ Scan(...any) error }
 
 func scanRun(r scanner) (*BackupRun, error) {
 	var x BackupRun
 	var job, site sql.NullInt64
-	var enc, local int
+	var enc, local, cleanup int
 	var dbs string
 	var started, finished, restored int64
 	var target sql.NullInt64
 	if err := r.Scan(&x.ID, &job, &site, &x.Domain, &x.Source, &x.Status, &x.ArchiveID, &x.Size, &x.SHA256, &enc, &dbs, &x.Error,
 		&started, &finished, &x.RestoreStatus, &x.RestoreError, &restored,
-		&target, &x.TargetName, &x.RemoteStatus, &x.RemoteError, &local); err != nil {
+		&target, &x.TargetName, &x.RemoteStatus, &x.RemoteError, &local, &cleanup); err != nil {
 		return nil, err
 	}
 	if target.Valid {
 		x.TargetID = &target.Int64
 	}
 	x.LocalPresent = local != 0
+	x.CleanupPending = cleanup != 0
 	if job.Valid {
 		x.JobID = &job.Int64
 	}
@@ -228,6 +234,7 @@ func scanRun(r scanner) (*BackupRun, error) {
 		t := time.Unix(restored, 0).UTC()
 		x.RestoredAt = &t
 	}
+	x.CanRestore = x.archive().canRestore()
 	return &x, nil
 }
 
@@ -241,20 +248,24 @@ func (b *Backups) run(id int64) (*BackupRun, error) {
 
 const jobCols = `j.id, j.site_id, s.domain, j.schedule, j.keep_last, j.keep_days, j.databases, j.encrypted, j.secret,
 	j.enabled, j.last_run_at, j.created_at, j.updated_at,
-	j.target_id, COALESCE((SELECT name FROM backup_targets t WHERE t.id = j.target_id), ''), j.keep_local`
+	j.target_id, COALESCE((SELECT name FROM backup_targets t WHERE t.id = j.target_id), ''), j.keep_local, j.rotation_at, j.rotation_removed, j.rotation_error`
 
 func (b *Backups) scanJob(r scanner) (*BackupJob, error) {
 	var j BackupJob
 	var dbs string
 	var enc, en, keepLocal int
 	var created, updated int64
-	var target sql.NullInt64
+	var target, rotation sql.NullInt64
 	if err := r.Scan(&j.ID, &j.SiteID, &j.Domain, &j.Schedule, &j.KeepLast, &j.KeepDays, &dbs, &enc, &j.secret, &en,
-		&j.lastRun, &created, &updated, &target, &j.TargetName, &keepLocal); err != nil {
+		&j.lastRun, &created, &updated, &target, &j.TargetName, &keepLocal, &rotation, &j.RotationRemoved, &j.RotationError); err != nil {
 		return nil, err
 	}
 	if target.Valid {
 		j.TargetID = &target.Int64
+	}
+	if rotation.Valid {
+		t := time.Unix(rotation.Int64, 0).UTC()
+		j.RotationAt = &t
 	}
 	j.KeepLocal = keepLocal != 0
 	j.Databases = []string{}
@@ -475,57 +486,88 @@ func (b *Backups) pruneFailed(jobID int64) {
 	}
 }
 
-// prune applies keep_last and keep_days to the job's successful runs. The
-// newest archive is always kept.
+// prune keeps the latest recoverable run and, for remote jobs, the latest
+// verified remote archive even when newer uploads have failed.
 func (b *Backups) prune(ctx context.Context, j *BackupJob) {
 	b.pruneFailed(j.ID)
-	rows, err := b.db.Query(`SELECT `+runCols+` FROM backup_runs
-		WHERE job_id = ? AND status = 'ok' AND archive_id != '' ORDER BY started_at DESC, id DESC`, j.ID)
+	removed, err := b.rotate(ctx, j)
+	message := ""
 	if err != nil {
-		log.Printf("backups: prune: %v", err)
-		return
+		log.Printf("backups: rotate job %d: %v", j.ID, err)
+		message = "cleanup_failed"
 	}
-	var drop []*BackupRun
-	cutoff := b.now().Add(-time.Duration(j.KeepDays) * 24 * time.Hour).Unix()
-	for i := 0; rows.Next(); i++ {
-		o, err := scanRun(rows)
-		if err != nil {
-			rows.Close()
-			log.Printf("backups: prune: %v", err)
-			return
-		}
-		// Keep the row and its rank when a helper's outcome may not have
-		// been durably recorded.
-		if o.RemoteStatus == "running" || o.RemoteError == "interrupted" ||
-			o.RestoreStatus == "running" || o.RestoreError == "interrupted" {
-			continue
-		}
-		if i > 0 && ((j.KeepLast > 0 && i >= j.KeepLast) || (j.KeepDays > 0 && o.StartedAt.Unix() < cutoff)) {
-			drop = append(drop, o)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		log.Printf("backups: prune: %v", err)
-		return
-	}
-	rows.Close()
-	for _, o := range drop {
-		if err := b.removeCopies(ctx, o); err != nil {
-			log.Printf("backups: prune %s: %v", o.ArchiveID, err)
-			continue
-		}
-		if err := writeOne(b.db, `DELETE FROM backup_runs WHERE id = ?`, o.ID); err != nil {
-			log.Printf("backups: prune run %d: %v", o.ID, err)
-		}
+	if err := writeOne(b.db, `UPDATE backup_jobs SET rotation_at = ?, rotation_removed = ?, rotation_error = ? WHERE id = ?`,
+		b.now().Unix(), removed, message, j.ID); err != nil {
+		log.Printf("backups: record rotation outcome for job %d: %v", j.ID, err)
 	}
 }
 
-// removeCopies deletes the local archive (if still there) and the remote copy
-// of r. Anything already gone counts as deleted; on failure the run is kept
-// so a later prune retries.
-func (b *Backups) removeCopies(ctx context.Context, r *BackupRun) error {
-	if r.LocalPresent {
+func (b *Backups) rotate(ctx context.Context, j *BackupJob) (int, error) {
+	rows, err := b.db.Query(`SELECT `+runCols+` FROM backup_runs
+		WHERE job_id = ? AND status = 'ok' AND archive_id != '' ORDER BY started_at DESC, id DESC`, j.ID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+
+	var drop []*BackupRun
+	var keptRecoverable, keptRemote bool
+	cutoff := b.now().Add(-time.Duration(j.KeepDays) * 24 * time.Hour).Unix()
+	rank := 0
+	for rows.Next() {
+		run, err := scanRun(rows)
+		if err != nil {
+			return 0, err
+		}
+		archive := run.archive()
+		if archive.cleaning {
+			if !archive.busy {
+				drop = append(drop, run)
+			}
+			continue
+		}
+		position := rank
+		rank++
+		remote := archive.remote == remoteVerified
+		latest := !keptRecoverable && archive.recoverable()
+		latestRemote := j.TargetID != nil && !keptRemote && remote
+		keptRecoverable = keptRecoverable || latest
+		keptRemote = keptRemote || remote
+		if latest || latestRemote || archive.busy || archive.interrupted {
+			continue
+		}
+		if (j.KeepLast > 0 && position >= j.KeepLast) || (j.KeepDays > 0 && run.StartedAt.Unix() < cutoff) {
+			drop = append(drop, run)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	rows.Close()
+
+	var rotationErr error
+	removed := 0
+	for _, run := range drop {
+		if err := b.deleteRun(ctx, run, run.archive()); err != nil {
+			rotationErr = errors.Join(rotationErr, fmt.Errorf("run %d: %w", run.ID, err))
+			continue
+		}
+		removed++
+	}
+	return removed, rotationErr
+}
+
+// deleteRun removes the recorded copies and then the row. A missing archive
+// counts as deleted; on failure the row is kept so cleanup can be retried.
+func (b *Backups) deleteRun(ctx context.Context, r *BackupRun, archive archiveState) error {
+	if !archive.cleaning && (archive.local || archive.remote != remoteAbsent) {
+		// Persist intent first. If cleanup or its final SQL delete fails,
+		// the row must not advertise a copy that may already be gone.
+		if err := writeOne(b.db, `UPDATE backup_runs SET cleanup_pending = 1 WHERE id = ?`, r.ID); err != nil {
+			return err
+		}
+	}
+	if archive.local {
 		if err := b.deleteArchive(ctx, r.ArchiveID); err != nil {
 			return backupHelperErr(err)
 		}
@@ -533,9 +575,15 @@ func (b *Backups) removeCopies(ctx context.Context, r *BackupRun) error {
 			return err
 		}
 	}
-	if (r.RemoteStatus != "ok" && r.RemoteError != "interrupted") || r.TargetID == nil {
-		return nil
+	if archive.remote != remoteAbsent {
+		if err := b.deleteRemoteArchive(ctx, r); err != nil {
+			return err
+		}
 	}
+	return writeOne(b.db, `DELETE FROM backup_runs WHERE id = ?`, r.ID)
+}
+
+func (b *Backups) deleteRemoteArchive(ctx context.Context, r *BackupRun) error {
 	spec, err := b.targetSpec(*r.TargetID)
 	if err != nil {
 		return err
@@ -544,10 +592,10 @@ func (b *Backups) removeCopies(ctx context.Context, r *BackupRun) error {
 	defer cancel()
 	err = b.h.BackupRemoteDelete(cctx, rpc.BackupRemoteDeleteArgs{ID: r.ArchiveID, Target: spec})
 	var he *rpc.Error
-	if err == nil || (errors.As(err, &he) && he.Code == rpc.CodeNotFound) {
-		return nil
+	if err != nil && (!errors.As(err, &he) || he.Code != rpc.CodeNotFound) {
+		return backupHelperErr(err)
 	}
-	return backupHelperErr(err)
+	return nil
 }
 
 // deleteArchive removes the archive; one that is already gone counts as deleted.
@@ -934,14 +982,15 @@ func (b *Backups) beginRestore(id int64, in RestoreInput) (*BackupRun, error) {
 	if err != nil {
 		return nil, err
 	}
+	archive := r.archive()
 	switch {
 	case !in.Files && !in.DB:
 		return nil, fieldErr("files", "choose files, the database or both")
-	case r.Status != "ok" || r.ArchiveID == "" || (!r.LocalPresent && (r.RemoteStatus != "ok" || r.TargetID == nil)):
+	case !archive.recoverable():
 		return nil, newError(KindValidation, "no_archive", "this run has no archive to restore")
 	case in.DB && len(r.Databases) == 0:
 		return nil, fieldErr("db", "the archive contains no database dump")
-	case r.RestoreStatus == "running" || r.RemoteStatus == "running":
+	case !archive.canRestore():
 		return nil, ErrBusy
 	}
 	pass := in.Passphrase
@@ -959,11 +1008,12 @@ func (b *Backups) beginRestore(id int64, in RestoreInput) (*BackupRun, error) {
 		return nil, err
 	}
 	r.RestoreStatus, r.RestoreError, r.RestoredAt = "running", "", nil
+	r.CanRestore = r.archive().canRestore()
 	b.spawn(func() {
 		defer b.release()
 		ctx, cancel := context.WithTimeout(context.Background(), backupHelperTimeout)
 		defer cancel()
-		err := b.restoreArchive(ctx, r, rpc.BackupRestoreArgs{ID: r.ArchiveID, Files: in.Files, DB: in.DB, Passphrase: pass})
+		err := b.restoreArchive(ctx, r, archive, rpc.BackupRestoreArgs{ID: r.ArchiveID, Files: in.Files, DB: in.DB, Passphrase: pass})
 		status, tok := "ok", ""
 		if err != nil {
 			log.Printf("backups: restore %s: %v", r.Domain, err)
@@ -978,7 +1028,7 @@ func (b *Backups) beginRestore(id int64, in RestoreInput) (*BackupRun, error) {
 
 // restoreArchive restores r, first pulling the archive from its target when
 // the local copy is gone. A copy pulled only for this restore is removed again.
-func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args rpc.BackupRestoreArgs) error {
+func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, archive archiveState, args rpc.BackupRestoreArgs) error {
 	pull := func() error {
 		spec, err := b.targetSpec(*r.TargetID)
 		if err != nil {
@@ -987,12 +1037,10 @@ func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args rpc.Bac
 		_, err = b.h.BackupPull(ctx, rpc.BackupPullArgs{ID: r.ArchiveID, SHA256: r.SHA256, Target: spec})
 		return err
 	}
-	pulled := false
-	if !r.LocalPresent {
+	if !archive.local {
 		if err := pull(); err != nil {
 			return err
 		}
-		pulled = true
 		defer func() {
 			if err := b.deleteArchive(context.Background(), r.ArchiveID); err != nil {
 				log.Printf("backups: remove pulled %s: %v", r.ArchiveID, err)
@@ -1001,7 +1049,7 @@ func (b *Backups) restoreArchive(ctx context.Context, r *BackupRun, args rpc.Bac
 	}
 	_, err := b.h.BackupRestore(ctx, args)
 	var he *rpc.Error
-	if errors.As(err, &he) && he.Code == rpc.CodeNotFound && !pulled && r.RemoteStatus == "ok" && r.TargetID != nil {
+	if errors.As(err, &he) && he.Code == rpc.CodeNotFound && archive.local && archive.remote == remoteVerified {
 		if err = pull(); err == nil { // the local file vanished: the pulled copy stays
 			_, err = b.h.BackupRestore(ctx, args)
 		}
@@ -1020,15 +1068,11 @@ func (b *Backups) DeleteRun(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if r.Status == "running" || r.RestoreStatus == "running" || r.RemoteStatus == "running" {
+	archive := r.archive()
+	if archive.busy {
 		return ErrBusy
 	}
-	if r.ArchiveID != "" {
-		cctx, cancel := context.WithTimeout(ctx, helperTimeout)
-		defer cancel()
-		if err := b.removeCopies(cctx, r); err != nil {
-			return err
-		}
-	}
-	return writeOne(b.db, `DELETE FROM backup_runs WHERE id = ?`, id)
+	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
+	defer cancel()
+	return b.deleteRun(cctx, r, archive)
 }

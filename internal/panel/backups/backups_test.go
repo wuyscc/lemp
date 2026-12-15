@@ -1265,3 +1265,80 @@ func TestBackupDeletePreservesDatabaseFailure(t *testing.T) {
 		t.Fatalf("expected run to remain retryable: %v", err)
 	}
 }
+
+func TestRotationProtectsLastVerifiedRemoteAndRetriesCleanup(t *testing.T) {
+	for _, input := range []TargetInput{s3Input(nil), sftpInput(nil)} {
+		t.Run(input.Type, func(t *testing.T) {
+			e := newBkTestEnv(t)
+			target, err := e.bk.CreateTarget(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := e.createJob(t, func(in *JobInput) {
+				in.KeepLast = 1
+				in.Encrypted = true
+				in.Passphrase = tgPass
+				in.TargetID = &target.ID
+				in.KeepLocal = new(false)
+			})
+			verified := e.runJob(t, job.ID)
+			e.h.fail[rpc.ActionBackupPush] = &rpc.Error{Code: rpc.CodeUnreachable}
+			fallback := e.runJob(t, job.ID)
+			if _, err := e.bk.run(verified.ID); err != nil || !fallback.LocalPresent || len(e.h.rdel) != 0 {
+				t.Fatalf("lost remote or fallback: err=%v fallback=%+v deletes=%+v", err, fallback, e.h.rdel)
+			}
+
+			delete(e.h.fail, rpc.ActionBackupPush)
+			e.h.fail[rpc.ActionBackupRemoteDelete] = &rpc.Error{Code: rpc.CodeUnreachable}
+			e.runJob(t, job.ID)
+			job, err = e.bk.job(job.ID)
+			if err != nil || job.RotationAt == nil || job.RotationError != "cleanup_failed" || job.RotationRemoved != 1 {
+				t.Fatalf("cleanup status: %+v %v", job, err)
+			}
+			if _, err := e.bk.run(verified.ID); err != nil {
+				t.Fatalf("failed deletion lost the run: %v", err)
+			}
+
+			delete(e.h.fail, rpc.ActionBackupRemoteDelete)
+			e.runJob(t, job.ID)
+			job, err = e.bk.job(job.ID)
+			if err != nil || job.RotationError != "" || job.RotationRemoved != 2 {
+				t.Fatalf("rotation retry result: %+v %v", job, err)
+			}
+		})
+	}
+}
+
+func TestInterruptedArchiveCleanupDoesNotAdvertiseRestore(t *testing.T) {
+	e := newBkTestEnv(t)
+	target, err := e.bk.CreateTarget(s3Input(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := false
+	job := e.createJob(t, func(in *JobInput) {
+		in.TargetID, in.KeepLocal = &target.ID, &f
+		in.Encrypted, in.Passphrase = true, tgPass
+	})
+	run := e.runJob(t, job.ID)
+	if !run.CanRestore || run.LocalPresent {
+		t.Fatalf("expected a verified remote-only run: %+v", run)
+	}
+	if _, err := e.db.Exec(`CREATE TRIGGER block_run_delete BEFORE DELETE ON backup_runs BEGIN SELECT RAISE(FAIL, 'test interruption'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.bk.DeleteRun(t.Context(), run.ID); err == nil {
+		t.Fatal("expected the final row delete to fail")
+	}
+	row, err := e.bk.run(run.ID)
+	if err != nil || row.CanRestore || !row.CleanupPending || len(e.h.rdel) != 1 {
+		t.Fatalf("interrupted delete: row=%+v err=%v remote deletions=%d", row, err, len(e.h.rdel))
+	}
+	if _, err := e.db.Exec(`DROP TRIGGER block_run_delete`); err != nil {
+		t.Fatal(err)
+	}
+	e.runJob(t, job.ID) // below the retention limit, but the pending cleanup still retries
+	if _, err := e.bk.run(run.ID); err == nil || len(e.h.rdel) != 2 {
+		t.Fatalf("pending delete not retried: err=%v remote deletions=%d", err, len(e.h.rdel))
+	}
+}

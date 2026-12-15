@@ -26,6 +26,8 @@ export type BackupRun = {
 	remote_status: '' | 'running' | 'ok' | 'failed';
 	remote_error: string;
 	local_present: boolean;
+	can_restore: boolean;
+	cleanup_pending: boolean;
 };
 
 export type BackupJob = {
@@ -45,6 +47,9 @@ export type BackupJob = {
 	last_run: BackupRun | null;
 	created_at: string;
 	updated_at: string;
+	rotation_at: string | null;
+	rotation_removed: number;
+	rotation_error: string;
 };
 
 export type TargetType = 's3' | 'sftp';

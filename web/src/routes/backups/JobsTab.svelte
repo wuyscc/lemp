@@ -166,7 +166,7 @@
 		{j.domain}
 		{#if j.databases.length > 0}<span class="block text-xs font-normal text-muted-foreground">+ {j.databases.join(', ')}</span>{/if}
 		{#if j.encrypted}<Chip>Encrypted</Chip>{/if}
-		{#if j.target_name}<Chip>→ {j.target_name}{j.keep_local ? '' : ' only'}</Chip>{/if}
+		<Chip>{j.target_name ? (j.keep_local ? 'Local + ' : '') + j.target_name : 'Local'}</Chip>
 	{/snippet}
 	{#snippet jobScheduleCell(j: BackupJob)}
 		<code class="text-xs">{j.schedule}</code>
@@ -175,6 +175,12 @@
 	{/snippet}
 	{#snippet jobKeepCell(j: BackupJob)}
 		{j.keep_last ? `${j.keep_last} newest` : ''}{j.keep_last && j.keep_days ? ', ' : ''}{j.keep_days ? `${j.keep_days} days` : ''}
+		{#if j.rotation_at}
+			<span class="block text-xs text-muted-foreground">{j.rotation_removed} removed · {stamp(j.rotation_at)}</span>
+		{/if}
+		{#if j.rotation_error}
+			<span class="block text-xs text-destructive">Cleanup incomplete. Retrying after the next backup.</span>
+		{/if}
 	{/snippet}
 	{#snippet jobLastRunCell(j: BackupJob)}
 		{#if j.last_run}
@@ -229,10 +235,11 @@
 			<Field id="job-last" label="Keep newest" error={$errors.keep_last} hint="0 = no count limit">
 				<Input id="job-last" type="number" min="0" max="365" bind:value={$form.keep_last} aria-invalid={$errors.keep_last ? 'true' : undefined} />
 			</Field>
-			<Field id="job-days" label="Keep days" error={$errors.keep_days} hint="0 = no age limit">
+			<Field id="job-days" label="Keep for days" error={$errors.keep_days} hint="0 = no age limit">
 				<Input id="job-days" type="number" min="0" max="3650" bind:value={$form.keep_days} aria-invalid={$errors.keep_days ? 'true' : undefined} />
 			</Field>
 		</div>
+		<p class="text-xs text-muted-foreground">Rotation applies both limits after each backup and preserves the newest recoverable copy.</p>
 		<FieldSet class="gap-2">
 			<FieldLegend variant="label" class="mb-1.5 text-muted-foreground uppercase tracking-[0.14em] data-[variant=label]:text-[10px]">Include databases</FieldLegend>
 			{#each databases as name}
@@ -244,10 +251,10 @@
 				<p class="text-xs text-muted-foreground">No databases registered.</p>
 			{/each}
 		</FieldSet>
-		<Field id="job-target" label="Remote target" error={$errors.target_id} hint={targets.length === 0 ? 'Add a target on the Targets tab to copy archives off this server.' : 'Every successful archive is uploaded after it is created. Requires encryption.'}>
+		<Field id="job-target" label="Destination" error={$errors.target_id} hint={targets.length === 0 ? 'Add a target on the Targets tab to copy archives off this server.' : 'Every successful archive is uploaded after it is created. Requires encryption.'}>
 			<NativeSelect id="job-target" class="w-full" bind:value={$form.target_id} onchange={onTarget} disabled={targets.length === 0 && $form.target_id === null}>
-				<option value={null}>None (local only)</option>
-				{#each targets as t}<option value={t.id}>{t.name}</option>{/each}
+				<option value={null}>Local</option>
+				{#each targets as t}<option value={t.id}>{t.name} ({t.type === 's3' ? 'S3' : 'SFTP'})</option>{/each}
 				{#if editing && editing.target_id !== null && !targets.some((t) => t.id === editing?.target_id)}<option value={editing.target_id}>{editing.target_name}</option>{/if}
 			</NativeSelect>
 		</Field>

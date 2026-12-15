@@ -117,13 +117,18 @@
 	{#snippet runStartedCell(r: BackupRun)}
 		<time datetime={r.started_at}>{stamp(r.started_at)}</time>
 	{/snippet}
-	{#snippet runRemoteCell(r: BackupRun)}
-		{#if r.remote_status}
-			<span class="text-xs {r.remote_status === 'failed' ? 'text-destructive' : ''}">
-				{r.remote_status === 'failed' ? `${REMOTE_LABEL.failed} · ${errorText(r.remote_error, backupRules.error_labels)}` : REMOTE_LABEL[r.remote_status]}
-			</span>
-			<span class="block text-xs text-muted-foreground">{r.target_name}{r.local_present ? '' : ' · remote only'}</span>
-		{:else}<span class="text-xs text-muted-foreground">—</span>{/if}
+	{#snippet runCopiesCell(r: BackupRun)}
+		{#if r.cleanup_pending}
+			<span class="text-xs text-muted-foreground">Cleanup pending</span>
+		{:else}
+			{#if r.status === 'ok' && r.local_present}<span class="block text-xs">Local</span>{/if}
+			{#if r.remote_status}
+				<span class="text-xs {r.remote_status === 'failed' ? 'text-destructive' : ''}">
+					{r.remote_status === 'failed' ? `${REMOTE_LABEL.failed} · ${errorText(r.remote_error, backupRules.error_labels)}` : REMOTE_LABEL[r.remote_status]}
+				</span>
+				<span class="block text-xs text-muted-foreground">{r.target_name}</span>
+			{:else if r.status !== 'ok' || !r.local_present}<span class="text-xs text-muted-foreground">—</span>{/if}
+		{/if}
 	{/snippet}
 	{#snippet runRestoreCell(r: BackupRun)}
 		{#if r.restore_status}
@@ -134,8 +139,8 @@
 	{/snippet}
 	{#snippet runActionsCell(r: BackupRun)}
 		<span class="inline-flex gap-1">
-			{#if r.status === 'ok' && r.archive_id}
-				<Button variant="outline" size="icon-sm" aria-label="Restore {r.domain} backup from {stamp(r.started_at)}" disabled={r.restore_status === 'running'} onclick={() => openRestore(r)}><RotateCcw /></Button>
+			{#if r.can_restore}
+				<Button variant="outline" size="icon-sm" aria-label="Restore {r.domain} backup from {stamp(r.started_at)}" onclick={() => openRestore(r)}><RotateCcw /></Button>
 			{/if}
 			<Button variant="outline" size="icon-sm" aria-label="Delete backup run of {r.domain} from {stamp(r.started_at)}" disabled={r.status === 'running'} onclick={() => (runToDelete = r)}><Trash2 /></Button>
 		</span>
@@ -146,7 +151,7 @@
 		{ id: 'started', header: 'Started', meta: { cellClass: 'text-muted-foreground' }, cell: ({ row }) => renderSnippet(runStartedCell, row.original) },
 		{ id: 'size', header: 'Size', meta: { cellClass: 'tabular-nums' }, accessorFn: (row) => (row.status === 'ok' ? sizeText(row.size) : '—') },
 		{ id: 'duration', header: 'Duration', meta: { cellClass: 'tabular-nums' }, accessorFn: (row) => (row.finished_at ? durationText(row.duration_ms) : '—') },
-		{ id: 'remote', header: 'Remote', cell: ({ row }) => renderSnippet(runRemoteCell, row.original) },
+		{ id: 'copies', header: 'Copies', cell: ({ row }) => renderSnippet(runCopiesCell, row.original) },
 		{ id: 'restore', header: 'Restore', cell: ({ row }) => renderSnippet(runRestoreCell, row.original) },
 		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(runActionsCell, row.original) }
 	]}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"path"
-	"regexp"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -551,12 +550,6 @@ func vhostArgs(st *Site, php string, adopt bool) rpc.VhostArgs {
 	}
 	return a
 }
-
-const monitorPathPattern = `^/[A-Za-z0-9._~%/:@!$&'()*+,;=?-]{0,199}$`
-
-var monitorPathRe = regexp.MustCompile(monitorPathPattern)
-
-func validMonitorPath(p string) bool { return monitorPathRe.MatchString(p) }
 
 // SiteSnippet is one enabled snippet of a site with its resolved variables.
 type SiteSnippet struct {

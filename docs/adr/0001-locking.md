@@ -36,6 +36,10 @@ The CLI holds the install lock across a fresh `meow install`, `meow install --ex
 
 The panel starts the same upgrade as the helper job `packages.upgrade`, recorded as `panel job packages.upgrade <scope>` and single-flight with the other tools jobs. The job runs `meow packages upgrade --yes [--system]` in its own transient unit (`systemd-run --wait --pipe`, unit `meow-pkg-upgrade-<id>`), because the helper's sandbox cannot write where dpkg does and apt must not die with the helper. The CLI takes the install lock itself (rule A) and exits with status 75 when it is busy; the job then fails with `error_code` `busy`, its output naming the holder. A 409 `busy` when starting the job means instead that another tools job is running. When the job stops following (its 3h follow limit or a helper stop) it leaves the unit running and says so; it never stops the unit. `meow packages upgrade` ignores SIGPIPE, so once the helper's end of the output pipe closes its writes fail quietly and it still reloads the services and refreshes the package check; that later output is lost, and the CLI log keeps it. Inside, apt and dnf run with a ctx that a signal does not cancel, so Ctrl-C or SIGHUP reaches them as a signal they handle, never as a SIGKILL. The database is restarted only on EL; Debian's maintainer scripts restart it.
 
+## ClamAV jobs
+
+ClamAV installation holds the Install lock before the ClamAV worker lock. Package installation runs outside the Config lock. Signature updates and scans hold the ClamAV worker lock. Scans take one Site lifecycle lock at a time, after the worker lock. The launcher serializes admission and leaves worker lock acquisition to the new process.
+
 ## Rules
 
 - **A.** A subprocess never takes a lock its parent holds, because the ctx does not cross exec. This applies to `meow isolation account *`, `meow php ext *` and the certbot renew hook.

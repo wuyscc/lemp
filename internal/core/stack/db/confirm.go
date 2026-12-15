@@ -44,8 +44,7 @@ type ConfigChange struct {
 	BeforeRollback func(context.Context)
 }
 
-// configNotTaken is ApplyConfig's "the server did not take it" failure: the
-// previous file is back in place and the server was restarted with it.
+// configNotTaken reports a failed runtime change and any recovery error.
 type configNotTaken struct {
 	Err      error // the restart failure or the probe's error; nil when the probe said no
 	Rollback error // restoring the previous file or restarting with it failed
@@ -56,11 +55,10 @@ func (e *configNotTaken) Error() string {
 	if e.Err != nil {
 		msg += " (" + e.Err.Error() + ")"
 	}
-	msg += "; the previous file was restored"
 	if e.Rollback != nil {
-		msg += ", but restoring it failed: " + e.Rollback.Error()
+		return msg + "; rollback failed: " + e.Rollback.Error()
 	}
-	return msg
+	return msg + "; the previous file was restored"
 }
 
 func (e *configNotTaken) Unwrap() error { return e.Err }
@@ -87,6 +85,17 @@ func RolledBack(err error) (rollback error, ok bool) {
 // RollbackRestartTimeout, so a server that hangs on start cannot hold the
 // lock forever.
 func ApplyConfig(ctx context.Context, c ConfigChange) error {
+	return applyVerifiedConfig(ctx, c, c.Restart, func(recovery context.Context) error {
+		if err := c.Restart(recovery); err != nil {
+			return fmt.Errorf("restart: %w", err)
+		}
+		return nil
+	}, RollbackRestartTimeout)
+}
+
+// applyVerifiedConfig owns file and runtime ordering. Live updates and
+// restarts differ only in how they apply and recover runtime state.
+func applyVerifiedConfig(ctx context.Context, c ConfigChange, apply, recoverRuntime func(context.Context) error, recoveryTimeout time.Duration) error {
 	ctx, release, err := c.Txn.Lock(ctx)
 	if err != nil {
 		return err
@@ -102,7 +111,7 @@ func ApplyConfig(ctx context.Context, c ConfigChange) error {
 		return fmt.Errorf("write %s: %w", c.Path, errors.Join(err, c.Txn.Rollback()))
 	}
 	nt := &configNotTaken{}
-	if nt.Err = c.Restart(ctx); nt.Err == nil {
+	if nt.Err = apply(ctx); nt.Err == nil {
 		var took bool
 		if took, nt.Err = c.Probe(ctx); nt.Err == nil && took {
 			return c.Txn.Commit(ctx, false)
@@ -112,10 +121,8 @@ func ApplyConfig(ctx context.Context, c ConfigChange) error {
 		c.BeforeRollback(ctx)
 	}
 	nt.Rollback = c.Txn.Rollback()
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RollbackRestartTimeout)
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
 	defer cancel()
-	if err := c.Restart(rctx); err != nil {
-		nt.Rollback = errors.Join(nt.Rollback, fmt.Errorf("restart: %w", err))
-	}
+	nt.Rollback = errors.Join(nt.Rollback, recoverRuntime(rctx))
 	return nt
 }

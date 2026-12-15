@@ -1,6 +1,6 @@
 import {
 	Activity, Archive, Clock, CodeXml, Database, FolderOpen, Globe, LayoutDashboard,
-	Network, PackageCheck, ScrollText, Server, Settings, Shield, ShieldCheck, Users, Wrench
+	LockKeyhole, PackageCheck, ScrollText, Server, Settings, Shield, Users, Wrench
 } from '@lucide/svelte';
 import type { Role } from '#lib/api/auth.js';
 import { can } from '#lib/access.js';
@@ -12,13 +12,12 @@ export const navGroups: NavGroup[] = [
 	{ items: [{ href: '/', label: 'Dashboard', icon: LayoutDashboard }] },
 	{ label: 'Hosting', items: [
 		{ href: '/sites', label: 'Sites', icon: Globe },
-		{ href: '/certificates', label: 'Certificates', icon: ShieldCheck },
+		{ href: '/certificates', label: 'Certificates', icon: LockKeyhole },
 		{ href: '/databases', label: 'Databases', icon: Database },
 		{ href: '/files', label: 'Files', icon: FolderOpen }
 	] },
 	{ label: 'Server', items: [
 		{ href: '/php', label: 'PHP', icon: CodeXml },
-		{ href: '/nginx', label: 'Nginx', icon: Network },
 		{ href: '/services', label: 'Services', icon: Server },
 		{ href: '/updates', label: 'Updates', icon: PackageCheck },
 		{ href: '/logs', label: 'Logs', icon: ScrollText },

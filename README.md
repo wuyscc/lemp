@@ -112,6 +112,48 @@ database. In the panel, the PHP site form can create a database and shows the
 generated password after creation. Use **Security → Overview** to manage
 Fail2ban bans. Manual bans use the selected jail's configured duration.
 
+Run `sudo meow security harden` to install or refresh the managed jails. The
+Nginx jails read both the global access log and the JSON access logs of managed
+sites. The probe jail counts repeated requests for sensitive paths, including
+requests redirected to HTTPS. Review active bans and unban addresses in
+**Security → Fail2ban**.
+
+On hosts behind a CDN or reverse proxy, apply client bans at the edge. Keep
+trusted proxy addresses or CIDRs in `ignoreip` for the origin's Nginx jails
+via a Fail2ban `jail.d/*.local` override. Origin firewall bans operate on peer
+addresses, and arbitrary forwarding headers are unsuitable for ban decisions.
+Use the same local override to set `port` for sites served on custom ports.
+
+Use **Settings → Database** for remote access, the slow query log, and binary
+logging. Slow query thresholds and retention can be applied while the database
+is running. Turning binary logging on or off restarts the database. Use
+**Settings → Nginx** to edit site and snippet configurations.
+
+Backup jobs can save locally or send encrypted archives to an S3 or SFTP
+target. Both count and age limits apply after each successful backup. The
+Jobs tab shows when rotation last ran and whether cleanup needs a retry.
+The Runs tab shows which copies are available to restore.
+
+### Host security settings
+
+Use **Settings → SSH** to stage an SSH port or authentication change. For
+firewalls managed elsewhere, allow the new SSH port there before staging.
+Use a second connection to test access. Confirm within five minutes to keep
+the change. An unconfirmed change reverts automatically.
+
+Use **Security → Firewall** to preview a native nftables policy, or run
+`sudo meow security harden --firewall nftables --allow-tcp 8443` when 8443 is
+the direct panel port. Include any other ports that need inbound access.
+Native mode is for hosts where Meow can be the sole host firewall manager.
+Use **Security → Fail2ban** to select proxy mode for web traffic delivered
+through a CDN or reverse proxy and manage client bans at the edge.
+
+Use **Security → ClamAV** to install the scanner, refresh signatures, and
+scan managed sites. The official Talos database is the default. InterServer
+and Linux Malware Detect are optional, unsigned third-party sources. Results
+are report-only. Schedule daily scans when you are ready to use them. Saving an
+existing schedule updates it to record daily job outcomes in the panel.
+
 ### Optional apps and panel setup
 
 Choose optional apps in Custom setup, with `MEOW_EXTRAS`, or later with

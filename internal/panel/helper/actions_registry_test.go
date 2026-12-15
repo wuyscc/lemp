@@ -89,6 +89,13 @@ func TestActionPolicyTable(t *testing.T) {
 		dbRst  = 150 * time.Second             // database restart and rollback restart
 	)
 	want := map[string]policy{
+		// ClamAV has its own lock and must answer status while a job runs.
+		rpc.ActionClamAV:          {false, networkOnly, def},
+		rpc.ActionClamAVConfigure: {false, networkOnly, def},
+		rpc.ActionClamAVInstall:   {false, networkOnly, def},
+		rpc.ActionClamAVScan:      {false, networkOnly, def},
+		rpc.ActionClamAVUpdate:    {false, networkOnly, def},
+
 		// Site-locked: Handle takes the site lifecycle lock, then s.mu.
 		rpc.ActionNginxWriteVhost:    {true, holdsMutex, def},
 		rpc.ActionNginxDeleteVhost:   {true, holdsMutex, def},
@@ -109,6 +116,7 @@ func TestActionPolicyTable(t *testing.T) {
 		// Restarts the database server under the config lock (ApplyNetwork
 		// takes it), like tune's database restart.
 		rpc.ActionDBNetworkSet: {false, holdsMutex, dbRst},
+		rpc.ActionDBLoggingSet: {false, holdsMutex, dbRst},
 
 		// Long-running backups: no s.mu, the backup budget.
 		rpc.ActionBackupRun:     {false, longRunning, backup},

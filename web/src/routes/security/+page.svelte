@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { invalidate } from '$app/navigation';
 	import { Plus } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import PageHeader from '#lib/components/PageHeader.svelte';
@@ -15,34 +16,40 @@
 
 	import Fail2banTab from './Fail2banTab.svelte';
 	import FirewallTab from './FirewallTab.svelte';
+	import NFTablesSettings from './NFTablesSettings.svelte';
+	import ProbePolicy from './ProbePolicy.svelte';
+	import ClamAVSettings from './ClamAVSettings.svelte';
 
 	const loadingLabel: Record<string, string> = {
 		fail2ban: 'Loading fail2ban status',
 		firewall: 'Loading firewall status',
+		clamav: 'Loading ClamAV',
 		tokens: 'Loading API tokens',
 		bans: 'Loading login bans'
 	};
 	let { data } = $props();
 	let createTokenOpen = $state(false);
 	const isAdmin = $derived(can(data.user, 'admin'));
+	const tabs = localTabs(['overview', 'fail2ban', 'firewall', 'audit', 'tokens', 'bans', 'clamav'] as const, {
+		audit: ['q', 'user', 'method', 'status', 'from', 'to', 'page']
+	});
 	const tabList = $derived([
 		{ value: 'overview', label: 'Overview' },
 		{ value: 'fail2ban', label: 'Fail2ban' },
 		{ value: 'firewall', label: 'Firewall' },
+		...(isAdmin || tabs.tab === 'clamav' ? [{ value: 'clamav', label: 'ClamAV' }] : []),
 		{ value: 'audit', label: 'Audit log' },
 		{ value: 'tokens', label: 'API tokens' },
 		...(isAdmin ? [{ value: 'bans', label: 'Login bans' }] : [])
 	]);
-	const tabs = localTabs(['overview', 'fail2ban', 'firewall', 'audit', 'tokens', 'bans'] as const, {
-		audit: ['q', 'user', 'method', 'status', 'from', 'to', 'page']
-	});
+	const invalidateSecurity = () => invalidate('app:security');
 	const security = tabRequest(tabs, 'app:security', () => data.revision,
-		(tab, params) => loadSecurityTab(tab, params));
+		(tab, params) => loadSecurityTab(tab, params, fetch, isAdmin));
 </script>
 
 <svelte:head><title>Security · meow</title></svelte:head>
 
-<PageHeader title="Security" subtitle="Two-factor sign-in, sessions, fail2ban, firewall, API tokens, login bans, and audit history">
+<PageHeader title="Security" subtitle="Two-factor sign-in, sessions, fail2ban, firewall, ClamAV, API tokens, login bans, and audit history">
 	{#if tabs.tab === 'tokens'}
 		<Button onclick={() => (createTokenOpen = true)} class="text-xs"><Plus />Create token</Button>
 	{/if}
@@ -60,9 +67,21 @@
 						<OverviewTab totp={security.totp} sessions={security.sessions} passkeys={security.passkeys} fail2ban={security.fail2ban} firewall={security.firewall} />
 					</div>
 				{:else if security.tab === 'fail2ban'}
-					<Fail2banTab fail2ban={security.fail2ban} />
+					<div class="grid gap-4">
+						{#if security.probes}<ProbePolicy initial={security.probes} editable={isAdmin} refresh={() => invalidateSecurity()} />{/if}
+						<Fail2banTab fail2ban={security.fail2ban} />
+					</div>
 				{:else if security.tab === 'firewall'}
-					<FirewallTab firewall={security.firewall} />
+					<div class="grid gap-4">
+						{#if security.nftables}<NFTablesSettings initial={security.nftables} editable={isAdmin} />{/if}
+						<FirewallTab firewall={security.firewall} />
+					</div>
+				{:else if security.tab === 'clamav'}
+					{#if security.clamav && security.sites}
+						<ClamAVSettings initial={security.clamav} sites={security.sites} />
+					{:else}
+						<p class="text-sm text-muted-foreground">ClamAV settings and scan reports are available to administrators.</p>
+					{/if}
 				{:else if security.tab === 'tokens'}
 					<TokensTab tokens={security.tokens} bind:createOpen={createTokenOpen} />
 				{:else if security.tab === 'bans'}

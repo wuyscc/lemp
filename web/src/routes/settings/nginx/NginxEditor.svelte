@@ -7,7 +7,6 @@
 	import LoadingPlaceholder from '#lib/components/LoadingPlaceholder.svelte';
 	import RetryMessage from '#lib/components/RetryMessage.svelte';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
-	import PageHeader from '#lib/components/PageHeader.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import Kbd from '#lib/components/Kbd.svelte';
 	import { isNginxDirty, isSaveShortcut } from '#lib/nginx-files.js';
@@ -27,9 +26,9 @@
 	} from '#lib/api/nginx.js';
 	import { MAX_NGINX_BYTES, nginxContentSchema } from '#lib/schemas/nginx.js';
 
-	import type { PageData } from './$types';
+	import type { SettingsData } from '../+page.js';
 
-	let { data }: { data: PageData & NonNullable<Awaited<PageData['request']>['value']> } = $props();
+	let { data }: { data: Extract<SettingsData, { tab: 'nginx' }> } = $props();
 
 	const btn = 'text-xs';
 
@@ -188,7 +187,7 @@
 
 <svelte:head><title>Nginx · meow</title></svelte:head>
 
-<PageHeader title="Nginx" subtitle="Edit site and snippet configurations. Test changes before applying them." />
+<p class="mb-4 text-xs text-muted-foreground">Test site and snippet changes before applying them.</p>
 
 <div class="grid items-start gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
 	<FilesPanel {files} currentName={pendingFile ?? current?.name ?? null} dirtyName={dirty && current ? current.name : null} {listError} bind:creating onretry={reload} onopen={open} oncreate={create} />

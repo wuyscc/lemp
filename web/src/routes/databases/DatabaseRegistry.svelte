@@ -5,7 +5,7 @@
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Plus, RefreshCw, Search } from '@lucide/svelte';
+	import { Plus, RefreshCw, Search, Settings } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import RetryMessage from '#lib/components/RetryMessage.svelte';
@@ -17,13 +17,10 @@
 	import { tabRequest } from '#lib/tab-request.svelte.js';
 	import DatabasesTab from './DatabasesTab.svelte';
 	import UsersTab from './UsersTab.svelte';
-	import RemoteAccessCard from './RemoteAccessCard.svelte';
-	import { remoteAccounts } from '#lib/db-remote.js';
-	import type { User } from '#lib/api/auth.js';
 	import { loadDatabaseTab } from './load-tab.js';
 	import type { LayoutData } from './$types';
 
-	let { registry, user }: { registry: LayoutData['registry']; user?: User | null } = $props();
+	let { registry }: { registry: LayoutData['registry'] } = $props();
 	const filterKeys = ['q', 'sort', 'page'];
 	const tabs = localTabs(['databases', 'users'] as const, { databases: filterKeys, users: filterKeys });
 	const params = $derived(tabs.params);
@@ -47,9 +44,6 @@
 		}))
 	}));
 	const engine = $derived(inventory.value?.info.engine);
-	// With an engine, a null remote_access means the panel could not read it: the card says so.
-	const remoteAccess = $derived(inventory.value?.info.remote_access ?? null);
-	const accountsElsewhere = $derived(inventory.value?.live ? remoteAccounts(inventory.value.live.users) : null);
 	const syncing = $derived(!inventory.result);
 	$effect(() => {
 		if (!engine || syncing || !page.url.searchParams.has('add')) return;
@@ -64,6 +58,9 @@
 
 <svelte:head><title>Databases · meow</title></svelte:head>
 <PageHeader title="Databases" subtitle="Databases and users on the local database server">
+	{#if engine}
+		<Button href="/settings?tab=database" variant="outline"><Settings />Server settings</Button>
+	{/if}
 	{#if engine !== ''}
 		<Button variant="outline" disabled={syncing} onclick={list.retry}><RefreshCw />{syncing ? 'Refreshing…' : 'Refresh'}</Button>
 		<Button disabled={!engine || syncing} onclick={openCreate} class="text-xs"><Plus />Add {noun}</Button>
@@ -73,7 +70,6 @@
 {#if engine === ''}
 	<EmptyState level={2} title="No database server installed" description="Install MariaDB or MySQL on this host to create databases and users from the panel." hint="sudo apt install mariadb-server" />
 {:else}
-	{#if engine}<RemoteAccessCard access={remoteAccess} accounts={accountsElsewhere} {user} />{/if}
 	<SegTabs manual tabs={[{ value: 'databases', label: 'Databases' }, { value: 'users', label: 'Users' }]} label="Databases and users" bind:value={() => tabs.tab, pick}>
 		<form role="search" class="mb-4 flex flex-wrap items-end gap-3 border bg-card p-3"
 			onsubmit={(e) => { e.preventDefault(); tabs.update({ q: q.trim() || null }); }}>

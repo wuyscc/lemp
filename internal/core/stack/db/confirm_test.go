@@ -198,7 +198,7 @@ func TestApplyConfigReportsAFailedRollbackRestart(t *testing.T) {
 	if !rolledBack || !errors.Is(rerr, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, rollback = %v", err, rerr)
 	}
-	if !strings.Contains(err.Error(), "but restoring it failed: restart: context deadline exceeded") {
+	if !strings.Contains(err.Error(), "rollback failed: restart: context deadline exceeded") {
 		t.Fatalf("message: %v", err)
 	}
 	if body, _ := e.file(); body != "old\n" {

@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/hostsecurity"
 	"meow/internal/core/packages"
+	"meow/internal/core/stack/db"
 	"meow/internal/panel/auth"
 	"meow/internal/panel/backups"
 	"meow/internal/panel/helper/rpc"
@@ -81,6 +83,8 @@ var apiContracts = map[string]contract{
 	"POST /db-server/adopt":        {adoptReq{}, untyped("a Database or a DBUser")},
 	"GET /db-server/live":          {nil, liveServer{}},
 	"PUT /db-server/remote-access": {remoteAccessReq{}, remoteAccess{}},
+	"GET /db-server/logging":       {nil, db.Logging{}},
+	"PUT /db-server/logging":       {db.LoggingUpdate{}, db.Logging{}},
 	"POST /db-server/sync":         {nil, liveServer{}},
 	"GET /db-users":                {nil, []DBUser{}},
 	"POST /db-users":               {dbUserReq{}, DBUser{}},
@@ -133,6 +137,18 @@ var apiContracts = map[string]contract{
 	"POST /security/fail2ban/ban":    {untyped("inline struct{jail, ip}"), untyped("empty fiber.Map")},
 	"POST /security/fail2ban/unban":  {untyped("inline struct{jail, ip}"), untyped("empty fiber.Map")},
 	"GET /security/firewall":         {nil, untyped("helper result passed through")},
+	"GET /security/ssh":              {nil, hostsecurity.SSHStatus{}},
+	"PUT /security/ssh":              {rpc.SSHArgs{}, hostsecurity.Pending{}},
+	"GET /security/nftables":         {nil, hostsecurity.NFTStatus{}},
+	"PUT /security/nftables":         {rpc.NFTArgs{}, hostsecurity.Pending{}},
+	"POST /security/change/finish":   {rpc.SecurityFinishArgs{}, struct{}{}},
+	"GET /security/probes":           {nil, hostsecurity.Probes{}},
+	"PUT /security/probes":           {hostsecurity.Probes{}, hostsecurity.Probes{}},
+	"GET /security/clamav":           {nil, hostsecurity.ClamAVStatus{}},
+	"PUT /security/clamav":           {hostsecurity.ClamAVConfig{}, hostsecurity.ClamAVStatus{}},
+	"POST /security/clamav/install":  {nil, struct{}{}},
+	"POST /security/clamav/update":   {nil, struct{}{}},
+	"POST /security/clamav/scan":     {rpc.ClamAVScanArgs{}, struct{}{}},
 	"GET /security/sessions":         {nil, []auth.SessionInfo{}},
 	"DELETE /security/sessions/{id}": {nil, untyped("empty fiber.Map")},
 	"GET /security/tokens":           {nil, []auth.APIToken{}},

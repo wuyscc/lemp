@@ -1,3 +1,5 @@
+import { loadSiteOptions, type SiteSelectionPage } from '#lib/site-selection.svelte.js';
+import { getClamAV, getNFT, getProbePolicy, type ClamAVStatus, type NFTStatus, type ProbePolicy } from '#lib/api/host-security.js';
 import { totpStatus } from '#lib/api/auth.js';
 import type { Meta } from '#lib/api/client.js';
 import {
@@ -31,10 +33,14 @@ const none = {
 	passkeys: [] as Passkey[],
 	sessions: [] as SessionInfo[],
 	fail2ban: null as Fail2ban | null,
-	firewall: null as Firewall | null
+	firewall: null as Firewall | null,
+	nftables: null as NFTStatus | null,
+	probes: null as ProbePolicy | null,
+	clamav: null as ClamAVStatus | null,
+	sites: null as SiteSelectionPage | null
 };
 
-export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'firewall' | 'audit' | 'tokens' | 'bans', p: URLSearchParams, fetch = globalThis.fetch) {
+export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'firewall' | 'audit' | 'tokens' | 'bans' | 'clamav', p: URLSearchParams, fetch = globalThis.fetch, isAdmin = false) {
 	if (tab === 'audit') {
 		const qs = new URLSearchParams({ page: p.get('page') ?? '1', per_page: String(PER_PAGE), sort: '-ts' });
 		if (p.get('q')) qs.set('q', p.get('q')!);
@@ -43,10 +49,17 @@ export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'firewall' 
 		return { ...none, tab, audit: audit.data, meta: audit.meta };
 	}
 	if (tab === 'fail2ban') {
-		return { ...none, tab, fail2ban: await getFail2ban(fetch) };
+		const [fail2ban, probes] = await Promise.all([getFail2ban(fetch), orNull(getProbePolicy(fetch))]);
+		return { ...none, tab, fail2ban, probes };
 	}
 	if (tab === 'firewall') {
-		return { ...none, tab, firewall: await getFirewall(fetch) };
+		const [firewall, nftables] = await Promise.all([getFirewall(fetch), orNull(getNFT(fetch))]);
+		return { ...none, tab, firewall, nftables };
+	}
+	if (tab === 'clamav') {
+		if (!isAdmin) return { ...none, tab };
+		const [clamav, sites] = await Promise.all([getClamAV(fetch), loadSiteOptions(fetch)]);
+		return { ...none, tab, clamav, sites };
 	}
 	if (tab === 'tokens') {
 		return { ...none, tab, tokens: await listTokens(fetch) };

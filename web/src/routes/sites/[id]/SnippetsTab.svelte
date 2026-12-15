@@ -124,7 +124,7 @@
 					<Button variant="outline" size="sm" onclick={() => (resetAsk = false)} class={btn}>Cancel</Button>
 				{:else}
 					<Button variant="outline" size="sm" disabled={busy} onclick={() => (resetAsk = true)} class={btn}><RotateCcw />Reset to template</Button>
-					<a href="/nginx" class="text-primary hover:underline">Open in the nginx editor</a>
+					<a href="/settings?tab=nginx" class="text-primary hover:underline">Open in the nginx editor</a>
 				{/if}
 			</div>
 		{/if}

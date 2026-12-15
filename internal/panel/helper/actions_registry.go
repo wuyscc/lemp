@@ -161,6 +161,8 @@ func (s *Server) declare() map[string]actionDecl {
 		// change is rolled back; like tune's database restart it runs under
 		// the configuration lock, which ApplyNetwork takes.
 		rpc.ActionDBNetworkSet: {run: s.dbNetworkSet, site: "changes the database server's host-wide network config, no one site; ApplyNetwork takes the config lock around the write and restart", timeout: dbRestartTimeout},
+		rpc.ActionDBLoggingGet: {run: s.dbLoggingGet, site: readOnly},
+		rpc.ActionDBLoggingSet: {run: s.dbLoggingSet, site: "changes host-wide logging under the configuration lock", timeout: dbRestartTimeout},
 
 		rpc.ActionCertIssue:  {run: s.certIssue, site: takesSiteLock, timeout: acmeTimeout},
 		rpc.ActionCertRenew:  {run: s.certRenew, site: takesSiteLock, timeout: acmeTimeout},
@@ -194,9 +196,21 @@ func (s *Server) declare() map[string]actionDecl {
 		rpc.ActionBackupRemoteDelete: {run: s.backupRemoteDelete, site: backupHost, mutex: networkOnly},
 		rpc.ActionBackupTargetTest:   {run: s.backupTargetTest, site: readOnly, mutex: networkOnly},
 
-		rpc.ActionSecurityFail2ban: {run: s.fail2ban, site: readOnly},
-		rpc.ActionFail2banChange:   {run: s.fail2banChange, site: hostWide},
-		rpc.ActionSecurityFirewall: {run: s.firewall, site: readOnly},
+		rpc.ActionSecurityFail2ban:  {run: s.fail2ban, site: readOnly},
+		rpc.ActionFail2banChange:    {run: s.fail2banChange, site: hostWide},
+		rpc.ActionSecurityFirewall:  {run: s.firewall, site: readOnly},
+		rpc.ActionSecuritySSH:       {run: s.securitySSH, site: readOnly},
+		rpc.ActionSecuritySSHStage:  {run: s.securitySSHStage, site: hostWide},
+		rpc.ActionSecurityNFT:       {run: s.securityNFT, site: readOnly},
+		rpc.ActionSecurityNFTStage:  {run: s.securityNFTStage, site: hostWide},
+		rpc.ActionSecurityFinish:    {run: s.securityFinish, site: hostWide},
+		rpc.ActionSecurityProbes:    {run: s.securityProbes, site: readOnly},
+		rpc.ActionSecurityProbesSet: {run: s.securityProbesSet, site: hostWide},
+		rpc.ActionClamAV:            {run: s.clamAV, site: readOnly, mutex: networkOnly},
+		rpc.ActionClamAVConfigure:   {run: s.clamAVConfigure, site: hostWide, mutex: networkOnly},
+		rpc.ActionClamAVInstall:     {run: s.clamAVInstall, site: startsJob, mutex: networkOnly},
+		rpc.ActionClamAVScan:        {run: s.clamAVScan, site: startsJob, mutex: networkOnly},
+		rpc.ActionClamAVUpdate:      {run: s.clamAVUpdate, site: startsJob, mutex: networkOnly},
 
 		// tools.* keep their own state (toolState) and must answer while a job runs.
 		rpc.ActionToolsRun:    {run: s.toolsRun, site: startsJob, mutex: networkOnly},

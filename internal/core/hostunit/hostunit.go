@@ -33,16 +33,17 @@ func (r Runner) sysRunner() sys.Runner {
 
 // UnitSpec describes a transient systemd service unit to run via systemd-run.
 type UnitSpec struct {
-	Unit           string        // optional --unit=<Unit>
-	ServiceType    string        // optional --service-type=<ServiceType>
-	RuntimeMax     time.Duration // if > 0, sets --property=RuntimeMaxSec=<us>us
-	TimeoutStop    time.Duration // if > 0, sets --property=TimeoutStopSec=<dur>
-	StopOnCancel   bool          // for RunSync: stop Unit via systemctl when ctx is cancelled
-	StopTimeout    time.Duration // timeout for stopping Unit on cancel; defaults to 15s
-	Stdout         io.Writer     // optional streaming stdout writer
-	Stderr         io.Writer     // optional streaming stderr writer
-	Env            []string      // optional --setenv=KEY=VALUE passed to the transient unit
-	Command        []string      // command and arguments to run in the unit
+	Unit         string        // optional --unit=<Unit>
+	ServiceType  string        // optional --service-type=<ServiceType>
+	RuntimeMax   time.Duration // if > 0, sets --property=RuntimeMaxSec=<us>us
+	TimeoutStop  time.Duration // if > 0, sets --property=TimeoutStopSec=<dur>
+	Properties   []string      // additional --property=KEY=VALUE options
+	StopOnCancel bool          // for RunSync: stop Unit via systemctl when ctx is cancelled
+	StopTimeout  time.Duration // timeout for stopping Unit on cancel; defaults to 15s
+	Stdout       io.Writer     // optional streaming stdout writer
+	Stderr       io.Writer     // optional streaming stderr writer
+	Env          []string      // optional --setenv=KEY=VALUE passed to the transient unit
+	Command      []string      // command and arguments to run in the unit
 }
 
 func (s UnitSpec) systemdRunArgs(sync bool) []string {
@@ -63,6 +64,9 @@ func (s UnitSpec) systemdRunArgs(sync bool) []string {
 	}
 	if s.TimeoutStop > 0 {
 		args = append(args, fmt.Sprintf("--property=TimeoutStopSec=%s", s.TimeoutStop))
+	}
+	for _, property := range s.Properties {
+		args = append(args, "--property="+property)
 	}
 	for _, kv := range s.Env {
 		args = append(args, "--setenv="+kv)

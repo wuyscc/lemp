@@ -400,12 +400,16 @@ func (m *Manager) fill(ctx context.Context, opts AddOptions, creation *isolatedC
 		}
 		return errors.Join(err, dropErr)
 	}
-	// fail2ban looks for new log files only when it reloads. The site works
-	// without it, and it may not be running.
+	m.reloadSiteJails(ctx)
+	return nil
+}
+
+// Fail2ban expands log path globs when it reloads. Site lifecycle operations
+// can succeed even when Fail2ban is stopped.
+func (m *Manager) reloadSiteJails(ctx context.Context) {
 	if _, err := os.Stat(sys.NewRoot(m.State.Root).Path(isolation.Fail2banJail)); err == nil {
 		_, _ = m.runner().Run(ctx, sys.Cmd{Name: "fail2ban-client", Args: []string{"reload"}})
 	}
-	return nil
 }
 
 func (m *Manager) reportWrite(path string, edit txn.Step) txn.Step {
@@ -754,6 +758,7 @@ func (m *Manager) retireSite(ctx context.Context, e isolation.Entry, opts Retire
 		return nil, fmt.Errorf("%w\n%s is no longer served, but user %s is not removed yet; run 'meow site remove %s' again.", err, e.Domain, e.User, e.Domain)
 	}
 	if purge {
+		m.reloadSiteJails(ctx)
 		m.ok(fmt.Sprintf("Removed %s and %s", e.Domain, paths.Base))
 		return notices, nil
 	}

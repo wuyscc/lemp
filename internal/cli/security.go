@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/fail2ban"
+	"meow/internal/core/hostsecurity"
+	"meow/internal/core/sys"
 )
 
 func newSecurityCmd(h Host) *cobra.Command {
@@ -16,7 +21,9 @@ func newSecurityCmd(h Host) *cobra.Command {
 	}
 	root.PersistentFlags().Bool("dry-run", false, "preview changes without modifying the system")
 
-	root.AddCommand(&cobra.Command{
+	var firewall string
+	var ports []int
+	harden := &cobra.Command{
 		Use:   "harden",
 		Short: "turn on the firewall and fail2ban for SSH and nginx",
 		Long: `Turn on the firewall with SSH, HTTP and HTTPS allowed, and set up fail2ban
@@ -27,15 +34,89 @@ Run it with sudo; use --dry-run to see the changes first.`,
 		Args: cobra.NoArgs,
 		RunE: cliRun(h, func(e *cliEnv, _ []string) error {
 			e.ui.Title("Hardening security")
+			switch firewall {
+			case "nftables":
+				manager := hostsecurity.Manager{Root: e.root, Runner: e.runner}
+				if e.ui.DrySkip(fmt.Sprintf("stage native nftables with SSH, HTTP, HTTPS and extra TCP ports %v", ports)) {
+					return nil
+				}
+				if pending, err := manager.Pending(); err != nil {
+					return err
+				} else if pending != nil {
+					return fmt.Errorf("finish the pending %s change first", pending.Kind)
+				}
+				if info, err := manager.NFT(e.ctx); err != nil {
+					return err
+				} else if info.Blocked {
+					return errors.New("another firewall manages input traffic")
+				}
+				if err := e.stack.PrepareNativeFirewall(e.ctx, false); err != nil {
+					return err
+				}
+				pending, err := manager.StageNFT(e.ctx, ports)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(e.out, "Firewall trial active until %s. Test a new SSH connection and panel access before confirming.\n", pending.Deadline.Format(time.RFC3339))
+				fmt.Fprintf(e.out, "Confirm: sudo meow security confirm %s\nCancel: sudo meow security cancel %s\n", pending.ID, pending.ID)
+				return nil
+			case "auto":
+				if len(ports) != 0 {
+					return errors.New("--allow-tcp requires --firewall nftables")
+				}
+			default:
+				return errors.New("--firewall must be auto or nftables")
+			}
 			if err := e.stack.HardenSecurity(e.ctx, e.ui.DryRun()); err != nil {
 				return err
 			}
 			e.ui.OK("Security hardening complete")
 			return nil
 		}),
+	}
+	harden.Flags().StringVar(&firewall, "firewall", "auto", "auto or native nftables (staged for confirmation)")
+	harden.Flags().IntSliceVar(&ports, "allow-tcp", nil, "additional TCP ports for the native firewall")
+	root.AddCommand(harden, newFail2banCmd(h))
+	for _, name := range []string{"confirm", "cancel", "recover"} {
+		root.AddCommand(&cobra.Command{
+			Use: name + " CHANGE_ID", Short: "complete or roll back a staged host security change",
+			Hidden: name == "recover", Args: cobra.ExactArgs(1),
+			RunE: runHostSecurity(h, func(m hostsecurity.Manager, cmd *cobra.Command, args []string) error {
+				boot := name == "recover" && args[0] == "boot"
+				if !boot && !hostSecurityID.MatchString(args[0]) {
+					return errors.New("invalid security change ID")
+				}
+				if name == "recover" && !boot {
+					return m.Recover(cmdCtx(cmd), args[0])
+				}
+				return m.Finish(cmdCtx(cmd), args[0], name == "confirm", boot)
+			}),
+		})
+	}
+	root.AddCommand(&cobra.Command{Use: "nft-load", Short: "load the confirmed native nftables policy", Hidden: true, Args: cobra.NoArgs,
+		RunE: runHostSecurity(h, func(m hostsecurity.Manager, cmd *cobra.Command, _ []string) error {
+			return m.LoadNft(cmdCtx(cmd))
+		}),
 	})
-	root.AddCommand(newFail2banCmd(h))
+	root.AddCommand(newClamAVCommands(h)...)
+
 	return root
+}
+
+var hostSecurityID = regexp.MustCompile(`^[0-9a-f]{24}$`)
+
+// Recovery must work before the services and installer state are available.
+func runHostSecurity(h Host, run func(hostsecurity.Manager, *cobra.Command, []string) error) func(*cobra.Command, []string) error {
+	h = h.withDefaults()
+	return func(cmd *cobra.Command, args []string) error {
+		if h.Geteuid() != 0 {
+			return errors.New("run as root")
+		}
+		if dry, _ := cmd.Flags().GetBool("dry-run"); dry {
+			return nil
+		}
+		return run(hostsecurity.Manager{Root: sys.NewRoot(h.Root).String(), Runner: h.Runner}, cmd, args)
+	}
 }
 
 func newFail2banCmd(h Host) *cobra.Command {

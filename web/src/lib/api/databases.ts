@@ -108,3 +108,21 @@ export const resetDbUserPassword = (
 export const updateDbUserGrants = (id: number, grants: unknown[], f: typeof fetch = fetch) =>
 	api<void>('PUT', `db-users/${id}/grants`, { grants }, f);
 export const deleteDbUser = (id: number, f: typeof fetch = fetch) => api<void>('DELETE', `db-users/${id}`, undefined, f);
+
+export type DBLogging = {
+	slow_enabled: boolean | null;
+	slow_seconds: number | null;
+	binlog_enabled: boolean | null;
+	binlog_expiration_seconds: number | null;
+	binlog_auto_purge: boolean | null;
+};
+
+export type DBLoggingUpdate = {
+	slow_enabled?: boolean;
+	slow_seconds?: number;
+	binlog_enabled?: boolean;
+	binlog_days?: number;
+};
+
+export const getDbLogging = (f: typeof fetch = fetch) => api<DBLogging>('GET', 'db-server/logging', undefined, f);
+export const setDbLogging = (update: DBLoggingUpdate) => api<DBLogging>('PUT', 'db-server/logging', update);

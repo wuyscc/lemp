@@ -428,3 +428,11 @@ func (c *Client) ToolsRun(ctx context.Context, args ToolRunArgs) (ToolRunResult,
 func (c *Client) ToolsStatus(ctx context.Context, args ToolStatusArgs) (ToolStatusResult, error) {
 	return callResult[ToolStatusResult](ctx, c, ActionToolsStatus, args)
 }
+
+func (c *Client) DBLogging(ctx context.Context) (db.Logging, error) {
+	return callResult[db.Logging](ctx, c, ActionDBLoggingGet, struct{}{})
+}
+
+func (c *Client) SetDBLogging(ctx context.Context, update db.LoggingUpdate) (db.Logging, error) {
+	return callResult[db.Logging](ctx, c, ActionDBLoggingSet, update)
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -96,6 +97,9 @@ func TestHardenSecurityDebian(t *testing.T) {
 		"[nginx-http-auth]",
 		"[nginx-botsearch]",
 		"[meow-nginx-bad-request]",
+		"[meow-nginx-probe]",
+		"/meow/*/logs/nginx/access.log",
+		"bantime.increment = true",
 		"filter = meow-nginx-bad-request",
 		"logpath = /var/log/nginx/access.log",
 		"enabled = true",
@@ -295,7 +299,7 @@ func TestHardenSecurityDryRun(t *testing.T) {
 }
 
 func TestFail2banBadReqFilterMatchesScannerLogs(t *testing.T) {
-	filter := renderFail2banBadReqFilter()
+	filter := renderFail2banBadReqFilter() + renderFail2banProbeFilter()
 	var patterns []*regexp.Regexp
 	for _, line := range strings.Split(filter, "\n") {
 		line = strings.TrimSpace(line)
@@ -321,6 +325,9 @@ func TestFail2banBadReqFilterMatchesScannerLogs(t *testing.T) {
 	}
 
 	shouldBan := []string{
+		`{"time":"2026-12-14T13:53:09+00:00","host":"example.org","remote_addr":"192.0.2.8","x_forwarded_for":"198.51.100.2","method":"GET","uri":"/.env?x=y","status":301,"bytes":0}`,
+		`{"time":"2026-12-14T13:53:09+00:00","host":"","remote_addr":"192.0.2.8","x_forwarded_for":"","method":"","uri":"","status":400,"bytes":0}`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /boaform/admin/login.asp HTTP/1.1" 301 162 "-" "-" "-"`,
 		`77.91.71.32 - - [14/Dec/2026:10:13:24 +0700] "\x16\x03\x01\x00\xF2\x01\x00\x00\xEE\x03\x03T\xC5\x902\xE8ci0" 400 150 "-" "-" "-"`,
 		`77.91.71.32 - - [14/Dec/2026:10:13:24 +0700] "GET /admin/ HTTP/1.1" 444 0 "-" "Mozilla/5.0" "-"`,
 		`77.91.71.32 - - [14/Dec/2026:10:13:24 +0700] "GET /?src=connect HTTP/1.1" 444 0 "-" "Mozilla/5.0" "-"`,
@@ -334,6 +341,8 @@ func TestFail2banBadReqFilterMatchesScannerLogs(t *testing.T) {
 	}
 
 	shouldAllow := []string{
+		`{"time":"2026-12-14T13:53:09+00:00","host":"example.org","remote_addr":"192.0.2.8","x_forwarded_for":"","method":"POST","uri":"/graphql","status":301,"bytes":0}`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /.gitignore HTTP/1.1" 404 162 "-" "-" "-"`,
 		`203.0.113.10 - - [14/Dec/2026:10:13:24 +0700] "GET / HTTP/1.1" 200 1234 "-" "Mozilla/5.0" "-"`,
 		`203.0.113.10 - - [14/Dec/2026:10:13:24 +0700] "GET /favicon.ico HTTP/1.1" 404 150 "-" "Mozilla/5.0" "-"`,
 		`203.0.113.10 - - [14/Dec/2026:10:13:24 +0700] "GET /.well-known/acme-challenge/abc HTTP/1.1" 200 87 "-" "Let's Encrypt" "-"`,
@@ -341,6 +350,99 @@ func TestFail2banBadReqFilterMatchesScannerLogs(t *testing.T) {
 	for _, line := range shouldAllow {
 		if matches(line) {
 			t.Errorf("expected bad-request filter NOT to match: %s", line)
+		}
+	}
+}
+
+func probeLogFixtures() (matches, misses []string) {
+	return []string{
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /.aws/credentials HTTP/1.1" 404 162 "-" "-" "-"`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "HEAD /.env.production?check=1 HTTP/2.0" 308 162 "-" "-" "-"`,
+		`2001:db8::8 - - [14/Dec/2026:13:53:10 +0000] "GET /.git/config HTTP/1.1" 403 162 "-" "-" "-"`,
+		`{"time":"2026-12-14T13:53:09+00:00","host":"example.org","remote_addr":"2001:db8::9","x_forwarded_for":"198.51.100.42","method":"GET","uri":"/.ssh/","status":403,"bytes":0}`,
+		`{"time":"2026-12-14T13:53:10+00:00","host":"example.org","remote_addr":"192.0.2.8","x_forwarded_for":"","method":"GET","uri":"/.vscode/sftp.json?check=1","status":404,"bytes":0}`,
+	}, []string{
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET / HTTP/1.1" 308 162 "-" "scanner" "-"`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /.well-known/acme-challenge/a HTTP/1.1" 404 162 "-" "-" "-"`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /.awsome HTTP/1.1" 404 162 "-" "-" "-"`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /status?next=/.env HTTP/1.1" 403 162 "-" "-" "-"`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /public/.git/config HTTP/1.1" 404 162 "-" "-" "-"`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "OPTIONS /.env HTTP/1.1" 403 162 "-" "-" "-"`,
+		`{"time":"2026-12-14T13:53:09+00:00","host":"example.org","remote_addr":"192.0.2.8","x_forwarded_for":"198.51.100.42","method":"GET","uri":"/.env","status":200,"bytes":50}`,
+		`{"time":"2026-12-14T13:53:10+00:00","host":"example.org","remote_addr":"192.0.2.8","x_forwarded_for":"","method":"GET","uri":"/.vscode/sftp.json/other","status":404,"bytes":0}`,
+	}
+}
+
+func TestFail2banProbeFilterMatchesOnlyCuratedRequests(t *testing.T) {
+	lines := strings.Split(renderFail2banProbeFilter(), "\n")
+	var patterns []*regexp.Regexp
+	for _, line := range lines {
+		re, ok := strings.CutPrefix(strings.TrimSpace(line), "failregex = ")
+		if !ok {
+			re = strings.TrimSpace(line)
+			if !strings.HasPrefix(re, "^") {
+				continue
+			}
+		}
+		patterns = append(patterns, regexp.MustCompile(strings.ReplaceAll(re, "<HOST>", `[0-9A-Fa-f:.]+`)))
+	}
+	if len(patterns) != 2 {
+		t.Fatalf("want one pattern per log format, got %d", len(patterns))
+	}
+	match := func(line string) bool {
+		for _, re := range patterns {
+			if re.MatchString(line) {
+				return true
+			}
+		}
+		return false
+	}
+	positives, negatives := probeLogFixtures()
+	for _, line := range positives {
+		if !match(line) {
+			t.Errorf("probe filter missed %s", line)
+		}
+	}
+	for _, line := range negatives {
+		if match(line) {
+			t.Errorf("probe filter matched %s", line)
+		}
+	}
+}
+
+func TestRealFail2banProbeFilter(t *testing.T) {
+	if os.Getenv("MEOW_REAL_FAIL2BAN") != "1" {
+		t.Skip("set MEOW_REAL_FAIL2BAN=1 with fail2ban-regex installed")
+	}
+	binary, err := exec.LookPath("fail2ban-regex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	positive, negative := probeLogFixtures()
+	logPath, filterPath := filepath.Join(dir, "access.log"), filepath.Join(dir, "probe.conf")
+	for path, content := range map[string]string{
+		logPath:    strings.Join(append(positive, negative...), "\n") + "\n",
+		filterPath: renderFail2banProbeFilter(),
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), binary, "--usedns=no", "--print-all-matched", "--print-no-missed", logPath, filterPath)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("fail2ban-regex: %v\n%s", err, out)
+	}
+	for _, line := range positive {
+		if !strings.Contains(string(out), "|  "+line) {
+			t.Errorf("expected a match for %s\n%s", line, out)
+		}
+	}
+	for _, line := range negative {
+		if strings.Contains(string(out), "|  "+line) {
+			t.Errorf("unexpected match for %s\n%s", line, out)
 		}
 	}
 }

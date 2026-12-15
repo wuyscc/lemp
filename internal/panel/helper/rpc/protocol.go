@@ -92,6 +92,8 @@ const (
 	// restarts the server.
 	ActionDBNetworkGet = "db.network_get"
 	ActionDBNetworkSet = "db.network_set"
+	ActionDBLoggingGet = "db.logging_get"
+	ActionDBLoggingSet = "db.logging_set"
 
 	ActionCertIssue  = "cert.issue"
 	ActionCertRenew  = "cert.renew"
@@ -124,9 +126,21 @@ const (
 	ActionBackupRemoteDelete = "backup.remote_delete"
 	ActionBackupTargetTest   = "backup.target_test"
 
-	ActionSecurityFail2ban = "security.fail2ban"
-	ActionFail2banChange   = "security.fail2ban.change"
-	ActionSecurityFirewall = "security.firewall"
+	ActionSecurityFail2ban  = "security.fail2ban"
+	ActionFail2banChange    = "security.fail2ban.change"
+	ActionSecurityFirewall  = "security.firewall"
+	ActionSecuritySSH       = "security.ssh"
+	ActionSecuritySSHStage  = "security.ssh.stage"
+	ActionSecurityNFT       = "security.nft"
+	ActionSecurityNFTStage  = "security.nft.stage"
+	ActionSecurityFinish    = "security.finish"
+	ActionSecurityProbes    = "security.probes"
+	ActionSecurityProbesSet = "security.probes.set"
+	ActionClamAV            = "security.clamav"
+	ActionClamAVConfigure   = "security.clamav.configure"
+	ActionClamAVInstall     = "security.clamav.install"
+	ActionClamAVScan        = "security.clamav.scan"
+	ActionClamAVUpdate      = "security.clamav.update"
 )
 
 // Error codes returned in Response.Error.Code.

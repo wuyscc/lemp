@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { invalidateAll } from '$app/navigation';
-	import { Save } from '@lucide/svelte';
+	import { Globe, Mail, Save } from '@lucide/svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
+	import Combobox from '#lib/components/Combobox.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import { toast } from '#lib/toast.js';
 	import { getTimezone, setACMEEmail, setTimezone, type ACMEEmail, type Timezone } from '#lib/api/system.js';
@@ -20,7 +20,6 @@
 
 	// svelte-ignore state_referenced_locally
 	let zone = $state(timezone.zone);
-	let filter = $state('');
 	let busy = $state(false);
 	let error = $state('');
 
@@ -33,9 +32,11 @@
 
 	const emailChanged = $derived(emailInput.trim() !== savedEmail);
 
-	const shown = $derived(
-		timezone.zones.filter((z) => z === zone || z.toLowerCase().includes(filter.trim().toLowerCase()))
-	);
+	const zones = $derived(timezone.zones.map((value) => ({
+		value,
+		label: value,
+		filterValue: value.replaceAll('_', ' ') + ' ' + value
+	})));
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
@@ -91,45 +92,77 @@
 	}
 </script>
 
-<div class="grid max-w-2xl gap-5">
-<div class="border bg-card p-4">
-	<form onsubmit={save} novalidate class="grid gap-4">
-		<h2 class="text-sm font-semibold">Timezone</h2>
-		<p class="text-xs text-muted-foreground">
-			Sets the server clock's zone. Log timestamps, cron schedules and backups follow it. Nginx restarts a few seconds after saving so its logs pick it up; PHP sites keep their own <code>date.timezone</code>.
+{#if !canEdit}
+	<p class="mb-4 text-sm text-muted-foreground">Only admins can change server settings.</p>
+{/if}
+
+<div class="grid max-w-5xl gap-4 lg:grid-cols-2">
+	<form onsubmit={save} novalidate class="flex min-w-0 flex-col gap-5 border bg-card p-5">
+		<header class="grid gap-2">
+			<h2 class="flex items-center gap-2 text-sm font-semibold">
+				<Globe class="size-4 text-primary" aria-hidden="true" /> Server timezone
+			</h2>
+			<p class="text-xs leading-relaxed text-muted-foreground">
+				Sets the local time for logs, cron jobs and backups.
+			</p>
+		</header>
+		<Field id="tz" label="Timezone" hint={zone !== timezone.zone ? 'Current: ' + timezone.zone : undefined}>
+			<Combobox
+				id="tz"
+				value={zone}
+				displayLabel={zone}
+				items={zones}
+				placeholder="Search by city or region…"
+				emptyText="No matching timezones."
+				disabled={!canEdit || busy}
+				describedby={zone !== timezone.zone ? 'tz-hint' : undefined}
+				onSelect={(value) => { zone = value; error = ''; }}
+			/>
+		</Field>
+		<p class="text-xs leading-relaxed text-muted-foreground">
+			Nginx restarts a few seconds after saving. PHP sites keep their own <code>date.timezone</code>.
 		</p>
-		<Field id="tz-filter" label="Search zones">
-			<Input id="tz-filter" bind:value={filter} placeholder="e.g. Berlin" autocomplete="off" spellcheck="false" disabled={!canEdit} />
-		</Field>
-		<Field id="tz" label="Timezone" hint="Current: {timezone.zone}">
-			<NativeSelect id="tz" class="w-full" bind:value={zone} disabled={!canEdit} aria-describedby="tz-hint">
-				{#each shown as z (z)}<option value={z}>{z}</option>{/each}
-			</NativeSelect>
-		</Field>
 		{#if error}<Alert.Root variant="destructive">{error}</Alert.Root>{/if}
 		{#if canEdit}
-			<div><Button type="submit" disabled={busy || zone === timezone.zone} class="text-xs"><Save />{busy ? 'Saving…' : 'Save'}</Button></div>
-		{:else}
-			<p class="text-xs text-muted-foreground">Only admins can change server settings.</p>
+			<footer class="mt-auto flex justify-end border-t pt-4">
+				<Button type="submit" disabled={busy || zone === timezone.zone} class="text-xs">
+					<Save />{busy ? 'Saving…' : 'Save timezone'}
+				</Button>
+			</footer>
 		{/if}
 	</form>
-</div>
 
-<div class="border bg-card p-4">
-	<form onsubmit={saveEmail} novalidate class="grid gap-4">
-		<h2 class="text-sm font-semibold">Let’s Encrypt contact email</h2>
-		<p class="text-xs text-muted-foreground">
-			Default email pre-filled when issuing Let’s Encrypt certificates in the panel and shared with <code>meow ssl</code>. Leave blank to clear.
-		</p>
+	<form onsubmit={saveEmail} novalidate class="flex min-w-0 flex-col gap-5 border bg-card p-5">
+		<header class="grid gap-2">
+			<h2 class="flex items-center gap-2 text-sm font-semibold">
+				<Mail class="size-4 text-primary" aria-hidden="true" /> Let’s Encrypt
+			</h2>
+			<p class="text-xs leading-relaxed text-muted-foreground">
+				Sets the default contact for new certificates.
+			</p>
+		</header>
 		<Field id="acme-email" label="Contact email" error={emailError}>
-			<Input id="acme-email" type="email" bind:value={emailInput} placeholder="you@example.com" autocomplete="email" spellcheck="false" disabled={!canEdit} aria-invalid={!!emailError} aria-describedby={emailError ? 'acme-email-err' : undefined} />
+			<Input
+				id="acme-email"
+				type="email"
+				bind:value={emailInput}
+				placeholder="you@example.com"
+				autocomplete="email"
+				spellcheck="false"
+				disabled={!canEdit || emailBusy}
+				aria-invalid={!!emailError}
+				aria-describedby={emailError ? 'acme-email-err' : undefined}
+			/>
 		</Field>
-		{#if emailError}<Alert.Root variant="destructive">{emailError}</Alert.Root>{/if}
+		<p class="text-xs leading-relaxed text-muted-foreground">
+			The panel and <code>meow ssl</code> share this address. Clear the field and save to remove the default.
+		</p>
 		{#if canEdit}
-			<div><Button type="submit" disabled={emailBusy || !emailChanged} class="text-xs"><Save />{emailBusy ? 'Saving…' : 'Save'}</Button></div>
-		{:else}
-			<p class="text-xs text-muted-foreground">Only admins can change server settings.</p>
+			<footer class="mt-auto flex justify-end border-t pt-4">
+				<Button type="submit" disabled={emailBusy || !emailChanged} class="text-xs">
+					<Save />{emailBusy ? 'Saving…' : 'Save email'}
+				</Button>
+			</footer>
 		{/if}
 	</form>
-</div>
 </div>

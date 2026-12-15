@@ -1,0 +1,512 @@
+package hostsecurity
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type SSHSettings struct {
+	Port        int    `json:"port"`
+	Password    bool   `json:"password"`
+	Interactive bool   `json:"interactive"`
+	RootLogin   string `json:"root_login"`
+	MaxTries    int    `json:"max_tries"`
+	Grace       int    `json:"grace"`
+}
+
+type SSHStatus struct {
+	SSHSettings
+	Installed  bool     `json:"installed"`
+	Available  bool     `json:"available"`
+	Ports      []int    `json:"ports"`
+	PublicKey  bool     `json:"public_key"`
+	Service    string   `json:"service"`
+	Socket     bool     `json:"socket"`
+	Editable   bool     `json:"editable"`
+	Pending    *Pending `json:"pending"`
+	LastChange *Outcome `json:"last_change"`
+}
+
+func parseSSH(out string) SSHStatus {
+	var st SSHStatus
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		switch f[0] {
+		case "port":
+			if port, err := strconv.Atoi(f[1]); err == nil {
+				st.Ports = append(st.Ports, port)
+			}
+		case "passwordauthentication":
+			st.Password = f[1] == "yes"
+		case "kbdinteractiveauthentication":
+			st.Interactive = f[1] == "yes"
+		case "pubkeyauthentication":
+			st.PublicKey = f[1] == "yes"
+		case "permitrootlogin":
+			st.RootLogin = f[1]
+			if f[1] == "without-password" {
+				st.RootLogin = "prohibit-password"
+			}
+		case "maxauthtries":
+			st.MaxTries, _ = strconv.Atoi(f[1])
+		case "logingracetime":
+			st.Grace, _ = strconv.Atoi(f[1])
+		}
+	}
+	if len(st.Ports) > 0 {
+		st.Port = st.Ports[0]
+	}
+	return st
+}
+
+func (m Manager) sshConfig(ctx context.Context) (SSHStatus, error) {
+	out, err := m.run(ctx, "sshd", "-T")
+	return parseSSH(out), err
+}
+
+func (m Manager) SSH(ctx context.Context) (SSHStatus, error) {
+	st, err := m.sshConfig(ctx)
+	if err != nil {
+		_, fileErr := os.Stat(m.path("/etc/ssh/sshd_config"))
+		return SSHStatus{Installed: fileErr == nil}, nil
+	}
+	st.Installed, st.Available = true, true
+	for _, unit := range []string{"ssh.socket", "sshd.socket", "ssh.service", "sshd.service"} {
+		if m.active(ctx, unit) {
+			st.Service = unit
+			st.Socket = strings.HasSuffix(unit, ".socket")
+			break
+		}
+	}
+	// Compare the global view with the host's source directives. Match blocks
+	// can materially change authentication and are left to their owner.
+	st.LastChange = m.lastChange("ssh")
+	st.Editable = st.Service != "" && len(st.Ports) == 1 && m.simpleSSHConfig(false) == nil
+	pending, err := m.Pending()
+	if pending != nil && pending.Kind == "ssh" {
+		st.Pending = pending
+	}
+	return st, err
+}
+
+func (m Manager) simpleSSHConfig(changePort bool) error {
+	files, err := filepath.Glob(m.path("/etc/ssh/sshd_config.d/*.conf"))
+	if err != nil {
+		return err
+	}
+	files = append([]string{m.path("/etc/ssh/sshd_config")}, files...)
+	cryptoIncluded, includeFound := false, false
+	for i := 0; i < len(files); i++ {
+		path := files[i]
+		if path == m.path(sshFile) {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for line := range strings.SplitSeq(string(data), "\n") {
+			f := strings.Fields(strings.SplitN(line, "#", 2)[0])
+			if len(f) < 2 {
+				continue
+			}
+			switch strings.ToLower(f[0]) {
+			case "match":
+				return errors.New("host-specific SSH Match blocks require manual management")
+			case "authenticationmethods":
+				if len(f) != 2 || f[1] != "any" {
+					return errors.New("custom SSH authentication flows require manual management")
+				}
+			case "include":
+				if !cryptoIncluded && m.Family == "rhel" && len(f) == 2 && f[1] == "/etc/crypto-policies/back-ends/opensshserver.config" {
+					files = append(files, m.path(f[1]))
+					cryptoIncluded = true
+					continue
+				}
+				if i != 0 || len(f) != 2 || (f[1] != "/etc/ssh/sshd_config.d/*.conf" && f[1] != "sshd_config.d/*.conf") {
+					return errors.New("custom SSH includes require manual management")
+				}
+				includeFound = true
+			case "port", "listenaddress":
+				if changePort {
+					return errors.New("move custom Port or ListenAddress directives out of the SSH configuration before changing ports in Meow")
+				}
+			}
+		}
+	}
+	if !includeFound {
+		return errors.New("the SSH configuration does not include sshd_config.d drop-ins")
+	}
+	return nil
+}
+
+func yesno(v bool) string {
+	if v {
+		return "yes"
+	}
+	return "no"
+}
+
+func sshConfig(u SSHSettings, ports []int) string {
+	var b strings.Builder
+	b.WriteString(managed)
+	for _, p := range ports {
+		fmt.Fprintf(&b, "Port %d\n", p)
+	}
+	fmt.Fprintf(&b, "PasswordAuthentication %s\nKbdInteractiveAuthentication %s\nPermitRootLogin %s\nMaxAuthTries %d\nLoginGraceTime %d\n",
+		yesno(u.Password), yesno(u.Interactive), u.RootLogin, u.MaxTries, u.Grace)
+	return b.String()
+}
+
+func socketConfig(ports []int) string {
+	var b strings.Builder
+	b.WriteString(managed + "[Socket]\nListenStream=\n")
+	for _, p := range ports {
+		fmt.Fprintf(&b, "ListenStream=%d\n", p)
+	}
+	return b.String()
+}
+
+func sshPortJail(ports []int) string {
+	text := managed + "[sshd]\nport = "
+	for i, p := range ports {
+		if i > 0 {
+			text += ","
+		}
+		text += strconv.Itoa(p)
+	}
+	return text + "\n"
+}
+
+func (m Manager) reloadSSH(ctx context.Context, st *staged) error {
+	if _, err := m.run(ctx, "sshd", "-t"); err != nil {
+		return err
+	}
+	if st.Socket {
+		if len(st.Ports) == 1 {
+			service := strings.TrimSuffix(st.Unit, ".socket") + ".service"
+			if m.active(ctx, service) {
+				_, err := m.run(ctx, "systemctl", "reload", service)
+				return err
+			}
+			return nil
+		}
+		if _, err := m.run(ctx, "systemctl", "daemon-reload"); err != nil {
+			return err
+		}
+		// Ubuntu's non-accepting socket hands listeners to ssh.service.
+		// Stop the service's listener before re-opening the socket. The
+		// shipped service uses KillMode=process, preserving sessions.
+		service := strings.TrimSuffix(st.Unit, ".socket") + ".service"
+		if m.active(ctx, service) {
+			out, err := m.run(ctx, "systemctl", "show", "-p", "KillMode", "--value", service)
+			if err != nil || strings.TrimSpace(out) != "process" {
+				return errors.New("the SSH socket service cannot safely preserve existing sessions")
+			}
+			if _, err := m.run(ctx, "systemctl", "stop", service); err != nil {
+				return err
+			}
+		}
+		_, err := m.run(ctx, "systemctl", "restart", st.Unit)
+		return err
+	}
+	_, err := m.run(ctx, "systemctl", "reload", st.Unit)
+	return err
+}
+
+func (m Manager) customSocket(ctx context.Context, unit string) bool {
+	paths, err := m.run(ctx, "systemctl", "show", "-p", "DropInPaths", "--value", unit)
+	if err != nil {
+		return true
+	}
+	for _, path := range strings.Fields(paths) {
+		if path != sshSocketFile && (strings.HasPrefix(path, "/etc/") || strings.HasPrefix(path, "/run/systemd/system/")) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m Manager) verifySSHPorts(ctx context.Context, ports []int, unit string) error {
+	return m.waitSSHPorts(ctx, ports, nil, unit)
+}
+
+func (m Manager) waitSSHPorts(ctx context.Context, ports, retired []int, unit string) error {
+	checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	for {
+		err := m.inspectSSHPorts(checkCtx, ports, unit)
+		if err == nil {
+			err = m.inspectRetiredSSHPorts(checkCtx, retired)
+			if err == nil {
+				return nil
+			}
+		}
+		select {
+		case <-checkCtx.Done():
+			return err
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+
+func (m Manager) inspectSSHPorts(ctx context.Context, ports []int, unit string) error {
+	listen := ""
+	if strings.HasSuffix(unit, ".socket") {
+		var err error
+		listen, err = m.run(ctx, "systemctl", "show", "-p", "Listen", "--value", unit)
+		if err != nil || !m.active(ctx, unit) {
+			return errors.New("SSH socket listeners could not be read")
+		}
+	}
+	for _, port := range ports {
+		suffix := ":" + strconv.Itoa(port)
+		out, err := m.run(ctx, "ss", "-H", "-lntp", "sport", "=", suffix)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(out, "\"sshd") {
+			continue
+		}
+		if listen != "" && strings.Contains(out, "\"systemd\"") {
+			found := slices.ContainsFunc(strings.Fields(listen), func(address string) bool {
+				return strings.HasSuffix(address, suffix)
+			})
+			if found {
+				continue
+			}
+		}
+		return fmt.Errorf("SSH listener on port %d could not be verified", port)
+	}
+	return nil
+}
+
+func (m Manager) inspectRetiredSSHPorts(ctx context.Context, retired []int) error {
+	for _, port := range retired {
+		out, err := m.run(ctx, "ss", "-H", "-lntp", "sport", "=", ":"+strconv.Itoa(port))
+		if err != nil {
+			return err
+		}
+		if strings.Contains(out, "\"sshd") || strings.Contains(out, "\"systemd\"") {
+			return fmt.Errorf("the old SSH listener on port %d is still running", port)
+		}
+	}
+	return nil
+}
+
+func (m Manager) StageSSH(ctx context.Context, u SSHSettings) (*Pending, error) {
+	if u.Port < 1 || u.Port > 65535 || u.MaxTries < 1 || u.MaxTries > 20 || u.Grace < 5 || u.Grace > 600 ||
+		!slices.Contains([]string{"no", "prohibit-password", "yes", "forced-commands-only"}, u.RootLogin) {
+		return nil, errors.New("invalid SSH settings")
+	}
+	ctx, unlock, err := m.lock(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	current, err := m.SSH(ctx)
+	if err != nil || !current.Editable {
+		return nil, errors.Join(err, errors.New("the SSH service requires manual management"))
+	}
+	if u.RootLogin != "no" && u.RootLogin != "prohibit-password" && u.RootLogin != current.RootLogin {
+		return nil, errors.New("choose disabled or keys only for remote root login")
+	}
+	if !u.Password && !u.Interactive && !current.PublicKey {
+		return nil, errors.New("no enabled authentication method would remain")
+	}
+	if u == current.SSHSettings {
+		return nil, errors.New("no SSH settings changed")
+	}
+	portChange := u.Port != current.Port
+	if err := m.simpleSSHConfig(portChange); err != nil {
+		return nil, err
+	}
+	ports := []int{u.Port}
+	if portChange {
+		bound, err := m.run(ctx, "ss", "-H", "-lnt", "sport", "=", ":"+strconv.Itoa(u.Port))
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(bound) != "" {
+			return nil, fmt.Errorf("TCP port %d already has a listener", u.Port)
+		}
+		ports = []int{current.Port, u.Port}
+	}
+	st := &staged{Pending: Pending{Kind: "ssh", Ports: ports}, Unit: current.Service, Socket: current.Socket}
+	var stagePorts, finalPorts []int
+	before, err := m.owned(sshFile)
+	if err != nil {
+		return nil, err
+	}
+	if portChange || strings.Contains(before, "\nPort ") {
+		stagePorts, finalPorts = ports, []int{u.Port}
+	}
+	stage := map[string]string{sshFile: sshConfig(u, stagePorts)}
+	st.Final = map[string]string{sshFile: sshConfig(u, finalPorts)}
+	if portChange {
+		// The native firewall can carry both listeners in the same transaction.
+		if nft, err := m.owned(nftFile); err != nil {
+			return nil, err
+		} else if nft != "" {
+			additional, err := nftExtra(nft)
+			if err != nil {
+				return nil, err
+			}
+			stage[nftFile] = renderNft(ports, additional)
+			st.Final[nftFile] = renderNft([]int{u.Port}, additional)
+		}
+		if m.active(ctx, "fail2ban.service") {
+			stage[sshJailFile], st.Final[sshJailFile] = sshPortJail(ports), sshPortJail([]int{u.Port})
+		}
+		if st.Socket {
+			if st.Unit != "ssh.socket" || m.customSocket(ctx, st.Unit) {
+				return nil, errors.New("this SSH socket layout requires manual port management")
+			}
+			stage[sshSocketFile], st.Final[sshSocketFile] = socketConfig(ports), socketConfig([]int{u.Port})
+		}
+		if m.Family == "rhel" {
+			st.Label, err = m.sshLabelNeeded(ctx, u.Port)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return m.stageTrial(ctx, st, func(ctx context.Context) error {
+		return m.applySSHStage(ctx, st, stage, u)
+	})
+}
+
+func (m Manager) commitSSH(ctx context.Context, st *staged) error {
+	if err := m.files(st.Final); err != nil {
+		return err
+	}
+	if err := m.reloadSSH(ctx, st); err != nil {
+		return err
+	}
+	last := len(st.Ports) - 1
+	if err := m.waitSSHPorts(ctx, st.Ports[last:], st.Ports[:last], st.Unit); err != nil {
+		return err
+	}
+	if nft, ok := st.Final[nftFile]; ok {
+		if err := m.loadNft(ctx, nft); err != nil {
+			return err
+		}
+	}
+	return m.reloadJails(ctx)
+}
+
+func (m Manager) recoverSSH(ctx context.Context, st *staged, boot bool) error {
+	var err error
+	if st.Label != 0 {
+		err = m.removeSSHLabel(ctx, st.Label)
+	}
+	if boot {
+		return err
+	}
+	if nft, ok := st.Previous[nftFile]; ok {
+		err = errors.Join(err, m.restoreNft(ctx, nft))
+	}
+	if reloadErr := m.reloadSSH(ctx, st); reloadErr != nil {
+		err = errors.Join(err, reloadErr)
+	} else {
+		err = errors.Join(err, m.waitSSHPorts(ctx, st.Ports[:1], st.Ports[1:], st.Unit))
+	}
+	return errors.Join(err, m.reloadJails(ctx))
+}
+
+func (m Manager) applySSHStage(ctx context.Context, st *staged, stage map[string]string, wanted SSHSettings) error {
+	if st.Label != 0 {
+		if _, err := m.run(ctx, "semanage", "port", "-a", "-t", "ssh_port_t", "-p", "tcp", strconv.Itoa(st.Label)); err != nil {
+			return err
+		}
+	}
+	// Keep the persisted firewall at its confirmed value during the trial.
+	nft := stage[nftFile]
+	delete(stage, nftFile)
+	if nft != "" {
+		if err := m.loadNft(ctx, nft); err != nil {
+			return err
+		}
+	}
+	if err := m.files(stage); err != nil {
+		return err
+	}
+	effective, err := m.sshConfig(ctx)
+	effective.Port = wanted.Port
+	if err != nil || wanted != effective.SSHSettings || !slices.Equal(st.Ports, effective.Ports) {
+		return errors.Join(err, errors.New("the SSH configuration did not take the requested values"))
+	}
+	if err := m.reloadSSH(ctx, st); err != nil {
+		return err
+	}
+	return errors.Join(m.verifySSHPorts(ctx, st.Ports, st.Unit), m.reloadJails(ctx))
+}
+
+func (m Manager) sshLabelNeeded(ctx context.Context, port int) (int, error) {
+	mode, err := m.run(ctx, "getenforce")
+	if err != nil || strings.TrimSpace(mode) == "Disabled" {
+		return 0, err
+	}
+	out, err := m.run(ctx, "semanage", "port", "-l")
+	if err != nil {
+		return 0, err
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || f[1] != "tcp" {
+			continue
+		}
+		for _, item := range f[2:] {
+			s := strings.Trim(item, ",")
+			lo, hi, interval := strings.Cut(s, "-")
+			a, _ := strconv.Atoi(lo)
+			b, _ := strconv.Atoi(hi)
+			if a != port && !(interval && a <= port && port <= b) {
+				continue
+			}
+			if f[0] == "ssh_port_t" {
+				return 0, nil
+			}
+			if !interval || (f[0] != "unreserved_port_t" && f[0] != "reserved_port_t" && f[0] != "ephemeral_port_t") {
+				return 0, fmt.Errorf("TCP port %d has a pre-existing SELinux assignment", port)
+			}
+		}
+	}
+	return port, nil
+}
+
+func (m Manager) removeSSHLabel(ctx context.Context, port int) error {
+	out, err := m.run(ctx, "semanage", "port", "-l", "-C")
+	if err != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 3 && f[0] == "ssh_port_t" && f[1] == "tcp" && slices.Contains(strings.Split(strings.Join(f[2:], ""), ","), strconv.Itoa(port)) {
+			_, err = m.run(ctx, "semanage", "port", "-d", "-p", "tcp", strconv.Itoa(port))
+			return err
+		}
+	}
+	return nil
+}
+
+func (m Manager) reloadJails(ctx context.Context) error {
+	if !m.active(ctx, "fail2ban.service") {
+		return nil
+	}
+	if _, err := m.run(ctx, "fail2ban-client", "-t"); err != nil {
+		return err
+	}
+	_, err := m.run(ctx, "fail2ban-client", "reload")
+	return err
+}

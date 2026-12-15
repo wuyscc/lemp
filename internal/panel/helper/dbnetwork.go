@@ -127,6 +127,20 @@ func (s *Server) dbFirewallHint(ctx context.Context, port int) (rpc.DBFirewallHi
 // (MariaDB ships it; meow install's tuning adds it for MySQL).
 var elInclude = regexp.MustCompile(`(?m)^[ \t]*!includedir[ \t]+/etc/my\.cnf\.d/?[ \t]*$`)
 
+// checkDBConfigInclude checks the RHEL include used by Meow's database files.
+func (s *Server) checkDBConfigInclude() error {
+	if strings.HasPrefix(s.cfg.DBNetworkFile, "/etc/my.cnf.d/") {
+		b, err := os.ReadFile(filepath.Join(s.cfg.Root, "/etc/my.cnf"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return errf(rpc.CodeIO, "reading /etc/my.cnf: "+err.Error())
+		}
+		if err == nil && !elInclude.Match(b) {
+			return errf(rpc.CodeExecFailed, "/etc/my.cnf does not include /etc/my.cnf.d; run 'sudo meow tune' first")
+		}
+	}
+	return nil
+}
+
 func (s *Server) dbNetworkSet(ctx context.Context, raw json.RawMessage) (any, error) {
 	a, err := decodeArgs[rpc.DBNetworkArgs](raw)
 	if err != nil {
@@ -145,14 +159,8 @@ func (s *Server) dbNetworkSet(ctx context.Context, raw json.RawMessage) (any, er
 	} else if setting == db.NetworkCustom {
 		return nil, errf(rpc.CodeDBNetworkEdited, s.cfg.DBNetworkFile+" was edited by hand; the panel leaves it alone")
 	}
-	if strings.HasPrefix(s.cfg.DBNetworkFile, "/etc/my.cnf.d/") {
-		b, err := os.ReadFile(filepath.Join(s.cfg.Root, "/etc/my.cnf"))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, errf(rpc.CodeIO, "reading /etc/my.cnf: "+err.Error())
-		}
-		if err == nil && !elInclude.Match(b) {
-			return nil, errf(rpc.CodeExecFailed, "/etc/my.cnf does not include /etc/my.cnf.d; run 'sudo meow tune' first")
-		}
+	if err := s.checkDBConfigInclude(); err != nil {
+		return nil, err
 	}
 	service := s.cfg.DB.Service
 	err = s.dbServer().ApplyNetwork(ctx, db.NetworkChange{

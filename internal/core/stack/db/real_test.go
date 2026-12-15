@@ -508,3 +508,37 @@ func TestRealSiteDatabaseProvisioning(t *testing.T) {
 		t.Fatal("retry did not recover the same credentials")
 	}
 }
+
+func TestRealDatabaseLogging(t *testing.T) {
+	s := realDB(t)
+	ctx := context.Background()
+	before, err := s.Logging(ctx)
+	if err != nil || before.SlowEnabled == nil || before.SlowSeconds == nil ||
+		before.BinlogEnabled == nil || before.BinlogExpiration == nil {
+		t.Fatalf("logging capabilities: %+v, %v", before, err)
+	}
+	e := newConfirmEnv(t)
+	update := LoggingUpdate{
+		SlowEnabled: new(!*before.SlowEnabled),
+		SlowSeconds: new(float64(1.25)),
+		BinlogDays:  new(int64(17)),
+	}
+	got, err := s.ApplyLogging(ctx, e.loggingChange(ok), update)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.restarts) != 0 || *got.SlowEnabled != *update.SlowEnabled ||
+		*got.SlowSeconds != *update.SlowSeconds || *got.BinlogExpiration != 17*86400 {
+		t.Fatalf("live update: %+v (restarts: %v)", got, e.restarts)
+	}
+	file, _ := e.file()
+	if path := os.Getenv("MEOW_REAL_LOGGING_FIXTURE"); path != "" {
+		if err := os.WriteFile(path, []byte(file), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !strings.Contains(file, "binlog_expire_logs_seconds=1468800") || strings.Contains(file, "log_bin\n") {
+		t.Fatalf("unexpected persisted settings: %s", file)
+	}
+}

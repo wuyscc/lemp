@@ -8,12 +8,15 @@ import (
 	"strconv"
 	"strings"
 
+	"meow/internal/core/hostsecurity"
+	"meow/internal/core/isolation"
 	"meow/internal/core/sys"
 )
 
 const (
 	fail2banJailRel         = "etc/fail2ban/jail.d/99-meow.conf"
 	fail2banBadReqFilterRel = "etc/fail2ban/filter.d/meow-nginx-bad-request.conf"
+	fail2banProbeFilterRel  = "etc/fail2ban/filter.d/meow-nginx-probe.conf"
 )
 
 // DetectSSHPort detects the configured SSH port via `sshd -T` or
@@ -60,14 +63,26 @@ func (s *Stack) HardenSecurity(ctx context.Context, dry bool) error {
 
 	isDry := dry || s.opts.DryRun || (s.opts.UI != nil && s.opts.UI.DryRun())
 
+	host := hostsecurity.Manager{Root: s.opts.Root, Runner: s.opts.Runner}
+	if pending, err := host.Pending(); err != nil {
+		return err
+	} else if pending != nil {
+		return fmt.Errorf("finish the pending security change first")
+	}
+	native, err := host.ManagesNFT()
+	if err != nil {
+		return err
+	}
 	s.step("Hardening firewall")
 	sshPort := DetectSSHPort(s.opts.Root, ctx, s.opts.Runner)
-	if err := d.FirewallHarden(ctx, sshPort); err != nil {
-		return err
+	if !native {
+		if err := d.FirewallHarden(ctx, sshPort); err != nil {
+			return err
+		}
 	}
 
 	s.step(fail2banPhaseName)
-	if err := s.configureFail2ban(ctx, sshPort, isDry, true); err != nil {
+	if err := s.configureFail2ban(ctx, sshPort, isDry, !native); err != nil {
 		return err
 	}
 
@@ -79,6 +94,15 @@ func (s *Stack) HardenSecurity(ctx context.Context, dry bool) error {
 		}
 	}
 	return s.restrictDBNetwork(ctx, isDry)
+}
+
+// PrepareNativeFirewall installs the dependencies without enabling the distro
+// firewall or applying a native host ruleset.
+func (s *Stack) PrepareNativeFirewall(ctx context.Context, dry bool) error {
+	if _, err := s.EnsureDistro(); err != nil {
+		return err
+	}
+	return s.configureFail2ban(ctx, DetectSSHPort(s.opts.Root, ctx, s.opts.Runner), dry, false)
 }
 
 func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firewallActive bool) error {
@@ -103,6 +127,7 @@ func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firew
 	root := sys.NewRoot(s.opts.Root)
 	files := []configFile{
 		{path: root.Path(fail2banBadReqFilterRel), data: []byte(renderFail2banBadReqFilter())},
+		{path: root.Path(fail2banProbeFilterRel), data: []byte(renderFail2banProbeFilter())},
 		{path: root.Path(fail2banJailRel), data: []byte(renderFail2banJail(banaction, backend, sshPort))},
 	}
 	if err := s.writeAndVerifyConfigs(ctx, files, isDry, sys.Cmd{Name: "fail2ban-client", Args: []string{"-t"}}); err != nil {
@@ -183,11 +208,33 @@ func (s *Stack) writeAndVerifyConfigs(ctx context.Context, files []configFile, i
 	return nil
 }
 
+// Read the ban address from Nginx's remote_addr field. Forwarding headers
+// and user-agent values in the log cannot supply the ban address.
+const fail2banJSONString = `(?:[^"\\]|\\.)*`
+const fail2banJSONPrefix = `^\{"time":"[^"]*","host":"` + fail2banJSONString +
+	`","remote_addr":"<HOST>","x_forwarded_for":"` + fail2banJSONString + `","method":"`
+
 func renderFail2banBadReqFilter() string {
 	return `# Managed by meow
 [Definition]
-failregex = ^<HOST> - \S+ \[.*?\] "(?:\\x[0-9A-Fa-f]{2}.*|[^"]*)" (?:400|444) \d+
-            ^<HOST> - \S+ \[.*?\] "(?:GET|POST|HEAD) /\.(?:env|git|hg|svn|DS_Store|htaccess)[^"]*" (?:403|404|444) \d+
+failregex = ^<HOST> - \S+ \[.*?\] "[^"]*" (?:400|444) \d+
+            ` + fail2banJSONPrefix + fail2banJSONString + `","uri":"` + fail2banJSONString + `","status":(?:400|444),
+ignoreregex =
+`
+}
+
+func renderFail2banProbeFilter() string {
+	// Match the request method, root-relative path and response status in
+	// both log formats. Keep file names exact and directory prefixes bounded.
+	const file = `/(?:\.(?:env(?:\.[A-Za-z0-9_.-]+)?|DS_Store|htaccess|htpasswd)|\.vscode/sftp\.json)`
+	const directory = `/(?:\.(?:git|hg|svn|aws|ssh)|boaform|vendor/phpunit/phpunit)(?:/[^"? ]*)?`
+	const probe = `(?:` + file + `|` + directory + `)(?:\?[^" ]*)?`
+	const method = `(?:GET|POST|HEAD)`
+	const status = `(?:30[1278]|403|404|444)`
+	return `# Managed by meow
+[Definition]
+failregex = ^<HOST> - \S+ \[[^\]]*\] "` + method + ` ` + probe + ` HTTP/[0-9.]+" ` + status + ` \d+
+            ` + fail2banJSONPrefix + method + `","uri":"` + probe + `","status":` + status + `,
 ignoreregex =
 `
 }
@@ -207,14 +254,19 @@ func renderFail2banJail(banaction, backend string, sshPort int) string {
 	b.WriteString("enabled = true\n\n")
 	b.WriteString("[nginx-botsearch]\nbackend = auto\n")
 	b.WriteString("enabled = true\n\n")
-	b.WriteString("[meow-nginx-bad-request]\n")
-	b.WriteString("enabled = true\n")
-	b.WriteString("backend = auto\n")
-	b.WriteString("filter = meow-nginx-bad-request\n")
-	b.WriteString("port = http,https\n")
-	b.WriteString("logpath = /var/log/nginx/access.log\n")
-	b.WriteString("maxretry = 5\n")
-	b.WriteString("findtime = 10m\n")
-	b.WriteString("bantime = 1h\n")
+	for _, jail := range []struct {
+		name     string
+		maxRetry int
+		banTime  string
+	}{
+		{"meow-nginx-bad-request", 5, "1h"},
+		{"meow-nginx-probe", 3, "24h"},
+	} {
+		fmt.Fprintf(&b, "[%s]\nenabled = true\nbackend = auto\nfilter = %s\n", jail.name, jail.name)
+		b.WriteString("port = http,https\nusedns = no\n")
+		fmt.Fprintf(&b, "logpath = /var/log/nginx/access.log\n          %s/*/logs/nginx/access.log\n", isolation.Home(""))
+		fmt.Fprintf(&b, "maxretry = %d\nfindtime = 10m\nbantime = %s\n", jail.maxRetry, jail.banTime)
+		b.WriteString("bantime.increment = true\nbantime.maxtime = 7d\n\n")
+	}
 	return b.String()
 }

@@ -1514,6 +1514,711 @@
     }
    }
   },
+  "/security/ssh": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Read effective SSH settings and pending trial",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/SSHStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Stage SSH changes for five minutes (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/SecurityPending"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SSHSettings"
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
+  "/security/nftables": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Read native nftables state",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/NFTablesStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Stage a native nftables input policy (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/SecurityPending"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NFTablesSettings"
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
+  "/security/change/finish": {
+   "post": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Confirm or cancel a staged SSH or nftables change (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SecurityDecision"
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
+  "/security/probes": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Read the passive probe protection policy",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ProbePolicy"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Configure passive probe protection (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ProbePolicy"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProbePolicy"
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
+  "/security/clamav": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Read antivirus settings, signatures and reports (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ClamAVStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ]
+   },
+   "put": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Update the ClamAV schedule and signature sources (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ClamAVStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClamAVSettings"
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
+  "/security/clamav/install": {
+   "post": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Queue installation of ClamAV packages (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
+  "/security/clamav/update": {
+   "post": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Queue an update of ClamAV signature databases (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
+  "/security/clamav/scan": {
+   "post": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Queue a report-only scan for one or all sites (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {}
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ClamAVScan"
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
   "/security/tokens": {
    "get": {
     "tags": [
@@ -4895,6 +5600,197 @@
      },
      "500": {
       "description": "The panel could not save the registry entry."
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/db-server/logging": {
+   "get": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Read effective database logging settings",
+    "responses": {
+     "200": {
+      "description": "Effective settings",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "slow_enabled": {
+               "type": [
+                "boolean",
+                "null"
+               ]
+              },
+              "slow_seconds": {
+               "type": [
+                "number",
+                "null"
+               ]
+              },
+              "binlog_enabled": {
+               "type": [
+                "boolean",
+                "null"
+               ]
+              },
+              "binlog_expiration_seconds": {
+               "type": [
+                "integer",
+                "null"
+               ]
+              },
+              "binlog_auto_purge": {
+               "type": [
+                "boolean",
+                "null"
+               ]
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "databases"
+    ],
+    "summary": "Update database logging settings (admin, session only)",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "minProperties": 1,
+        "additionalProperties": false,
+        "properties": {
+         "slow_enabled": {
+          "type": "boolean"
+         },
+         "slow_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3600
+         },
+         "binlog_enabled": {
+          "type": "boolean"
+         },
+         "binlog_days": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 99
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Effective settings",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "type": "object",
+             "properties": {
+              "slow_enabled": {
+               "type": [
+                "boolean",
+                "null"
+               ]
+              },
+              "slow_seconds": {
+               "type": [
+                "number",
+                "null"
+               ]
+              },
+              "binlog_enabled": {
+               "type": [
+                "boolean",
+                "null"
+               ]
+              },
+              "binlog_expiration_seconds": {
+               "type": [
+                "integer",
+                "null"
+               ]
+              },
+              "binlog_auto_purge": {
+               "type": [
+                "boolean",
+                "null"
+               ]
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
      },
      "502": {
       "$ref": "#/components/responses/BadGateway"
@@ -10128,6 +11024,394 @@
      }
     }
    },
+   "SSHSettings": {
+    "type": "object",
+    "properties": {
+     "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+     },
+     "password": {
+      "type": "boolean"
+     },
+     "interactive": {
+      "type": "boolean"
+     },
+     "root_login": {
+      "type": "string"
+     },
+     "max_tries": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20
+     },
+     "grace": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 600
+     }
+    },
+    "required": [
+     "port",
+     "password",
+     "interactive",
+     "root_login",
+     "max_tries",
+     "grace"
+    ]
+   },
+   "SSHStatus": {
+    "type": "object",
+    "properties": {
+     "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+     },
+     "password": {
+      "type": "boolean"
+     },
+     "interactive": {
+      "type": "boolean"
+     },
+     "root_login": {
+      "type": "string"
+     },
+     "max_tries": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20
+     },
+     "grace": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 600
+     },
+     "installed": {
+      "type": "boolean"
+     },
+     "available": {
+      "type": "boolean"
+     },
+     "ports": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 65535
+      }
+     },
+     "public_key": {
+      "type": "boolean"
+     },
+     "service": {
+      "type": "string"
+     },
+     "socket": {
+      "type": "boolean"
+     },
+     "editable": {
+      "type": "boolean"
+     },
+     "pending": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/SecurityPending"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "last_change": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/HostSecurityChangeOutcome"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "SecurityPending": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "ssh",
+       "nftables"
+      ]
+     },
+     "deadline": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "ports": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 65535
+      }
+     }
+    }
+   },
+   "SecurityDecision": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{24}$"
+     },
+     "decision": {
+      "type": "string",
+      "enum": [
+       "confirm",
+       "cancel"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "decision"
+    ]
+   },
+   "NFTablesSettings": {
+    "type": "object",
+    "properties": {
+     "ports": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 65535
+      },
+      "maxItems": 32
+     }
+    }
+   },
+   "NFTablesStatus": {
+    "type": "object",
+    "properties": {
+     "installed": {
+      "type": "boolean"
+     },
+     "managed": {
+      "type": "boolean"
+     },
+     "blocked": {
+      "type": "boolean"
+     },
+     "ports": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 65535
+      }
+     },
+     "ssh_ports": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 65535
+      }
+     },
+     "pending": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/SecurityPending"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "last_change": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/HostSecurityChangeOutcome"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    }
+   },
+   "ProbePolicy": {
+    "type": "object",
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "direct",
+       "proxy"
+      ]
+     },
+     "trusted_proxies": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 128
+     }
+    },
+    "required": [
+     "mode"
+    ]
+   },
+   "ClamAVSettings": {
+    "type": "object",
+    "properties": {
+     "daily": {
+      "type": "boolean"
+     },
+     "hour": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 23
+     },
+     "minute": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 59
+     },
+     "interserver": {
+      "type": "boolean"
+     },
+     "lmd": {
+      "type": "boolean"
+     }
+    }
+   },
+   "ClamAVFeed": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "enabled": {
+      "type": "boolean"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "status": {
+      "type": "string"
+     },
+     "error": {
+      "type": "string"
+     },
+     "checked_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "signed": {
+      "type": "boolean"
+     }
+    }
+   },
+   "ClamAVReport": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "status": {
+      "type": "string"
+     },
+     "findings": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "error": {
+      "type": "string"
+     }
+    }
+   },
+   "ClamAVJob": {
+    "type": "object",
+    "required": ["kind", "state"],
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": ["install", "update", "scan", "daily"]
+     },
+     "state": {
+      "type": "string",
+      "enum": ["running", "completed", "failed", "interrupted"]
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "ClamAVStatus": {
+    "type": "object",
+    "properties": {
+     "installed": {
+      "type": "boolean"
+     },
+     "version": {
+      "type": "string"
+     },
+     "config": {
+      "$ref": "#/components/schemas/ClamAVSettings"
+     },
+     "feeds": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ClamAVFeed"
+      }
+     },
+     "reports": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ClamAVReport"
+      }
+     },
+     "jobs": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ClamAVJob"
+      }
+     },
+     "scan_running": {
+      "type": "boolean"
+     },
+     "update_running": {
+      "type": "boolean"
+     },
+     "install_running": {
+      "type": "boolean"
+     }
+    }
+   },
+   "ClamAVScan": {
+    "type": "object",
+    "properties": {
+     "domain": {
+      "type": "string"
+     }
+    }
+   },
    "Firewall": {
     "type": "object",
     "properties": {
@@ -13586,6 +14870,22 @@
         "description": "A rule names the server's port or the mysql service"
        }
       }
+     }
+    }
+   },
+   "HostSecurityChangeOutcome": {
+    "type": "object",
+    "properties": {
+     "state": {
+      "type": "string",
+      "enum": [
+       "applied",
+       "reverted"
+      ]
+     },
+     "at": {
+      "type": "string",
+      "format": "date-time"
      }
     }
    }

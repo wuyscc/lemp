@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 
-	"meow/internal/core/hostlock"
 	"meow/internal/core/hostsecurity"
 	"meow/internal/panel/helper/rpc"
 )
@@ -18,25 +17,6 @@ func (s *Server) hostSecurity() hostsecurity.Manager {
 		family = "rhel"
 	}
 	return hostsecurity.Manager{Root: s.cfg.Root, Runner: s.cfg.Runner, Family: family}
-}
-
-func securityChangeResult[T any](result T, err error) (T, error) {
-	if err == nil {
-		return result, nil
-	}
-	var he *hostsecurity.Error
-	if errors.As(err, &he) {
-		switch he.Kind {
-		case hostsecurity.KindValidation:
-			return result, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: he.Field, Message: he.Error()}
-		case hostsecurity.KindConflict:
-			return result, errf(rpc.CodeConflict, he.Error())
-		}
-	}
-	if errors.Is(err, hostlock.ErrBusy) {
-		return result, errf(rpc.CodeBusy, err.Error())
-	}
-	return result, errf(rpc.CodeExecFailed, err.Error())
 }
 
 func (s *Server) securitySSH(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -54,7 +34,7 @@ func (s *Server) securitySSHStage(ctx context.Context, raw json.RawMessage) (any
 	if args.Password == nil || args.Interactive == nil {
 		return nil, errf(rpc.CodeInvalidArgs, "both SSH password and keyboard-interactive settings are required")
 	}
-	return securityChangeResult(s.hostSecurity().StageSSH(ctx, hostsecurity.SSHSettings{
+	return coreErrResult(s.hostSecurity().StageSSH(ctx, hostsecurity.SSHSettings{
 		Port: args.Port, Password: *args.Password, Interactive: *args.Interactive,
 		RootLogin: args.RootLogin, MaxTries: args.MaxTries, Grace: args.Grace,
 	}))
@@ -72,7 +52,7 @@ func (s *Server) securityNFTStage(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
-	return securityChangeResult(s.hostSecurity().StageNFT(ctx, args.Ports))
+	return coreErrResult(s.hostSecurity().StageNFT(ctx, args.Ports))
 }
 
 func (s *Server) securityFinish(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -83,7 +63,7 @@ func (s *Server) securityFinish(ctx context.Context, raw json.RawMessage) (any, 
 	if _, err := hex.DecodeString(args.ID); err != nil || len(args.ID) != 24 || (args.Decision != "confirm" && args.Decision != "cancel") {
 		return nil, errf(rpc.CodeInvalidArgs, "an operation ID and confirm or cancel are required")
 	}
-	return securityChangeResult(struct{}{}, s.hostSecurity().Finish(ctx, args.ID, args.Decision == "confirm", false))
+	return coreErrResult(struct{}{}, s.hostSecurity().Finish(ctx, args.ID, args.Decision == "confirm", false))
 }
 
 func (s *Server) securityProbes(_ context.Context, raw json.RawMessage) (any, error) {
@@ -99,7 +79,7 @@ func (s *Server) securityProbesSet(ctx context.Context, raw json.RawMessage) (an
 		return nil, err
 	}
 	host := s.hostSecurity()
-	if _, err := securityChangeResult(struct{}{}, host.SetProbes(ctx, args)); err != nil {
+	if _, err := coreErrResult(struct{}{}, host.SetProbes(ctx, args)); err != nil {
 		return nil, err
 	}
 	return host.Probes()
@@ -119,7 +99,7 @@ func (s *Server) clamAVConfigure(ctx context.Context, raw json.RawMessage) (any,
 	}
 	host := s.hostSecurity()
 	if err := host.ConfigureClamAV(ctx, args); err != nil {
-		return securityChangeResult(struct{}{}, err)
+		return coreErrResult(struct{}{}, err)
 	}
 	return s.hostSecurity().ClamAV(ctx)
 }
@@ -129,7 +109,7 @@ func (s *Server) clamAVInstall(ctx context.Context, raw json.RawMessage) (any, e
 		return nil, err
 	}
 	id, err := s.hostSecurity().StartClamAVInstall(ctx)
-	return securityChangeResult(rpc.ToolRunResult{Job: id}, err)
+	return coreErrResult(rpc.ToolRunResult{Job: id}, err)
 }
 
 func (s *Server) clamAVScan(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -141,7 +121,7 @@ func (s *Server) clamAVScan(ctx context.Context, raw json.RawMessage) (any, erro
 		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
 	id, err := s.hostSecurity().StartClamAVScan(ctx, args.Domain)
-	return securityChangeResult(rpc.ToolRunResult{Job: id}, err)
+	return coreErrResult(rpc.ToolRunResult{Job: id}, err)
 }
 
 func (s *Server) clamAVUpdate(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -149,7 +129,7 @@ func (s *Server) clamAVUpdate(ctx context.Context, raw json.RawMessage) (any, er
 		return nil, err
 	}
 	id, err := s.hostSecurity().StartClamAVUpdate(ctx)
-	return securityChangeResult(rpc.ToolRunResult{Job: id}, err)
+	return coreErrResult(rpc.ToolRunResult{Job: id}, err)
 }
 
 func (s *Server) clamAVJob(ctx context.Context, raw json.RawMessage) (any, error) {

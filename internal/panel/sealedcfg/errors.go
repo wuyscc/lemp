@@ -2,71 +2,46 @@
 // helpers for panel services (such as backups and monitoring).
 package sealedcfg
 
-import "errors"
+import "meow/internal/core/errs"
 
 // ErrorKind classifies domain errors without HTTP status codes.
-type ErrorKind int
+type ErrorKind = errs.ErrorKind
 
 const (
-	KindNotFound ErrorKind = iota + 1
-	KindConflict
-	KindValidation
-	KindUnavailable
-	KindBadGateway
+	KindNotFound    = errs.KindNotFound
+	KindConflict    = errs.KindConflict
+	KindValidation  = errs.KindValidation
+	KindUnavailable = errs.KindUnavailable
+	KindBadGateway  = errs.KindBadGateway
 )
 
 // FieldError describes a validation error on a specific input field.
-type FieldError struct {
-	Field   string
-	Message string
-}
+type FieldError = errs.FieldError
 
 // Error is a domain error returned by panel service methods.
-type Error struct {
-	Kind    ErrorKind
-	Code    string
-	Message string
-	Fields  []FieldError
-}
-
-func (e *Error) Error() string { return e.Code + ": " + e.Message }
+type Error = errs.Error
 
 // NewError builds a domain error with the given kind, code, and message.
 func NewError(kind ErrorKind, code, msg string) *Error {
-	return &Error{Kind: kind, Code: code, Message: msg}
+	return errs.NewError(kind, code, msg)
 }
 
 // FieldErr builds a validation domain error for a single field.
 func FieldErr(field, message string) *Error {
-	return &Error{
-		Kind:    KindValidation,
-		Code:    "validation_failed",
-		Message: "validation failed",
-		Fields:  []FieldError{{Field: field, Message: message}},
-	}
+	return errs.FieldErr(field, message)
 }
 
 // ValidationErr builds a validation domain error from a slice of field errors.
 func ValidationErr(fields ...FieldError) *Error {
-	return &Error{
-		Kind:    KindValidation,
-		Code:    "validation_failed",
-		Message: "validation failed",
-		Fields:  fields,
-	}
+	return errs.ValidationErr(fields...)
 }
 
 // ErrKind extracts the ErrorKind if err wraps a *Error.
 func ErrKind(err error) (ErrorKind, bool) {
-	var de *Error
-	if errors.As(err, &de) {
-		return de.Kind, true
-	}
-	return 0, false
+	return errs.ErrKind(err)
 }
 
 // IsKind reports whether err wraps a *Error with the given kind.
 func IsKind(err error, kind ErrorKind) bool {
-	k, ok := ErrKind(err)
-	return ok && k == kind
+	return errs.IsKind(err, kind)
 }

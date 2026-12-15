@@ -675,8 +675,12 @@ func TestTypedHostSecurityErrors(t *testing.T) {
 		if !errors.As(err, &he) {
 			t.Fatalf("expected *hostsecurity.Error, got %T (%v)", err, err)
 		}
-		if he.Kind != wantKind || he.Field != wantField {
-			t.Fatalf("got kind=%v field=%q, want kind=%v field=%q (err=%v)", he.Kind, he.Field, wantKind, wantField, err)
+		var gotField string
+		if len(he.Fields) > 0 {
+			gotField = he.Fields[0].Field
+		}
+		if he.Kind != wantKind || gotField != wantField {
+			t.Fatalf("got kind=%v field=%q, want kind=%v field=%q (err=%v)", he.Kind, gotField, wantKind, wantField, err)
 		}
 		if wantSentinel != nil && !errors.Is(err, wantSentinel) {
 			t.Fatalf("expected errors.Is(%v, %v) to be true", err, wantSentinel)

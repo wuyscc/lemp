@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"meow/internal/core/errs"
 	"meow/internal/core/hostunit"
 	"meow/internal/core/sys"
 )
@@ -166,50 +167,29 @@ type PanelUpdateLaunch struct {
 	Unit string
 }
 
-// PanelUpdateErrorKind classifies detached panel update errors for callers.
-type PanelUpdateErrorKind int
-
-const (
-	PanelUpdateErrInvalid PanelUpdateErrorKind = iota + 1
-	PanelUpdateErrBusy
-	PanelUpdateErrNotFound
-	PanelUpdateErrTimeout
-	PanelUpdateErrExec
-	PanelUpdateErrIO
-)
-
-// PanelUpdateError wraps an error from launching or inspecting a detached panel update.
-type PanelUpdateError struct {
-	Kind PanelUpdateErrorKind
-	Err  error
-}
-
-func (e *PanelUpdateError) Error() string { return e.Err.Error() }
-func (e *PanelUpdateError) Unwrap() error { return e.Err }
-
 // StartPanelUpdate launches `meow update --panel-attempt <id>` in a detached
 // transient systemd unit after verifying single-flight admission and recording
 // the approved release receipt. If starting the unit fails, the running receipt
 // is removed.
 func StartPanelUpdate(ctx context.Context, root string, runner hostunit.Runner, approval ReleaseApproval) (PanelUpdateLaunch, error) {
 	if !approval.Valid() {
-		return PanelUpdateLaunch{}, &PanelUpdateError{Kind: PanelUpdateErrInvalid, Err: errors.New("invalid release approval")}
+		return PanelUpdateLaunch{}, errs.Wrap(errs.KindValidation, "", "", errors.New("invalid release approval"))
 	}
 	units, err := runner.ActiveUnits(ctx, SelfUpdateUnitPrefix+"*.service")
 	if err != nil {
-		return PanelUpdateLaunch{}, &PanelUpdateError{Kind: PanelUpdateErrExec, Err: err}
+		return PanelUpdateLaunch{}, errs.Wrap(errs.KindExecution, "", "", err)
 	}
 	if len(units) > 0 {
-		return PanelUpdateLaunch{}, &PanelUpdateError{Kind: PanelUpdateErrBusy, Err: errors.New("a meow update is already running")}
+		return PanelUpdateLaunch{}, errs.Wrap(errs.KindBusy, "", "", errors.New("a meow update is already running"))
 	}
 	id, err := hostunit.NewRunID()
 	if err != nil {
-		return PanelUpdateLaunch{}, &PanelUpdateError{Kind: PanelUpdateErrIO, Err: err}
+		return PanelUpdateLaunch{}, errs.Wrap(errs.KindIO, "", "", err)
 	}
 	unit := SelfUpdateUnitPrefix + id + ".service"
 	store := ReleaseAttempts{Root: root}
 	if err := store.Begin(id, approval); err != nil {
-		return PanelUpdateLaunch{}, &PanelUpdateError{Kind: PanelUpdateErrIO, Err: err}
+		return PanelUpdateLaunch{}, errs.Wrap(errs.KindIO, "", "", err)
 	}
 	if res, err := runner.Start(ctx, hostunit.UnitSpec{
 		Unit:        unit,
@@ -218,11 +198,11 @@ func StartPanelUpdate(ctx context.Context, root string, runner hostunit.Runner, 
 	}); err != nil {
 		store.remove(id)
 		if ctx.Err() != nil {
-			return PanelUpdateLaunch{}, &PanelUpdateError{Kind: PanelUpdateErrTimeout, Err: fmt.Errorf("systemd-run: %w", ctx.Err())}
+			return PanelUpdateLaunch{}, errs.Wrap(errs.KindTimeout, "", "", fmt.Errorf("systemd-run: %w", ctx.Err()))
 		}
 		out := strings.TrimSpace(string(res.Stdout) + "\n" + string(res.Stderr))
 		msg := strings.TrimSpace("systemd-run: " + err.Error() + "\n" + out)
-		return PanelUpdateLaunch{}, &PanelUpdateError{Kind: PanelUpdateErrExec, Err: errors.New(msg)}
+		return PanelUpdateLaunch{}, errs.Wrap(errs.KindExecution, "", "", errors.New(msg))
 	}
 	return PanelUpdateLaunch{ID: id, Unit: unit}, nil
 }
@@ -239,21 +219,21 @@ func PanelUpdateStatus(ctx context.Context, root string, runner hostunit.Runner,
 		func() (ReleaseAttempt, error) {
 			a, err := store.Read(id)
 			if errors.Is(err, os.ErrNotExist) {
-				return ReleaseAttempt{}, &PanelUpdateError{Kind: PanelUpdateErrNotFound, Err: errors.New("release attempt not found")}
+				return ReleaseAttempt{}, errs.Wrap(errs.KindNotFound, "", "", errors.New("release attempt not found"))
 			}
 			if err != nil {
-				return ReleaseAttempt{}, &PanelUpdateError{Kind: PanelUpdateErrIO, Err: err}
+				return ReleaseAttempt{}, errs.Wrap(errs.KindIO, "", "", err)
 			}
 			return a, nil
 		},
 		func(a ReleaseAttempt) bool { return a.State == "running" },
 	)
 	if err != nil {
-		var pe *PanelUpdateError
-		if errors.As(err, &pe) {
+		var de *errs.Error
+		if errors.As(err, &de) {
 			return ReleaseAttempt{}, err
 		}
-		return ReleaseAttempt{}, &PanelUpdateError{Kind: PanelUpdateErrExec, Err: err}
+		return ReleaseAttempt{}, errs.Wrap(errs.KindExecution, "", "", err)
 	}
 	if interrupted {
 		attempt.State = "interrupted"

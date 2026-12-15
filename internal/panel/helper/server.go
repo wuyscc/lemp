@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"meow/internal/core/errs"
 	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
@@ -29,6 +30,48 @@ import (
 )
 
 func errf(code, msg string) *rpc.Error { return &rpc.Error{Code: code, Message: msg} }
+
+// mapCoreErr translates domain errors (*errs.Error and hostlock.ErrBusy) into
+// helper RPC errors.
+func mapCoreErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var de *errs.Error
+	if errors.As(err, &de) {
+		switch de.Kind {
+		case errs.KindValidation:
+			var field string
+			if len(de.Fields) > 0 {
+				field = de.Fields[0].Field
+			}
+			return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: field, Message: de.Error()}
+		case errs.KindConflict:
+			return errf(rpc.CodeConflict, de.Error())
+		case errs.KindNotFound:
+			return errf(rpc.CodeNotFound, de.Error())
+		case errs.KindBusy:
+			return errf(rpc.CodeBusy, de.Error())
+		case errs.KindTimeout:
+			return errf(rpc.CodeTimeout, de.Error())
+		case errs.KindIO:
+			return errf(rpc.CodeIO, de.Error())
+		case errs.KindExecution:
+			return errf(rpc.CodeExecFailed, de.Error())
+		}
+	}
+	if errors.Is(err, hostlock.ErrBusy) {
+		return errf(rpc.CodeBusy, err.Error())
+	}
+	return errf(rpc.CodeExecFailed, err.Error())
+}
+
+func coreErrResult[T any](result T, err error) (T, error) {
+	if err == nil {
+		return result, nil
+	}
+	return result, mapCoreErr(err)
+}
 
 var unitRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$`)
 

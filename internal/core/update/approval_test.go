@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"meow/internal/core/errs"
 	"meow/internal/core/hostunit"
 	"meow/internal/core/sys"
 )
@@ -141,9 +142,8 @@ func TestStartPanelUpdateAndStatus(t *testing.T) {
 
 	t.Run("invalid approval", func(t *testing.T) {
 		_, err := StartPanelUpdate(t.Context(), t.TempDir(), hostunit.Runner{}, ReleaseApproval{Version: "bad"})
-		var pe *PanelUpdateError
-		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrInvalid {
-			t.Fatalf("got %v, want PanelUpdateErrInvalid", err)
+		if !errs.IsKind(err, errs.KindValidation) {
+			t.Fatalf("got %v, want KindValidation", err)
 		}
 	})
 
@@ -152,9 +152,8 @@ func TestStartPanelUpdateAndStatus(t *testing.T) {
 			return sys.Result{Stdout: []byte("meow-self-update-0123456789abcdef.service loaded active running\n")}, nil
 		})}
 		_, err := StartPanelUpdate(t.Context(), t.TempDir(), r, approval)
-		var pe *PanelUpdateError
-		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrBusy {
-			t.Fatalf("got %v, want PanelUpdateErrBusy", err)
+		if !errs.IsKind(err, errs.KindBusy) {
+			t.Fatalf("got %v, want KindBusy", err)
 		}
 	})
 
@@ -167,9 +166,8 @@ func TestStartPanelUpdateAndStatus(t *testing.T) {
 			return sys.Result{}, nil
 		})}
 		_, err := StartPanelUpdate(t.Context(), root, r, approval)
-		var pe *PanelUpdateError
-		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrExec {
-			t.Fatalf("got %v, want PanelUpdateErrExec", err)
+		if !errs.IsKind(err, errs.KindExecution) {
+			t.Fatalf("got %v, want KindExecution", err)
 		}
 		entries, err := os.ReadDir(filepath.Join(root, releaseAttemptsDir))
 		if err != nil {
@@ -191,9 +189,8 @@ func TestStartPanelUpdateAndStatus(t *testing.T) {
 			return sys.Result{}, nil
 		})}
 		_, err := StartPanelUpdate(ctx, root, r, approval)
-		var pe *PanelUpdateError
-		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrTimeout {
-			t.Fatalf("got %v, want PanelUpdateErrTimeout", err)
+		if !errs.IsKind(err, errs.KindTimeout) {
+			t.Fatalf("got %v, want KindTimeout", err)
 		}
 		entries, err := os.ReadDir(filepath.Join(root, releaseAttemptsDir))
 		if err != nil {
@@ -229,9 +226,8 @@ func TestStartPanelUpdateAndStatus(t *testing.T) {
 		}
 
 		_, err = PanelUpdateStatus(t.Context(), root, r, "bad-id")
-		var pe *PanelUpdateError
-		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrNotFound {
-			t.Fatalf("got %v, want PanelUpdateErrNotFound", err)
+		if !errs.IsKind(err, errs.KindNotFound) {
+			t.Fatalf("got %v, want KindNotFound", err)
 		}
 	})
 }

@@ -1,48 +1,40 @@
 package hostsecurity
 
+import "meow/internal/core/errs"
+
 // ErrorKind classifies hostsecurity failures without RPC or HTTP codes.
-type ErrorKind int
+type ErrorKind = errs.ErrorKind
 
 const (
-	KindValidation ErrorKind = iota + 1
-	KindConflict
-	KindExecution
+	KindValidation = errs.KindValidation
+	KindConflict   = errs.KindConflict
+	KindExecution  = errs.KindExecution
 )
 
 // Error is a classified error returned by hostsecurity operations.
-type Error struct {
-	Kind    ErrorKind
-	Field   string
-	Message string
-	Err     error
-}
-
-func (e *Error) Error() string {
-	if e.Message != "" {
-		return e.Message
-	}
-	if e.Err != nil {
-		return e.Err.Error()
-	}
-	return "host security error"
-}
-
-func (e *Error) Unwrap() error {
-	return e.Err
-}
+type Error = errs.Error
 
 func validationError(msg string) error {
-	return &Error{Kind: KindValidation, Message: msg}
+	return &errs.Error{Kind: errs.KindValidation, Message: msg}
 }
 
 func validationFieldError(field, msg string) error {
-	return &Error{Kind: KindValidation, Field: field, Message: msg}
+	return &errs.Error{
+		Kind:    errs.KindValidation,
+		Message: msg,
+		Fields:  []errs.FieldError{{Field: field, Message: msg}},
+	}
 }
 
 func validationSentinelError(field string, err error) error {
-	return &Error{Kind: KindValidation, Field: field, Message: err.Error(), Err: err}
+	return &errs.Error{
+		Kind:    errs.KindValidation,
+		Message: err.Error(),
+		Fields:  []errs.FieldError{{Field: field, Message: err.Error()}},
+		Err:     err,
+	}
 }
 
 func conflictError(msg string) error {
-	return &Error{Kind: KindConflict, Message: msg}
+	return &errs.Error{Kind: errs.KindConflict, Message: msg}
 }

@@ -61,13 +61,45 @@ func (val *Validator) Struct(in any) error {
 	if errors.As(err, &ve) {
 		fields := make([]FieldError, 0, len(ve))
 		for _, e := range ve {
-			// "req.redirects[0].from" -> "redirects[0].from"
-			_, name, _ := strings.Cut(e.Namespace(), ".")
-			fields = append(fields, FieldError{Field: name, Message: val.msg(e)})
+			fields = append(fields, FieldError{Field: fieldPath(reflect.TypeOf(in), e), Message: val.msg(e)})
 		}
 		return &Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed", Fields: fields}
 	}
 	return err
+}
+
+// fieldPath returns the JSON-facing field path for e, omitting untagged
+// anonymous embedded struct names so it matches encoding/json flattening.
+func fieldPath(root reflect.Type, e validator.FieldError) string {
+	nsParts := strings.Split(e.Namespace(), ".")
+	snParts := strings.Split(e.StructNamespace(), ".")
+	if len(nsParts) <= 1 || len(nsParts) != len(snParts) {
+		_, name, _ := strings.Cut(e.Namespace(), ".")
+		return name
+	}
+	cur := root
+	var out []string
+	for i := 1; i < len(snParts); i++ {
+		for cur != nil && (cur.Kind() == reflect.Pointer || cur.Kind() == reflect.Slice || cur.Kind() == reflect.Array || cur.Kind() == reflect.Map) {
+			cur = cur.Elem()
+		}
+		if cur == nil || cur.Kind() != reflect.Struct {
+			out = append(out, nsParts[i:]...)
+			break
+		}
+		base, _, _ := strings.Cut(snParts[i], "[")
+		f, ok := cur.FieldByName(base)
+		if !ok {
+			out = append(out, nsParts[i:]...)
+			break
+		}
+		tagName := strings.SplitN(f.Tag.Get("json"), ",", 2)[0]
+		if !f.Anonymous || tagName != "" {
+			out = append(out, nsParts[i])
+		}
+		cur = f.Type
+	}
+	return strings.Join(out, ".")
 }
 
 func (val *Validator) msg(e validator.FieldError) string {

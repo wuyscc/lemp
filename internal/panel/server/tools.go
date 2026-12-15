@@ -41,61 +41,6 @@ type toolDef struct {
 	Args        []toolArg `json:"args"`
 }
 
-type toolMeta struct {
-	Label       string
-	Description string
-	Group       string // apps | pma | php | maintenance
-	Confirm     bool
-	DomainHelp  string
-}
-
-var toolCatalogMeta = map[string]toolMeta{
-	rpc.ToolWPInstall: {
-		Label: "Install WordPress", Group: "apps", DomainHelp: "A new domain: meow creates its nginx site.",
-		Description: "Creates a panel-managed WordPress site with a database and wp-cli. Use a domain without an existing site.",
-	},
-	rpc.ToolLaravelNew: {
-		Label: "New Laravel project", Group: "apps", DomainHelp: "A new domain: meow creates its nginx site.",
-		Description: "Creates a new site with a Laravel project via Composer (meow laravel new). The domain must not have a site yet.",
-	},
-	rpc.ToolPMAInstall: {
-		Label: "Install phpMyAdmin", Group: "pma", DomainHelp: "A new domain for phpMyAdmin.",
-		Description: "Downloads phpMyAdmin (checksum verified) and serves it on its own domain behind basic auth.",
-	},
-	rpc.ToolPMARemove: {
-		Label: "Remove phpMyAdmin", Group: "pma", Confirm: true,
-		Description: "Removes phpMyAdmin, its vhost, pool, user, and basic-auth login.",
-	},
-	rpc.ToolPHPSet: {
-		Label: "Change PHP settings", Group: "php",
-		Description: "meow php set: values kept across meow tune. The panel's own PHP page (zz-meow-panel.ini) loads later and wins for the keys both set.",
-	},
-	rpc.ToolPHPShow: {
-		Label: "Show PHP settings", Group: "php",
-		Description: "meow php show: the effective values.",
-	},
-	rpc.ToolComposerInstall: {
-		Label: "Install Composer", Group: "maintenance",
-		Description: "Installs Composer with its installer signature verified (kept if already installed).",
-	},
-	rpc.ToolTuneShow: {
-		Label: "Preview tuning", Group: "maintenance",
-		Description: "meow tune --show: what the installer would set for this server's RAM and CPUs. Changes nothing.",
-	},
-	rpc.ToolStatus: {
-		Label: "Installer status", Group: "maintenance",
-		Description: "meow status: versions, sites and what is installed.",
-	},
-	rpc.ToolVerify: {
-		Label: "Verify installer files", Group: "maintenance",
-		Description: "meow verify: checks the installed meow-lemp files against its manifest.",
-	},
-	rpc.ToolVersions: {
-		Label: "Installable versions", Group: "maintenance",
-		Description: "meow versions: PHP and database versions with LTS/EOL status.",
-	},
-}
-
 func toolCatalog(ctx context.Context, e *state.Env, phpRT *phpRuntime) []toolDef {
 	vers := phpRT.versions(ctx)
 	phpArg := toolArg{Name: "php", Type: "php", Label: "PHP version", Help: "Default: the installer's first PHP.", Options: vers}
@@ -104,7 +49,6 @@ func toolCatalog(ctx context.Context, e *state.Env, phpRT *phpRuntime) []toolDef
 	specs := rpc.ToolSpecs()
 	out := make([]toolDef, 0, len(specs))
 	for _, sp := range specs {
-		meta := toolCatalogMeta[sp.ID]
 		siteKind := ""
 		switch sp.Domain {
 		case "new":
@@ -114,7 +58,7 @@ func toolCatalog(ctx context.Context, e *state.Env, phpRT *phpRuntime) []toolDef
 		}
 		args := []toolArg{}
 		if sp.Domain != "" {
-			args = append(args, toolArg{Name: "domain", Type: "domain", Label: "Domain", Help: meta.DomainHelp, Required: true})
+			args = append(args, toolArg{Name: "domain", Type: "domain", Label: "Domain", Help: sp.DomainHelp, Required: true})
 		}
 		if sp.PHP {
 			args = append(args, phpArg)
@@ -122,7 +66,7 @@ func toolCatalog(ctx context.Context, e *state.Env, phpRT *phpRuntime) []toolDef
 		if sp.DB && hasDB {
 			args = append(args, toolArg{Name: "db", Type: "bool", Label: "Create a database and user"})
 		}
-		if isAppInstall(sp.ID) {
+		if sp.AppInstall {
 			args = append(args, toolArg{Name: "user", Type: "text", Label: "System user", Help: "Leave blank to generate a name."})
 			if hasDB {
 				args = append(args,
@@ -138,38 +82,24 @@ func toolCatalog(ctx context.Context, e *state.Env, phpRT *phpRuntime) []toolDef
 		}
 		out = append(out, toolDef{
 			ID:          sp.ID,
-			Label:       meta.Label,
-			Description: meta.Description,
-			Group:       meta.Group,
+			Label:       sp.Label,
+			Description: sp.Description,
+			Group:       sp.Group,
 			Site:        siteKind,
-			Confirm:     meta.Confirm,
+			Confirm:     sp.Confirm,
 			Args:        args,
 		})
 	}
 	return out
 }
 
-type toolAdminReq struct {
-	User     string `json:"user" validate:"required,max=60"`
-	Email    string `json:"email" validate:"max=254"`
-	Password string `json:"password" validate:"max=128"`
-	Title    string `json:"title" validate:"max=100"`
-}
-
 // toolRunReq: field rules per tool are the helper's (authoritative); this
 // only bounds sizes. Passwords are never logged or audited (the audit log
 // stores no bodies).
 type toolRunReq struct {
-	User        string            `json:"user" validate:"max=32"`
-	DBName      string            `json:"db_name" validate:"max=32"`
-	DBUser      string            `json:"db_user" validate:"max=32"`
-	Domain      string            `json:"domain" validate:"omitempty,domain"`
-	PHP         string            `json:"php" validate:"max=8"`
-	DB          bool              `json:"db"`
-	SSL         bool              `json:"ssl"`
-	LetsEncrypt *httpsRequest     `json:"lets_encrypt" validate:"omitempty"`
-	Admin       *toolAdminReq     `json:"admin" validate:"omitempty"`
-	Settings    map[string]string `json:"settings" validate:"max=32,dive,keys,max=64,endkeys,max=256"`
+	rpc.ToolRunArgs
+	SSL         bool          `json:"ssl"`
+	LetsEncrypt *httpsRequest `json:"lets_encrypt" validate:"omitempty"`
 }
 
 type tools struct {
@@ -188,7 +118,8 @@ func (t *tools) list(c fiber.Ctx) error {
 
 func (t *tools) run(c fiber.Ctx) error {
 	id := c.Params("tool")
-	if _, ok := rpc.LookupToolSpec(id); !ok {
+	sp, ok := rpc.LookupToolSpec(id)
+	if !ok {
 		return api.Err(fiber.StatusNotFound, "not_found", "unknown tool")
 	}
 	in, err := api.Bind[toolRunReq](c)
@@ -197,7 +128,7 @@ func (t *tools) run(c fiber.Ctx) error {
 	}
 	if in.SSL {
 		switch {
-		case !isAppInstall(id):
+		case !sp.AppInstall:
 			return api.FieldErr("ssl", "is supported for WordPress and Laravel")
 		case in.LetsEncrypt != nil:
 			return api.FieldErr("lets_encrypt", "cannot be combined with ssl")
@@ -205,18 +136,17 @@ func (t *tools) run(c fiber.Ctx) error {
 	}
 	if in.LetsEncrypt != nil {
 		switch {
-		case !isAppInstall(id):
+		case !sp.AppInstall:
 			return api.FieldErr("lets_encrypt", "is supported for WordPress and Laravel")
 		case !rpc.ValidEmail(in.LetsEncrypt.Email):
 			return api.FieldErr("lets_encrypt.email", "must be a valid email address")
 		}
 	}
-	a := rpc.ToolRunArgs{Tool: id, Domain: in.Domain, PHP: in.PHP, DB: in.DB, Settings: in.Settings, User: in.User, DBName: in.DBName, DBUser: in.DBUser}
-	if in.Admin != nil {
-		a.Admin = &rpc.WPAdmin{User: in.Admin.User, Email: in.Admin.Email, Password: in.Admin.Password, Title: in.Admin.Title}
-	}
+	a := in.ToolRunArgs
+	a.Tool = id
+	a.CreationKey = ""
 	var res rpc.ToolRunResult
-	if isAppInstall(id) {
+	if sp.AppInstall {
 		res, err = t.creations.startApp(a, in.SSL, in.LetsEncrypt)
 	} else {
 		res, err = callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolRunResult, error) {

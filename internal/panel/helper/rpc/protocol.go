@@ -1069,15 +1069,21 @@ const (
 	ToolTimeout = "timeout"
 )
 
-// ToolSpec describes one allowlisted tool and the request fields it accepts.
+// ToolSpec describes one allowlisted tool, its UI metadata, and the request fields it accepts.
 // Domain is "" (none), "new" (vhost must not exist) or "site" (vhost must exist).
 type ToolSpec struct {
-	ID       string
-	Domain   string
-	PHP      bool
-	DB       bool
-	Admin    bool
-	Settings bool
+	ID          string
+	Label       string
+	Description string
+	Group       string // apps | pma | php | maintenance
+	Confirm     bool
+	Domain      string
+	DomainHelp  string
+	AppInstall  bool
+	PHP         bool
+	DB          bool
+	Admin       bool
+	Settings    bool
 }
 
 // ToolRunArgs: which fields a tool accepts is fixed per tool (see ToolSpecs);
@@ -1086,25 +1092,25 @@ type ToolSpec struct {
 // (PHPSettingKeys). Admin (wp_install only) is optional; its password goes to
 // meow through the environment, never argv, and is masked in job output.
 type ToolRunArgs struct {
-	User        string            `json:"user,omitempty"`
-	DBName      string            `json:"db_name,omitempty"`
-	DBUser      string            `json:"db_user,omitempty"`
+	User        string            `json:"user,omitempty" validate:"max=32"`
+	DBName      string            `json:"db_name,omitempty" validate:"max=32"`
+	DBUser      string            `json:"db_user,omitempty" validate:"max=32"`
 	Tool        string            `json:"tool"`
-	Domain      string            `json:"domain,omitempty"`
-	PHP         string            `json:"php,omitempty"`
+	Domain      string            `json:"domain,omitempty" validate:"omitempty,domain"`
+	PHP         string            `json:"php,omitempty" validate:"max=8"`
 	DB          bool              `json:"db,omitempty"` // laravel_new
-	Admin       *WPAdmin          `json:"admin,omitempty"`
-	Settings    map[string]string `json:"settings,omitempty"`     // php_set
-	CreationKey string            `json:"creation_key,omitempty"` // panel application installs only
+	Admin       *WPAdmin          `json:"admin,omitempty" validate:"omitempty"`
+	Settings    map[string]string `json:"settings,omitempty" validate:"max=32,dive,keys,max=64,endkeys,max=256"` // php_set
+	CreationKey string            `json:"creation_key,omitempty"`                                                   // panel application installs only
 }
 
 // WPAdmin is the optional `wp core install` account. User is required when
 // Admin is given; an empty Password makes meow generate one (surfaced once).
 type WPAdmin struct {
-	User     string `json:"user"`
-	Email    string `json:"email,omitempty"`
-	Password string `json:"password,omitempty"`
-	Title    string `json:"title,omitempty"`
+	User     string `json:"user" validate:"required,max=60"`
+	Email    string `json:"email,omitempty" validate:"max=254"`
+	Password string `json:"password,omitempty" validate:"max=128"`
+	Title    string `json:"title,omitempty" validate:"max=100"`
 }
 
 type ToolRunResult struct {

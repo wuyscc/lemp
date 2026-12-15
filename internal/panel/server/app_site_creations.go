@@ -17,10 +17,6 @@ import (
 // Allow time for the helper's 30-minute tool timeout and a final scan.
 const appCreationExpiry = 35 * time.Minute
 
-func isAppInstall(tool string) bool {
-	return tool == rpc.ToolWPInstall || tool == rpc.ToolLaravelNew
-}
-
 // startApp reserves the domain and records the job before the helper can begin
 // installing. Only the data needed to finish registration is persisted.
 func (r siteCreations) startApp(args rpc.ToolRunArgs, ssl bool, https *httpsRequest) (rpc.ToolRunResult, error) {

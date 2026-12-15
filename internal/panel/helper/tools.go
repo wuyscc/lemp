@@ -47,7 +47,7 @@ func (s *Server) checkTool(a rpc.ToolRunArgs) (rpc.ToolSpec, error) {
 			return sp, err
 		}
 	}
-	if (a.DB || a.Tool == rpc.ToolWPInstall && (a.DBName != "" || a.DBUser != "")) && s.cfg.DB.Engine == "" {
+	if (a.DB || a.DBName != "" || a.DBUser != "") && s.cfg.DB.Engine == "" {
 		return sp, toolErr("db", "no database server is installed")
 	}
 	return sp, nil

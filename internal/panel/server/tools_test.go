@@ -121,9 +121,19 @@ func TestToolsRunErrors(t *testing.T) {
 	if code, _ := se.req(t, "POST", "/api/v1/tools/rm/run", map[string]any{}); code != 404 {
 		t.Errorf("unknown tool %d", code)
 	}
-	for _, b := range []map[string]any{{"domain": "Bad.com"}, {"domain": "a b"}, {"admin": map[string]any{"user": ""}}, {"php": strings.Repeat("9", 9)}} {
-		if code, out := se.req(t, "POST", "/api/v1/tools/wp_install/run", b); code != 422 {
-			t.Errorf("%v: %d %v", b, code, out)
+	for _, tc := range []struct {
+		body  map[string]any
+		field string
+	}{
+		{map[string]any{"domain": "Bad.com"}, "domain"},
+		{map[string]any{"domain": "a b"}, "domain"},
+		{map[string]any{"admin": map[string]any{"user": ""}}, "admin.user"},
+		{map[string]any{"php": strings.Repeat("9", 9)}, "php"},
+	} {
+		code, out := se.req(t, "POST", "/api/v1/tools/wp_install/run", tc.body)
+		_, _, fields := errOf(out)
+		if code != 422 || fields[tc.field] == "" {
+			t.Errorf("%v: %d fields=%v %v", tc.body, code, fields, out)
 		}
 	}
 	if len(se.h.calls) != 0 {

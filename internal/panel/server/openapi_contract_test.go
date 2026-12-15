@@ -240,6 +240,10 @@ var contractGoOnly = map[string]string{
 	"rpc.TargetSpec.password":    "credential, sent in secrets and never returned",
 	"rpc.TargetSpec.private_key": "credential, sent in secrets and never returned",
 	"rpc.TargetSpec.secret_key":  "credential, sent in secrets and never returned",
+	// Tool comes from the URL path and CreationKey is generated server-side
+	// when embedding rpc.ToolRunArgs into toolRunReq.
+	"server.toolRunReq.tool":         "supplied by the {tool} path parameter",
+	"server.toolRunReq.creation_key": "generated server-side for app installs",
 }
 
 // contractSpecOnly lists spec properties no Go field carries, keyed

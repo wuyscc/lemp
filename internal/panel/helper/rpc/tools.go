@@ -16,17 +16,57 @@ import (
 // laravel_new create a new site and refuse an existing vhost, so they require
 // the domain to be free.
 var toolCatalog = []ToolSpec{
-	{ID: ToolWPInstall, Domain: "new", PHP: true, Admin: true},
-	{ID: ToolLaravelNew, Domain: "new", PHP: true, DB: true},
-	{ID: ToolPMAInstall, Domain: "new"},
-	{ID: ToolPMARemove},
-	{ID: ToolPHPSet, PHP: true, Settings: true},
-	{ID: ToolPHPShow, PHP: true},
-	{ID: ToolComposerInstall},
-	{ID: ToolTuneShow},
-	{ID: ToolStatus},
-	{ID: ToolVerify},
-	{ID: ToolVersions},
+	{
+		ID: ToolWPInstall, Label: "Install WordPress", Group: "apps",
+		Description: "Creates a panel-managed WordPress site with a database and wp-cli. Use a domain without an existing site.",
+		Domain:      "new", DomainHelp: "A new domain: meow creates its nginx site.",
+		AppInstall: true, PHP: true, Admin: true,
+	},
+	{
+		ID: ToolLaravelNew, Label: "New Laravel project", Group: "apps",
+		Description: "Creates a new site with a Laravel project via Composer (meow laravel new). The domain must not have a site yet.",
+		Domain:      "new", DomainHelp: "A new domain: meow creates its nginx site.",
+		AppInstall: true, PHP: true, DB: true,
+	},
+	{
+		ID: ToolPMAInstall, Label: "Install phpMyAdmin", Group: "pma",
+		Description: "Downloads phpMyAdmin (checksum verified) and serves it on its own domain behind basic auth.",
+		Domain:      "new", DomainHelp: "A new domain for phpMyAdmin.",
+	},
+	{
+		ID: ToolPMARemove, Label: "Remove phpMyAdmin", Group: "pma", Confirm: true,
+		Description: "Removes phpMyAdmin, its vhost, pool, user, and basic-auth login.",
+	},
+	{
+		ID: ToolPHPSet, Label: "Change PHP settings", Group: "php",
+		Description: "meow php set: values kept across meow tune. The panel's own PHP page (zz-meow-panel.ini) loads later and wins for the keys both set.",
+		PHP:         true, Settings: true,
+	},
+	{
+		ID: ToolPHPShow, Label: "Show PHP settings", Group: "php",
+		Description: "meow php show: the effective values.",
+		PHP:         true,
+	},
+	{
+		ID: ToolComposerInstall, Label: "Install Composer", Group: "maintenance",
+		Description: "Installs Composer with its installer signature verified (kept if already installed).",
+	},
+	{
+		ID: ToolTuneShow, Label: "Preview tuning", Group: "maintenance",
+		Description: "meow tune --show: what the installer would set for this server's RAM and CPUs. Changes nothing.",
+	},
+	{
+		ID: ToolStatus, Label: "Installer status", Group: "maintenance",
+		Description: "meow status: versions, sites and what is installed.",
+	},
+	{
+		ID: ToolVerify, Label: "Verify installer files", Group: "maintenance",
+		Description: "meow verify: checks the installed meow-lemp files against its manifest.",
+	},
+	{
+		ID: ToolVersions, Label: "Installable versions", Group: "maintenance",
+		Description: "meow versions: PHP and database versions with LTS/EOL status.",
+	},
 }
 
 var toolSpecs = func() map[string]ToolSpec {
@@ -92,7 +132,7 @@ func CheckToolRunArgs(a ToolRunArgs) *Error {
 		return toolFieldErr("tool", "unknown tool")
 	}
 	if a.DBName != "" || a.DBUser != "" {
-		if a.Tool != ToolWPInstall && !(a.Tool == ToolLaravelNew && a.DB) {
+		if !sp.AppInstall || (sp.DB && !a.DB) {
 			return toolFieldErr("db", "select database creation to set a name")
 		}
 		if a.DBName != "" && !db.ValidName(a.DBName) {
@@ -102,7 +142,7 @@ func CheckToolRunArgs(a ToolRunArgs) *Error {
 			return toolFieldErr("db_user", "invalid database user")
 		}
 	}
-	if a.User != "" && ((a.Tool != ToolWPInstall && a.Tool != ToolLaravelNew) || !isolation.ValidUser(a.User)) {
+	if a.User != "" && (!sp.AppInstall || !isolation.ValidUser(a.User)) {
 		return toolFieldErr("user", "invalid system user")
 	}
 	switch {
@@ -110,7 +150,7 @@ func CheckToolRunArgs(a ToolRunArgs) *Error {
 		return toolFieldErr("domain", "not used by this tool")
 	case sp.Domain != "" && !ValidDomain(a.Domain):
 		return toolFieldErr("domain", "must be a valid domain")
-	case a.CreationKey != "" && ((a.Tool != ToolWPInstall && a.Tool != ToolLaravelNew) || !isolation.ValidCreationKey(a.CreationKey)):
+	case a.CreationKey != "" && (!sp.AppInstall || !isolation.ValidCreationKey(a.CreationKey)):
 		return toolFieldErr("creation_key", "invalid application creation key")
 	case !sp.PHP && a.PHP != "":
 		return toolFieldErr("php", "not used by this tool")

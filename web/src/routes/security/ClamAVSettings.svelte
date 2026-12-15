@@ -1,16 +1,19 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { Download, Play, RefreshCw, Save } from '@lucide/svelte';
+	import { Clock, Download, ExternalLink, Play, RefreshCw, Save, ShieldAlert, ShieldCheck } from '@lucide/svelte';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
-	import Field from '#lib/components/Field.svelte';
+	import { Switch } from '#lib/components/ui/switch/index.js';
 	import ClamAVReports from '#lib/components/ClamAVReports.svelte';
+	import Field from '#lib/components/Field.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import type { SiteSelectionPage } from '#lib/site-selection.svelte.js';
 	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
-	import { clamAVJobHref, getClamAV, setClamAV, startClamAVInstall, startClamAVScan, startClamAVUpdate, type ClamAVStatus } from '#lib/api/host-security.js';
+	import { clamAVJobHref, getClamAV, setClamAV, startClamAVInstall, startClamAVScan, startClamAVUpdate, type ClamAVJob, type ClamAVStatus } from '#lib/api/host-security.js';
 
 	let { initial, sites }: { initial: ClamAVStatus; sites: SiteSelectionPage } = $props();
 	let current = $derived(initial);
@@ -30,7 +33,24 @@
 	const changed = $derived(daily !== current.config.daily || interserver !== current.config.interserver ||
 		lmd !== current.config.lmd || time !== `${String(current.config.hour).padStart(2, '0')}:${String(current.config.minute).padStart(2, '0')}`);
 	const feedNames: Record<string, string> = { talos: 'Cisco Talos', interserver: 'InterServer', lmd: 'Linux Malware Detect' };
-	const jobNames = { install: 'Installation', update: 'Signature update', scan: 'Site scan', daily: 'Daily update and scan' };
+	const jobNames: Record<ClamAVJob['kind'], string> = {
+		install: 'Installation',
+		update: 'Signature update',
+		scan: 'Site scan',
+		daily: 'Daily update and scan'
+	};
+
+	function jobDotClass(state: ClamAVJob['state']): string {
+		if (state === 'completed') return 'bg-ok';
+		if (state === 'running') return 'animate-pulse bg-primary';
+		return 'bg-destructive';
+	}
+
+	function feedDotClass(status: string, enabled: boolean, err?: string): string {
+		if (err) return 'bg-destructive';
+		if (!enabled) return 'bg-muted-foreground/50';
+		return status === 'current' ? 'bg-ok' : 'bg-amber-500';
+	}
 
 	$effect(() => {
 		if (!running) return;
@@ -87,62 +107,106 @@
 </script>
 
 <div class="grid gap-4">
-	<Panel title="ClamAV">
-		{#if !current.installed}
+	{#if !current.installed}
+		<Panel title="ClamAV">
 			<p class="mb-3 text-sm text-muted-foreground">
 				Install ClamAV from the distribution package repository to scan managed sites.
 			</p>
 			<Button disabled={actionsDisabled} onclick={() => dispatch('install')}>
 				<Download />{installRunning ? 'Installing…' : 'Install ClamAV'}
 			</Button>
-		{:else}
-			<div class="flex flex-wrap items-center justify-between gap-2 text-sm">
-				<p class="text-muted-foreground">{current.version || 'ClamAV is installed.'}</p>
-				<Button variant="outline" disabled={actionsDisabled} onclick={() => dispatch('update')}>
-					<RefreshCw />{updateRunning ? 'Updating…' : 'Update signatures'}
+			{#if error}<p class="mt-3 text-sm text-destructive" role="alert">{error}</p>{/if}
+		</Panel>
+	{:else}
+		<Panel title="Signature feeds">
+			<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+				<div class="flex items-center gap-2 text-xs text-muted-foreground">
+					<ShieldCheck class="size-4 text-ok" />
+					<span class="font-mono">{current.version || 'ClamAV installed'}</span>
+				</div>
+				<Button variant="outline" size="sm" disabled={actionsDisabled} onclick={() => dispatch('update')}>
+					<RefreshCw class={updateRunning ? 'animate-spin' : ''} />{updateRunning ? 'Updating…' : 'Update signatures'}
 				</Button>
 			</div>
-			<dl class="my-4 grid gap-3 sm:grid-cols-3">
+
+			<dl class="grid gap-3 sm:grid-cols-3">
 				{#each current.feeds ?? [] as feed (feed.id)}
-					<div class="rounded border p-3 text-sm">
-						<dt class="font-medium">{feedNames[feed.id] ?? feed.id}</dt>
-						<dd class="mt-1 text-muted-foreground">{feed.status} · {feed.signed ? 'Signed' : 'Unsigned'}</dd>
-						{#if feed.updated_at}<dd class="text-xs text-muted-foreground">Updated {new Date(feed.updated_at).toLocaleString()}</dd>{/if}
-						{#if feed.checked_at}<dd class="text-xs text-muted-foreground">Checked {new Date(feed.checked_at).toLocaleString()}</dd>{/if}
+					<div class="flex flex-col justify-between gap-2 border bg-muted/20 p-3 text-sm">
+						<div class="flex items-start justify-between gap-2">
+							<dt class="font-medium">{feedNames[feed.id] ?? feed.id}</dt>
+							<Badge variant={feed.signed ? 'secondary' : 'outline'} class="rounded-none text-[10px] uppercase tracking-wider">
+								{feed.signed ? 'Signed' : 'Unsigned'}
+							</Badge>
+						</div>
+						<dd class="flex items-center gap-1.5 text-xs text-muted-foreground">
+							<span class="size-1.5 shrink-0 {feedDotClass(feed.status, feed.enabled, feed.error)}" aria-hidden="true"></span>
+							<span class="capitalize">{feed.enabled ? feed.status : 'disabled'}</span>
+						</dd>
+						<div class="space-y-0.5 text-[11px] tabular-nums text-muted-foreground">
+							{#if feed.updated_at}<div>Updated {new Date(feed.updated_at).toLocaleString()}</div>{/if}
+							{#if feed.checked_at}<div>Checked {new Date(feed.checked_at).toLocaleString()}</div>{/if}
+						</div>
 						{#if feed.error}<dd class="text-xs text-destructive">{feed.error}</dd>{/if}
 					</div>
 				{/each}
 			</dl>
-			<form onsubmit={save} class="space-y-3 border-t pt-3">
-				<div class="flex flex-col gap-2 text-sm">
-					<label class="flex items-center gap-2"><input type="checkbox" bind:checked={interserver} disabled={actionsDisabled} /> Include InterServer definitions</label>
-					<label class="flex items-center gap-2"><input type="checkbox" bind:checked={lmd} disabled={actionsDisabled} /> Include Linux Malware Detect definitions</label>
-					<label class="flex items-center gap-2"><input type="checkbox" bind:checked={daily} disabled={actionsDisabled} /> Scan all managed sites daily</label>
-				</div>
-				<p class="text-xs text-muted-foreground">Optional third-party definitions are unsigned. Results are reported without deleting or quarantining files.</p>
-				<Field id="clamav-time" label="Daily scan time" hint="Uses the server’s time zone.">
-					<Input id="clamav-time" type="time" required bind:value={time} disabled={!daily || actionsDisabled} class="w-fit" />
-				</Field>
-				<Button type="submit" disabled={actionsDisabled || !changed}><Save />Save ClamAV settings</Button>
-			</form>
-		{/if}
-		{#if jobs.length}
-			<ul class="mt-3 space-y-1 text-sm text-muted-foreground" aria-live="polite">
-				{#each jobs as job (job.kind)}
-					<li class:text-destructive={job.state === 'failed' || job.state === 'interrupted'}>
-						{jobNames[job.kind]} {job.state}{#if job.at} · {new Date(job.at).toLocaleString()}{/if}
-						{#if job.id}
-							<a class="ml-2 underline" href={clamAVJobHref(job.id)} aria-label={'View ' + jobNames[job.kind] + ' output'}>View output</a>
-						{/if}
-					</li>
-				{/each}
-			</ul>
-		{/if}
-		{#if error}<p class="mt-3 text-sm text-destructive" role="alert">{error}</p>{/if}
-	</Panel>
+		</Panel>
 
-	{#if current.installed}
-		<Panel title="Site scans">
+		<Panel title="Schedule & definitions">
+			<form onsubmit={save} class="space-y-5">
+				<div class="flex flex-wrap items-center justify-between gap-4 border bg-muted/20 p-3.5">
+					<label for="clamav-daily" class="flex cursor-pointer items-start gap-3">
+						<Switch id="clamav-daily" bind:checked={daily} disabled={actionsDisabled} class="mt-0.5" />
+						<span class="space-y-0.5">
+							<span class="block text-sm font-medium">Scan all managed sites daily</span>
+							<span class="block text-xs text-muted-foreground">
+								Updates signatures and runs a report-only scan across active isolated sites in the server’s time zone.
+							</span>
+						</span>
+					</label>
+					<div class="flex items-center gap-2">
+						<Clock class="size-3.5 text-muted-foreground" />
+						<label for="clamav-time" class="sr-only">Daily scan time</label>
+						<Input
+							id="clamav-time"
+							type="time"
+							required
+							bind:value={time}
+							disabled={!daily || actionsDisabled}
+							class="w-36 tabular-nums"
+						/>
+					</div>
+				</div>
+
+				<div class="space-y-2.5">
+					<p class="text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">Optional third-party definitions</p>
+					<div class="grid gap-2 sm:grid-cols-2">
+						<label for="clamav-interserver" class="flex cursor-pointer items-center gap-2.5 border px-3 py-2.5 text-sm transition-colors hover:bg-muted/20">
+							<Checkbox id="clamav-interserver" bind:checked={interserver} disabled={actionsDisabled} />
+							<span>Include InterServer definitions</span>
+						</label>
+						<label for="clamav-lmd" class="flex cursor-pointer items-center gap-2.5 border px-3 py-2.5 text-sm transition-colors hover:bg-muted/20">
+							<Checkbox id="clamav-lmd" bind:checked={lmd} disabled={actionsDisabled} />
+							<span>Include Linux Malware Detect definitions</span>
+						</label>
+					</div>
+					<p class="flex items-center gap-1.5 text-xs text-muted-foreground">
+						<ShieldAlert class="size-3.5 shrink-0" />
+						<span>Optional third-party definitions are unsigned. Findings are reported without deleting or quarantining files.</span>
+					</p>
+				</div>
+
+				<div class="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+					<Button type="submit" disabled={actionsDisabled || !changed}><Save />Save ClamAV settings</Button>
+					{#if changed}
+						<span class="text-xs text-muted-foreground">Unsaved changes</span>
+					{/if}
+				</div>
+			</form>
+			{#if error}<p class="mt-3 text-sm text-destructive" role="alert">{error}</p>{/if}
+		</Panel>
+
+		<Panel title="Site scans & reports" count={current.reports?.length ?? 0}>
 			<div class="mb-4 flex flex-wrap items-end gap-2">
 				<div class="w-64 max-w-full">
 					<Field id="clamav-site" label="Site">
@@ -151,10 +215,40 @@
 				</div>
 				<Button disabled={actionsDisabled} onclick={() => dispatch('scan')}><Play />{scanRunning ? 'Scanning…' : 'Scan now'}</Button>
 			</div>
+
 			{#if current.reports?.length}
 				<ClamAVReports reports={current.reports} />
 			{:else}
-				<p class="text-sm text-muted-foreground">No scans have been reported yet.</p>
+				<div class="border border-dashed p-4 text-sm text-muted-foreground">
+					No scan reports recorded yet. Run a site scan above or wait for the daily scan; per-site summaries and expandable findings appear here once a scan completes.
+				</div>
+			{/if}
+
+			{#if jobs.length}
+				<div class="mt-5 border-t pt-4">
+					<p class="mb-2 text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">Recent jobs</p>
+					<ul class="divide-y border text-sm" aria-live="polite">
+						{#each jobs as job (job.kind)}
+							<li class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+								<span class="flex items-center gap-2">
+									<span class="size-1.5 shrink-0 {jobDotClass(job.state)}" aria-hidden="true"></span>
+									<span class="font-medium">{jobNames[job.kind]}</span>
+									<span class="text-xs capitalize {job.state === 'failed' || job.state === 'interrupted' ? 'text-destructive' : 'text-muted-foreground'}">
+										{job.state}
+									</span>
+								</span>
+								<span class="flex items-center gap-3 text-xs tabular-nums text-muted-foreground">
+									{#if job.at}<span>{new Date(job.at).toLocaleString()}</span>{/if}
+									{#if job.id}
+										<a class="inline-flex items-center gap-1 text-primary hover:underline" href={clamAVJobHref(job.id)} aria-label={'View ' + jobNames[job.kind] + ' output'}>
+											View output<ExternalLink class="size-3" />
+										</a>
+									{/if}
+								</span>
+							</li>
+						{/each}
+					</ul>
+				</div>
 			{/if}
 		</Panel>
 	{/if}

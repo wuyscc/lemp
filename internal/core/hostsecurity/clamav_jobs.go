@@ -79,29 +79,12 @@ func activeClamJob(active []string, kind string) (id string, running bool) {
 		}
 		if suffix, ok := strings.CutPrefix(unit, clamUnitPrefix+kind+"-"); ok {
 			id, ok := strings.CutSuffix(suffix, ".service")
-			if ok && validClamRunID(id) {
+			if ok && hostunit.ValidRunID(id) {
 				return id, true
 			}
 		}
 	}
 	return "", false
-}
-
-// A deactivating unit can still be executing or publishing its final outcome.
-// Use the same worker states for admission and both job status views.
-func (m Manager) activeClamUnits(ctx context.Context, pattern string) ([]string, error) {
-	out, err := m.run(ctx, "systemctl", "list-units", "--type=service",
-		"--state=activating,active,deactivating", "--no-legend", "--plain", pattern)
-	if err != nil {
-		return nil, err
-	}
-	var units []string
-	for line := range strings.SplitSeq(out, "\n") {
-		if fields := strings.Fields(line); len(fields) > 0 {
-			units = append(units, fields[0])
-		}
-	}
-	return units, nil
 }
 
 func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime time.Duration) (string, error) {
@@ -118,7 +101,7 @@ func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime 
 	}
 	defer releaseLaunch()
 	units := hostunit.Runner{Sys: m.Runner}
-	active, err := m.activeClamUnits(ctx, clamUnitPrefix+"*.service")
+	active, err := units.ActiveUnits(ctx, clamUnitPrefix+"*.service")
 	if err != nil {
 		return "", err
 	}
@@ -152,7 +135,8 @@ func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime 
 
 func (m Manager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {
 	pattern := clamUnitPrefix + "*.service"
-	active, err := m.activeClamUnits(ctx, pattern)
+	units := hostunit.Runner{Sys: m.Runner}
+	active, err := units.ActiveUnits(ctx, pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +149,7 @@ func (m Manager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {
 		id, running := activeClamJob(active, kind)
 		if !running && job.State == clamJobRunning && job.ID == "" {
 			// A worker can start between listing the units and reading the file.
-			active, err = m.activeClamUnits(ctx, pattern)
+			active, err = units.ActiveUnits(ctx, pattern)
 			if err != nil {
 				return nil, err
 			}

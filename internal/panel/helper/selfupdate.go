@@ -4,16 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"slices"
-	"strings"
 
 	"meow/internal/core/hostunit"
 	coreupdate "meow/internal/core/update"
 	"meow/internal/panel/helper/rpc"
 )
-
-const selfUpdateUnitPrefix = "meow-self-update-"
 
 // systemSelfUpdate launches `meow update` in a detached transient systemd
 // unit so binary replacement and the subsequent restart of meow-helper and
@@ -23,38 +18,12 @@ func (s *Server) systemSelfUpdate(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
-	approval := coreupdate.ReleaseApproval(args)
-	if !approval.Valid() {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid release approval")
-	}
 	runner := hostunit.Runner{Sys: s.cfg.Runner, Env: helperEnv}
-	units, err := runner.ActiveUnits(ctx, selfUpdateUnitPrefix+"*.service")
+	launch, err := coreupdate.StartPanelUpdate(ctx, s.cfg.Root, runner, coreupdate.ReleaseApproval(args))
 	if err != nil {
-		return nil, errf(rpc.CodeExecFailed, err.Error())
+		return nil, mapPanelUpdateError(err)
 	}
-	if len(units) > 0 {
-		return nil, errf(rpc.CodeBusy, "a meow update is already running")
-	}
-
-	id, err := newJobID()
-	if err != nil {
-		return nil, errf(rpc.CodeIO, err.Error())
-	}
-	unit := selfUpdateUnitPrefix + id + ".service"
-	if err := (coreupdate.ReleaseAttempts{Root: s.cfg.Root}).Begin(id, approval); err != nil {
-		return nil, errf(rpc.CodeIO, err.Error())
-	}
-	if res, err := runner.Start(ctx, hostunit.UnitSpec{
-		Unit:        unit,
-		ServiceType: "exec",
-		Command:     []string{"/usr/local/bin/meow", "update", "--panel-attempt", id},
-	}); err != nil {
-		if ctx.Err() != nil {
-			return nil, errf(rpc.CodeTimeout, "systemd-run: "+ctx.Err().Error())
-		}
-		return nil, errf(rpc.CodeExecFailed, strings.TrimSpace("systemd-run: "+err.Error()+"\n"+string(combinedOutput(res))))
-	}
-	return rpc.SelfUpdateResult{Unit: unit, ID: id}, nil
+	return rpc.SelfUpdateResult{Unit: launch.Unit, ID: launch.ID}, nil
 }
 
 func (s *Server) systemSelfUpdateStatus(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -62,31 +31,31 @@ func (s *Server) systemSelfUpdateStatus(ctx context.Context, raw json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	store := coreupdate.ReleaseAttempts{Root: s.cfg.Root}
-	attempt, err := store.Read(args.ID)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, errf(rpc.CodeNotFound, "release attempt not found")
-	}
+	runner := hostunit.Runner{Sys: s.cfg.Runner, Env: helperEnv}
+	attempt, err := coreupdate.PanelUpdateStatus(ctx, s.cfg.Root, runner, args.ID)
 	if err != nil {
-		return nil, errf(rpc.CodeIO, err.Error())
-	}
-	if attempt.State == "running" {
-		unit := selfUpdateUnitPrefix + args.ID + ".service"
-		runner := hostunit.Runner{Sys: s.cfg.Runner, Env: helperEnv}
-		units, err := runner.ActiveUnits(ctx, unit)
-		if err != nil {
-			return nil, errf(rpc.CodeExecFailed, err.Error())
-		}
-		if !slices.Contains(units, unit) {
-			// The worker may have written the receipt and exited during the unit query.
-			attempt, err = store.Read(args.ID)
-			if err != nil {
-				return nil, errf(rpc.CodeIO, err.Error())
-			}
-			if attempt.State == "running" {
-				attempt.State = "interrupted"
-			}
-		}
+		return nil, mapPanelUpdateError(err)
 	}
 	return rpc.SelfUpdateStatus{Version: attempt.Version, State: attempt.State}, nil
+}
+
+func mapPanelUpdateError(err error) error {
+	var pe *coreupdate.PanelUpdateError
+	if !errors.As(err, &pe) {
+		return errf(rpc.CodeExecFailed, err.Error())
+	}
+	switch pe.Kind {
+	case coreupdate.PanelUpdateErrInvalid:
+		return errf(rpc.CodeInvalidArgs, pe.Error())
+	case coreupdate.PanelUpdateErrBusy:
+		return errf(rpc.CodeBusy, pe.Error())
+	case coreupdate.PanelUpdateErrNotFound:
+		return errf(rpc.CodeNotFound, pe.Error())
+	case coreupdate.PanelUpdateErrTimeout:
+		return errf(rpc.CodeTimeout, pe.Error())
+	case coreupdate.PanelUpdateErrIO:
+		return errf(rpc.CodeIO, pe.Error())
+	default:
+		return errf(rpc.CodeExecFailed, pe.Error())
+	}
 }

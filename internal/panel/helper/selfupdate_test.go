@@ -22,7 +22,7 @@ func TestSystemSelfUpdateStartsDetachedUnit(t *testing.T) {
 		t.Fatalf("systemSelfUpdate: %v", err)
 	}
 	res := out.(rpc.SelfUpdateResult)
-	if !rpc.ValidJobID(res.ID) || res.Unit != selfUpdateUnitPrefix+res.ID+".service" {
+	if !rpc.ValidJobID(res.ID) || res.Unit != coreupdate.SelfUpdateUnitPrefix+res.ID+".service" {
 		t.Fatalf("unexpected unit %q", res.Unit)
 	}
 	var ranSystemdRun bool
@@ -43,7 +43,7 @@ func TestSystemSelfUpdateStartsDetachedUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	activeKey := "systemctl list-units --type=service --state=activating,active --no-legend --plain " + res.Unit
+	activeKey := "systemctl list-units --type=service --state=activating,active,deactivating --no-legend --plain " + res.Unit
 	fx.out[activeKey] = []byte(res.Unit + " loaded active running meow update\n")
 	status, err := s.systemSelfUpdateStatus(t.Context(), statusArgs)
 	if err != nil || status != (rpc.SelfUpdateStatus{Version: "v0.2.0", State: "running"}) {
@@ -58,7 +58,7 @@ func TestSystemSelfUpdateStartsDetachedUnit(t *testing.T) {
 
 func TestSystemSelfUpdateRefusesConcurrentUnit(t *testing.T) {
 	s, fx := newTestServer(t)
-	fx.out["systemctl list-units --type=service --state=activating,active --no-legend --plain meow-self-update-*.service"] = []byte(
+	fx.out["systemctl list-units --type=service --state=activating,active,deactivating --no-legend --plain meow-self-update-*.service"] = []byte(
 		"meow-self-update-abc.service loaded active running /usr/local/bin/meow update\n",
 	)
 

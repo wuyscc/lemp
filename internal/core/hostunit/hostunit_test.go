@@ -167,7 +167,7 @@ func TestActiveUnits(t *testing.T) {
 	rec := &recordingRunner{
 		fn: func(_ context.Context, _ sys.Cmd) (sys.Result, error) {
 			return sys.Result{
-				Stdout: []byte("meow-self-update-abc.service loaded active running /usr/local/bin/meow update\n\nmeow-self-update-def.service loaded activating start /usr/local/bin/meow update\n"),
+				Stdout: []byte("meow-self-update-abc.service loaded active running /usr/local/bin/meow update\n\nmeow-self-update-def.service loaded activating start /usr/local/bin/meow update\nmeow-self-update-ghi.service loaded deactivating stop /usr/local/bin/meow update\n"),
 			}, nil
 		},
 	}
@@ -175,11 +175,11 @@ func TestActiveUnits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ActiveUnits: %v", err)
 	}
-	wantCmd := "systemctl list-units --type=service --state=activating,active --no-legend --plain meow-self-update-*.service"
+	wantCmd := "systemctl list-units --type=service --state=activating,active,deactivating --no-legend --plain meow-self-update-*.service"
 	if got := rec.cmds[0].String(); got != wantCmd {
 		t.Fatalf("cmd = %q, want %q", got, wantCmd)
 	}
-	wantUnits := []string{"meow-self-update-abc.service", "meow-self-update-def.service"}
+	wantUnits := []string{"meow-self-update-abc.service", "meow-self-update-def.service", "meow-self-update-ghi.service"}
 	if !slices.Equal(units, wantUnits) {
 		t.Fatalf("units = %v, want %v", units, wantUnits)
 	}
@@ -189,6 +189,108 @@ func TestActiveUnits(t *testing.T) {
 	}
 	if _, err := (Runner{Sys: rec}).ActiveUnits(context.Background(), "meow-self-update-*.service"); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestObserveDetached(t *testing.T) {
+	const unit = "meow-self-update-0123456789abcdef.service"
+	isRunning := func(s string) bool { return s == "running" }
+
+	t.Run("already completed skips ActiveUnits", func(t *testing.T) {
+		rec := &recordingRunner{}
+		val, interrupted, err := ObserveDetached(context.Background(), Runner{Sys: rec}, unit,
+			func() (string, error) { return "completed", nil },
+			isRunning,
+		)
+		if err != nil || interrupted || val != "completed" {
+			t.Fatalf("got (%q, %v, %v), want (completed, false, nil)", val, interrupted, err)
+		}
+		if len(rec.cmds) != 0 {
+			t.Fatalf("expected no systemctl calls, got %d", len(rec.cmds))
+		}
+	})
+
+	t.Run("deactivating unit stays running", func(t *testing.T) {
+		rec := &recordingRunner{
+			fn: func(_ context.Context, _ sys.Cmd) (sys.Result, error) {
+				return sys.Result{Stdout: []byte(unit + " loaded deactivating stop\n")}, nil
+			},
+		}
+		reads := 0
+		val, interrupted, err := ObserveDetached(context.Background(), Runner{Sys: rec}, unit,
+			func() (string, error) {
+				reads++
+				return "running", nil
+			},
+			isRunning,
+		)
+		if err != nil || interrupted || val != "running" || reads != 1 {
+			t.Fatalf("got (%q, %v, %v, reads=%d), want (running, false, nil, reads=1)", val, interrupted, err, reads)
+		}
+	})
+
+	t.Run("double-read race closes exit between read and ActiveUnits", func(t *testing.T) {
+		rec := &recordingRunner{} // empty ActiveUnits output
+		reads := 0
+		val, interrupted, err := ObserveDetached(context.Background(), Runner{Sys: rec}, unit,
+			func() (string, error) {
+				reads++
+				if reads == 1 {
+					return "running", nil
+				}
+				return "completed", nil
+			},
+			isRunning,
+		)
+		if err != nil || interrupted || val != "completed" || reads != 2 {
+			t.Fatalf("got (%q, %v, %v, reads=%d), want (completed, false, nil, reads=2)", val, interrupted, err, reads)
+		}
+	})
+
+	t.Run("absent unit still running reports interrupted", func(t *testing.T) {
+		rec := &recordingRunner{}
+		reads := 0
+		val, interrupted, err := ObserveDetached(context.Background(), Runner{Sys: rec}, unit,
+			func() (string, error) {
+				reads++
+				return "running", nil
+			},
+			isRunning,
+		)
+		if err != nil || !interrupted || val != "running" || reads != 2 {
+			t.Fatalf("got (%q, %v, %v, reads=%d), want (running, true, nil, reads=2)", val, interrupted, err, reads)
+		}
+	})
+
+	t.Run("ActiveUnits error propagates", func(t *testing.T) {
+		wantErr := errors.New("dbus error")
+		rec := &recordingRunner{
+			fn: func(_ context.Context, _ sys.Cmd) (sys.Result, error) {
+				return sys.Result{}, wantErr
+			},
+		}
+		_, _, err := ObserveDetached(context.Background(), Runner{Sys: rec}, unit,
+			func() (string, error) { return "running", nil },
+			isRunning,
+		)
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("err = %v, want %v", err, wantErr)
+		}
+	})
+}
+
+func TestRunID(t *testing.T) {
+	id, err := NewRunID()
+	if err != nil {
+		t.Fatalf("NewRunID: %v", err)
+	}
+	if !ValidRunID(id) {
+		t.Fatalf("ValidRunID(%q) = false", id)
+	}
+	for _, bad := range []string{"", "0123456789abcde", "0123456789abcdef0", "0123456789ABCDEF", "zzzzzzzzzzzzzzzz"} {
+		if ValidRunID(bad) {
+			t.Fatalf("ValidRunID(%q) = true, want false", bad)
+		}
 	}
 }
 

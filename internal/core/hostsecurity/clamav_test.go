@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"meow/internal/core/hostlock"
+	"meow/internal/core/hostunit"
 	"meow/internal/core/isolation"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
@@ -164,7 +165,7 @@ func TestClamAVAdmissionChecksAllUnitsAndReleasesWorkLockBeforeLaunch(t *testing
 		}
 	}
 	active = ""
-	if id, err := m.StartClamAVInstall(ctx); err != nil || !launched || id != launchedID || !validClamRunID(id) {
+	if id, err := m.StartClamAVInstall(ctx); err != nil || !launched || id != launchedID || !hostunit.ValidRunID(id) {
 		t.Fatalf("install should launch without clamscan, launched %t, ID %s, error %v", launched, id, err)
 	}
 }

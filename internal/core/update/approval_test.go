@@ -2,6 +2,7 @@ package update
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -10,6 +11,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"meow/internal/core/hostunit"
+	"meow/internal/core/sys"
 )
 
 type releaseHTTPFunc func(*http.Request) (*http.Response, error)
@@ -124,4 +128,110 @@ func TestApprovedReleaseRejectsDifferentPendingArchive(t *testing.T) {
 	if err != nil || attempt.State != "failed" {
 		t.Fatalf("attempt result = %+v, %v", attempt, err)
 	}
+}
+
+type panelUpdateRunner func(context.Context, sys.Cmd) (sys.Result, error)
+
+func (f panelUpdateRunner) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
+	return f(ctx, c)
+}
+
+func TestStartPanelUpdateAndStatus(t *testing.T) {
+	approval := ReleaseApproval{Version: "v1.2.3", SHA256: strings.Repeat("a", 64)}
+
+	t.Run("invalid approval", func(t *testing.T) {
+		_, err := StartPanelUpdate(t.Context(), t.TempDir(), hostunit.Runner{}, ReleaseApproval{Version: "bad"})
+		var pe *PanelUpdateError
+		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrInvalid {
+			t.Fatalf("got %v, want PanelUpdateErrInvalid", err)
+		}
+	})
+
+	t.Run("busy when unit active", func(t *testing.T) {
+		r := hostunit.Runner{Sys: panelUpdateRunner(func(_ context.Context, c sys.Cmd) (sys.Result, error) {
+			return sys.Result{Stdout: []byte("meow-self-update-0123456789abcdef.service loaded active running\n")}, nil
+		})}
+		_, err := StartPanelUpdate(t.Context(), t.TempDir(), r, approval)
+		var pe *PanelUpdateError
+		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrBusy {
+			t.Fatalf("got %v, want PanelUpdateErrBusy", err)
+		}
+	})
+
+	t.Run("start failure cleans up running receipt", func(t *testing.T) {
+		root := t.TempDir()
+		r := hostunit.Runner{Sys: panelUpdateRunner(func(_ context.Context, c sys.Cmd) (sys.Result, error) {
+			if c.Name == "systemd-run" {
+				return sys.Result{Stderr: []byte("boom")}, errors.New("exit 1")
+			}
+			return sys.Result{}, nil
+		})}
+		_, err := StartPanelUpdate(t.Context(), root, r, approval)
+		var pe *PanelUpdateError
+		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrExec {
+			t.Fatalf("got %v, want PanelUpdateErrExec", err)
+		}
+		entries, err := os.ReadDir(filepath.Join(root, releaseAttemptsDir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("expected running receipt to be removed, found %d files", len(entries))
+		}
+	})
+
+	t.Run("start timeout classifies as timeout and removes receipt", func(t *testing.T) {
+		root := t.TempDir()
+		ctx, cancel := context.WithCancel(t.Context())
+		r := hostunit.Runner{Sys: panelUpdateRunner(func(_ context.Context, c sys.Cmd) (sys.Result, error) {
+			if c.Name == "systemd-run" {
+				cancel()
+				return sys.Result{}, context.Canceled
+			}
+			return sys.Result{}, nil
+		})}
+		_, err := StartPanelUpdate(ctx, root, r, approval)
+		var pe *PanelUpdateError
+		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrTimeout {
+			t.Fatalf("got %v, want PanelUpdateErrTimeout", err)
+		}
+		entries, err := os.ReadDir(filepath.Join(root, releaseAttemptsDir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("expected running receipt to be removed on timeout, found %d files", len(entries))
+		}
+	})
+
+	t.Run("status observes deactivating unit and not found", func(t *testing.T) {
+		root := t.TempDir()
+		var unitState string
+		r := hostunit.Runner{Sys: panelUpdateRunner(func(_ context.Context, c sys.Cmd) (sys.Result, error) {
+			if c.Name == "systemctl" && len(c.Args) > 0 && c.Args[len(c.Args)-1] != SelfUpdateUnitPrefix+"*.service" {
+				return sys.Result{Stdout: []byte(unitState)}, nil
+			}
+			return sys.Result{}, nil
+		})}
+		launch, err := StartPanelUpdate(t.Context(), root, r, approval)
+		if err != nil {
+			t.Fatalf("StartPanelUpdate: %v", err)
+		}
+		unitState = launch.Unit + " loaded deactivating stop\n"
+		st, err := PanelUpdateStatus(t.Context(), root, r, launch.ID)
+		if err != nil || st.State != "running" {
+			t.Fatalf("deactivating status = %+v, %v", st, err)
+		}
+		unitState = ""
+		st, err = PanelUpdateStatus(t.Context(), root, r, launch.ID)
+		if err != nil || st.State != "interrupted" {
+			t.Fatalf("interrupted status = %+v, %v", st, err)
+		}
+
+		_, err = PanelUpdateStatus(t.Context(), root, r, "bad-id")
+		var pe *PanelUpdateError
+		if !errors.As(err, &pe) || pe.Kind != PanelUpdateErrNotFound {
+			t.Fatalf("got %v, want PanelUpdateErrNotFound", err)
+		}
+	})
 }

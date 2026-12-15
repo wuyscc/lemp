@@ -3,10 +3,13 @@ package hostunit
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,11 +118,12 @@ func (r Runner) Start(ctx context.Context, spec UnitSpec) (sys.Result, error) {
 	})
 }
 
-// ActiveUnits returns the names of activating or active service units matching pattern.
+// ActiveUnits returns the names of activating, active, or deactivating service
+// units matching pattern.
 func (r Runner) ActiveUnits(ctx context.Context, pattern string) ([]string, error) {
 	res, err := r.sysRunner().Run(ctx, sys.Cmd{
 		Name: "systemctl",
-		Args: []string{"list-units", "--type=service", "--state=activating,active", "--no-legend", "--plain", pattern},
+		Args: []string{"list-units", "--type=service", "--state=activating,active,deactivating", "--no-legend", "--plain", pattern},
 		Env:  r.Env,
 	})
 	if err != nil {
@@ -132,6 +136,49 @@ func (r Runner) ActiveUnits(ctx context.Context, pattern string) ([]string, erro
 		}
 	}
 	return units, nil
+}
+
+// ObserveDetached reads a detached job's persisted state and reconciles a
+// running record against systemd's live unit list. If the unit is absent, it
+// re-reads once to close the race where the worker flushed its final receipt
+// between the first read and ActiveUnits.
+func ObserveDetached[T any](ctx context.Context, r Runner, unit string, read func() (T, error), isRunning func(T) bool) (value T, interrupted bool, err error) {
+	value, err = read()
+	if err != nil || !isRunning(value) {
+		return value, false, err
+	}
+	units, err := r.ActiveUnits(ctx, unit)
+	if err != nil {
+		var zero T
+		return zero, false, err
+	}
+	if slices.Contains(units, unit) {
+		return value, false, nil
+	}
+	value, err = read()
+	if err != nil {
+		var zero T
+		return zero, false, err
+	}
+	return value, isRunning(value), nil
+}
+
+// ValidRunID reports whether id is an 8-byte lowercase hex run identifier.
+func ValidRunID(id string) bool {
+	if len(id) != 16 || id != strings.ToLower(id) {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
+
+// NewRunID generates a random 8-byte lowercase hex run identifier.
+func NewRunID() (string, error) {
+	var random [8]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(random[:]), nil
 }
 
 // TimerSpec describes a transient systemd timer unit.

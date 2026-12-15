@@ -3,8 +3,6 @@ package hostsecurity
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,14 +43,6 @@ type ClamAVConsole struct {
 	Reports    []ClamAVReportSummary
 }
 
-func validClamRunID(id string) bool {
-	if len(id) != 16 || id != strings.ToLower(id) {
-		return false
-	}
-	_, err := hex.DecodeString(id)
-	return err == nil
-}
-
 func clamRunFile(id string) string { return clamRunsDir + "/" + id + ".json" }
 func clamRunLog(id string) string  { return clamRunsDir + "/" + id + ".log" }
 
@@ -63,11 +53,10 @@ func (m Manager) prepareClamRun(kind, domain string) (string, error) {
 	if err := m.pruneClamRuns(); err != nil {
 		return "", err
 	}
-	var random [8]byte
-	if _, err := rand.Read(random[:]); err != nil {
+	id, err := hostunit.NewRunID()
+	if err != nil {
 		return "", err
 	}
-	id := hex.EncodeToString(random[:])
 	return id, m.writeClamRun(id, clamRun{Kind: kind, Domain: domain, State: clamJobRunning, StartedAt: time.Now().UTC()})
 }
 
@@ -82,7 +71,7 @@ func (m Manager) pruneClamRuns() error {
 	var records []os.FileInfo
 	for _, entry := range entries {
 		id, ok := strings.CutSuffix(entry.Name(), ".json")
-		if !ok || !entry.Type().IsRegular() || !validClamRunID(id) {
+		if !ok || !entry.Type().IsRegular() || !hostunit.ValidRunID(id) {
 			continue
 		}
 		info, err := entry.Info()
@@ -133,7 +122,7 @@ func (m Manager) writeClamRun(id string, run clamRun) error {
 
 func (m Manager) readClamRun(id string) (clamRun, error) {
 	var run clamRun
-	if !validClamRunID(id) {
+	if !hostunit.ValidRunID(id) {
 		return run, os.ErrNotExist
 	}
 	body, err := os.ReadFile(m.path(clamRunFile(id)))
@@ -151,29 +140,25 @@ func (m Manager) readClamRun(id string) (clamRun, error) {
 
 func (m Manager) observeClamRun(ctx context.Context, id string) (clamRun, error) {
 	run, err := m.readClamRun(id)
+	if err != nil || run.State != clamJobRunning {
+		return run, err
+	}
+	run, interrupted, err := hostunit.ObserveDetached(
+		ctx,
+		hostunit.Runner{Sys: m.Runner},
+		clamUnit(run.Kind, id),
+		func() (clamRun, error) { return m.readClamRun(id) },
+		func(r clamRun) bool { return r.State == clamJobRunning },
+	)
 	if err != nil {
 		return clamRun{}, err
 	}
-	if run.State != clamJobRunning {
-		return run, nil
-	}
-	unit := clamUnit(run.Kind, id)
-	active, err := m.activeClamUnits(ctx, unit)
-	if err != nil {
-		return clamRun{}, err
-	}
-	if slices.Contains(active, unit) {
-		return run, nil
-	}
-	// The unit can publish its outcome between reading the record and
-	// observing it being collected. Re-read before inferring interruption.
-	run, err = m.readClamRun(id)
-	if err == nil && run.State == clamJobRunning {
+	if interrupted {
 		run.State = "interrupted"
 		now := time.Now().UTC()
 		run.FinishedAt = &now
 	}
-	return run, err
+	return run, nil
 }
 
 func (m Manager) ClamAVConsoleJob(ctx context.Context, id string, offset int64) (ClamAVConsole, error) {

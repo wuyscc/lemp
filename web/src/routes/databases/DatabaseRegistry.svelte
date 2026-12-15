@@ -12,9 +12,7 @@
 	import PageHeader from '#lib/components/PageHeader.svelte';
 	import PageRequest from '#lib/components/PageRequest.svelte';
 	import { localTabs } from '#lib/local-tabs.svelte.js';
-	import { pageRequest } from '#lib/page-request.js';
-	import { requestState } from '#lib/request-state.svelte.js';
-	import { tabRequest } from '#lib/tab-request.svelte.js';
+	import { pageRequest, requestState, tabRequest } from '#lib/request-state.svelte.js';
 	import DatabasesTab from './DatabasesTab.svelte';
 	import UsersTab from './UsersTab.svelte';
 	import { loadDatabaseTab } from './load-tab.js';

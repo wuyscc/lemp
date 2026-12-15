@@ -10,7 +10,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Chip from '#lib/components/Chip.svelte';
 	import PageRequest from '#lib/components/PageRequest.svelte';
-	import type { TabRequest } from '#lib/tab-request.svelte.js';
+	import type { TabRequest } from '#lib/request-state.svelte.js';
 	import type { loadSecurityTab } from './load-tab.js';
 	import { stamp } from '#lib/api/backups.js';
 	import { auditStatusDot } from '#lib/status.js';

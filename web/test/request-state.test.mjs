@@ -7,8 +7,11 @@ import ts from 'typescript';
 
 const source = await readFile(new URL('../src/lib/request-state.svelte.ts', import.meta.url), 'utf8');
 const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } });
+const localSource = outputText
+	.replace(/import\s*\{[^}]*\}\s*from\s*['"]\$app\/navigation['"];?\n?/, 'const invalidate = async () => {};\n')
+	.replace(/import\s*\{[^}]*\}\s*from\s*['"]#lib\/errors\.js['"];?\n?/, 'const requestError = (e) => (e instanceof Error ? e.message : String(e));\n');
 const { js } = compileModule(`
-${outputText}
+${localSource}
 export function track(initial) {
 	let selection = $state.raw(initial);
 	let state;

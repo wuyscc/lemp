@@ -1,4 +1,38 @@
-import type { PageRequest } from './page-request.js';
+import { invalidate } from '$app/navigation';
+import { requestError } from '#lib/errors.js';
+
+export function pageRequest<T extends object>(request: Promise<T>) {
+	return request.then(
+		(value) => ({ ok: true as const, value, error: null }),
+		(error: unknown) => ({ ok: false as const, value: null, error: requestError(error) })
+	);
+}
+
+export type PageRequest<T extends object> = ReturnType<typeof pageRequest<T>>;
+
+export type TabRequest<T extends object> = {
+	identity: string;
+	request: PageRequest<T>;
+	retry: () => Promise<void>;
+};
+
+export function tabRequest<Tab extends string, Revision, T extends object>(
+	tabs: { readonly tab: Tab; readonly params: URLSearchParams },
+	dependency: `app:${string}`,
+	revision: () => Revision,
+	load: (tab: Tab, params: URLSearchParams, revision: Revision) => Promise<T>
+) {
+	const retry = () => invalidate(dependency);
+	const source = $derived.by((): TabRequest<T> => {
+		const identity = tabs.tab;
+		return { identity, request: pageRequest(load(identity, tabs.params, revision())), retry };
+	});
+
+	return {
+		get source() { return source; },
+		retry
+	};
+}
 
 type Source<T extends object> = {
 	request: PageRequest<T>;

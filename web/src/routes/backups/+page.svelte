@@ -3,7 +3,7 @@
 	import PageRequest from '#lib/components/PageRequest.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import { localTabs } from '#lib/local-tabs.svelte.js';
-	import { tabRequest } from '#lib/tab-request.svelte.js';
+	import { tabRequest } from '#lib/request-state.svelte.js';
 	import { loadBackupTab } from './load-tab.js';
 	import BackupTab from './BackupTab.svelte';
 

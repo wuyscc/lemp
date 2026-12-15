@@ -6,7 +6,7 @@ let server;
 let m;
 before(async () => {
 	server = await createServer({ server: { middlewareMode: true, ws: false }, appType: 'custom' });
-	m = await server.ssrLoadModule('/src/lib/list-query.ts');
+	m = await server.ssrLoadModule('/src/lib/list-query.svelte.ts');
 });
 after(async () => {
 	await server?.close();

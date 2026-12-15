@@ -1,4 +1,4 @@
-import { pageRequest } from '#lib/page-request.js';
+import { pageRequest } from '#lib/request-state.svelte.js';
 import type { PageLoadEvent } from './$types';
 import { getPhpInfo } from '#lib/api/php.js';
 import { getSite } from '#lib/api/sites.js';

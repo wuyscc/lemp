@@ -6,7 +6,7 @@
 	import MonitoringChannels from '#lib/components/MonitoringChannels.svelte';
 	import { getMonitoringStatus } from '#lib/api/monitoring.js';
 	import { localTabs } from '#lib/local-tabs.svelte.js';
-	import { pageRequest } from '#lib/page-request.js';
+	import { pageRequest } from '#lib/request-state.svelte.js';
 	import MonitorSettings from './MonitorSettings.svelte';
 	import MonitorStatus from './MonitorStatus.svelte';
 

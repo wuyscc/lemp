@@ -1,8 +1,7 @@
 <script lang="ts" generics="T extends object">
 	import { invalidateAll } from '$app/navigation';
 	import type { Snippet } from 'svelte';
-	import type { PageRequest } from '#lib/page-request.js';
-	import { requestState, type RequestState } from '#lib/request-state.svelte.js';
+	import { requestState, type PageRequest, type RequestState } from '#lib/request-state.svelte.js';
 	import LoadingPlaceholder, { type LoadingKind } from './LoadingPlaceholder.svelte';
 	import PageHeader from './PageHeader.svelte';
 	import RetryMessage from './RetryMessage.svelte';

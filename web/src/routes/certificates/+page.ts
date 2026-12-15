@@ -1,4 +1,4 @@
-import { pageRequest } from '#lib/page-request.js';
+import { pageRequest } from '#lib/request-state.svelte.js';
 import type { PageLoadEvent } from './$types';
 import { listCerts, PER_PAGE } from '#lib/api/certs.js';
 import { getACMEEmail } from '#lib/api/system.js';

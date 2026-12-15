@@ -6,7 +6,7 @@
 	import PageRequest from '#lib/components/PageRequest.svelte';
 	import SegTabs from '#lib/components/SegTabs.svelte';
 	import { localTabs } from '#lib/local-tabs.svelte.js';
-	import { tabRequest } from '#lib/tab-request.svelte.js';
+	import { tabRequest } from '#lib/request-state.svelte.js';
 	import { can } from '#lib/access.js';
 	import { loadSecurityTab } from './load-tab.js';
 	import OverviewTab from './OverviewTab.svelte';

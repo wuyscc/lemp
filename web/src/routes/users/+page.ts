@@ -1,4 +1,4 @@
-import { pageRequest } from '#lib/page-request.js';
+import { pageRequest } from '#lib/request-state.svelte.js';
 import type { PageLoadEvent } from './$types';
 import { listUsers } from '#lib/api/users.js';
 

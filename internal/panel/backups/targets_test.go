@@ -14,8 +14,9 @@ func TestBackupTargetProtectsUnconfirmedRemoteCopies(t *testing.T) {
 		{name: "remote setup pending", status: "ok"},
 		{name: "remote upload queued", status: "ok", remoteStatus: remoteUploadQueued},
 		{name: "upload in progress", status: "ok", remoteStatus: "running"},
-		{name: "upload interrupted", status: "ok", remoteStatus: "failed", remoteError: "interrupted"},
+		{name: "upload interrupted", status: "ok", remoteStatus: "failed", remoteError: errTokenInterrupted},
 		{name: "upload reply lost", status: "ok", remoteStatus: "failed", remoteError: uploadUnconfirmedError},
+		{name: "upload verification failed", status: "ok", remoteStatus: "failed", remoteError: rpc.CodeUploadUnverified},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newBkTestEnv(t)
@@ -135,5 +136,24 @@ func TestSFTPTargetProtectsAccountAndPathWhileAllowingCredentialRotation(t *test
 	input.Secrets.Password = "new-password"
 	if _, err := e.bk.UpdateTarget(target.ID, input); err != nil {
 		t.Fatalf("rotating the password and using the default port: %v", err)
+	}
+}
+
+func TestCopyErrorLabelsReturnsFreshCopy(t *testing.T) {
+	labels := CopyErrorLabels()
+	for _, token := range []string{
+		errTokenInterrupted,
+		errTokenNoKey,
+		errTokenHelperUnavailable,
+		uploadNotStartedError,
+		uploadUnconfirmedError,
+	} {
+		if labels[token] == "" {
+			t.Fatalf("missing label for %q", token)
+		}
+	}
+	labels[errTokenInterrupted] = "mutated"
+	if CopyErrorLabels()[errTokenInterrupted] == "mutated" {
+		t.Fatal("CopyErrorLabels returned a shared map")
 	}
 }

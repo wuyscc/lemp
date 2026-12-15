@@ -8,12 +8,6 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-const (
-	remoteUploadQueued     = "queued" // internal, before dispatch to the helper
-	uploadNotStartedError  = "upload_not_started"
-	uploadUnconfirmedError = "upload_unconfirmed"
-)
-
 // recordLocalArchive commits the local success and remote upload intent together.
 func (b *Backups) recordLocalArchive(id int64, info rpc.BackupInfo, finishedAt int64) error {
 	return writeOne(b.db, `UPDATE backup_runs
@@ -26,10 +20,10 @@ func (b *Backups) recoverUploads() error {
 	// Legacy rows with local success, a target and no remote status stopped
 	// before the old uploader marked the dispatch.
 	_, err := b.db.Exec(`UPDATE backup_runs SET remote_status = 'failed',
-		remote_error = CASE WHEN remote_status = 'running' THEN 'interrupted' ELSE ? END
+		remote_error = CASE WHEN remote_status = 'running' THEN ? ELSE ? END
 		WHERE remote_status IN ('running', ?)
 		   OR (remote_status = '' AND target_id IS NOT NULL AND status = 'ok')`,
-		uploadNotStartedError, remoteUploadQueued)
+		errTokenInterrupted, uploadNotStartedError, remoteUploadQueued)
 	return err
 }
 

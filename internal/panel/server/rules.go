@@ -33,17 +33,9 @@ type systemRulesResponse struct {
 // Panel-only validation bounds shared between request validators and GET /system/rules.
 var authPasswordBounds = rpc.Bounds{Min: 8, Max: 72}
 
-var panelBackupErrorLabels = map[string]string{
-	"interrupted":        "Interrupted by a panel restart",
-	"no_key":             "Encryption key unavailable",
-	"helper_unavailable": "The privileged helper is unavailable",
-	"upload_not_started": "The remote upload did not start",
-	"upload_unconfirmed": "The remote upload could not be confirmed",
-}
-
 func systemRules(c fiber.Ctx) error {
 	r := rpc.GetRules()
-	maps.Copy(r.Backup.ErrorLabels, panelBackupErrorLabels)
+	maps.Copy(r.Backup.ErrorLabels, backups.CopyErrorLabels())
 	return api.OK(c, systemRulesResponse{
 		Site: serverSiteRules{
 			SiteRules:          r.Site,

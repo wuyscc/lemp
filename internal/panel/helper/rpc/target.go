@@ -89,6 +89,43 @@ func (t TargetSpec) WithSecrets(s TargetSecrets) TargetSpec {
 	return t
 }
 
+// SameDestination reports whether t and other point to the same remote archive
+// location. Credentials and the SSH trust pin can rotate without changing that
+// location.
+func (t TargetSpec) SameDestination(other TargetSpec) bool {
+	if t.Type != other.Type {
+		return false
+	}
+	switch t.Type {
+	case TargetS3:
+		return t.Insecure == other.Insecure && t.s3Endpoint() == other.s3Endpoint() &&
+			t.Bucket == other.Bucket && t.Prefix == other.Prefix &&
+			t.Region == other.Region && t.PathStyle == other.PathStyle
+	case TargetSFTP:
+		// A zero port uses SSH's default. The account can select a different
+		// login directory or chroot even when the configured path is absolute.
+		return strings.EqualFold(t.Host, other.Host) && sftpPort(t.Port) == sftpPort(other.Port) &&
+			t.User == other.User && t.Dir == other.Dir
+	default:
+		return false
+	}
+}
+
+func (t TargetSpec) s3Endpoint() string {
+	defaultPort := ":443"
+	if t.Insecure {
+		defaultPort = ":80"
+	}
+	return strings.ToLower(strings.TrimSuffix(t.Endpoint, defaultPort))
+}
+
+func sftpPort(port int) int {
+	if port == 0 {
+		return 22
+	}
+	return port
+}
+
 // MergeTarget combines non-secret config, incoming secrets, and (when of the
 // same type) previously stored secrets into a full TargetSpec and normalized
 // TargetSecrets. Any credential fields smuggled in cfg are ignored.

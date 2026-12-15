@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ShieldCheck } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
@@ -68,7 +69,7 @@
 			</Field>
 			{#if editable}
 				<label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={reviewed} disabled={busy} /> I’ve reviewed the ports I need and can test from another connection</label>
-				<Button type="submit" disabled={busy || !reviewed}>{busy ? 'Applying…' : 'Start firewall trial'}</Button>
+				<Button type="submit" disabled={busy || !reviewed}><ShieldCheck />{busy ? 'Applying…' : 'Start firewall trial'}</Button>
 			{/if}
 		</form>
 	{/if}

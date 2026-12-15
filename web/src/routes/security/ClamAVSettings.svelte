@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { Download, Play, RefreshCw, Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
@@ -92,13 +93,13 @@
 				Install ClamAV from the distribution package repository to scan managed sites.
 			</p>
 			<Button disabled={actionsDisabled} onclick={() => dispatch('install')}>
-				{installRunning ? 'Installing…' : 'Install ClamAV'}
+				<Download />{installRunning ? 'Installing…' : 'Install ClamAV'}
 			</Button>
 		{:else}
 			<div class="flex flex-wrap items-center justify-between gap-2 text-sm">
 				<p class="text-muted-foreground">{current.version || 'ClamAV is installed.'}</p>
 				<Button variant="outline" disabled={actionsDisabled} onclick={() => dispatch('update')}>
-					{updateRunning ? 'Updating…' : 'Update signatures'}
+					<RefreshCw />{updateRunning ? 'Updating…' : 'Update signatures'}
 				</Button>
 			</div>
 			<dl class="my-4 grid gap-3 sm:grid-cols-3">
@@ -122,7 +123,7 @@
 				<Field id="clamav-time" label="Daily scan time" hint="Uses the server’s time zone.">
 					<Input id="clamav-time" type="time" required bind:value={time} disabled={!daily || actionsDisabled} class="w-fit" />
 				</Field>
-				<Button type="submit" disabled={actionsDisabled || !changed}>Save ClamAV settings</Button>
+				<Button type="submit" disabled={actionsDisabled || !changed}><Save />Save ClamAV settings</Button>
 			</form>
 		{/if}
 		{#if jobs.length}
@@ -148,7 +149,7 @@
 						<SitePicker id="clamav-site" initial={sites} value={pickedDomain} byDomain emptyLabel="All sites" onpick={(v) => (pickedDomain = v)} disabled={actionsDisabled} />
 					</Field>
 				</div>
-				<Button disabled={actionsDisabled} onclick={() => dispatch('scan')}>{scanRunning ? 'Scanning…' : 'Scan now'}</Button>
+				<Button disabled={actionsDisabled} onclick={() => dispatch('scan')}><Play />{scanRunning ? 'Scanning…' : 'Scan now'}</Button>
 			</div>
 			{#if current.reports?.length}
 				<ClamAVReports reports={current.reports} />

@@ -2,7 +2,7 @@
 	import type { ColumnDef } from '@tanstack/table-core';
 	import DataTable from '#lib/components/DataTable.svelte';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
-	import { ShieldBan } from '@lucide/svelte';
+	import { ShieldBan, ShieldOff } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import ConfirmActionDialog from '#lib/components/ConfirmActionDialog.svelte';
@@ -23,7 +23,7 @@
 		<code>{b.ip}</code>
 	{/snippet}
 	{#snippet banActionsCell(b: IpBan)}
-		<Button variant="outline" size="sm" class={btn} aria-label="Unban {b.ip}" onclick={() => (toUnban = b)}>Unban</Button>
+		<Button variant="outline" size="sm" class={btn} aria-label="Unban {b.ip}" onclick={() => (toUnban = b)}><ShieldOff />Unban</Button>
 	{/snippet}
 	{@const banColumns: ColumnDef<IpBan, unknown>[] = [
 		{ id: 'ip', header: 'IP address', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(banIpCell, row.original) },

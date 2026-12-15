@@ -5,6 +5,7 @@
 	import DataTable from '#lib/components/DataTable.svelte';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
+	import { Filter, X } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Chip from '#lib/components/Chip.svelte';
@@ -75,8 +76,8 @@
 		<label for="f-to" class="text-xs font-medium text-muted-foreground">To</label>
 		<Input id="f-to" type="date" class="w-40" bind:value={to} />
 	</div>
-	<Button type="submit" variant="outline">Apply filters</Button>
-	{#if filtered}<Button variant="ghost" onclick={clear}>Clear filters</Button>{/if}
+	<Button type="submit" variant="outline"><Filter />Apply filters</Button>
+	{#if filtered}<Button variant="ghost" onclick={clear}><X />Clear filters</Button>{/if}
 </form>
 
 <PageRequest {...source} label="Loading audit log">

@@ -121,7 +121,7 @@
 		{#if tf.error}<Alert.Root variant="destructive">{tf.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" class={btn} onclick={() => (createOpen = false)}>Cancel</Button>
-			<Button type="submit" class={btn} disabled={$submitting}>Create</Button>
+			<Button type="submit" class={btn} disabled={$submitting}><Plus />Create</Button>
 		</div>
 	</form>
 </Modal>

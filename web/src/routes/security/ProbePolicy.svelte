@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import Field from '#lib/components/Field.svelte';
 	import Panel from '#lib/components/Panel.svelte';
@@ -120,7 +121,7 @@
 			</Field>
 			<p class="text-sm text-muted-foreground">Use your proxy or CDN for client blocking. Meow disables its Nginx jails in this mode to avoid blocking proxy traffic at the origin.</p>
 		{/if}
-		{#if editable}<Button type="submit" disabled={busy || !changed}>{busy ? 'Saving…' : 'Save probe protection'}</Button>{/if}
+		{#if editable}<Button type="submit" disabled={busy || !changed}><Save />{busy ? 'Saving…' : 'Save probe protection'}</Button>{/if}
 		{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
 	</form>
 </Panel>

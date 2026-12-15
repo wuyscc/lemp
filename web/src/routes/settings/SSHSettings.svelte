@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ShieldCheck } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
@@ -97,7 +98,7 @@
 					{#if port !== current.port}Allow the new port through any firewall Meow does not manage, including your cloud firewall, before starting.{/if}
 				</p>
 				<label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={checkedAccess} disabled={busy || !changed} /> I have a separate way to recover access</label>
-				<Button type="submit" disabled={disabled || !changed || !checkedAccess}>{busy ? 'Applying…' : 'Start SSH trial'}</Button>
+				<Button type="submit" disabled={disabled || !changed || !checkedAccess}><ShieldCheck />{busy ? 'Applying…' : 'Start SSH trial'}</Button>
 			{/if}
 			{#if error}<p class="text-sm text-destructive" role="alert">{error}</p>{/if}
 		</form>

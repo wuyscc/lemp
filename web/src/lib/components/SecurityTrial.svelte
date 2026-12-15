@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Check, RotateCcw } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { finishSecurityChange, type PendingSecurityChange } from '#lib/api/host-security.js';
 	import { requestError } from '#lib/errors.js';
@@ -65,8 +66,8 @@
 			</label>
 		{/if}
 		<div class="flex flex-wrap gap-2">
-			<Button variant="outline" disabled={busy} onclick={() => finish('cancel')}>Restore previous settings</Button>
-			<Button disabled={busy || expired || !tested} onclick={() => finish('confirm')}>Confirm change</Button>
+			<Button variant="outline" disabled={busy} onclick={() => finish('cancel')}><RotateCcw />Restore previous settings</Button>
+			<Button disabled={busy || expired || !tested} onclick={() => finish('confirm')}><Check />Confirm change</Button>
 		</div>
 	{/if}
 	{#if error}<p class="text-destructive">{error}</p>{/if}

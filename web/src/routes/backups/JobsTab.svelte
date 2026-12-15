@@ -12,7 +12,7 @@
 	import { untrack } from 'svelte';
 	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { invalidate } from '$app/navigation';
-	import { Pencil, Play, Plus, Trash2 } from '@lucide/svelte';
+	import { Globe, Pencil, Play, Plus, Save, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
@@ -154,7 +154,7 @@
 {#if jobs.length === 0}
 	{#if sites.items.length === 0}
 		<EmptyState title="No sites yet" description="Backup jobs belong to a site, so create a site first.">
-			{#snippet actions()}<Button href="/sites">Go to sites</Button>{/snippet}
+			{#snippet actions()}<Button href="/sites"><Globe />Go to sites</Button>{/snippet}
 		</EmptyState>
 	{:else}
 		<EmptyState title="No backup jobs yet" description="Add a job to back up a site's files and database on a schedule.">
@@ -286,7 +286,7 @@
 		{#if jf.error}<Alert.Root variant="destructive">{jf.error}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={() => (jobOpen = false)} class={btn}>Cancel</Button>
-			<Button type="submit" disabled={$submitting} class={btn}>{editing ? 'Save job' : 'Add job'}</Button>
+			<Button type="submit" disabled={$submitting} class={btn}>{#if editing}<Save />Save job{:else}<Plus />Add job{/if}</Button>
 		</div>
 	</form>
 </Modal>

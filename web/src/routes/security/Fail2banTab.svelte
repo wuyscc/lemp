@@ -143,7 +143,7 @@
 		</form>
 		{#snippet footer()}
 			<Button type="button" variant="outline" disabled={busy} onclick={() => (banOpen = false)}>Cancel</Button>
-			<Button type="submit" form="ban-form" disabled={busy}>Ban IP</Button>
+			<Button type="submit" form="ban-form" disabled={busy}><ShieldBan />Ban IP</Button>
 		{/snippet}
 	</Modal>
 {/if}

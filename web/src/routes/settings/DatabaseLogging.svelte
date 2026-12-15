@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Check, RefreshCw, Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
@@ -114,13 +115,13 @@
 				</div>
 			</div>
 			{#if can(user, 'admin')}
-				<div class="flex justify-end border-t pt-4"><Button type="submit" disabled={disabled || !changed}>{busy ? 'Saving…' : 'Save logging settings'}</Button></div>
+				<div class="flex justify-end border-t pt-4"><Button type="submit" disabled={disabled || !changed}><Save />{busy ? 'Saving…' : 'Save logging settings'}</Button></div>
 			{/if}
 		</form>
 	{:else}
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<p class="text-xs text-muted-foreground">The database server’s logging settings are unavailable.</p>
-			<Button variant="outline" size="sm" onclick={reread} disabled={busy}>{busy ? 'Reading…' : 'Try again'}</Button>
+			<Button variant="outline" size="sm" onclick={reread} disabled={busy}><RefreshCw />{busy ? 'Reading…' : 'Try again'}</Button>
 		</div>
 	{/if}
 	{#if error}<Alert.Root variant="destructive" class="mt-3">{error}</Alert.Root>{/if}
@@ -136,6 +137,6 @@
 	</div>
 	{#snippet footer()}
 		<Button variant="outline" disabled={busy} onclick={() => (confirm = false)}>Cancel</Button>
-		<Button disabled={busy} onclick={() => { if (pending) void apply(pending); }}>{busy ? 'Applying…' : 'Apply changes'}</Button>
+		<Button disabled={busy} onclick={() => { if (pending) void apply(pending); }}><Check />{busy ? 'Applying…' : 'Apply changes'}</Button>
 	{/snippet}
 </Modal>

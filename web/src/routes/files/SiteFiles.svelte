@@ -1,5 +1,6 @@
 <script lang="ts">
 	import EmptyState from '#lib/components/EmptyState.svelte';
+	import { Globe } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 
@@ -25,7 +26,7 @@
 
 {#if data.sites.items.length === 0}
 	<EmptyState title="No sites yet" description="Files are browsed per site, so create a site first.">
-		{#snippet actions()}<Button href="/sites">Go to sites</Button>{/snippet}
+		{#snippet actions()}<Button href="/sites"><Globe />Go to sites</Button>{/snippet}
 	</EmptyState>
 {:else}
 	<div class="mb-4 flex flex-wrap items-end gap-3 border bg-card p-3">

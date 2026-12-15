@@ -6,7 +6,7 @@
 	import { untrack } from 'svelte';
 	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { invalidate } from '$app/navigation';
-	import { KeyRound, Plus, ShieldCheck, Trash2 } from '@lucide/svelte';
+	import { KeyRound, Plus, Save, ShieldCheck, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
@@ -221,7 +221,7 @@
 		{#if grantError}<Alert.Root variant="destructive">{grantError}</Alert.Root>{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="outline" disabled={grantBusy} onclick={() => (grantUser = null)} class={btn}>Cancel</Button>
-			<Button disabled={grantBusy} onclick={saveGrants} class={btn}>Save grants</Button>
+			<Button disabled={grantBusy} onclick={saveGrants} class={btn}><Save />Save grants</Button>
 		</div>
 	</div>
 </Modal>

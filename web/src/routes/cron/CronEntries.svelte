@@ -11,7 +11,7 @@
 	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import { Pencil, Plus, Save, Trash2 } from '@lucide/svelte';
+	import { Globe, Pencil, Plus, Save, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Modal from '#lib/components/Modal.svelte';
@@ -111,7 +111,7 @@
 
 {#if data.sites.items.length === 0}
 	<EmptyState title="No sites yet" description="Cron jobs belong to a site, so create a site first.">
-		{#snippet actions()}<Button href="/sites">Go to sites</Button>{/snippet}
+		{#snippet actions()}<Button href="/sites"><Globe />Go to sites</Button>{/snippet}
 	</EmptyState>
 {:else}
 	<div class="mb-4 flex flex-wrap items-end gap-3 border bg-card p-3">

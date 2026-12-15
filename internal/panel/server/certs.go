@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -45,6 +46,10 @@ type uploadReq struct {
 	Key    string `json:"key" validate:"required,max=16384"`
 }
 
+type acmeEmailReq struct {
+	Email string `json:"email" validate:"omitempty,acme_email"`
+}
+
 type certs struct {
 	h   *rpc.Client
 	now func() time.Time
@@ -55,8 +60,8 @@ var (
 	certFilter = []string{"source", "status", "domain"}
 )
 
-func (s *certs) decorate(i rpc.CertInfo) Cert {
-	left := i.NotAfter.Sub(s.now())
+func decorateCert(info rpc.CertInfo, now time.Time) Cert {
+	left := info.NotAfter.Sub(now)
 	days := int(left.Hours() / 24)
 	if left < 0 {
 		days = -int((-left + 24*time.Hour - 1).Hours() / 24)
@@ -68,7 +73,7 @@ func (s *certs) decorate(i rpc.CertInfo) Cert {
 	case days < ExpiringDays:
 		st = "expiring"
 	}
-	return Cert{CertInfo: i, DaysLeft: days, Status: st}
+	return Cert{CertInfo: info, DaysLeft: days, Status: st}
 }
 
 func (s *certs) list(c fiber.Ctx) error {
@@ -93,11 +98,12 @@ func (s *certs) list(c fiber.Ctx) error {
 	infos := res.Certs
 	rows := []Cert{}
 	needle := strings.ToLower(q.Q)
+	now := s.now()
 	for _, i := range infos {
 		if _, match := domains[strings.ToLower(i.Domain)]; len(domains) > 0 && !match {
 			continue
 		}
-		cert := s.decorate(i)
+		cert := decorateCert(i, now)
 		if needle != "" && !strings.Contains(i.Domain, needle) {
 			continue
 		}
@@ -148,7 +154,7 @@ func (s *certs) issue(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: issuedCert{Cert: s.decorate(res.CertInfo), WWWSkipped: res.WWWSkipped}})
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: issuedCert{Cert: decorateCert(res.CertInfo, s.now()), WWWSkipped: res.WWWSkipped}})
 }
 
 func (s *certs) upload(c fiber.Ctx) error {
@@ -162,7 +168,7 @@ func (s *certs) upload(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: s.decorate(info)})
+	return c.Status(fiber.StatusCreated).JSON(api.Envelope{Data: decorateCert(info, s.now())})
 }
 
 // domainParam rejects malformed :domain values before they reach the rpc.
@@ -185,7 +191,7 @@ func (s *certs) renew(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return api.OK(c, s.decorate(info))
+	return api.OK(c, decorateCert(info, s.now()))
 }
 
 func (s *certs) remove(c fiber.Ctx) error {
@@ -204,4 +210,84 @@ func (s *certs) remove(c fiber.Ctx) error {
 func uploadErr(field, reason string) error {
 	return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: "validation failed",
 		Fields: []api.FieldError{{Field: field, Message: reason}}}
+}
+
+func (s *certs) getACMEEmail(c fiber.Ctx) error {
+	info, err := callHelper(toolHelperTimeout, nil, s.h.ACMEEmail)
+	if err != nil {
+		return err
+	}
+	return api.OK(c, info)
+}
+
+func (s *certs) setACMEEmail(c fiber.Ctx) error {
+	in, err := api.Bind[acmeEmailReq](c)
+	if err != nil {
+		return err
+	}
+	email := strings.TrimSpace(in.Email)
+	info, err := callHelper(toolHelperTimeout, nil, func(ctx context.Context) (rpc.ACMEEmailInfo, error) {
+		return s.h.SetACMEEmail(ctx, email)
+	})
+	if err != nil {
+		return err
+	}
+	if info.Email == "" {
+		auditOf(c).note("acme email cleared")
+	} else {
+		auditOf(c).note("acme email updated")
+	}
+	return api.OK(c, info)
+}
+
+// renewDue lists the installed certificates and renews every ACME one that
+// expires within window. It returns the domains renewed and those that failed.
+func (s *certs) renewDue(ctx context.Context, window time.Duration) (renewed, failed []string, err error) {
+	res, err := s.h.CertList(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	now := s.now()
+	for _, c := range res.Certs {
+		if c.Source != rpc.SourceACME || c.NotAfter.Sub(now) > window {
+			continue
+		}
+		if ctx.Err() != nil {
+			return renewed, failed, ctx.Err()
+		}
+		rctx, cancel := context.WithTimeout(ctx, helperTimeout)
+		_, err := s.h.CertRenew(rctx, c.Domain)
+		cancel()
+		if err != nil {
+			log.Printf("renew: %s: %v", c.Domain, err)
+			failed = append(failed, c.Domain)
+			continue
+		}
+		log.Printf("renew: %s renewed", c.Domain)
+		renewed = append(renewed, c.Domain)
+	}
+	return renewed, failed, nil
+}
+
+// runRenewer calls renewDue at start and then every interval until ctx ends.
+func (s *certs) runRenewer(ctx context.Context, interval, window time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if r, f, err := s.renewDue(ctx, window); err != nil {
+			log.Printf("renew: check failed: %v", err)
+		} else if len(r)+len(f) > 0 {
+			log.Printf("renew: %d renewed, %d failed", len(r), len(f))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// RunRenewer runs the periodic ACME certificate renewer until ctx ends.
+func RunRenewer(ctx context.Context, h *rpc.Client, interval, window time.Duration, now func() time.Time) {
+	(&certs{h: h, now: now}).runRenewer(ctx, interval, window)
 }

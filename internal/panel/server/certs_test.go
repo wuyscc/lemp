@@ -284,7 +284,8 @@ func TestRenewDue(t *testing.T) {
 		{Domain: "later.com", Source: "acme", NotAfter: now.Add(60 * day)},
 		{Domain: "custom.com", Source: "custom", NotAfter: now.Add(2 * day)},
 	}}
-	r, f, err := RenewDue(context.Background(), rpc.NewClientWithCaller(l), now, RenewWindow)
+	ce := &certs{h: rpc.NewClientWithCaller(l), now: func() time.Time { return now }}
+	r, f, err := ce.renewDue(context.Background(), RenewWindow)
 	if err != nil || !reflect.DeepEqual(r, []string{"soon.com", "expired.com"}) || !reflect.DeepEqual(f, []string{"bad.com"}) {
 		t.Fatalf("%v %v %v", r, f, err)
 	}

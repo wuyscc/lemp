@@ -64,7 +64,7 @@ func (q *httpsSetup) status(c fiber.Ctx) error {
 		}
 		if info.Certificate != nil {
 			now := time.Now()
-			decorated := (&certs{now: func() time.Time { return now }}).decorate(*info.Certificate)
+			decorated := decorateCert(*info.Certificate, now)
 			status.CanActivate = info.CheckActivation(now) == nil
 			status.Certificate = &decorated
 		}

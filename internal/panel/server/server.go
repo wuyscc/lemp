@@ -224,8 +224,9 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.put("/php/:version/ini", phpRT.putIni)
 	rt.get("/system/timezone", getTimezone(h))
 	rt.put("/system/timezone", setTimezone(h))
-	rt.get("/system/acme-email", getACMEEmail(h))
-	rt.put("/system/acme-email", setACMEEmail(h))
+	ce := &certs{h: h, now: time.Now}
+	rt.get("/system/acme-email", ce.getACMEEmail)
+	rt.put("/system/acme-email", ce.setACMEEmail)
 	rt.get("/system/packages", packageStatus(h, false, false))
 	rt.post("/system/packages/check", packageStatus(h, false, true))
 	rt.get("/system/packages/system", packageStatus(h, true, false))
@@ -254,7 +255,6 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.post("/db-users/:id/password", d.setPassword)
 	rt.put("/db-users/:id/grants", d.putGrants)
 	rt.delete("/db-users/:id", d.removeUser)
-	ce := &certs{h: h, now: time.Now}
 	rt.get("/certificates", ce.list)
 	rt.post("/certificates", ce.issue)
 	rt.post("/certificates/upload", ce.upload)

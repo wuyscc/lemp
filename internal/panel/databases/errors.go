@@ -78,8 +78,8 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Cause }
 
-// withRollbackNote records that a rollback did not finish.
-func (e *Error) withRollbackNote(note string) error {
+// WithRollbackNote records that a rollback did not finish.
+func (e *Error) WithRollbackNote(note string) error {
 	cp := *e
 	cp.Note += note
 	return &cp

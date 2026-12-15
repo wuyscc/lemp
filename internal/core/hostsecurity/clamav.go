@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,12 +22,20 @@ const (
 	clamDailyFile  = "/etc/systemd/system/" + clamDailyUnit + ".service"
 )
 
+const maxClamDailyTimes = 12
+
+type ClamAVScanTime struct {
+	Hour   int `json:"hour"`
+	Minute int `json:"minute"`
+}
+
 type ClamAVConfig struct {
-	Daily       bool `json:"daily"`
-	Hour        int  `json:"hour"`
-	Minute      int  `json:"minute"`
-	InterServer bool `json:"interserver"`
-	LMD         bool `json:"lmd"`
+	Daily       bool             `json:"daily"`
+	Hour        int              `json:"hour"`
+	Minute      int              `json:"minute"`
+	Times       []ClamAVScanTime `json:"times,omitempty"`
+	InterServer bool             `json:"interserver"`
+	LMD         bool             `json:"lmd"`
 }
 
 type ClamAVFeed struct {
@@ -60,8 +69,41 @@ type ClamAVStatus struct {
 	InstallRunning bool                  `json:"install_running"`
 }
 
+func normalizeClamTimes(cfg ClamAVConfig) ([]ClamAVScanTime, error) {
+	if len(cfg.Times) > maxClamDailyTimes {
+		return nil, validationFieldError("times", fmt.Sprintf("at most %d daily scan times are supported", maxClamDailyTimes))
+	}
+	raw := cfg.Times
+	if len(raw) == 0 {
+		raw = []ClamAVScanTime{{Hour: cfg.Hour, Minute: cfg.Minute}}
+	}
+	seen := make(map[int]bool, len(raw))
+	out := make([]ClamAVScanTime, 0, len(raw))
+	for _, t := range raw {
+		if t.Hour < 0 || t.Hour > 23 {
+			return nil, validationFieldError("hour", "scan time must be a valid hour and minute")
+		}
+		if t.Minute < 0 || t.Minute > 59 {
+			return nil, validationFieldError("minute", "scan time must be a valid hour and minute")
+		}
+		key := t.Hour*60 + t.Minute
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, t)
+	}
+	slices.SortFunc(out, func(a, b ClamAVScanTime) int {
+		if a.Hour != b.Hour {
+			return a.Hour - b.Hour
+		}
+		return a.Minute - b.Minute
+	})
+	return out, nil
+}
+
 func (m Manager) clamConfig() (ClamAVConfig, error) {
-	cfg := ClamAVConfig{Hour: 3}
+	cfg := ClamAVConfig{Hour: 3, Times: []ClamAVScanTime{{Hour: 3, Minute: 0}}}
 	data, err := os.ReadFile(m.path(clamConfigPath))
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, nil
@@ -71,6 +113,11 @@ func (m Manager) clamConfig() (ClamAVConfig, error) {
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return cfg, fmt.Errorf("read ClamAV settings: %w", err)
+	}
+	if len(cfg.Times) == 0 {
+		cfg.Times = []ClamAVScanTime{{Hour: cfg.Hour, Minute: cfg.Minute}}
+	} else {
+		cfg.Hour, cfg.Minute = cfg.Times[0].Hour, cfg.Times[0].Minute
 	}
 	return cfg, nil
 }
@@ -116,12 +163,12 @@ func (m Manager) ClamAV(ctx context.Context) (ClamAVStatus, error) {
 }
 
 func (m Manager) ConfigureClamAV(ctx context.Context, cfg ClamAVConfig) error {
-	if cfg.Hour < 0 || cfg.Hour > 23 {
-		return validationFieldError("hour", "scan time must be a valid hour and minute")
+	times, err := normalizeClamTimes(cfg)
+	if err != nil {
+		return err
 	}
-	if cfg.Minute < 0 || cfg.Minute > 59 {
-		return validationFieldError("minute", "scan time must be a valid hour and minute")
-	}
+	cfg.Times = times
+	cfg.Hour, cfg.Minute = times[0].Hour, times[0].Minute
 	bin, err := m.clamBinary()
 	if err != nil {
 		return err
@@ -148,9 +195,12 @@ func (m Manager) ConfigureClamAV(ctx context.Context, cfg ClamAVConfig) error {
 		return err
 	}
 
-	timer := managed + "[Unit]\nDescription=Daily Meow ClamAV scan\n" +
-		fmt.Sprintf("[Timer]\nOnCalendar=*-*-* %02d:%02d:00\nPersistent=true\n", cfg.Hour, cfg.Minute) +
-		"[Install]\nWantedBy=timers.target\n"
+	var calendars strings.Builder
+	for _, t := range cfg.Times {
+		fmt.Fprintf(&calendars, "OnCalendar=*-*-* %02d:%02d:00\n", t.Hour, t.Minute)
+	}
+	timer := managed + "[Unit]\nDescription=Daily Meow ClamAV scan\n[Timer]\n" +
+		calendars.String() + "Persistent=true\n[Install]\nWantedBy=timers.target\n"
 	unit := managed + "[Unit]\nDescription=Meow ClamAV scan of managed sites\n" +
 		"[Service]\nType=exec\nRuntimeMaxSec=1h\n" +
 		"ExecStart=" + strings.Join(clamWorkerCommand(bin, clamDaily, ""), " ") + "\n"

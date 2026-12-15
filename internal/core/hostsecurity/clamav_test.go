@@ -675,3 +675,45 @@ func TestClamAVReportHistoryAndFindingPages(t *testing.T) {
 		t.Fatalf("evicted report lookup returned %v", err)
 	}
 }
+
+func TestClamAVMultipleDailyTimes(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	bin := filepath.Join(root, "usr", "local", "bin", "meow")
+	if err := os.MkdirAll(filepath.Dir(bin), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	m := Manager{
+		Root: root,
+		Bin:  "/usr/local/bin/meow",
+		Runner: sys.RunnerFunc(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
+			return sys.Result{Stdout: []byte("ClamAV 1.4.7\n")}, nil
+		}),
+	}
+	cfg := ClamAVConfig{
+		Daily: true,
+		Times: []ClamAVScanTime{{Hour: 18, Minute: 30}, {Hour: 3, Minute: 0}, {Hour: 18, Minute: 30}},
+	}
+	if err := m.ConfigureClamAV(ctx, cfg); err != nil {
+		t.Fatalf("ConfigureClamAV: %v", err)
+	}
+	timer, err := m.owned(clamTimerFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTimer := "OnCalendar=*-*-* 03:00:00\nOnCalendar=*-*-* 18:30:00\n"
+	if !strings.Contains(timer, wantTimer) {
+		t.Fatalf("timer = %q, want %q", timer, wantTimer)
+	}
+	loaded, err := m.clamConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTimes := []ClamAVScanTime{{Hour: 3, Minute: 0}, {Hour: 18, Minute: 30}}
+	if !slices.Equal(loaded.Times, wantTimes) || loaded.Hour != 3 || loaded.Minute != 0 {
+		t.Fatalf("loaded config = %+v, want times %+v", loaded, wantTimes)
+	}
+}

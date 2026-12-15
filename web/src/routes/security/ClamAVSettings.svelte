@@ -1,10 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { Clock, Download, ExternalLink, Play, RefreshCw, Save, ShieldAlert, ShieldCheck } from '@lucide/svelte';
+	import { Clock, Download, ExternalLink, Play, Plus, RefreshCw, Save, ShieldAlert, ShieldCheck, X } from '@lucide/svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import ClamAVReports from '#lib/components/ClamAVReports.svelte';
 	import Field from '#lib/components/Field.svelte';
@@ -13,12 +12,24 @@
 	import type { SiteSelectionPage } from '#lib/site-selection.svelte.js';
 	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
-	import { clamAVJobHref, getClamAV, setClamAV, startClamAVInstall, startClamAVScan, startClamAVUpdate, type ClamAVJob, type ClamAVStatus } from '#lib/api/host-security.js';
+	import { clamAVJobHref, getClamAV, setClamAV, startClamAVInstall, startClamAVScan, startClamAVUpdate, type ClamAVConfig, type ClamAVJob, type ClamAVScanTime, type ClamAVStatus } from '#lib/api/host-security.js';
+
+	const maxScanTimes = 12;
+	const hours24 = Array.from({ length: 24 }, (_, i) => i);
+	const minutes60 = Array.from({ length: 60 }, (_, i) => i);
+	const pad2 = (n: number) => String(n).padStart(2, '0');
+	function configTimes(cfg: ClamAVConfig): ClamAVScanTime[] {
+		if (cfg.times?.length) return cfg.times.map((t) => ({ hour: t.hour, minute: t.minute }));
+		return [{ hour: cfg.hour, minute: cfg.minute }];
+	}
+	function sameTimes(a: ClamAVScanTime[], b: ClamAVScanTime[]): boolean {
+		return a.length === b.length && a.every((t, i) => t.hour === b[i].hour && t.minute === b[i].minute);
+	}
 
 	let { initial, sites }: { initial: ClamAVStatus; sites: SiteSelectionPage } = $props();
 	let current = $derived(initial);
 	let daily = $derived(current.config.daily);
-	let time = $derived(`${String(current.config.hour).padStart(2, '0')}:${String(current.config.minute).padStart(2, '0')}`);
+	let times = $derived(configTimes(current.config));
 	let interserver = $derived(current.config.interserver);
 	let lmd = $derived(current.config.lmd);
 	let pickedDomain = $state('');
@@ -31,7 +42,7 @@
 	const updateRunning = $derived(jobs.some((job) => job.kind === 'update' && job.state === 'running'));
 	const scanRunning = $derived(jobs.some((job) => (job.kind === 'scan' || job.kind === 'daily') && job.state === 'running'));
 	const changed = $derived(daily !== current.config.daily || interserver !== current.config.interserver ||
-		lmd !== current.config.lmd || time !== `${String(current.config.hour).padStart(2, '0')}:${String(current.config.minute).padStart(2, '0')}`);
+		lmd !== current.config.lmd || !sameTimes(times, configTimes(current.config)));
 	const feedNames: Record<string, string> = { talos: 'Cisco Talos', interserver: 'InterServer', lmd: 'Linux Malware Detect' };
 	const jobNames: Record<ClamAVJob['kind'], string> = {
 		install: 'Installation',
@@ -89,14 +100,25 @@
 		}
 	}
 
+	function addTime() {
+		if (actionsDisabled || times.length >= maxScanTimes) return;
+		const last = times[times.length - 1] ?? { hour: 3, minute: 0 };
+		times = [...times, { hour: (last.hour + 12) % 24, minute: last.minute }];
+	}
+
+	function removeTime(index: number) {
+		if (actionsDisabled || times.length <= 1) return;
+		times = times.filter((_, i) => i !== index);
+	}
+
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
-		if (!changed || actionsDisabled || !/^\d{2}:\d{2}$/.test(time)) return;
-		const [hour, minute] = time.split(':').map(Number);
+		if (!changed || actionsDisabled || times.length === 0) return;
+		const primary = times[0];
 		busy = true;
 		error = '';
 		try {
-			current = await setClamAV({ daily, hour, minute, interserver, lmd });
+			current = await setClamAV({ daily, hour: primary.hour, minute: primary.minute, times, interserver, lmd });
 			toast.success('ClamAV settings saved');
 		} catch (err) {
 			error = requestError(err);
@@ -154,27 +176,62 @@
 
 		<Panel title="Schedule & definitions">
 			<form onsubmit={save} class="space-y-5">
-				<div class="flex flex-wrap items-center justify-between gap-4 border bg-muted/20 p-3.5">
-					<label for="clamav-daily" class="flex cursor-pointer items-start gap-3">
-						<Switch id="clamav-daily" bind:checked={daily} disabled={actionsDisabled} class="mt-0.5" />
-						<span class="space-y-0.5">
-							<span class="block text-sm font-medium">Scan all managed sites daily</span>
-							<span class="block text-xs text-muted-foreground">
-								Updates signatures and runs a report-only scan across active isolated sites in the server’s time zone.
+				<div class="space-y-3 border bg-muted/20 p-3.5">
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<label for="clamav-daily" class="flex cursor-pointer items-start gap-3">
+							<Switch id="clamav-daily" bind:checked={daily} disabled={actionsDisabled} class="mt-0.5" />
+							<span class="space-y-0.5">
+								<span class="block text-sm font-medium">Scan all managed sites daily</span>
+								<span class="block text-xs text-muted-foreground">
+									Updates signatures and runs a report-only scan across active isolated sites in the server’s time zone (24h).
+								</span>
 							</span>
-						</span>
-					</label>
-					<div class="flex items-center gap-2">
-						<Clock class="size-3.5 text-muted-foreground" />
-						<label for="clamav-time" class="sr-only">Daily scan time</label>
-						<Input
-							id="clamav-time"
-							type="time"
-							required
-							bind:value={time}
-							disabled={!daily || actionsDisabled}
-							class="w-36 tabular-nums"
-						/>
+						</label>
+						<Button type="button" variant="outline" size="sm" disabled={!daily || actionsDisabled || times.length >= maxScanTimes} onclick={addTime}>
+							<Plus />Add time
+						</Button>
+					</div>
+
+					<div class="flex flex-wrap items-center gap-2 pl-11">
+						{#each times as slot, i (i)}
+							<div class="inline-flex items-center gap-1 border bg-background px-2 py-1 font-mono text-sm tabular-nums">
+								<Clock class="mr-1 size-3.5 text-muted-foreground" />
+								<label for={`clamav-hour-${i}`} class="sr-only">Scan hour {i + 1}</label>
+								<select
+									id={`clamav-hour-${i}`}
+									class="bg-transparent outline-none disabled:opacity-50"
+									bind:value={slot.hour}
+									disabled={!daily || actionsDisabled}
+								>
+									{#each hours24 as h (h)}
+										<option value={h}>{pad2(h)}</option>
+									{/each}
+								</select>
+								<span class="text-muted-foreground">:</span>
+								<label for={`clamav-minute-${i}`} class="sr-only">Scan minute {i + 1}</label>
+								<select
+									id={`clamav-minute-${i}`}
+									class="bg-transparent outline-none disabled:opacity-50"
+									bind:value={slot.minute}
+									disabled={!daily || actionsDisabled}
+								>
+									{#each minutes60 as m (m)}
+										<option value={m}>{pad2(m)}</option>
+									{/each}
+								</select>
+								{#if times.length > 1}
+									<button
+										type="button"
+										class="ml-1 text-muted-foreground hover:text-destructive disabled:opacity-50"
+										aria-label={`Remove scan time ${pad2(slot.hour)}:${pad2(slot.minute)}`}
+										disabled={!daily || actionsDisabled}
+										onclick={() => removeTime(i)}
+									>
+										<X class="size-3.5" />
+									</button>
+								{/if}
+							</div>
+						{/each}
 					</div>
 				</div>
 

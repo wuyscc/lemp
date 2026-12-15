@@ -11472,6 +11472,29 @@
       "minimum": 0,
       "maximum": 59
      },
+     "times": {
+      "type": "array",
+      "maxItems": 12,
+      "items": {
+       "type": "object",
+       "properties": {
+        "hour": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 23
+        },
+        "minute": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 59
+        }
+       },
+       "required": [
+        "hour",
+        "minute"
+       ]
+      }
+     },
      "interserver": {
       "type": "boolean"
      },

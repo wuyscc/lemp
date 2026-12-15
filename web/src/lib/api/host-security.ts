@@ -48,10 +48,16 @@ export type ProbePolicy = {
 	extended_available?: boolean;
 };
 
+export type ClamAVScanTime = {
+	hour: number;
+	minute: number;
+};
+
 export type ClamAVConfig = {
 	daily: boolean;
 	hour: number;
 	minute: number;
+	times?: ClamAVScanTime[];
 	interserver: boolean;
 	lmd: boolean;
 };

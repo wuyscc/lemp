@@ -1,283 +1,132 @@
 # meow
 
-Set up and manage a LEMP server (nginx, MariaDB/MySQL, PHP-FPM) from one command, with an optional web panel.
+## General information
 
-> **Status:** the Go rewrite of the bash `meow` is feature-complete (milestones 1-5 of 6 done; milestone 6 live-server verification in progress). All CLI commands and `meow-panel` are wired to the core Go packages. Plan and details: [docs/GO-MIGRATION.md](docs/GO-MIGRATION.md).
+Meow sets up and manages a LEMP server on Linux with nginx, PHP-FPM, and your choice of MariaDB or MySQL. Use the `meow` CLI over SSH, or add the optional web panel to manage the same server from a browser.
 
-## Requirements
+`meow --help` lists the available commands. On a configured server, `meow status` shows the stack and service health, and `meow status --json` provides the same information for scripts.
 
-- Linux on `x86_64` or `aarch64`
-- root (`sudo`)
-- `curl`
-- `sha256sum` or `shasum`
+## Installation
 
-## Install
+### Requirements
 
-For an existing host with an older updater, follow the verified bootstrap steps before its first shared-state update. [Offline updates and state recovery](docs/STATE-RECOVERY.md#bootstrap-an-updater-that-predates---file)
+- A fresh Linux server running systemd on x86-64 or ARM64.
+- Ubuntu 22.04 or later, Debian 11 or later, or Rocky Linux, AlmaLinux, RHEL, or CentOS 8 or later.
+- Root access and `curl` to fetch the installer. The bootstrap can install missing archive and checksum tools through the system package manager.
+
+### Guided setup
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo sh
 ```
 
-Fresh installs download the CLI edition. Reruns detect an existing panel binary
-and download the full edition. Set `MEOW_EDITION=cli` or `MEOW_EDITION=full` to
-override detection. You can choose to add the panel during server setup.
+The bootstrap checks the OS and inspects installed packages, services, HTTP and HTTPS listeners, site content, and Meow state before making changes. It stops if it finds an existing web stack or setup state. On an eligible host, it verifies the release archive against its published SHA-256 checksum, installs the binaries into `/usr/local/bin`, and starts Meow.
 
-The installer downloads the release tarball for your architecture, verifies its `.sha256`, installs the binaries into `/usr/local/bin`, then runs `meow` with any arguments you pass:
+Choose **Web server**, **Web server + control panel**, or **Custom setup**. The guided profiles use stable nginx, MariaDB, and the recommended supported PHP version for the host. Custom setup lets you choose the database engine, install multiple PHP versions, and add optional apps. Package upgrades before installation are opt-in. Review the plan before applying it, or preview it with `sudo meow install --dry-run`.
+
+For a panel installation, point your domain at the server and make ports 80 and 443 reachable for HTTPS. If setup leaves HTTPS pending, fix DNS and run `sudo meow ssl <domain>`. If setup stops with a checkpoint, run `sudo meow install --resume`. You can add optional apps later with `sudo meow install --extras-only`.
+
+If Meow already manages the server, use `sudo meow update`. For older updaters, see [offline updates and state recovery](docs/STATE-RECOVERY.md#bootstrap-an-updater-that-predates---file).
+
+### Unattended and manual installation
+
+Arguments after `sh -s --` go to Meow. For example, to apply the web server profile using its defaults:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo sh -s -- version
+curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh |
+  sudo sh -s -- install --yes --profile web
 ```
 
-If the checksum does not match, nothing is installed.
+Run `meow install --help` for the full list of flags and matching environment variables. Common options include `--db mariadb|mysql|none`, `--php VERSION`, `--panel-domain DOMAIN`, and `MEOW_EXTRAS=pma,composer,wp,laravel,certbot,panel`. Use `--upgrade-packages` to opt in to a package upgrade. Explicit flags take precedence over their matching environment variables.
 
-### Set up the server
+The bootstrap defaults to the CLI edition on a fresh host and selects the full edition if it detects an existing panel binary on an eligible host. Set `MEOW_EDITION=cli` or `MEOW_EDITION=full` on the root shell to select an edition. Use `MEOW_REF` to select a release tag or `MEOW_BASE_URL` to point to a mirror.
 
-Run `sudo meow install` to configure a fresh server. Choose **Web server**,
-**Web server + control panel**, or **Custom setup**. The guided choices use
-stable nginx, MariaDB, and the recommended supported PHP version for the host.
-Custom setup and **Edit PHP** let you install multiple PHP versions and choose
-the default for new sites. Advanced PHP selection offers repository-verified
-legacy versions where available and requires explicit acknowledgement.
-Unattended PHP presets and `meow php install VERSION` use `MEOW_ALLOW_EOL=1`
-for this opt-in.
+For manual installation, download the matching archive and its `.sha256` file from [GitHub Releases](https://github.com/wuyscc/lemp/releases). This example installs the CLI on x86-64:
 
-Setup uses numbered choices and leaves the transcript in scrollback. At review,
-choose **Install**, **Cancel**, or a section to edit. Enter selects **Cancel**
-by default. Press Ctrl+C to stop setup or run `sudo meow install --dry-run`
-to preview changes.
+```sh
+sha256sum -c meowlemp-cli-linux-amd64.tar.gz.sha256 &&
+  tar -xzf meowlemp-cli-linux-amd64.tar.gz &&
+  sudo install -m 0755 meow /usr/local/bin/meow &&
+  sudo meow install
+```
 
-Custom setup and **Edit stack settings** offer OS package upgrades before stack
-installation. The default is Skip. Pass `--upgrade-packages` to opt in from a
-script. Upgrades may restart services or leave a reboot pending.
+| Edition | Release archive |
+| --- | --- |
+| CLI (`meow`) | `meowlemp-cli-linux-{amd64,arm64}.tar.gz` |
+| Full (`meow` and `meow-panel`) | `meowlemp-linux-{amd64,arm64}.tar.gz` |
 
-A new install makes the database server listen on 127.0.0.1 only (and turns
-MySQL's X Protocol off), which is all sites on the same server need. Servers
-installed earlier keep their settings on update: MySQL and EL MariaDB listen on
-every interface by default, so the panel's **Databases** page warns when the
-server accepts connections from other hosts and offers **Restrict to this
-server only**. An admin can turn **Remote access** on there; other hosts then
-also need a database user whose allowed host is not `localhost`, and a
-firewall rule for the port, which meow never opens.
+## Features
 
-Run `meow status` for a text report or `meow status --json` for scripts.
-The compatibility command `meow tui` prints a read-only text report.
+| Area | What you can manage |
+| --- | --- |
+| Sites and apps | Isolated sites with per-site system accounts and PHP-FPM pools, WordPress and Laravel setup, nginx vhosts and snippets, redirects, certificates, files, and scheduled tasks. |
+| PHP and databases | Multiple PHP versions, PHP extensions and settings, MariaDB and MySQL databases, users, and grants. New installs bind the database to loopback. Administrators can configure remote access, slow query logging, and binary logging in the panel. |
+| Backups and restores | Scheduled site and database backups, local retention, and encrypted copies to S3-compatible storage or SFTP. The panel keeps local copies when a remote upload is interrupted or unverified. |
+| Operations | Service status and control, logs, uptime and certificate monitoring, package update checks, and dedicated output pages for package, PHP, and ClamAV installs and upgrades. |
+| Host security | Managed Fail2ban jails, SSH changes with automatic rollback if unconfirmed, optional native nftables management, and report-only ClamAV scans. |
+| Panel access | Admin, operator, and viewer roles, two-factor authentication, passkeys over HTTPS, and an audit log. |
 
-Release checks appear next to the installed version in the panel header.
-If a verified release update stops during binary installation or server
-finalization, rerun `sudo meow update` to finish the pending release.
-Run `sudo meow update --check-packages` or expand **LEMP package updates** on the
-dashboard to refresh repository metadata and see candidate package versions.
-The daily check reports candidates without installing them.
+Under **Security → Fail2ban**, administrators can enable additional probe signatures for direct web traffic. They are off by default. For sites behind a CDN or reverse proxy, apply client IP bans at the edge.
 
-### Offline updates and state backups
+Under **Security → ClamAV**, install the scanner, refresh signatures, or scan managed sites. Results appear in the scan console and report history. Expand a report to load findings for that site. History keeps the latest 100 site reports for up to 30 days.
 
-Transfer the release archive for your installed edition and architecture with
-its published `.sha256` file. Keep the release filename, then run:
+Site removal keeps the site's files and its associated database by default. Use the panel's delete options or pass `--delete-files` or `--delete-db` explicitly to remove them.
+
+## Release
+
+### Update a server
+
+Run `sudo meow update` to install a Meow release, or use the version menu in the panel. The panel ties approval to the exact release archive and reports when server finalization finishes. If a verified update is interrupted, rerun `sudo meow update` to continue any pending installation. Run `sudo meow update --check-packages` separately to see available OS package upgrades.
+
+For an offline update, copy the release archive and its published checksum to the server. Keep the archive's release filename.
 
 ```sh
 sudo meow update --file /path/to/meowlemp-cli-linux-amd64.tar.gz --check
 sudo meow update --file /path/to/meowlemp-cli-linux-amd64.tar.gz
-sudo meow backup state
 ```
 
-Use `--dry-run` to verify and preview the update, or `--checksum-file PATH`
-when the sidecar is elsewhere. Both editions take a state backup before
-replacing binaries and keep the last seven daily backups. See
-[offline bootstrapping and state recovery](docs/STATE-RECOVERY.md) for older
-updaters, migration, and restoring the shared SQLite database.
+Meow takes a state backup before replacing binaries. Run `sudo meow backup state` to take one on demand. See [offline updates and state recovery](docs/STATE-RECOVERY.md) for checksum options, older updater bootstrapping, and restoring shared state.
 
-### Manage sites and IP bans
+### Publish a release
 
-Site removal keeps the folder by default. To permanently delete the site's
-folder at `/meow/<domain>/`, select the folder checkbox in the panel's delete
-dialog or pass `--delete-files`. Site removal also keeps the database and
-database user created with the site unless you select the database checkbox
-or pass `--delete-db`; they are dropped after the site is removed, and if the
-drop fails the site stays removed and the database or user may remain, and the Databases page may list a database that no longer exists until you select Refresh.
-Other databases and backups are always kept.
+Use [Conventional Commits](AGENTS.md). To publish, run **CI and release** from GitHub Actions on the default branch. The [workflow](.github/workflows/ci.yml) runs the checks, computes the next version with git-cliff, verifies both editions for amd64 and arm64, then pushes the tag and publishes the archives, SHA-256 files, and generated notes. Let the workflow create the tag and notes.
+
+Preview the next version and notes locally:
 
 ```sh
-sudo meow site remove example.com --delete-files
-sudo meow site remove example.com --delete-db
-sudo meow site add example.com --db --db-name shop --db-user shop_app
-sudo meow security fail2ban status
-sudo meow security fail2ban ban sshd 192.0.2.10
-sudo meow security fail2ban unban sshd 192.0.2.10
+git cliff --bumped-version
+git cliff --unreleased --strip header
 ```
 
-Leave site account and database names empty to generate them. The WordPress
-and Laravel installers accept the same database name options when creating a
-database. In the panel, the PHP site form can create a database and shows the
-generated password after creation. Use **Security → Overview** to manage
-Fail2ban bans. Manual bans use the selected jail's configured duration.
+## Development
 
-Run `sudo meow security harden` to install or refresh the managed jails. The
-Nginx jails read both the global access log and the JSON access logs of managed
-sites. The probe jail counts repeated requests for sensitive paths, including
-requests redirected to HTTPS. Review active bans and unban addresses in
-**Security → Fail2ban**.
+Use Go 1.27.4 or later. For web work and full release builds, use Node.js 22 and pnpm 10, as in CI. Use ShellCheck for the shell checks and Python 3 for the optional pseudo-terminal test.
 
-On hosts behind a CDN or reverse proxy, apply client bans at the edge. Keep
-trusted proxy addresses or CIDRs in `ignoreip` for the origin's Nginx jails
-via a Fail2ban `jail.d/*.local` override. Origin firewall bans operate on peer
-addresses, and arbitrary forwarding headers are unsuitable for ban decisions.
-Use the same local override to set `port` for sites served on custom ports.
+The CLI and panel entry points are in [`cmd/`](cmd/). Shared stack logic lives in [`internal/core/`](internal/core/), panel HTTP handlers and the privileged helper live in [`internal/panel/`](internal/panel/), and the SvelteKit UI lives in [`web/`](web/).
 
-Use **Settings → Database** for remote access, the slow query log, and binary
-logging. Slow query thresholds and retention can be applied while the database
-is running. Turning binary logging on or off restarts the database. Use
-**Settings → Nginx** to edit site and snippet configurations.
+### Run the panel locally
 
-Backup jobs can save locally or send encrypted archives to an S3 or SFTP
-target. Both count and age limits apply after each successful backup. The
-Jobs tab shows when rotation last ran and whether cleanup needs a retry.
-The Runs tab shows which copies are available to restore.
-
-### Host security settings
-
-Use **Settings → SSH** to stage an SSH port or authentication change. For
-firewalls managed elsewhere, allow the new SSH port there before staging.
-Use a second connection to test access. Confirm within five minutes to keep
-the change. An unconfirmed change reverts automatically.
-
-Use **Security → Firewall** to preview a native nftables policy, or run
-`sudo meow security harden --firewall nftables --allow-tcp 8443` when 8443 is
-the direct panel port. Include any other ports that need inbound access.
-Native mode is for hosts where Meow can be the sole host firewall manager.
-Use **Security → Fail2ban** to select proxy mode for web traffic delivered
-through a CDN or reverse proxy and manage client bans at the edge.
-
-Use **Security → ClamAV** to install the scanner, refresh signatures, and
-scan managed sites. The official Talos database is the default. InterServer
-and Linux Malware Detect are optional, unsigned third-party sources. Results
-are report-only. Schedule daily scans when you are ready to use them. Saving an
-existing schedule updates it to record daily job outcomes in the panel.
-
-### Optional apps and panel setup
-
-Choose optional apps in Custom setup, with `MEOW_EXTRAS`, or later with
-`sudo meow install --extras-only`.
-
-Panel setup asks for an admin username and lets you set or generate the
-password. A generated password is shown once on the terminal and must be
-changed at first sign-in. Unattended setup reports the path to a root-only
-credential file. To reset a panel
-account from SSH, run `sudo meow panel reset-password --user admin`, replacing
-`admin` with the account name.
-
-On an interactive terminal, HTTPS setup checks DNS after you choose a domain
-and HTTPS, before asking for credentials. If DNS needs attention, you can edit
-the domain, recheck DNS, or continue with HTTPS pending. The panel stays
-inaccessible over public HTTP while HTTPS is pending. Fix DNS, make port 80
-reachable, and run `sudo meow ssl <domain>` to finish. To explicitly allow public HTTP, use the setup choice,
-`sudo meow panel install --domain <domain> --http`, or `MEOW_PANEL_HTTP=1`.
-Public HTTP transmits passwords and session cookies unencrypted and disables
-browser passkeys.
-
-If setup stops, the summary shows completed work, where it stopped, the next
-step, and the install log. A verified checkpoint offers
-`sudo meow install --resume` to finish core setup. If an extra fails after
-core setup, fix the reported issue and run `sudo meow install --resume`; it
-installs the optional apps that are still pending, starting with the one that
-failed.
-
-### Non-interactive
+On a fresh checkout, create a development administrator and start the API and UI:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo MEOW_EDITION=full sh
+go install github.com/air-verse/air@latest
+go run ./cmd/meow-panel init-admin -data .dev/data -user admin
+make dev
 ```
 
-| Variable | Meaning |
-|---|---|
-| `MEOW_EDITION` | `cli` or `full`. Overrides automatic edition selection. Any other value is an error. |
-| `MEOW_REF` | Release tag to install. Default: latest. |
-| `MEOW_BASE_URL` | Download base URL. Default: the GitHub release assets. |
+Sign in at `http://localhost:5173` using the generated password. Air reloads the Go API on `127.0.0.1:8443`, and Vite proxies `/api` to it. The local setup uses fixture configuration and a SQLite database under `.dev/data`. Use a test server for features that require the privileged helper. See the [Linux VM checklist](docs/VM-TEST.md).
 
-Arguments after `sh -s --` go to `meow`, so the installer can also run an
-unattended setup:
+### Check and build
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo sh -s -- install --yes --profile web --php 8.3
-```
-
-`meow install` takes each choice as a flag or as the matching variable. A flag
-that is set wins over its variable.
-
-| Flag | Variable | Meaning |
-|---|---|---|
-| `--yes` | `MEOW_YES=1` | Accept the default answer to every question. |
-| `--profile` | `MEOW_INSTALL_PROFILE` | `web`, `panel` or `custom`. |
-| `--db` | `MEOW_DB_ENGINE` | `mariadb`, `mysql` or `none`. |
-| `--php` | `MEOW_PHP_VERSION` | PHP version to install, such as `8.3`. |
-| | `MEOW_EXTRAS` | Comma-separated optional apps: `pma`, `composer`, `wp`, `laravel`, `certbot`, `panel`. |
-| `--panel-domain` | `MEOW_PANEL_DOMAIN` | Domain for the control panel. |
-
-`--profile`, `--db` and `--php` apply only to a fresh install, not to
-`--resume` or `--extras-only`.
-
-### Manual install
-
-Download the tarball and its `.sha256` from the [releases page](https://github.com/wuyscc/lemp/releases), then:
-
-```sh
-sha256sum -c meowlemp-cli-linux-amd64.tar.gz.sha256
-tar -xzf meowlemp-cli-linux-amd64.tar.gz
-sudo install -m 0755 meow /usr/local/bin/meow
-```
-
-Check it works:
-
-```sh
-meow version
-```
-
-## Editions
-
-| Edition | Release asset | Installs |
-|---|---|---|
-| `meowlemp-cli` | `meowlemp-cli-linux-{amd64,arm64}.tar.gz` | `meow` |
-| `meowlemp` | `meowlemp-linux-{amd64,arm64}.tar.gz` | `meow` and `meow-panel` (web UI) |
-
-## Progress
-
-| Milestone | State |
-|---|---|
-| 1. Scaffold: module, CI, two editions, `install.sh` | done |
-| 2. Foundations: `ui`, `sys`, `txn`, `state`, encrypted `secrets`, `render` | done |
-| 3. Distro and stack base: Debian and RHEL adapters, `versions`, `tune`, nginx, MariaDB/MySQL, PHP, `db` | done |
-| 4. Sites and apps: vhosts, `site`, `pma`, `composer`, `wp`, `laravel`, `ssl`, `panel install` | done |
-| 5. Commands and integration: `install`, `update`, `verify`, `secret`, `status`; panel uses core packages directly | done |
-| 6. Verification and migration from the bash version | in progress (parity tests, smoke test and bash-to-Go migration implemented; live VM verification underway) |
-
-All commands (`install`, `php`, `tune`, `site`, `composer`, `laravel`, `panel`, `pma`, `ssl`, `wp`, `db`, `secret`, `status`, `update`, `verify`, `version`, `versions`) are wired to the Go core packages, and `meow-panel` calls those core packages directly.
-
-## Build from source
-
-Clone with `git clone git@github.com:wuyscc/lemp.git`.
-
-Needs Go 1.27.4 or newer. The full edition also needs Node and pnpm for the web UI.
-
-```sh
-make release-cli      # dist/meowlemp-cli-linux-*.tar.gz
-make release-full     # dist/meowlemp-linux-*.tar.gz (builds web/ first)
-make release          # both
-make VERSION=v0.1.0 release
-```
-
-## Release
-
-Commits follow [Conventional Commits](https://www.conventionalcommits.org) (rules in [AGENTS.md](AGENTS.md)). Pushing a tag `vX.Y.Z` builds and publishes the release, with notes generated by [git-cliff](https://git-cliff.org) from `cliff.toml`.
-
-To cut a release, open **Actions → CI and release → Run workflow**, then select the default branch. The workflow computes the version, runs the checks, and publishes the tag and release assets using the built-in GitHub token. Locally, `git cliff --bumped-version` shows the next version and `git cliff --unreleased` its notes.
-
-## Develop
-
-```sh
+go vet ./...
 go test ./...
-make depguard                  # cmd/meow must not pull in panel-only dependencies
+go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+make depguard
+shellcheck install.sh tests/*.sh .github/scripts/*.sh
 sh tests/install_test.sh
-# Optional pseudo-terminal coverage (Unix with Python 3)
-python3 tests/installer_pty.py
-sh tests/release_test.sh
+bash tests/release_workflow_test.sh
+(cd web && pnpm install --frozen-lockfile && pnpm check && pnpm test)
 ```
+
+Run `python3 tests/installer_pty.py` for optional interactive installer coverage. Run `make release-cli` or `make release-full` to build one edition locally, or `make release` to build both. The archives and checksum files are written to `dist/`.

@@ -13,10 +13,7 @@ import (
 )
 
 func (d *dbs) logging(c fiber.Ctx) error {
-	if err := dbRegistryErr(d.registry.requireEngine()); err != nil {
-		return err
-	}
-	info, err := callHelper(toolHelperTimeout, nil, d.registry.h.DBLogging)
+	info, err := callHelper(toolHelperTimeout, dbRegistryErr, d.registry.Logging)
 	if err != nil {
 		return err
 	}
@@ -33,11 +30,8 @@ func (d *dbs) setLogging(c fiber.Ctx) error {
 	if err := change.Validate(); err != nil {
 		return &api.Error{Status: fiber.StatusUnprocessableEntity, Code: "validation_failed", Message: err.Error()}
 	}
-	if err := dbRegistryErr(d.registry.requireEngine()); err != nil {
-		return err
-	}
-	info, err := callHelper(helperTimeout, nil, func(ctx context.Context) (db.Logging, error) {
-		return d.registry.h.SetDBLogging(ctx, change)
+	info, err := callHelper(helperTimeout, dbRegistryErr, func(ctx context.Context) (db.Logging, error) {
+		return d.registry.SetLogging(ctx, change)
 	})
 	if err != nil {
 		return err

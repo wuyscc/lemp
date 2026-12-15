@@ -1,4 +1,4 @@
-package server
+package databases
 
 import (
 	"context"
@@ -13,8 +13,8 @@ import (
 	"meow/internal/panel/helper/rpc"
 )
 
-// liveDatabase and friends show the server's real contents against the panel's registry.
-type liveDatabase struct {
+// LiveDatabase and friends show the server's real contents against the panel's registry.
+type LiveDatabase struct {
 	Name       string `json:"name"`
 	Charset    string `json:"charset"`
 	Collation  string `json:"collation"`
@@ -22,51 +22,53 @@ type liveDatabase struct {
 	Adoptable  bool   `json:"adoptable"`  // not registered and the name passes the validator
 }
 
-type liveUser struct {
+type LiveUser struct {
 	User       string `json:"user"`
 	Host       string `json:"host"`
 	Registered bool   `json:"registered"`
 	Adoptable  bool   `json:"adoptable"`
 }
 
-type liveGrant struct {
+type LiveGrant struct {
 	Database   string   `json:"database"`
 	User       string   `json:"user"`
 	Host       string   `json:"host"`
 	Privileges []string `json:"privileges"`
 }
 
-type liveServer struct {
-	Databases []liveDatabase `json:"databases"`
-	Users     []liveUser     `json:"users"`
-	Grants    []liveGrant    `json:"grants"`
+type LiveServer struct {
+	Databases []LiveDatabase `json:"databases"`
+	Users     []LiveUser     `json:"users"`
+	Grants    []LiveGrant    `json:"grants"`
 }
 
-type adoptReq struct {
-	Type registryKind `json:"type" validate:"required,oneof=database user"`
+// AdoptRequest is the input for adopting an unmanaged database or user.
+type AdoptRequest struct {
+	Type RegistryKind `json:"type" validate:"required,oneof=database user"`
 	Name string       `json:"name" validate:"required,max=64"`
 	Host string       `json:"host" validate:"omitempty,db_host"` // users only; default localhost
 }
 
-type registryKind string
+// RegistryKind identifies whether a registry object is a database or user.
+type RegistryKind string
 
 const (
-	registryDatabase registryKind = "database"
-	registryUser     registryKind = "user"
+	RegistryDatabase RegistryKind = "database"
+	RegistryUser     RegistryKind = "user"
 )
 
 // registryObject identifies a database by name and an account by both name
 // and host. The same identity is used for discovery, sync, and adoption.
 type registryObject struct {
-	kind       registryKind
+	kind       RegistryKind
 	name, host string
 }
 
 func (o registryObject) valid() bool {
 	switch o.kind {
-	case registryDatabase:
+	case RegistryDatabase:
 		return db.ValidName(o.name)
-	case registryUser:
+	case RegistryUser:
 		return db.ValidUser(o.name) && db.ValidHost(o.host)
 	default:
 		return false
@@ -80,7 +82,7 @@ type registeredObjects map[registryObject]bool
 func registered(ctx context.Context, registry interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }) (registeredObjects, error) {
-	r := make(registeredObjects)
+	reg := make(registeredObjects)
 	rows, err := registry.QueryContext(ctx, `SELECT name, NULL FROM databases UNION ALL SELECT name, host FROM db_users`)
 	if err != nil {
 		return nil, err
@@ -93,59 +95,60 @@ func registered(ctx context.Context, registry interface {
 			return nil, err
 		}
 		if host.Valid {
-			r[registryObject{kind: registryUser, name: name, host: host.String}] = true
+			reg[registryObject{kind: RegistryUser, name: name, host: host.String}] = true
 		} else {
-			r[registryObject{kind: registryDatabase, name: name}] = true
+			reg[registryObject{kind: RegistryDatabase, name: name}] = true
 		}
 	}
-	return r, rows.Err()
+	return reg, rows.Err()
 }
 
-func (d *databaseRegistry) liveRegistry() (liveServer, error) {
-	if err := d.requireEngine(); err != nil {
-		return liveServer{}, err
+// LiveRegistry inspects the live database server and compares it to the panel registry.
+func (r *Registry) LiveRegistry() (LiveServer, error) {
+	if err := r.requireEngine(); err != nil {
+		return LiveServer{}, err
 	}
 	ctx, cancel := ctxHelper()
 	defer cancel()
-	inventory, err := d.listRegistryInventory(ctx)
+	inventory, err := r.listRegistryInventory(ctx)
 	if err != nil {
-		return liveServer{}, err
+		return LiveServer{}, err
 	}
-	registry, err := registered(ctx, d.db)
+	reg, err := registered(ctx, r.db)
 	if err != nil {
-		return liveServer{}, err
+		return LiveServer{}, err
 	}
-	return inventory.project(registry), nil
+	return inventory.project(reg), nil
 }
 
 type registryInventory rpc.DBListResult
 
-func (d *databaseRegistry) listRegistryInventory(ctx context.Context) (registryInventory, error) {
-	inventory, err := d.h.DBList(ctx)
+func (r *Registry) listRegistryInventory(ctx context.Context) (registryInventory, error) {
+	inventory, err := r.h.DBList(ctx)
 	if err != nil {
-		return registryInventory{}, dbHelperFailure(err)
+		return registryInventory{}, helperFailure(err)
 	}
 	return registryInventory(inventory), nil
 }
 
-func (inventory registryInventory) project(r registeredObjects) liveServer {
-	out := liveServer{
-		Databases: make([]liveDatabase, 0, len(inventory.Databases)),
-		Users:     make([]liveUser, 0, len(inventory.Users)),
-		Grants:    make([]liveGrant, 0, len(inventory.Grants)),
+func (inventory registryInventory) project(reg registeredObjects) LiveServer {
+	out := LiveServer{
+		Databases: make([]LiveDatabase, 0, len(inventory.Databases)),
+		Users:     make([]LiveUser, 0, len(inventory.Users)),
+		Grants:    make([]LiveGrant, 0, len(inventory.Grants)),
 	}
 	for _, x := range inventory.Databases {
-		object := registryObject{kind: registryDatabase, name: x.Name}
-		registered := r[object]
-		out.Databases = append(out.Databases, liveDatabase{x.Name, x.Charset, x.Collation, registered, !registered && object.valid()})
+		object := registryObject{kind: RegistryDatabase, name: x.Name}
+		isReg := reg[object]
+		out.Databases = append(out.Databases, LiveDatabase{x.Name, x.Charset, x.Collation, isReg, !isReg && object.valid()})
 	}
 	for _, u := range inventory.Users {
-		object := registryObject{kind: registryUser, name: u.User, host: u.Host}
-		registered := r[object]
-		out.Users = append(out.Users, liveUser{u.User, u.Host, registered, !registered && object.valid()})
+		object := registryObject{kind: RegistryUser, name: u.User, host: u.Host}
+		isReg := reg[object]
+		out.Users = append(out.Users, LiveUser{u.User, u.Host, isReg, !isReg && object.valid()})
 	}
 	for _, g := range inventory.Grants {
-		out.Grants = append(out.Grants, liveGrant{g.DB, g.User, g.Host, g.Privileges})
+		out.Grants = append(out.Grants, LiveGrant{g.DB, g.User, g.Host, g.Privileges})
 	}
 	return out
 }
@@ -153,11 +156,11 @@ func (inventory registryInventory) project(r registeredObjects) liveServer {
 func (inventory registryInventory) ownedForImport() registryInventory {
 	return registryInventory{
 		Databases: slices.DeleteFunc(slices.Clone(inventory.Databases), func(x rpc.DBListDatabase) bool {
-			object := registryObject{kind: registryDatabase, name: x.Name}
+			object := registryObject{kind: RegistryDatabase, name: x.Name}
 			return !x.Managed || !object.valid()
 		}),
 		Users: slices.DeleteFunc(slices.Clone(inventory.Users), func(u rpc.DBListUser) bool {
-			object := registryObject{kind: registryUser, name: u.User, host: u.Host}
+			object := registryObject{kind: RegistryUser, name: u.User, host: u.Host}
 			return !u.Managed || !object.valid()
 		}),
 	}
@@ -165,42 +168,43 @@ func (inventory registryInventory) ownedForImport() registryInventory {
 
 func (inventory registryInventory) selectObject(object registryObject) (registryInventory, rpc.DBAdoptArgs, error) {
 	selected := registryInventory{Grants: inventory.Grants}
-	if object.kind == registryDatabase {
+	if object.kind == RegistryDatabase {
 		i := slices.IndexFunc(inventory.Databases, func(x rpc.DBListDatabase) bool { return x.Name == object.name })
 		if i < 0 {
-			return registryInventory{}, rpc.DBAdoptArgs{}, dbNotFound("database on the server")
+			return registryInventory{}, rpc.DBAdoptArgs{}, notFound("database on the server")
 		}
 		selected.Databases = inventory.Databases[i : i+1]
 		return selected, rpc.DBAdoptArgs{DB: object.name}, nil
 	}
 	i := slices.IndexFunc(inventory.Users, func(u rpc.DBListUser) bool { return u.User == object.name && u.Host == object.host })
 	if i < 0 {
-		return registryInventory{}, rpc.DBAdoptArgs{}, dbNotFound("user on the server")
+		return registryInventory{}, rpc.DBAdoptArgs{}, notFound("user on the server")
 	}
 	selected.Users = inventory.Users[i : i+1]
 	return selected, rpc.DBAdoptArgs{User: object.name, Host: object.host}, nil
 }
 
-func (d *databaseRegistry) syncRegistry() (liveServer, error) {
-	if err := d.requireEngine(); err != nil {
-		return liveServer{}, err
+// SyncRegistry finalizes pending deletions and imports owned objects into SQLite.
+func (r *Registry) SyncRegistry() (LiveServer, error) {
+	if err := r.requireEngine(); err != nil {
+		return LiveServer{}, err
 	}
-	return mutateResult(&d.mu, func(ctx context.Context) (liveServer, error) {
-		inventory, err := d.listRegistryInventory(ctx)
+	return mutateResult(&r.mu, func(ctx context.Context) (LiveServer, error) {
+		inventory, err := r.listRegistryInventory(ctx)
 		if err != nil {
-			return liveServer{}, err
+			return LiveServer{}, err
 		}
-		objects, err := d.importOwnedObjects(ctx, inventory)
+		objects, err := r.importOwnedObjects(ctx, inventory)
 		if err != nil {
-			return liveServer{}, err
+			return LiveServer{}, err
 		}
 		return inventory.project(objects), nil
 	})
 }
 
-func (in adoptReq) object() registryObject {
+func (in AdoptRequest) object() registryObject {
 	object := registryObject{kind: in.Type, name: in.Name}
-	if object.kind == registryUser {
+	if object.kind == RegistryUser {
 		object.host = in.Host
 		if object.host == "" {
 			object.host = "localhost"
@@ -209,23 +213,24 @@ func (in adoptReq) object() registryObject {
 	return object
 }
 
-func (d *databaseRegistry) adoptObject(in adoptReq) (any, error) {
+// AdoptObject claims ownership of an existing database or user and imports it.
+func (r *Registry) AdoptObject(in AdoptRequest) (any, error) {
 	object := in.object()
 	if !object.valid() {
-		return nil, dbInvalid(dbField{"name", "is not a valid or allowed " + string(object.kind) + " name (reserved and system names cannot be adopted)"})
+		return nil, invalid(FieldError{Field: "name", Message: "is not a valid or allowed " + string(object.kind) + " name (reserved and system names cannot be adopted)"})
 	}
-	if err := d.requireEngine(); err != nil {
+	if err := r.requireEngine(); err != nil {
 		return nil, err
 	}
-	return mutateResult(&d.mu, func(ctx context.Context) (any, error) {
-		registry, err := registered(ctx, d.db)
+	return mutateResult(&r.mu, func(ctx context.Context) (any, error) {
+		reg, err := registered(ctx, r.db)
 		if err != nil {
 			return nil, err
 		}
-		if registry[object] {
-			return nil, dbExists("name", "is already managed by the panel")
+		if reg[object] {
+			return nil, exists("name", "is already managed by the panel")
 		}
-		inventory, err := d.listRegistryInventory(ctx)
+		inventory, err := r.listRegistryInventory(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -233,35 +238,35 @@ func (d *databaseRegistry) adoptObject(in adoptReq) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		id, err := d.importClaimedObject(ctx, selected, claim)
+		id, err := r.importClaimedObject(ctx, selected, claim)
 		if err != nil {
 			return nil, err
 		}
 		s := strconv.FormatInt(id, 10)
-		if object.kind == registryDatabase {
-			return d.getDB(s)
+		if object.kind == RegistryDatabase {
+			return r.GetDB(s)
 		}
-		return d.getUser(s)
+		return r.GetUser(s)
 	})
 }
 
 // importClaimedObject records ownership before opening the SQLite transaction.
 // If the registry write fails, adoption can repeat the idempotent claim, or
 // sync can import the object from the ledger.
-func (d *databaseRegistry) importClaimedObject(ctx context.Context, selected registryInventory, claim rpc.DBAdoptArgs) (int64, error) {
-	if err := d.h.DBAdopt(ctx, claim); err != nil {
-		return 0, dbHelperFailure(err)
+func (r *Registry) importClaimedObject(ctx context.Context, selected registryInventory, claim rpc.DBAdoptArgs) (int64, error) {
+	if err := r.h.DBAdopt(ctx, claim); err != nil {
+		return 0, helperFailure(err)
 	}
-	id, err := d.saveAdoptedObject(ctx, selected)
+	id, err := r.saveAdoptedObject(ctx, selected)
 	if err != nil {
 		log.Printf("save adopted database registry entry: %v", err)
-		return 0, dbErr(dbErrAdoptNotSaved)
+		return 0, newErr(ErrAdoptNotSaved)
 	}
 	return id, nil
 }
 
-func (d *databaseRegistry) saveAdoptedObject(ctx context.Context, selected registryInventory) (int64, error) {
-	tx, err := d.db.BeginTx(ctx, nil)
+func (r *Registry) saveAdoptedObject(ctx context.Context, selected registryInventory) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
@@ -281,8 +286,8 @@ func (d *databaseRegistry) saveAdoptedObject(ctx context.Context, selected regis
 
 // importOwnedObjects completes recorded deletions before importing so an
 // owned replacement receives a fresh registry ID in the same transaction.
-func (d *databaseRegistry) importOwnedObjects(ctx context.Context, inventory registryInventory) (registeredObjects, error) {
-	tx, err := d.db.BeginTx(ctx, nil)
+func (r *Registry) importOwnedObjects(ctx context.Context, inventory registryInventory) (registeredObjects, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -45,6 +45,10 @@ var searchGroups = []searchGroup{
 		func(int64) string { return "/backups" }},
 }
 
+func likeArg(q string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
+}
+
 func search(db *sql.DB, records *siteRecords) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		q := strings.TrimSpace(c.Query("q"))

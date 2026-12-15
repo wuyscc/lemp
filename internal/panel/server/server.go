@@ -17,6 +17,7 @@ import (
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
 	"meow/internal/panel/backups"
+	"meow/internal/panel/databases"
 	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/monitoring"
 	"meow/internal/panel/sysinfo"
@@ -144,8 +145,9 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	records := newSiteRecords(db)
 	phpRT := newPHPRuntime(db, e, h)
 	sched := newSiteSchedules(records, db, h, phpRT)
-	d := &dbs{registry: databaseRegistry{db: db, env: e, h: h}, sites: records}
-	st := newSites(db, e, h, &d.registry, records, phpRT, sched)
+	reg := databases.NewRegistry(db, e, h)
+	d := &dbs{registry: reg, sites: records}
+	st := newSites(db, e, h, reg, records, phpRT, sched)
 	https := &httpsSetup{sites: st}
 	creations := siteCreations{sites: st}
 	if o.httpsWorker != nil {

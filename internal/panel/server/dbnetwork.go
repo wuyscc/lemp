@@ -41,10 +41,10 @@ func remoteAccessOf(info rpc.DBNetworkInfo) *remoteAccess {
 // remoteAccess reads the state for GET /db-server; nil when there is no
 // database server or the helper cannot say (the rest of the reply stands).
 func (d *dbs) remoteAccess() *remoteAccess {
-	if d.registry.engine() == "" {
+	if d.registry.Engine() == "" {
 		return nil
 	}
-	info, err := callHelper(toolHelperTimeout, nil, d.registry.h.DBNetwork)
+	info, err := callHelper(toolHelperTimeout, nil, d.registry.Network)
 	if err != nil {
 		return nil
 	}
@@ -53,6 +53,13 @@ func (d *dbs) remoteAccess() *remoteAccess {
 
 type remoteAccessReq struct {
 	Enabled *bool `json:"enabled" validate:"required"`
+}
+
+func dbNetworkErr(err error) error {
+	if mapped := dbRegistryErr(err); mapped != err {
+		return mapped
+	}
+	return remoteAccessErr(err)
 }
 
 // setRemoteAccess turns Remote access on or off and restarts the database
@@ -64,12 +71,9 @@ func (d *dbs) setRemoteAccess(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := dbRegistryErr(d.registry.requireEngine()); err != nil {
-		return err
-	}
 	on := *in.Enabled
-	info, err := callHelper(helperTimeout, remoteAccessErr, func(ctx context.Context) (rpc.DBNetworkInfo, error) {
-		return d.registry.h.SetDBNetwork(ctx, on)
+	info, err := callHelper(helperTimeout, dbNetworkErr, func(ctx context.Context) (rpc.DBNetworkInfo, error) {
+		return d.registry.SetNetwork(ctx, on)
 	})
 	if err != nil {
 		return err

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -15,6 +16,8 @@ import (
 	dbm "meow/internal/core/stack/db"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
+	"meow/internal/panel/api"
+	"meow/internal/panel/databases"
 	"meow/internal/panel/helper"
 	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/store"
@@ -713,5 +716,48 @@ func TestRemoteDBUserGrant(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(de.x.stdin, ""), "TO 'remote_app'@'2001:db8::42';") {
 		t.Fatal("grant did not target the remote account")
+	}
+}
+
+// TestDBRegistryErrAdapter pins the API error of every registry error kind;
+// these are the statuses, codes and messages the handlers always sent.
+func TestDBRegistryErrAdapter(t *testing.T) {
+	type field struct{ f, m string }
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+		msg    string
+		fields []field
+	}{
+		{&databases.Error{Kind: databases.ErrNotInstalled}, 409, "db_not_installed", "no database server is installed", nil},
+		{&databases.Error{Kind: databases.ErrNotFound, What: "database user"}, 404, "not_found", "database user not found", nil},
+		{&databases.Error{Kind: databases.ErrInvalid, Fields: []databases.FieldError{{Field: "confirm", Message: "must equal the database name"}}}, 422, "validation_failed", "validation failed", []field{{"confirm", "must equal the database name"}}},
+		{&databases.Error{Kind: databases.ErrExists, Fields: []databases.FieldError{{Field: "name", Message: "already exists"}}}, 409, "conflict", "the name already exists", []field{{"name", "already exists"}}},
+		{&databases.Error{Kind: databases.ErrPendingDeletion}, 409, "conflict", "A database or account involved in this change has a pending deletion. Retry that deletion or sync the database registry.", nil},
+		{&databases.Error{Kind: databases.ErrDropUnconfirmed}, 502, "helper_failed", "The database server did not confirm the drop. Retry deletion or sync the database registry to check its status.", nil},
+		{&databases.Error{Kind: databases.ErrDropUnverified}, 409, "conflict", "The panel cannot confirm the drop. Check the object on the database server before continuing.", nil},
+		{&databases.Error{Kind: databases.ErrAdoptNotSaved}, 500, "internal", "Ownership was recorded, but the panel could not save the registry entry. Retry adoption or sync the database registry.", nil},
+		{&databases.Error{Kind: databases.ErrDeleteNotSaved}, 500, "internal", "The drop succeeded, but the panel could not save the change. Retry deletion or sync the database registry.", nil},
+		{&databases.Error{Kind: databases.ErrHelper, Cause: &rpc.Error{Code: rpc.CodeDBFailed}}, 502, "db_failed", "the database server rejected the operation", nil},
+		{&databases.Error{Kind: databases.ErrHelper, Cause: errors.New("dial")}, 502, "helper_unavailable", "the privileged helper is unavailable", nil},
+		{&databases.Error{Kind: databases.ErrHelper, Cause: &rpc.Error{Code: rpc.CodeDBFailed}, Note: " The rollback did not finish; not undone: grant x. The panel's record and the server may disagree."}, 502, "db_failed",
+			"the database server rejected the operation The rollback did not finish; not undone: grant x. The panel's record and the server may disagree.", nil},
+	} {
+		var ae *api.Error
+		if !errors.As(dbRegistryErr(tc.err), &ae) {
+			t.Fatalf("%v: not an API error", tc.err)
+		}
+		var fields []field
+		for _, f := range ae.Fields {
+			fields = append(fields, field{f.Field, f.Message})
+		}
+		if ae.Status != tc.status || ae.Code != tc.code || ae.Message != tc.msg || !reflect.DeepEqual(fields, tc.fields) {
+			t.Errorf("%v -> %d %s %q %v", tc.err, ae.Status, ae.Code, ae.Message, fields)
+		}
+	}
+	plain := errors.New("sql")
+	if dbRegistryErr(plain) != plain || dbRegistryErr(nil) != nil {
+		t.Fatal("a non-registry error was changed")
 	}
 }

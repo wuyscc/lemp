@@ -95,6 +95,11 @@ func unfinishedNote(err error, note string) error {
 	return api.Err(fiber.StatusInternalServerError, "internal", "internal error."+note)
 }
 
+// ctxHelper returns a detached helperTimeout context.
+func ctxHelper() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), helperTimeout)
+}
+
 // mutate serialises a panel-to-host mutation under mu with a detached helper
 // timeout context.
 func mutate(mu sync.Locker, fn func(context.Context) error) error {

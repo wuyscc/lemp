@@ -16,6 +16,7 @@ import (
 	"meow/internal/core/update"
 	"meow/internal/panel/auth"
 	"meow/internal/panel/backups"
+	"meow/internal/panel/databases"
 	"meow/internal/panel/helper/rpc"
 	"meow/internal/panel/monitoring"
 	"meow/internal/panel/sysinfo"
@@ -76,23 +77,23 @@ var apiContracts = map[string]contract{
 	"DELETE /certificates/{domain}":     {nil, untyped("empty fiber.Map")},
 	"POST /certificates/{domain}/renew": {nil, Cert{}},
 
-	"GET /databases":               {nil, []Database{}},
-	"POST /databases":              {dbReq{}, Database{}},
-	"GET /databases/{id}":          {nil, Database{}},
+	"GET /databases":               {nil, []databases.Database{}},
+	"POST /databases":              {databases.CreateDBRequest{}, databases.Database{}},
+	"GET /databases/{id}":          {nil, databases.Database{}},
 	"DELETE /databases/{id}":       {nil, untyped("empty fiber.Map")},
 	"GET /db-server":               {nil, dbServerInfo{}},
-	"POST /db-server/adopt":        {adoptReq{}, untyped("a Database or a DBUser")},
-	"GET /db-server/live":          {nil, liveServer{}},
+	"POST /db-server/adopt":        {databases.AdoptRequest{}, untyped("a Database or a DBUser")},
+	"GET /db-server/live":          {nil, databases.LiveServer{}},
 	"PUT /db-server/remote-access": {remoteAccessReq{}, remoteAccess{}},
 	"GET /db-server/logging":       {nil, db.Logging{}},
 	"PUT /db-server/logging":       {db.LoggingUpdate{}, db.Logging{}},
-	"POST /db-server/sync":         {nil, liveServer{}},
-	"GET /db-users":                {nil, []DBUser{}},
-	"POST /db-users":               {dbUserReq{}, DBUser{}},
-	"GET /db-users/{id}":           {nil, DBUser{}},
+	"POST /db-server/sync":         {nil, databases.LiveServer{}},
+	"GET /db-users":                {nil, []databases.DBUser{}},
+	"POST /db-users":               {databases.CreateUserRequest{}, databases.DBUser{}},
+	"GET /db-users/{id}":           {nil, databases.DBUser{}},
 	"DELETE /db-users/{id}":        {nil, untyped("empty fiber.Map")},
-	"PUT /db-users/{id}/grants":    {grantsReq{}, DBUser{}},
-	"POST /db-users/{id}/password": {dbPasswordReq{}, DBUser{}},
+	"PUT /db-users/{id}/grants":    {grantsReq{}, databases.DBUser{}},
+	"POST /db-users/{id}/password": {databases.SetPasswordRequest{}, databases.DBUser{}},
 
 	"GET /health":           {nil, untyped("fiber.Map{status}")},
 	"GET /logs":             {nil, []rpc.LogFile{}},

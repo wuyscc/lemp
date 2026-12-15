@@ -18,6 +18,7 @@ import (
 	"meow/internal/core/wwwalias"
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
+	"meow/internal/panel/databases"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -122,10 +123,10 @@ type sites struct {
 	// registry is locked after the panel site mutex while a site removal drops the
 	// site's database, so its registry rows go in step; nil in tests that
 	// need none.
-	registry *databaseRegistry
+	registry *databases.Registry
 }
 
-func newSites(db *sql.DB, env *state.Env, h *rpc.Client, registry *databaseRegistry, records *siteRecords, deps ...any) *sites {
+func newSites(db *sql.DB, env *state.Env, h *rpc.Client, registry *databases.Registry, records *siteRecords, deps ...any) *sites {
 	var rt *phpRuntime
 	var sched *siteSchedules
 	for _, d := range deps {

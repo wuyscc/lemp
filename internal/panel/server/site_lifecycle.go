@@ -143,7 +143,7 @@ func (s *sites) deleteSite(u *auth.User, id string, deleteFiles, deleteDatabase 
 			if deleteDatabase {
 				// Called with the panel site mutex held: the registry takes its own lock
 				// inside, in that order.
-				result, err = s.registry.removeSiteWithDatabase(ctx, remove)
+				result, err = s.registry.RemoveSiteWithDatabase(ctx, remove)
 			} else {
 				result, err = remove(ctx)
 			}

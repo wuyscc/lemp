@@ -13,7 +13,7 @@ export const listLegacyPhpVersions = async (f: typeof fetch = fetch) =>
 	(await api<{ versions: LegacyPhpVersion[] }>('GET', 'php/legacy', undefined, f)).versions;
 export const getPhpInfo = (f: typeof fetch = fetch) => api<PhpInfo>('GET', 'php', undefined, f);
 export const updatePhpIni = (version: string, body: { ini: Record<string, number> }, f: typeof fetch = fetch) =>
-	api<void>('PUT', `php/${version}/ini`, body, f);
+	api<PhpInfo['versions'][number]>('PUT', `php/${version}/ini`, body, f);
 export const listPhpExtensions = async (ver: string, f: typeof fetch = fetch) =>
 	(await api<{ extensions: string[] }>('GET', `php/${ver}/extensions`, undefined, f)).extensions;
 export const addPhpExtensions = (ver: string, extensions: string[], f: typeof fetch = fetch) =>

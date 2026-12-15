@@ -2,7 +2,7 @@
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { Plus, Trash2 } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
@@ -22,6 +22,7 @@
 	let { data }: { data: PageData & NonNullable<Awaited<PageData['request']>['value']> } = $props();
 	let selectedVer = $state('');
 	let defaultBusy = $state(false);
+	let installing = $state(false);
 	let defaultError = $state('');
 	let toRemove = $state<string | null>(null);
 	let removeError = $state('');
@@ -36,7 +37,7 @@
 	let legacyLoad = 0;
 
 	const job = createJobAction();
-	const busy = $derived(defaultBusy || job.busy);
+	const busy = $derived(defaultBusy || installing || job.busy);
 	const actionError = $derived(job.error || defaultError);
 
 	$effect(() => {
@@ -77,17 +78,17 @@
 			closeLegacyPicker();
 		}
 		defaultError = '';
+		job.clearError();
 		forceTarget = null;
-		await job.run({
-			label: `Install PHP ${ver}`,
-			start: () => installPhpVersion(ver, allowEol),
-			refresh: invalidateAll,
-			refreshErrorPrefix: 'Could not refresh PHP versions. ',
-			onSuccess: () => toast.success(`PHP ${ver} installed`),
-			onError: (msg, ctx) => {
-				if (ctx.phase !== 'refresh') toast.error(msg || `Failed to install PHP ${ver}`);
-			}
-		});
+		installing = true;
+		try {
+			const { job: id } = await installPhpVersion(ver, allowEol);
+			await goto(`/tools/jobs/${id}?source=php`);
+		} catch (err) {
+			defaultError = requestError(err);
+		} finally {
+			installing = false;
+		}
 	}
 
 	function promptRemove(ver: string) {

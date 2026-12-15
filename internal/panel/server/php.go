@@ -43,8 +43,18 @@ func newPHPRuntime(db *sql.DB, env *state.Env, h *rpc.Client) *phpRuntime {
 }
 
 func (p *phpRuntime) catalog(ctx context.Context) ([]rpc.PHPVersionInfo, []string) {
+	return p.readVersions(ctx, rpc.PHPListArgs{})
+}
+
+func (p *phpRuntime) readVersions(ctx context.Context, scope rpc.PHPListArgs) ([]rpc.PHPVersionInfo, []string) {
 	if p.h != nil {
-		if res, err := p.h.PHPList(ctx); err == nil && (res.Versions != nil || res.Available != nil) {
+		res, err := p.h.PHPListScoped(ctx, scope)
+		var he *rpc.Error
+		// An older helper can still answer the full query during a rolling update.
+		if scope != (rpc.PHPListArgs{}) && errors.As(err, &he) && he.Code == rpc.CodeInvalidArgs {
+			res, err = p.h.PHPList(ctx)
+		}
+		if err == nil && (res.Versions != nil || res.Available != nil) {
 			return res.Versions, res.Available
 		}
 	}
@@ -60,7 +70,7 @@ func (p *phpRuntime) catalog(ctx context.Context) ([]rpc.PHPVersionInfo, []strin
 }
 
 func (p *phpRuntime) versions(ctx context.Context) []string {
-	phps, _ := p.catalog(ctx)
+	phps, _ := p.readVersions(ctx, rpc.PHPListArgs{InventoryOnly: true})
 	vers := make([]string, 0, len(phps))
 	for _, v := range phps {
 		vers = append(vers, v.Version)
@@ -72,7 +82,7 @@ func (p *phpRuntime) versions(ctx context.Context) []string {
 func (p *phpRuntime) hasVersion(ver string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	vers, _ := p.catalog(ctx)
+	vers, _ := p.readVersions(ctx, rpc.PHPListArgs{InventoryOnly: true})
 	for _, v := range vers {
 		if v.Version == ver {
 			return true
@@ -92,7 +102,7 @@ func (p *phpRuntime) phpBin(ver string) string {
 	if ver == "" {
 		ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 		defer cancel()
-		vers, _ := p.catalog(ctx)
+		vers, _ := p.readVersions(ctx, rpc.PHPListArgs{InventoryOnly: true})
 		for _, v := range vers {
 			if v.Default {
 				ver = v.Version
@@ -146,10 +156,15 @@ func (p *phpRuntime) versionWith(ver, fpmService string, active, def bool) (*php
 func (p *phpRuntime) version(ver string) (*phpVersion, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	list, _ := p.catalog(ctx)
+	list, _ := p.readVersions(ctx, rpc.PHPListArgs{Version: ver})
 	for _, item := range list {
 		if item.Version == ver {
-			return p.versionWith(item.Version, item.FPMService, item.Active, item.Default)
+			v, err := p.versionWith(item.Version, item.FPMService, item.Active, item.Default)
+			if err != nil {
+				return nil, err
+			}
+			v.CurrentIni = item.CurrentIni
+			return v, nil
 		}
 	}
 	return nil, api.Err(fiber.StatusNotFound, "not_found", "php version not installed")

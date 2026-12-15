@@ -31,7 +31,7 @@ type services struct {
 
 // catalogue builds the managed service list from live PHP inventory and DB config.
 func (s *services) catalogue(ctx context.Context) []Service {
-	phps, _ := s.php.catalog(ctx)
+	phps, _ := s.php.readVersions(ctx, rpc.PHPListArgs{InventoryOnly: true})
 	units := rpc.Services(phps, s.env.DB)
 	out := make([]Service, 0, len(units))
 	for _, u := range units {

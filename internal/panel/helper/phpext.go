@@ -131,41 +131,54 @@ func (s *Server) runPHPExt(ctx context.Context, out io.Writer, operation string,
 	cmd = append(append(cmd, "--"), a.Extensions...)
 	w := hostunit.NewRedactingLineWriter(out)
 	_, err = (hostunit.Runner{Sys: s.cfg.Runner}).RunSync(ctx, hostunit.UnitSpec{
-		Unit:           unit,
-		ServiceType:    "exec",
-		RuntimeMax:     max(time.Microsecond, s.cfg.ToolTimeout),
-		TimeoutStop:    10 * time.Second,
-		StopOnCancel:   true,
-		Stdout:         w,
-		Stderr:         w,
-		Command:        cmd,
+		Unit:         unit,
+		ServiceType:  "exec",
+		RuntimeMax:   max(time.Microsecond, s.cfg.ToolTimeout),
+		TimeoutStop:  10 * time.Second,
+		StopOnCancel: true,
+		Stdout:       w,
+		Stderr:       w,
+		Command:      cmd,
 	})
 	w.Flush()
 	return err
 }
 
 func (s *Server) phpList(ctx context.Context, raw json.RawMessage) (any, error) {
-	if _, err := decodeArgs[struct{}](raw); err != nil {
+	args, err := decodeArgs[rpc.PHPListArgs](raw)
+	if err != nil {
 		return nil, err
+	}
+	if args.Version != "" && (!php.ValidVersion(args.Version) || args.InventoryOnly) {
+		return nil, errf(rpc.CodeInvalidArgs, "expected one installed PHP version to observe")
 	}
 	inventory, err := s.loadPHPInventory()
 	if err != nil {
 		return nil, err
 	}
-	stk := s.newStack(io.Discard)
+	services := s.newStack(io.Discard).Svc
 	installed := make(map[string]bool, len(inventory.versions))
 	out := make([]rpc.PHPVersionInfo, 0, len(inventory.versions))
 	for i, p := range inventory.versions {
 		installed[p.Ver] = true
-		out = append(out, rpc.PHPVersionInfo{
-			Active:     p.FPMService != "" && stk.Svc.Active(ctx, p.FPMService),
-			CurrentIni: s.readCurrentIni(ctx, p.FPMBin),
+		if args.Version != "" && args.Version != p.Ver {
+			continue
+		}
+		info := rpc.PHPVersionInfo{
 			Version:    p.Ver,
 			FPMService: p.FPMService,
 			Default:    i == 0,
-		})
+		}
+		if !args.InventoryOnly {
+			info.Active = p.FPMService != "" && services.Active(ctx, p.FPMService)
+			info.CurrentIni = s.readCurrentIni(ctx, p.FPMBin)
+		}
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Version > out[j].Version })
+	if args.InventoryOnly || args.Version != "" {
+		return rpc.PHPListResult{Versions: out}, nil
+	}
 	catalog := versions.DefaultPHPCatalog(time.Now())
 	avail := make([]string, 0, len(catalog.Entries))
 	for _, entry := range catalog.Entries {

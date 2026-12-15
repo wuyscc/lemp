@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { panelForm } from '#lib/panel-form.svelte.js';
 	import { ChevronRight, Plus, Save, Search, Star, Trash2 } from '@lucide/svelte';
@@ -12,7 +13,7 @@
 	import { toast } from '#lib/toast.js';
 	import { countLabel, iniDirty } from '#lib/php-ini.js';
 	import { iniFromApi, iniSchema, iniToApi } from '#lib/schemas/php.js';
-	import { listPhpExtensions, listPhpPackages, installPhpPackage, removePhpPackage, updatePhpIni, getPhpInfo, type PhpInfo, type PhpPackage, type PhpPackageCatalog } from '#lib/api/php.js';
+	import { listPhpExtensions, listPhpPackages, installPhpPackage, removePhpPackage, updatePhpIni, type PhpInfo, type PhpPackage, type PhpPackageCatalog } from '#lib/api/php.js';
 	import { STATE_LABEL } from '#lib/api/tools.js';
 
 	let {
@@ -43,8 +44,10 @@
 	let inventoryLoading = $state(false);
 	let requested = false;
 	let extToRemove = $state<PhpPackage | null>(null);
+	let installing = $state(false);
 
 	const extJob = createJobAction();
+	const extBusy = $derived(extJob.busy || installing);
 	const query = $derived(extFilter.trim().toLowerCase());
 	const installedNames = $derived(new Set(catalog?.installed.map((pkg) => pkg.name)));
 	const tabs = $derived([
@@ -86,17 +89,30 @@
 	});
 
 	async function changePackage(pkg: PhpPackage, remove = false) {
-		if (extJob.busy) return;
+		if (extBusy) return;
+		if (!remove) {
+			installing = true;
+			extJob.clearError();
+			try {
+				const { job } = await installPhpPackage(version.version, pkg.name);
+				await goto(`/tools/jobs/${job}?source=php`);
+			} catch (err) {
+				toast.error(requestError(err));
+			} finally {
+				installing = false;
+			}
+			return;
+		}
 		await extJob.run({
 			pollOptions: { intervalMs: 800 },
-			start: () => (remove ? removePhpPackage : installPhpPackage)(version.version, pkg.name),
+			start: () => removePhpPackage(version.version, pkg.name),
 			onStarted: () => {
 				extToRemove = null;
 			},
 			refresh: loadExtensions,
 			invalidate: 'always',
-			onSuccess: () => toast.success(`${remove ? 'Removed' : 'Installed'} ${pkg.name}`),
-			onError: (msg) => toast.error(msg || `Could not ${remove ? 'remove' : 'install'} ${pkg.name}`)
+			onSuccess: () => toast.success(`Removed ${pkg.name}`),
+			onError: (msg) => toast.error(msg || `Could not remove ${pkg.name}`)
 		});
 	}
 
@@ -114,12 +130,8 @@
 			saved = false;
 		},
 		submit: (d) => updatePhpIni(version.version, { ini: iniToApi(d) }),
-		async onSuccess(_r, f) {
-			try {
-				current = (await getPhpInfo()).versions.find((v) => v.version === version.version)?.current_ini;
-			} catch {
-				current = undefined;
-			}
+		onSuccess(result, f) {
+			current = result.current_ini;
 			baseline = { ...f.data };
 			saved = true;
 		},
@@ -236,9 +248,9 @@
 										<span class="shrink-0 text-xs text-muted-foreground tabular-nums">{pkg.version}</span>
 										<div class="flex w-24 shrink-0 justify-end">
 											{#if extView === 'available'}
-												<Button variant="outline" size="sm" disabled={extJob.busy} aria-label="Install {pkg.name}" onclick={() => changePackage(pkg)}><Plus />Install</Button>
+												<Button variant="outline" size="sm" disabled={extBusy} aria-label="Install {pkg.name}" onclick={() => changePackage(pkg)}><Plus />Install</Button>
 											{:else if pkg.removable}
-												<Button variant="outline" size="sm" disabled={extJob.busy} aria-label="Remove {pkg.name}" onclick={() => (extToRemove = pkg)}>Remove</Button>
+												<Button variant="outline" size="sm" disabled={extBusy} aria-label="Remove {pkg.name}" onclick={() => (extToRemove = pkg)}>Remove</Button>
 											{:else}
 												<span class="text-xs text-muted-foreground">Protected</span>
 											{/if}

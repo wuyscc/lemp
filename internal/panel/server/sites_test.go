@@ -590,11 +590,28 @@ func TestPHPEndpoints(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 
+	var readScopes []rpc.PHPListArgs
+	se.h.on = func(action string, args any) (any, bool) {
+		if action != rpc.ActionPHPList {
+			return nil, false
+		}
+		scope := args.(rpc.PHPListArgs)
+		readScopes = append(readScopes, scope)
+		if scope.Version != "8.2" {
+			return nil, false
+		}
+		return rpc.PHPListResult{Versions: []rpc.PHPVersionInfo{
+			{Version: "8.2", FPMService: "php8.2-fpm", CurrentIni: map[string]string{"memory_limit": "512M"}},
+		}}, true
+	}
 	code, out = se.req(t, "PUT", "/api/v1/php/8.2/ini", map[string]any{"ini": map[string]any{"memory_limit": 512, "max_input_vars": 3000}})
 	if code != 200 || out["data"].(map[string]any)["ini"].(map[string]any)["memory_limit"] != 512.0 ||
+		out["data"].(map[string]any)["current_ini"].(map[string]any)["memory_limit"] != "512M" ||
+		!reflect.DeepEqual(readScopes, []rpc.PHPListArgs{{InventoryOnly: true}, {Version: "8.2"}}) ||
 		!reflect.DeepEqual(se.h.calls, []string{rpc.ActionPHPList, rpc.ActionPHPWriteIni, rpc.ActionPHPList}) {
 		t.Fatalf("%d %v %v", code, out, se.h.calls)
 	}
+	se.h.on = nil
 	_, out = se.req(t, "GET", "/api/v1/php", nil)
 	if v := out["data"].(map[string]any)["versions"].([]any)[1].(map[string]any); v["ini"].(map[string]any)["max_input_vars"] != 3000.0 {
 		t.Fatalf("%v", v)

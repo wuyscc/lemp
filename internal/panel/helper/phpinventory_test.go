@@ -81,6 +81,44 @@ func TestPHPInventoryUsesPersistedChanges(t *testing.T) {
 	control("nginx", "")
 }
 
+func TestPHPListScopesRuntimeObservation(t *testing.T) {
+	root := t.TempDir()
+	if err := (state.Store{Root: root}).WriteEnv(state.EnvInput{
+		Family: "debian", OSID: "ubuntu", OSVersion: "24.04", NginxDir: "/etc/nginx", WebUser: "www-data",
+		PHP: []state.PHP{
+			{Ver: "8.3", FPMService: "php8.3-fpm", FPMBin: "/usr/sbin/php-fpm8.3"},
+			{Ver: "8.4", FPMService: "php8.4-fpm", FPMBin: "/usr/sbin/php-fpm8.4"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fx := &fakeExec{out: map[string][]byte{"/usr/sbin/php-fpm8.4 -i": []byte("memory_limit => 384M => 384M\n")}}
+	s, err := New(Config{Root: root, Runner: fx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(args rpc.PHPListArgs) rpc.PHPListResult {
+		t.Helper()
+		resp := do(s, rpc.ActionPHPList, args)
+		wantCode(t, resp, "")
+		var result rpc.PHPListResult
+		if err := json.Unmarshal(resp.Data, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	inventory := read(rpc.PHPListArgs{InventoryOnly: true})
+	if len(inventory.Versions) != 2 || !inventory.Versions[1].Default || len(fx.calls) != 0 {
+		t.Fatalf("inventory performed runtime reads or lost its default: %+v, %v", inventory, fx.calls)
+	}
+	observed := read(rpc.PHPListArgs{Version: "8.4"})
+	if len(observed.Versions) != 1 || observed.Versions[0].CurrentIni["memory_limit"] != "384M" ||
+		len(fx.calls) != 2 || !slices.Equal(fx.calls[0], call{"systemctl", "is-active", "--quiet", "php8.4-fpm"}) ||
+		!slices.Equal(fx.calls[1], call{"/usr/sbin/php-fpm8.4", "-i"}) {
+		t.Fatalf("expected only PHP 8.4 runtime reads: %+v, %v", observed, fx.calls)
+	}
+}
+
 func TestPHPInventoryFollowsConfiguredEnvFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "custom-env.json")
 	writeEnv := func(phps ...state.PHP) {

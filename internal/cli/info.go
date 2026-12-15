@@ -130,6 +130,11 @@ Run it with sudo.`,
 	checkPackages := cmd.Flags().Bool("check-packages", false, "refresh repository metadata and report LEMP package candidates")
 	file := cmd.Flags().String("file", "", "install from a local release archive")
 	checksumFile := cmd.Flags().String("checksum-file", "", "use a detached SHA-256 sidecar for --file")
+	panelAttempt := cmd.Flags().String("panel-attempt", "", "install a release approved by the panel")
+	_ = cmd.Flags().MarkHidden("panel-attempt")
+	cmd.MarkFlagsMutuallyExclusive("panel-attempt", "file")
+	cmd.MarkFlagsMutuallyExclusive("panel-attempt", "check")
+	cmd.MarkFlagsMutuallyExclusive("panel-attempt", "check-packages")
 	cmd.MarkFlagsMutuallyExclusive("file", "check-packages")
 	cmd.MarkFlagsMutuallyExclusive("check", "check-packages")
 	cmd.Flags().Bool("dry-run", false, "preview update without replacing the binary")
@@ -167,9 +172,15 @@ Run it with sudo.`,
 			Root:                e.root,
 			Runner:              e.runner,
 		}
+		if *panelAttempt != "" {
+			return u.RunPanelUpdate(ctx, *panelAttempt)
+		}
 		return u.Run(ctx, *check)
 	})
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if cmd.Flags().Changed("panel-attempt") && *panelAttempt == "" {
+			return errors.New("--panel-attempt requires a release attempt ID")
+		}
 		if cmd.Flags().Changed("file") && *file == "" {
 			return errors.New("--file requires a release archive path")
 		}

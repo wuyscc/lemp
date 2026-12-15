@@ -239,28 +239,28 @@ func (t *tools) jobs(c fiber.Ctx) error {
 	return api.OK(c, res.Jobs)
 }
 
-// job returns the status and the output from ?offset= (default 0). When the
-// job has ended successfully the first call also carries `secrets` (database
-// or login passwords meow generated); the helper forgets them after that.
-func (t *tools) job(c fiber.Ctx) error {
-	id := c.Params("id")
-	if !rpc.ValidJobID(id) {
-		return api.Err(fiber.StatusNotFound, "not_found", "no such job")
-	}
-	var off int64
-	if v := c.Query("offset"); v != "" {
-		var err error
-		if off, err = strconv.ParseInt(v, 10, 64); err != nil || off < 0 {
-			return api.FieldErr("offset", "must be a non-negative integer")
+// readConsoleJob returns status and output from ?offset= (default 0).
+func readConsoleJob[T any](read func(context.Context, rpc.ToolStatusArgs) (T, error)) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		id := c.Params("id")
+		if !rpc.ValidJobID(id) {
+			return api.Err(fiber.StatusNotFound, "not_found", "no such job")
 		}
+		var off int64
+		if v := c.Query("offset"); v != "" {
+			var err error
+			if off, err = strconv.ParseInt(v, 10, 64); err != nil || off < 0 {
+				return api.FieldErr("offset", "must be a non-negative integer")
+			}
+		}
+		res, err := callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (T, error) {
+			return read(ctx, rpc.ToolStatusArgs{Job: id, Offset: off})
+		})
+		if err != nil {
+			return err
+		}
+		return api.OK(c, res)
 	}
-	res, err := callHelper(toolHelperTimeout, asyncJobErr, func(ctx context.Context) (rpc.ToolStatusResult, error) {
-		return t.h.ToolsStatus(ctx, rpc.ToolStatusArgs{Job: id, Offset: off})
-	})
-	if err != nil {
-		return err
-	}
-	return api.OK(c, res)
 }
 
 func (t *tools) jobHTTPS(c fiber.Ctx) error {

@@ -103,7 +103,11 @@ func (m Manager) owned(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !strings.HasPrefix(string(b), managed) {
+	marker := managed
+	if isManagedFail2banFile(name) {
+		marker = fail2banManaged
+	}
+	if !strings.HasPrefix(string(b), marker) {
 		return "", fmt.Errorf("%s is managed outside Meow", name)
 	}
 	return string(b), nil
@@ -152,6 +156,7 @@ type staged struct {
 	Socket   bool
 	Unit     string
 	Label    int
+	Fail2ban *fail2banRuntime `json:",omitempty"`
 }
 
 func (m Manager) pending() (*staged, error) {
@@ -220,7 +225,11 @@ func (m Manager) reserve(ctx context.Context, st *staged) error {
 		if err != nil {
 			return err
 		}
-		st.Previous[name] = before
+		// Firewall jails remain untouched during the trial. Take their snapshot
+		// when confirmation is about to write them.
+		if !isNFTFail2banFile(name) {
+			st.Previous[name] = before
+		}
 	}
 	var nonce [12]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -242,14 +251,10 @@ func (m Manager) reserve(ctx context.Context, st *staged) error {
 	if _, err := m.run(ctx, "systemctl", "enable", "meow-security-recover.service"); err != nil {
 		return err
 	}
-	data, err := json.Marshal(st)
-	if err != nil {
+	if err := m.writePending(st); err != nil {
 		return err
 	}
-	if err := m.write(Dir+"/pending.json", data, 0600); err != nil {
-		return err
-	}
-	_, err = (hostunit.Runner{Sys: m.Runner}).ScheduleTimer(ctx, hostunit.TimerSpec{
+	_, err := (hostunit.Runner{Sys: m.Runner}).ScheduleTimer(ctx, hostunit.TimerSpec{
 		UnitPrefix: "meow-security-revert-", UnitID: st.ID, OnActive: 5 * time.Minute,
 		Command: []string{bin, "security", "recover", st.ID},
 	})
@@ -259,13 +264,23 @@ func (m Manager) reserve(ctx context.Context, st *staged) error {
 	return nil
 }
 
+func (m Manager) writePending(st *staged) error {
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return m.write(Dir+"/pending.json", data, 0600)
+}
+
 func (m Manager) files(values map[string]string) error {
 	var failure error
 	for path, body := range values {
 		switch path {
 		case sshFile, sshSocketFile, sshJailFile, nftFile, nftUnit, nftJailFile:
 		default:
-			return fmt.Errorf("invalid recovery path %q", path)
+			if !isManagedFail2banFile(path) {
+				return fmt.Errorf("invalid recovery path %q", path)
+			}
 		}
 		if body == "" {
 			failure = errors.Join(failure, m.remove(path))

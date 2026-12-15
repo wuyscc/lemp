@@ -211,10 +211,14 @@ func (s *Server) declare() map[string]actionDecl {
 		rpc.ActionClamAVInstall:     {run: s.clamAVInstall, site: startsJob, mutex: networkOnly},
 		rpc.ActionClamAVScan:        {run: s.clamAVScan, site: startsJob, mutex: networkOnly},
 		rpc.ActionClamAVUpdate:      {run: s.clamAVUpdate, site: startsJob, mutex: networkOnly},
+		rpc.ActionClamAVJob:         {run: s.clamAVJob, site: readOnly, mutex: networkOnly},
+		rpc.ActionClamAVReport:      {run: s.clamAVReport, site: readOnly, mutex: networkOnly},
 
 		// tools.* keep their own state (toolState) and must answer while a job runs.
 		rpc.ActionToolsRun:    {run: s.toolsRun, site: startsJob, mutex: networkOnly},
 		rpc.ActionToolsStatus: {run: s.toolsStatus, site: readOnly, mutex: networkOnly},
 		rpc.ActionToolsList:   {run: s.toolsList, site: readOnly, mutex: networkOnly},
+
+		rpc.ActionSystemSelfUpdateStatus: {run: s.systemSelfUpdateStatus, site: readOnly, mutex: networkOnly},
 	}
 }

@@ -95,6 +95,8 @@ func TestActionPolicyTable(t *testing.T) {
 		rpc.ActionClamAVInstall:   {false, networkOnly, def},
 		rpc.ActionClamAVScan:      {false, networkOnly, def},
 		rpc.ActionClamAVUpdate:    {false, networkOnly, def},
+		rpc.ActionClamAVJob:       {false, networkOnly, def},
+		rpc.ActionClamAVReport:    {false, networkOnly, def},
 
 		// Site-locked: Handle takes the site lifecycle lock, then s.mu.
 		rpc.ActionNginxWriteVhost:    {true, holdsMutex, def},
@@ -140,6 +142,8 @@ func TestActionPolicyTable(t *testing.T) {
 		rpc.ActionToolsRun:           {false, networkOnly, def},
 		rpc.ActionToolsStatus:        {false, networkOnly, def},
 		rpc.ActionToolsList:          {false, networkOnly, def},
+
+		rpc.ActionSystemSelfUpdateStatus: {false, networkOnly, def},
 	}
 	s, _ := newTestServer(t) // Timeout 60s, ACMETimeout 150s, BackupTimeout 2h
 	for action := range want {

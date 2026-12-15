@@ -1,6 +1,6 @@
 import { onMount } from 'svelte';
 import { navigating } from '$app/state';
-import { checkRelease, getReleaseNotes, getReleaseStatus, startSelfUpdate } from '#lib/api/system.js';
+import { checkRelease, getReleaseNotes, getReleaseStatus, getSelfUpdateStatus, startSelfUpdate } from '#lib/api/system.js';
 import { requestError } from '#lib/errors.js';
 import {
 	createReleaseScheduler,
@@ -48,7 +48,7 @@ export function createReleaseStatusController() {
 	const selfUpdate = createSelfUpdateController({
 		getReleaseNotes,
 		startSelfUpdate,
-		getReleaseStatus,
+		getSelfUpdateStatus,
 		formatError: requestError,
 		onUpdated: (version) => {
 			toast.success(`Updated meow to ${version}`);

@@ -3,20 +3,17 @@ package stack
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/hostsecurity"
-	"meow/internal/core/isolation"
 	"meow/internal/core/sys"
-)
-
-const (
-	fail2banJailRel         = "etc/fail2ban/jail.d/99-meow.conf"
-	fail2banBadReqFilterRel = "etc/fail2ban/filter.d/meow-nginx-bad-request.conf"
-	fail2banProbeFilterRel  = "etc/fail2ban/filter.d/meow-nginx-probe.conf"
+	"meow/internal/core/txn"
 )
 
 // DetectSSHPort detects the configured SSH port via `sshd -T` or
@@ -96,18 +93,26 @@ func (s *Stack) HardenSecurity(ctx context.Context, dry bool) error {
 	return s.restrictDBNetwork(ctx, isDry)
 }
 
-// PrepareNativeFirewall installs the dependencies without enabling the distro
-// firewall or applying a native host ruleset.
-func (s *Stack) PrepareNativeFirewall(ctx context.Context, dry bool) error {
-	if _, err := s.EnsureDistro(); err != nil {
-		return err
-	}
-	return s.configureFail2ban(ctx, DetectSSHPort(s.opts.Root, ctx, s.opts.Runner), dry, false)
+// StageNativeFirewall lets the CLI supply missing packages before the trial
+// takes the Config lock.
+func (s *Stack) StageNativeFirewall(ctx context.Context, ports []int) (*hostsecurity.Pending, error) {
+	host := hostsecurity.Manager{Root: s.opts.Root, Runner: s.opts.Runner}
+	return host.StageNFTWithPackages(ctx, ports, func(ctx context.Context) (string, error) {
+		d, err := s.EnsureDistro()
+		if err != nil {
+			return "", err
+		}
+		if err := s.installFail2banPackages(ctx, true); err != nil {
+			return "", err
+		}
+		_, backend := d.Fail2banConfig()
+		return backend, nil
+	})
 }
 
-func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firewallActive bool) error {
+func (s *Stack) installFail2banPackages(ctx context.Context, needNFT bool) error {
 	d := s.Distro
-	if !firewallActive {
+	if needNFT {
 		if _, err := s.opts.LookPath("nft"); err != nil {
 			if err := d.PkgInstall(ctx, "Installing nftables for Fail2Ban", "nftables"); err != nil {
 				return err
@@ -119,16 +124,36 @@ func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firew
 			return err
 		}
 	}
+	return nil
+}
 
-	banaction, backend := d.Fail2banConfig()
+func (s *Stack) configureFail2ban(ctx context.Context, sshPort int, isDry, firewallActive bool) error {
+	if err := s.installFail2banPackages(ctx, !firewallActive); err != nil {
+		return err
+	}
+	if !isDry {
+		lockCtx, unlock, err := hostlock.Acquire(ctx, hostlock.Config(s.opts.Root), hostlock.Options{Wait: txn.DefaultLockWait})
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		ctx = lockCtx
+		host := hostsecurity.Manager{Root: s.opts.Root, Runner: s.opts.Runner}
+		if pending, err := host.Pending(); err != nil {
+			return err
+		} else if pending != nil {
+			return fmt.Errorf("finish the pending %s change first", pending.Kind)
+		}
+	}
+	banaction, backend := s.Distro.Fail2banConfig()
 	if !firewallActive {
 		banaction = "nftables-multiport"
 	}
 	root := sys.NewRoot(s.opts.Root)
-	files := []configFile{
-		{path: root.Path(fail2banBadReqFilterRel), data: []byte(renderFail2banBadReqFilter())},
-		{path: root.Path(fail2banProbeFilterRel), data: []byte(renderFail2banProbeFilter())},
-		{path: root.Path(fail2banJailRel), data: []byte(renderFail2banJail(banaction, backend, sshPort))},
+	rendered := hostsecurity.Fail2banFiles(banaction, backend, sshPort)
+	files := make([]configFile, 0, len(rendered))
+	for _, name := range slices.Sorted(maps.Keys(rendered)) {
+		files = append(files, configFile{path: root.Path(name), data: []byte(rendered[name])})
 	}
 	if err := s.writeAndVerifyConfigs(ctx, files, isDry, sys.Cmd{Name: "fail2ban-client", Args: []string{"-t"}}); err != nil {
 		return err
@@ -206,67 +231,4 @@ func (s *Stack) writeAndVerifyConfigs(ctx context.Context, files []configFile, i
 		return fmt.Errorf("%s failed: %w", verify.String(), err)
 	}
 	return nil
-}
-
-// Read the ban address from Nginx's remote_addr field. Forwarding headers
-// and user-agent values in the log cannot supply the ban address.
-const fail2banJSONString = `(?:[^"\\]|\\.)*`
-const fail2banJSONPrefix = `^\{"time":"[^"]*","host":"` + fail2banJSONString +
-	`","remote_addr":"<HOST>","x_forwarded_for":"` + fail2banJSONString + `","method":"`
-
-func renderFail2banBadReqFilter() string {
-	return `# Managed by meow
-[Definition]
-failregex = ^<HOST> - \S+ \[.*?\] "[^"]*" (?:400|444) \d+
-            ` + fail2banJSONPrefix + fail2banJSONString + `","uri":"` + fail2banJSONString + `","status":(?:400|444),
-ignoreregex =
-`
-}
-
-func renderFail2banProbeFilter() string {
-	// Match the request method, root-relative path and response status in
-	// both log formats. Keep file names exact and directory prefixes bounded.
-	const file = `/(?:\.(?:env(?:\.[A-Za-z0-9_.-]+)?|DS_Store|htaccess|htpasswd)|\.vscode/sftp\.json)`
-	const directory = `/(?:\.(?:git|hg|svn|aws|ssh)|boaform|vendor/phpunit/phpunit)(?:/[^"? ]*)?`
-	const probe = `(?:` + file + `|` + directory + `)(?:\?[^" ]*)?`
-	const method = `(?:GET|POST|HEAD)`
-	const status = `(?:30[1278]|403|404|444)`
-	return `# Managed by meow
-[Definition]
-failregex = ^<HOST> - \S+ \[[^\]]*\] "` + method + ` ` + probe + ` HTTP/[0-9.]+" ` + status + ` \d+
-            ` + fail2banJSONPrefix + method + `","uri":"` + probe + `","status":` + status + `,
-ignoreregex =
-`
-}
-
-func renderFail2banJail(banaction, backend string, sshPort int) string {
-	var b strings.Builder
-	b.WriteString("# Managed by meow\n")
-	b.WriteString("[DEFAULT]\n")
-	fmt.Fprintf(&b, "backend = %s\n", backend)
-	fmt.Fprintf(&b, "banaction = %s\n\n", banaction)
-	b.WriteString("[sshd]\n")
-	b.WriteString("enabled = true\n")
-	if sshPort != 22 {
-		fmt.Fprintf(&b, "port = %d\n", sshPort)
-	}
-	b.WriteString("\n[nginx-http-auth]\nbackend = auto\n")
-	b.WriteString("enabled = true\n\n")
-	b.WriteString("[nginx-botsearch]\nbackend = auto\n")
-	b.WriteString("enabled = true\n\n")
-	for _, jail := range []struct {
-		name     string
-		maxRetry int
-		banTime  string
-	}{
-		{"meow-nginx-bad-request", 5, "1h"},
-		{"meow-nginx-probe", 3, "24h"},
-	} {
-		fmt.Fprintf(&b, "[%s]\nenabled = true\nbackend = auto\nfilter = %s\n", jail.name, jail.name)
-		b.WriteString("port = http,https\nusedns = no\n")
-		fmt.Fprintf(&b, "logpath = /var/log/nginx/access.log\n          %s/*/logs/nginx/access.log\n", isolation.Home(""))
-		fmt.Fprintf(&b, "maxretry = %d\nfindtime = 10m\nbantime = %s\n", jail.maxRetry, jail.banTime)
-		b.WriteString("bantime.increment = true\nbantime.maxtime = 7d\n\n")
-	}
-	return b.String()
 }

@@ -40,6 +40,7 @@ type ClamAVFeed struct {
 }
 
 type ClamAVReport struct {
+	Job      string    `json:"job,omitempty"`
 	Domain   string    `json:"domain"`
 	At       time.Time `json:"at"`
 	Status   string    `json:"status"`
@@ -48,15 +49,15 @@ type ClamAVReport struct {
 }
 
 type ClamAVStatus struct {
-	Installed      bool           `json:"installed"`
-	Version        string         `json:"version"`
-	Config         ClamAVConfig   `json:"config"`
-	Feeds          []ClamAVFeed   `json:"feeds"`
-	Reports        []ClamAVReport `json:"reports"`
-	Jobs           []ClamAVJob    `json:"jobs"`
-	ScanRunning    bool           `json:"scan_running"`
-	UpdateRunning  bool           `json:"update_running"`
-	InstallRunning bool           `json:"install_running"`
+	Installed      bool                  `json:"installed"`
+	Version        string                `json:"version"`
+	Config         ClamAVConfig          `json:"config"`
+	Feeds          []ClamAVFeed          `json:"feeds"`
+	Reports        []ClamAVReportSummary `json:"reports"`
+	Jobs           []ClamAVJob           `json:"jobs"`
+	ScanRunning    bool                  `json:"scan_running"`
+	UpdateRunning  bool                  `json:"update_running"`
+	InstallRunning bool                  `json:"install_running"`
 }
 
 func (m Manager) clamConfig() (ClamAVConfig, error) {
@@ -90,7 +91,7 @@ func (m Manager) ClamAV(ctx context.Context) (ClamAVStatus, error) {
 		return ClamAVStatus{}, err
 	}
 	version, versionErr := m.run(ctx, "clamscan", "--version")
-	reports, err := m.clamReports(time.Now().UTC())
+	reports, err := m.clamReportSummaries("")
 	if err != nil {
 		return ClamAVStatus{}, err
 	}
@@ -214,19 +215,19 @@ func (m Manager) clamSite(domain string) (isolation.Entry, error) {
 
 // ScanClamAV scans one active managed site or all active managed sites.
 func (m Manager) ScanClamAV(ctx context.Context, domain string) error {
-	return m.scanClamWithLock(ctx, domain, "")
+	return m.scanClamWithLock(ctx, domain, "", "")
 }
 
-func (m Manager) scanClamWithLock(ctx context.Context, domain, parent string) error {
+func (m Manager) scanClamWithLock(ctx context.Context, domain, parent, job string) error {
 	ctx, release, err := m.clamLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return m.scanClamAV(ctx, domain, parent)
+	return m.scanClamAV(ctx, domain, parent, job)
 }
 
-func (m Manager) scanClamAV(ctx context.Context, domain, parent string) error {
+func (m Manager) scanClamAV(ctx context.Context, domain, parent, job string) error {
 	cfg, err := m.clamConfig()
 	if err != nil {
 		return err
@@ -253,10 +254,13 @@ func (m Manager) scanClamAV(ctx context.Context, domain, parent string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		clamProgress(ctx, "Scanning "+site.Domain)
 		report := m.scanClamSite(ctx, site, cfg, parent)
+		report.Job = job
 		if err := m.saveClamReport(report); err != nil {
 			return err
 		}
+		clamProgress(ctx, site.Domain+": "+report.Status)
 		if report.Status == "error" {
 			failed++
 		}
@@ -336,41 +340,4 @@ func (m Manager) scanClamSite(ctx context.Context, site isolation.Entry, cfg Cla
 		report.Status = "clean"
 	}
 	return report
-}
-
-func (m Manager) clamReports(now time.Time) ([]ClamAVReport, error) {
-	reports := []ClamAVReport{}
-	b, err := os.ReadFile(m.path(clamStateDir + "/reports.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return reports, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(b, &reports); err != nil {
-		return nil, err
-	}
-	filtered := []ClamAVReport{}
-	for _, report := range reports {
-		if now.Sub(report.At) <= 30*24*time.Hour {
-			filtered = append(filtered, report)
-		}
-	}
-	return filtered, nil
-}
-
-func (m Manager) saveClamReport(report ClamAVReport) error {
-	reports, err := m.clamReports(report.At)
-	if err != nil {
-		return err
-	}
-	reports = append([]ClamAVReport{report}, reports...)
-	if len(reports) > 100 {
-		reports = reports[:100]
-	}
-	b, err := json.Marshal(reports)
-	if err != nil {
-		return err
-	}
-	return m.write(clamStateDir+"/reports.json", b, 0600)
 }

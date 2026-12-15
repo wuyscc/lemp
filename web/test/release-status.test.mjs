@@ -40,33 +40,42 @@ test('serverNow follows the server clock and tolerates a missing time', () => {
 	assert.equal(mod.serverNow('bad', 1, 99), 99);
 });
 
-test('pollUntilUpdated tolerates dropped connections until the new version answers', async () => {
+test('pollUntilUpdated waits for this release attempt across dropped connections', async () => {
 	let calls = 0;
 	const outcome = await mod.pollUntilUpdated(
-		'v0.15.1',
 		'v0.16.0',
 		async () => {
 			calls++;
 			if (calls === 1) throw new TypeError('Failed to fetch');
-			if (calls === 2) return { current: 'v0.15.1' };
-			return { current: 'v0.16.0' };
+			if (calls === 2) return { version: 'v0.16.0', state: 'running' };
+			if (calls === 3) return { version: 'v0.17.0', state: 'completed' };
+			return { version: 'v0.16.0', state: 'completed' };
 		},
 		async () => {},
 		5
 	);
 	assert.deepEqual(outcome, { ok: true, version: 'v0.16.0' });
-	assert.equal(calls, 3);
+	assert.equal(calls, 4);
 });
 
 test('pollUntilUpdated returns timeout when maxAttempts is exhausted', async () => {
 	const outcome = await mod.pollUntilUpdated(
-		'v0.15.1',
 		'v0.16.0',
-		async () => ({ current: 'v0.15.1' }),
+		async () => ({ version: 'v0.16.0', state: 'running' }),
 		async () => {},
 		2
 	);
 	assert.deepEqual(outcome, { ok: false, reason: 'timeout' });
+});
+
+test('pollUntilUpdated reports the attempt failure', async () => {
+	const outcome = await mod.pollUntilUpdated(
+		'v0.16.0',
+		async () => ({ version: 'v0.16.0', state: 'failed' }),
+		async () => {},
+		1
+	);
+	assert.deepEqual(outcome, { ok: false, reason: 'failed' });
 });
 
 function fakeTimers() {
@@ -217,13 +226,22 @@ test('self-update controller loads notes, falls back on error, and guards close/
 	let resolveUpdate;
 	let startCalls = 0;
 	let updatedTo = null;
+	let failNotes = true;
+	const approval = { version: 'v0.13.0', sha256: 'a'.repeat(64) };
 	const ctrl = mod.createSelfUpdateController({
-		getReleaseNotes: async () => { throw new Error('notes 502'); },
-		startSelfUpdate: () => {
+		getReleaseNotes: async () => {
+			if (failNotes) throw new Error('notes 502');
+			return { ...approval, notes: 'Changelog' };
+		},
+		startSelfUpdate: (selected) => {
+			assert.deepEqual(selected, approval);
 			startCalls++;
 			return new Promise((r) => { resolveUpdate = r; });
 		},
-		getReleaseStatus: async () => ({ current: 'v0.13.0' }),
+		getSelfUpdateStatus: async (id) => {
+			assert.equal(id, '0123456789abcdef');
+			return { version: approval.version, state: 'completed' };
+		},
 		wait: async () => {},
 		maxAttempts: 2,
 		formatError: (e) => `err:${e.message}`,
@@ -239,6 +257,10 @@ test('self-update controller loads notes, falls back on error, and guards close/
 		notes: '',
 		notes_unavailable: true
 	});
+	await ctrl.confirm();
+	assert.equal(startCalls, 0);
+	failNotes = false;
+	await ctrl.openModal({ latest: 'v0.14.0' });
 
 	const confirmPromise = ctrl.confirm();
 	assert.equal(ctrl.state.updating, true);
@@ -249,7 +271,7 @@ test('self-update controller loads notes, falls back on error, and guards close/
 	await ctrl.confirm();
 	assert.equal(startCalls, 1);
 
-	resolveUpdate({ unit: 'meow-update.service', from_version: 'v0.12.0', target_version: 'v0.13.0' });
+	resolveUpdate({ id: '0123456789abcdef', unit: 'meow-update.service', from_version: 'v0.12.0', target_version: 'v0.13.0' });
 	await confirmPromise;
 	assert.equal(updatedTo, 'v0.13.0');
 	assert.equal(ctrl.state.phase, 'restarting');
@@ -260,12 +282,12 @@ test('self-update controller loads notes, falls back on error, and guards close/
 test('self-update controller handles start error and polling timeout transitions', async () => {
 	let shouldFailStart = true;
 	const ctrl = mod.createSelfUpdateController({
-		getReleaseNotes: async () => ({ version: 'v0.13.0', notes: 'Changelog' }),
+		getReleaseNotes: async () => ({ version: 'v0.13.0', sha256: 'a'.repeat(64), notes: 'Changelog' }),
 		startSelfUpdate: async () => {
 			if (shouldFailStart) throw new Error('busy');
-			return { unit: 'meow-update.service', from_version: 'v0.12.0', target_version: 'v0.13.0' };
+			return { id: '0123456789abcdef', unit: 'meow-update.service', from_version: 'v0.12.0', target_version: 'v0.13.0' };
 		},
-		getReleaseStatus: async () => ({ current: 'v0.12.0' }),
+		getSelfUpdateStatus: async () => ({ version: 'v0.13.0', state: 'running' }),
 		wait: async () => {},
 		maxAttempts: 2,
 		formatError: (e) => `formatted:${e.message}`

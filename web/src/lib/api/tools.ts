@@ -58,14 +58,22 @@ export const STATE_LABEL: Record<JobState, string> = { running: 'Running', ok: '
 
 /** Jobs started outside the tools catalog. */
 export const PACKAGE_UPGRADE = 'packages.upgrade';
-const BUILTIN_LABEL: Record<string, string> = { [PACKAGE_UPGRADE]: 'Package upgrade' };
+const BUILTIN_LABEL: Record<string, string> = {
+	[PACKAGE_UPGRADE]: 'Package upgrade',
+	'php.install': 'Install PHP',
+	'php.ext.add': 'Install PHP extension',
+	'security.clamav.install': 'Install ClamAV',
+	'security.clamav.update': 'Update ClamAV signatures',
+	'security.clamav.scan': 'ClamAV site scan'
+};
 const SCOPE_LABEL: Record<string, string> = { lemp: 'LEMP packages', system: 'System packages' };
 
 export const toolLabel = (tools: Tool[], id: string) => tools.find((t) => t.id === id)?.label ?? BUILTIN_LABEL[id] ?? id;
 
 /** The job's subtitle: its domain, or for a package upgrade the scope it upgrades. */
 export const jobSubject = (tool: string, domain?: string) =>
-	tool === PACKAGE_UPGRADE && domain ? SCOPE_LABEL[domain] ?? domain : domain;
+	tool === PACKAGE_UPGRADE && domain ? SCOPE_LABEL[domain] ?? domain :
+		tool === 'security.clamav.scan' ? domain || 'All active sites' : domain;
 
 /** Seconds between two ISO times (now when not finished), as "1m 05s". */
 export function duration(start: string, end: string | null): string {

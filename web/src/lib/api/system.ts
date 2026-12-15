@@ -61,22 +61,33 @@ export type ReleaseStatus = {
 
 export type ReleaseNotes = {
 	version: string;
+	sha256?: string;
 	release_url?: string;
 	notes: string;
 	notes_unavailable?: boolean;
 };
 
 export type SelfUpdateStart = {
+	id: string;
 	unit: string;
 	from_version: string;
 	target_version: string;
+};
+
+export type ReleaseApproval = { version: string; sha256: string };
+
+export type SelfUpdateStatus = {
+	version: string;
+	state: 'running' | 'completed' | 'failed' | 'interrupted';
 };
 
 export const getReleaseStatus = () => api<ReleaseStatus>('GET', 'system/version');
 export const checkRelease = (mode: 'if_due' | 'force') =>
 	api<ReleaseStatus>('POST', 'system/version/check', { mode });
 export const getReleaseNotes = () => api<ReleaseNotes>('GET', 'system/version/notes');
-export const startSelfUpdate = () => api<SelfUpdateStart>('POST', 'system/version/update');
+export const startSelfUpdate = (approval: ReleaseApproval) =>
+	api<SelfUpdateStart>('POST', 'system/version/update', approval);
+export const getSelfUpdateStatus = (id: string) => api<SelfUpdateStatus>('GET', `system/version/update/${encodeURIComponent(id)}`);
 
 export type PackageStatus = {
 	checked_at?: string;

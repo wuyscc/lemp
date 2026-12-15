@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -127,18 +129,20 @@ func (f clamTestRunner) Run(ctx context.Context, cmd sys.Cmd) (sys.Result, error
 func TestClamAVAdmissionChecksAllUnitsAndReleasesWorkLockBeforeLaunch(t *testing.T) {
 	ctx := context.Background()
 	m := Manager{Root: t.TempDir(), Bin: "/usr/bin/meow"}
-	active := "meow-clamav-daily.service loaded activating start Daily scan\n"
+	var active string
 	launched := false
+	var launchedID string
 	m.Runner = clamTestRunner(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
 		switch cmd.Name {
 		case "systemctl":
-			if !slices.Equal(cmd.Args, []string{"list-units", "--type=service", "--state=activating,active", "--no-legend", "--plain", "meow-clamav-*.service"}) {
+			if !slices.Equal(cmd.Args, []string{"list-units", "--type=service", "--state=activating,active,deactivating", "--no-legend", "--plain", "meow-clamav-*.service"}) {
 				t.Fatalf("unexpected unit query: %s", cmd.String())
 			}
 			return sys.Result{Stdout: []byte(active)}, nil
 		case "systemd-run":
 			launched = true
-			want := []string{"--collect", "--quiet", "--service-type=exec", "--unit=meow-clamav-install", "--property=RuntimeMaxSec=600000000us", "/usr/bin/meow", "security", ClamAVWorkerCommand, "install"}
+			launchedID = cmd.Args[len(cmd.Args)-1]
+			want := []string{"--collect", "--quiet", "--service-type=exec", "--unit=meow-clamav-install-" + launchedID, "--property=RuntimeMaxSec=600000000us", "/usr/bin/meow", "security", ClamAVWorkerCommand, "install", "--job-id", launchedID}
 			if !slices.Equal(cmd.Args, want) {
 				t.Fatalf("unexpected worker: %s", cmd.String())
 			}
@@ -153,12 +157,15 @@ func TestClamAVAdmissionChecksAllUnitsAndReleasesWorkLockBeforeLaunch(t *testing
 			return sys.Result{}, nil
 		}
 	})
-	if err := m.StartClamAVInstall(ctx); !errors.Is(err, hostlock.ErrBusy) || launched {
-		t.Fatalf("install should be busy during scheduled scan, launched %t, error %v", launched, err)
+	for _, state := range []string{"activating", "deactivating"} {
+		active = "meow-clamav-daily.service loaded " + state + " start Daily scan\n"
+		if _, err := m.StartClamAVInstall(ctx); !errors.Is(err, hostlock.ErrBusy) || launched {
+			t.Fatalf("install should be busy while scheduled scan is %s, launched %t, error %v", state, launched, err)
+		}
 	}
 	active = ""
-	if err := m.StartClamAVInstall(ctx); err != nil || !launched {
-		t.Fatalf("install should launch without clamscan, launched %t, error %v", launched, err)
+	if id, err := m.StartClamAVInstall(ctx); err != nil || !launched || id != launchedID || !validClamRunID(id) {
+		t.Fatalf("install should launch without clamscan, launched %t, ID %s, error %v", launched, id, err)
 	}
 }
 
@@ -179,7 +186,7 @@ func TestClamAVStatusObservesActiveAndCollectedJobs(t *testing.T) {
 	if err := m.RunClamAVJob(ctx, clamInstall, "", func() error { return errors.New("failed install") }); err == nil {
 		t.Fatal("failed worker returned success")
 	}
-	if err := m.saveClamJob(clamUpdate, "completed"); err != nil {
+	if err := m.writeClamJob(ClamAVJob{Kind: clamUpdate, State: "completed", ID: "0123456789abcdef"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.saveClamJob(clamScan, clamJobRunning); err != nil {
@@ -193,9 +200,146 @@ func TestClamAVStatusObservesActiveAndCollectedJobs(t *testing.T) {
 		t.Fatalf("unexpected jobs: %+v", status.Jobs)
 	}
 	for i, want := range []string{"failed", "completed", "interrupted", "running"} {
-		if got := status.Jobs[i]; got.Kind != clamJobKinds[i] || got.State != want {
+		if got := status.Jobs[i]; got.Kind != clamJobKinds[i] || got.State != want || got.ID != "" {
 			t.Errorf("job %d = %+v, want %s %s", i, got, clamJobKinds[i], want)
 		}
+	}
+}
+
+func TestClamAVConsoleReadsLiveOutputAndKeepsSeparateRetries(t *testing.T) {
+	var active string
+	m := Manager{Root: t.TempDir(), Runner: clamTestRunner(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
+		if cmd.Name == "clamscan" {
+			return sys.Result{Stdout: []byte("ClamAV 1.4.3\n")}, nil
+		}
+		if cmd.Name != "systemctl" || len(cmd.Args) == 0 || cmd.Args[0] != "list-units" {
+			t.Fatalf("unexpected command: %s", cmd.String())
+		}
+		if !slices.Contains(cmd.Args, "--state=activating,active,deactivating") {
+			return sys.Result{}, nil
+		}
+		return sys.Result{Stdout: []byte(active)}, nil
+	})}
+	ctx := t.Context()
+	checkSummary := func(id, state string) {
+		t.Helper()
+		status, err := m.ClamAV(ctx)
+		if err != nil || len(status.Jobs) != 1 {
+			t.Fatalf("job list: %+v, %v", status.Jobs, err)
+		}
+		if job := status.Jobs[0]; job.ID != id || job.State != state || status.InstallRunning != (state == "running") {
+			t.Fatalf("job list contains %+v, want %s %s (running flag %t)", job, id, state, status.InstallRunning)
+		}
+	}
+	id, err := m.prepareClamRun(clamInstall, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	active = clamUnit(clamInstall, id) + " loaded deactivating stop\n"
+	installErr := errors.New("package install failed")
+	var offset int64
+	if err := m.RunClamAVConsoleJob(ctx, id, clamInstall, "", func(ctx context.Context) error {
+		fmt.Fprintln(ClamAVConsoleOutput(ctx), "Fetching https://user:password@example.org/packages")
+		status, err := m.ClamAVConsoleJob(ctx, id, 0)
+		if err != nil || status.State != "running" || status.Output != "Fetching https://***@example.org/packages\n" {
+			t.Fatalf("live job: %+v, %v", status, err)
+		}
+		checkSummary(id, status.State)
+		offset = status.NextOffset
+		return installErr
+	}); !errors.Is(err, installErr) {
+		t.Fatalf("worker error: %v", err)
+	}
+	checkSummary(id, "failed")
+	active = ""
+	checkSummary(id, "failed")
+	retry, err := m.prepareClamRun(clamInstall, "")
+	if err != nil || id == retry {
+		t.Fatalf("retry job %q, %v", retry, err)
+	}
+	active = clamUnit(clamInstall, retry) + " loaded active running\n"
+	status, err := m.ClamAVConsoleJob(ctx, id, offset)
+	if err != nil || status.State != "failed" || status.Output != "ClamAV job failed\n" || status.FinishedAt == nil {
+		t.Fatalf("finished job: %+v, %v", status, err)
+	}
+	status, err = m.ClamAVConsoleJob(ctx, retry, 0)
+	if err != nil || status.State != "running" || status.Output != "" {
+		t.Fatalf("retry run: %+v, %v", status, err)
+	}
+	checkSummary(retry, status.State)
+	// Simulate a worker that published its latest-job reference and then
+	// exited without writing its terminal outcome.
+	if err := m.writeClamJob(ClamAVJob{Kind: clamInstall, ID: retry}); err != nil {
+		t.Fatal(err)
+	}
+	active = ""
+	status, err = m.ClamAVConsoleJob(ctx, retry, 0)
+	if err != nil || status.State != "interrupted" || status.FinishedAt == nil {
+		t.Fatalf("interrupted run: %+v, %v", status, err)
+	}
+	checkSummary(retry, status.State)
+}
+
+func TestClamAVConsoleRetainsLatestJobOfEachKind(t *testing.T) {
+	m := Manager{Root: t.TempDir()}
+	id, err := m.prepareClamRun(clamInstall, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RunClamAVConsoleJob(t.Context(), id, clamInstall, "", func(ctx context.Context) error {
+		fmt.Fprintln(ClamAVConsoleOutput(ctx), "installation transcript")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(m.path(clamRunFile(id)), old, old); err != nil {
+		t.Fatal(err)
+	}
+	for range clamRunLimit + 1 {
+		if _, err := m.prepareClamRun(clamUpdate, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job, err := m.ClamAVConsoleJob(t.Context(), id, 0)
+	if err != nil || job.State != "completed" || !strings.Contains(job.Output, "installation transcript") {
+		t.Fatalf("last installation: %+v, %v", job, err)
+	}
+	entries, err := os.ReadDir(m.path(clamRunsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var records int
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".json") {
+			records++
+		}
+	}
+	if records != clamRunLimit {
+		t.Fatalf("retained %d job records, want %d", records, clamRunLimit)
+	}
+}
+
+func TestClamAVConsoleBoundsOutput(t *testing.T) {
+	m := Manager{Root: t.TempDir()}
+	id, err := m.prepareClamRun(clamInstall, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RunClamAVConsoleJob(t.Context(), id, clamInstall, "", func(ctx context.Context) error {
+		out := ClamAVConsoleOutput(ctx)
+		line := strings.Repeat("a", 4096)
+		for range 100 {
+			fmt.Fprintln(out, line)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := m.ClamAVConsoleJob(t.Context(), id, 0)
+	if err != nil || status.State != "completed" || !status.Truncated || len(status.Output) > clamOutputCap {
+		t.Fatalf("job state %s, truncated %t, output length %d, error %v",
+			status.State, status.Truncated, len(status.Output), err)
 	}
 }
 
@@ -249,6 +393,78 @@ func TestClamAVDailyScansAfterUpdateFailure(t *testing.T) {
 	job, err := m.readClamJob(clamDaily)
 	if err != nil || job.State != "failed" {
 		t.Fatalf("daily job: %+v, %v", job, err)
+	}
+}
+
+func TestClamAVScanConsoleKeepsReportsForItsOwnRun(t *testing.T) {
+	ctx := t.Context()
+	m := Manager{Root: t.TempDir(), Bin: "/usr/local/bin/meow"}
+	domains := []string{"clean.example.org", "detected.example.org"}
+	for i, domain := range domains {
+		site := isolation.Entry{ID: fmt.Sprintf("%08x", i+1), Domain: domain, User: fmt.Sprintf("s_%d", i), UID: 1051 + i, GID: 1051 + i, State: isolation.StateActive}
+		if err := isolation.RegistryAt(m.Root).Put(site); err != nil {
+			t.Fatal(err)
+		}
+		paths, err := isolation.PathsFor(m.Root, domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(paths.Code, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var launchedID string
+	m.Runner = clamTestRunner(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
+		switch cmd.Name {
+		case "systemctl", "clamscan":
+			return sys.Result{}, nil
+		case "systemd-run":
+			if slices.Contains(cmd.Args, "--job-id") {
+				launchedID = cmd.Args[len(cmd.Args)-1]
+				return sys.Result{}, nil
+			}
+			if !slices.Contains(cmd.Args, "--property=BindsTo="+clamUnit(clamScan, launchedID)) {
+				t.Fatalf("scanner did not follow its own scan job: %s", cmd.String())
+			}
+			if strings.Contains(cmd.Args[len(cmd.Args)-1], domains[1]) {
+				return sys.Result{Stdout: []byte("sample.txt: Example.Test FOUND\nScanned files: 1\nInfected files: 1\nTotal errors: 0\n"), ExitCode: 1}, nil
+			}
+			return sys.Result{Stdout: []byte("Scanned files: 1\nInfected files: 0\nTotal errors: 0\n")}, nil
+		default:
+			t.Fatalf("unexpected command: %s", cmd.String())
+			return sys.Result{}, nil
+		}
+	})
+
+	for _, selected := range []string{"", domains[0]} {
+		id, err := m.StartClamAVScan(ctx, selected)
+		if err != nil || id != launchedID || id == "" {
+			t.Fatalf("start scan: %q, %v", id, err)
+		}
+		if err := m.RunClamAVConsoleJob(ctx, id, clamScan, selected, nil); err != nil {
+			t.Fatal(err)
+		}
+		job, err := m.ClamAVConsoleJob(ctx, id, 0)
+		if err != nil || job.State != "completed" || job.Domain != selected || !strings.Contains(job.Output, "Scanning "+domains[0]) {
+			t.Fatalf("scan console: %+v, %v", job, err)
+		}
+		got := make(map[string]string)
+		for _, report := range job.Reports {
+			if report.Job != id || (report.Status == "detected" && report.FindingCount != 1) {
+				t.Fatalf("unexpected report: %+v", report)
+			}
+			if report.Status == "detected" {
+				page, err := m.ClamAVReportFindings(report.ID, 0)
+				if err != nil || len(page.Findings) != 1 || !strings.Contains(page.Findings[0], "Example.Test") || page.NextOffset != nil {
+					t.Fatalf("scan findings: %+v, %v", page, err)
+				}
+			}
+			got[report.Domain] = report.Status
+		}
+		if got[domains[0]] != "clean" || (selected == "" && got[domains[1]] != "detected") || (selected != "" && len(job.Reports) != 1) {
+			t.Fatalf("wrong reports for selection %q: %+v", selected, job.Reports)
+		}
 	}
 }
 
@@ -394,5 +610,67 @@ func TestClamAVSourceStalenessAndReportRetention(t *testing.T) {
 	reports, err := root.clamReports(now)
 	if err != nil || len(reports) != 1 || reports[0].Domain != "new.example.org" {
 		t.Fatalf("expected expired reports to be pruned, got %v, %v", reports, err)
+	}
+}
+
+func TestClamAVReportHistoryAndFindingPages(t *testing.T) {
+	m := Manager{Root: t.TempDir()}
+	now := time.Now().UTC()
+	findings := make([]string, 60)
+	for index := range findings {
+		findings[index] = fmt.Sprintf("finding-%d%s", index, strings.Repeat("<", 480))
+	}
+	legacy := ClamAVReport{Domain: "legacy.example.org", At: now, Status: "detected", Findings: findings}
+	reports := []ClamAVReport{legacy}
+	const job = "0123456789abcdef"
+	for index := range clamReportLimit {
+		reports = append(reports, ClamAVReport{
+			Job: job, Domain: fmt.Sprintf("site-%d.example.org", index), At: now.Add(-time.Duration(index+1) * time.Minute),
+			Status: "detected", Findings: findings,
+		})
+	}
+	data, err := json.Marshal(reports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.write(clamReportFile, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	history, err := m.clamReportSummaries("")
+	if err != nil || len(history) != clamReportLimit || history[0].Job != "" || history[0].FindingCount != len(findings) {
+		t.Fatalf("history has %d entries, want %d including the legacy report, error %v", len(history), clamReportLimit, err)
+	}
+	byJob, err := m.clamReportSummaries(job)
+	if err != nil || len(byJob) != clamReportLimit-1 || byJob[0] != history[1] {
+		t.Fatalf("job has %d entries, want %d from its retained reports, error %v", len(byJob), clamReportLimit-1, err)
+	}
+	summaryJSON, err := json.Marshal(history)
+	if err != nil || len(summaryJSON) > 128<<10 || bytes.Contains(summaryJSON, []byte(`"findings"`)) {
+		t.Fatalf("unexpected summary payload size %d, error %v", len(summaryJSON), err)
+	}
+	id := history[0].ID
+	if err := m.saveClamReport(ClamAVReport{Domain: "new.example.org", At: now.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	var collected []string
+	for offset := 0; ; {
+		page, err := m.ClamAVReportFindings(id, offset)
+		if err != nil || len(page.Findings) != clamFindingPageSize {
+			t.Fatalf("offset %d yielded %d findings, error %v", offset, len(page.Findings), err)
+		}
+		collected = append(collected, page.Findings...)
+		if page.NextOffset == nil {
+			break
+		}
+		if *page.NextOffset != len(collected) || len(collected) >= len(findings) {
+			t.Fatalf("next offset %d after %d findings", *page.NextOffset, len(collected))
+		}
+		offset = *page.NextOffset
+	}
+	if !slices.Equal(collected, findings) {
+		t.Fatal("finding pages did not round-trip the legacy report")
+	}
+	if _, err := m.ClamAVReportFindings(history[len(history)-1].ID, 0); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("evicted report lookup returned %v", err)
 	}
 }

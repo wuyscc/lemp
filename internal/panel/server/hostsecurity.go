@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/gofiber/fiber/v3"
 
+	"meow/internal/core/hostsecurity"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
@@ -46,12 +48,13 @@ func updateHostSecurity[In, Out any](change func(context.Context, In) (Out, erro
 	}
 }
 
-func runHostSecurity(start func(context.Context) error) fiber.Handler {
+func runHostSecurity(start func(context.Context) (rpc.ToolRunResult, error)) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if err := callHelperVoid(toolHelperTimeout, hostSecurityErr, start); err != nil {
+		job, err := callHelper(toolHelperTimeout, hostSecurityErr, start)
+		if err != nil {
 			return err
 		}
-		return api.OK(c, struct{}{})
+		return api.OK(c, job)
 	}
 }
 
@@ -59,4 +62,36 @@ func hostSecurityAction[In any](change func(context.Context, In) error) fiber.Ha
 	return updateHostSecurity(func(ctx context.Context, in In) (struct{}, error) {
 		return struct{}{}, change(ctx, in)
 	})
+}
+
+func readClamAVReport(h *rpc.Client) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		id := c.Params("id")
+		if !rpc.ValidClamAVReportID(id) {
+			return api.Err(fiber.StatusNotFound, "not_found", "no such ClamAV report")
+		}
+		offset := 0
+		if value := c.Query("offset"); value != "" {
+			var err error
+			offset, err = strconv.Atoi(value)
+			if err != nil || offset < 0 {
+				return api.FieldErr("offset", "must be a non-negative integer")
+			}
+		}
+		page, err := callHelper(toolHelperTimeout, clamAVReportErr, func(ctx context.Context) (hostsecurity.ClamAVFindingPage, error) {
+			return h.ClamAVReport(ctx, rpc.ClamAVReportArgs{ID: id, Offset: offset})
+		})
+		if err != nil {
+			return err
+		}
+		return api.OK(c, page)
+	}
+}
+
+func clamAVReportErr(err error) error {
+	var he *rpc.Error
+	if errors.As(err, &he) && he.Code == rpc.CodeNotFound {
+		return api.Err(fiber.StatusNotFound, "not_found", "no such ClamAV report")
+	}
+	return helperErr(err)
 }

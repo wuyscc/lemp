@@ -13,28 +13,28 @@ export const MAX_OUTPUT = 256 * 1024;
 const DEFAULT_INTERVAL_MS = 1000;
 const MAX_RETRIES = 3;
 
-type JobStatus = Omit<ToolJobStatus, 'secrets'>;
+type JobStatus<T extends ToolJobStatus = ToolJobStatus> = Omit<T, 'secrets'>;
 
-export type JobPollResult =
-	| { kind: Exclude<JobState, 'running'>; status: JobStatus }
+export type JobPollResult<T extends ToolJobStatus = ToolJobStatus> =
+	| { kind: Exclude<JobState, 'running'>; status: JobStatus<T> }
 	| { kind: 'gone' }
 	| { kind: 'error'; message: string }
 	| { kind: 'cancelled' };
 
 export type JobPollOptions = { intervalMs?: number };
 
-export type FetchJob = (id: string, offset: number) => Promise<ToolJobStatus>;
+export type FetchJob<T extends ToolJobStatus = ToolJobStatus> = (id: string, offset: number) => Promise<T>;
 
 /**
  * Reactive Svelte 5 poller for tool jobs. Handles incremental offset polling,
  * output clamping to MAX_OUTPUT, truncation tracking, one-shot secrets,
  * 404 gone state, transient error retries, and cancellation on unmount.
  */
-export function createJobPoller(fetchJob: FetchJob = getToolJob) {
-	let job = $state<JobStatus | null>(null);
+export function createJobPoller<T extends ToolJobStatus>(fetchJob: FetchJob<T>) {
+	let job = $state<JobStatus<T> | null>(null);
 	let output = $state('');
 	let truncated = $state(false);
-	let result = $state<JobPollResult | null>(null);
+	let result = $state<JobPollResult<T> | null>(null);
 	let secrets = $state<ToolSecret[] | null>(null);
 	let running = $state(false);
 
@@ -67,13 +67,13 @@ export function createJobPoller(fetchJob: FetchJob = getToolJob) {
 		});
 	}
 
-	function finish(outcome: JobPollResult): JobPollResult {
+	function finish(outcome: JobPollResult<T>): JobPollResult<T> {
 		running = false;
 		result = outcome;
 		return outcome;
 	}
 
-	async function start(jobId: string, opts: JobPollOptions = {}): Promise<JobPollResult> {
+	async function start(jobId: string, opts: JobPollOptions = {}): Promise<JobPollResult<T>> {
 		cancel();
 		const myRun = runId;
 		const intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
@@ -89,7 +89,7 @@ export function createJobPoller(fetchJob: FetchJob = getToolJob) {
 		let failures = 0;
 
 		while (myRun === runId) {
-			let response: ToolJobStatus;
+			let response: T;
 			try {
 				response = await fetchJob(jobId, offset);
 				if (

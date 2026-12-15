@@ -100,11 +100,16 @@ func (m Manager) updateClamAV(ctx context.Context) error {
 	record := func(id string, update func() (*time.Time, error)) {
 		state := m.feedState(id)
 		state.Checked = time.Now().UTC()
+		clamProgress(ctx, "Refreshing signature source: "+id)
 		stamp, err := update()
 		if err != nil {
+			clamProgress(ctx, "Signature refresh failed for "+id+"; existing signatures retained")
 			state.Error = "The update did not complete. Existing signatures were retained."
 			failures = append(failures, fmt.Errorf("%s: %w", id, err))
 		} else {
+			if id != "talos" {
+				clamProgress(ctx, "Signature refresh completed for "+id)
+			}
 			state.Error = ""
 			state.Published = stamp
 		}
@@ -121,10 +126,16 @@ func (m Manager) updateClamAV(ctx context.Context) error {
 		for _, unit := range clamUpdaterUnits {
 			if m.active(ctx, unit) {
 				_, err := m.run(ctx, "systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR1", unit)
+				if err == nil {
+					clamProgress(ctx, "Asked the FreshClam service to check for updates")
+				}
 				return nil, err
 			}
 		}
 		_, err := m.run(ctx, "freshclam")
+		if err == nil {
+			clamProgress(ctx, "FreshClam update check completed")
+		}
 		return nil, err
 	})
 	if cfg.InterServer {

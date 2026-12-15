@@ -1,13 +1,15 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import Field from '#lib/components/Field.svelte';
+	import ClamAVReports from '#lib/components/ClamAVReports.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SitePicker from '#lib/components/SitePicker.svelte';
 	import type { SiteSelectionPage } from '#lib/site-selection.svelte.js';
 	import { requestError } from '#lib/errors.js';
 	import { toast } from '#lib/toast.js';
-	import { getClamAV, setClamAV, startClamAVInstall, startClamAVScan, startClamAVUpdate, type ClamAVStatus } from '#lib/api/host-security.js';
+	import { clamAVJobHref, getClamAV, setClamAV, startClamAVInstall, startClamAVScan, startClamAVUpdate, type ClamAVStatus } from '#lib/api/host-security.js';
 
 	let { initial, sites }: { initial: ClamAVStatus; sites: SiteSelectionPage } = $props();
 	let current = $derived(initial);
@@ -18,10 +20,9 @@
 	let pickedDomain = $state('');
 	let busy = $state(false);
 	let error = $state('');
-	let refreshPending = $state(false);
 	const jobs = $derived(current.jobs ?? []);
 	const running = $derived(jobs.some((job) => job.state === 'running'));
-	const actionsDisabled = $derived(busy || running || refreshPending);
+	const actionsDisabled = $derived(busy || running);
 	const installRunning = $derived(jobs.some((job) => job.kind === 'install' && job.state === 'running'));
 	const updateRunning = $derived(jobs.some((job) => job.kind === 'update' && job.state === 'running'));
 	const scanRunning = $derived(jobs.some((job) => (job.kind === 'scan' || job.kind === 'daily') && job.state === 'running'));
@@ -31,7 +32,7 @@
 	const jobNames = { install: 'Installation', update: 'Signature update', scan: 'Site scan', daily: 'Daily update and scan' };
 
 	$effect(() => {
-		if (!running && !refreshPending) return;
+		if (!running) return;
 		let live = true;
 		let checking = false;
 		const id = setInterval(async () => {
@@ -41,7 +42,6 @@
 				const status = await getClamAV();
 				if (live && !busy) {
 					current = status;
-					refreshPending = false;
 					error = '';
 				}
 			} catch (err) {
@@ -58,20 +58,9 @@
 		error = '';
 		busy = true;
 		try {
-			switch (action) {
-				case 'install':
-					await startClamAVInstall();
-					break;
-				case 'update':
-					await startClamAVUpdate();
-					break;
-				case 'scan':
-					await startClamAVScan(pickedDomain);
-					break;
-			}
-			refreshPending = true;
-			current = await getClamAV();
-			refreshPending = false;
+			const { job } = await (action === 'scan' ? startClamAVScan(pickedDomain) :
+				action === 'install' ? startClamAVInstall() : startClamAVUpdate());
+			await goto(clamAVJobHref(job));
 		} catch (err) {
 			error = requestError(err);
 		} finally {
@@ -141,6 +130,9 @@
 				{#each jobs as job (job.kind)}
 					<li class:text-destructive={job.state === 'failed' || job.state === 'interrupted'}>
 						{jobNames[job.kind]} {job.state}{#if job.at} · {new Date(job.at).toLocaleString()}{/if}
+						{#if job.id}
+							<a class="ml-2 underline" href={clamAVJobHref(job.id)} aria-label={'View ' + jobNames[job.kind] + ' output'}>View output</a>
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -159,25 +151,7 @@
 				<Button disabled={actionsDisabled} onclick={() => dispatch('scan')}>{scanRunning ? 'Scanning…' : 'Scan now'}</Button>
 			</div>
 			{#if current.reports?.length}
-				<ul class="divide-y rounded border">
-					{#each current.reports as report, i (`${report.domain}-${report.at}-${i}`)}
-						<li class="p-3 text-sm">
-							<div class="flex flex-wrap items-baseline justify-between gap-2">
-								<strong>{report.domain}</strong>
-								<span class="capitalize text-muted-foreground">{report.status} · {new Date(report.at).toLocaleString()}</span>
-							</div>
-							{#if report.error}<p class="mt-1 text-xs text-destructive">{report.error}</p>{/if}
-							{#if report.findings?.length}
-								<details class="mt-2">
-									<summary class="cursor-pointer">{report.findings.length} findings</summary>
-									<ul class="mt-1 list-disc space-y-1 pl-5">
-										{#each report.findings as finding}<li class="break-all font-mono text-xs">{finding}</li>{/each}
-									</ul>
-								</details>
-							{/if}
-						</li>
-					{/each}
-				</ul>
+				<ClamAVReports reports={current.reports} />
 			{:else}
 				<p class="text-sm text-muted-foreground">No scans have been reported yet.</p>
 			{/if}

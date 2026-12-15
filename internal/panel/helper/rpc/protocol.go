@@ -45,7 +45,8 @@ const (
 
 	// ActionSystemSelfUpdate starts a detached `meow update` transient unit
 	// (SelfUpdateResult).
-	ActionSystemSelfUpdate = "system.self_update"
+	ActionSystemSelfUpdate       = "system.self_update"
+	ActionSystemSelfUpdateStatus = "system.self_update_status"
 
 	// ActionSiteLinkedDatabase reads the database created with a site.
 	ActionSiteLinkedDatabase = "site.linked_database"
@@ -141,6 +142,8 @@ const (
 	ActionClamAVInstall     = "security.clamav.install"
 	ActionClamAVScan        = "security.clamav.scan"
 	ActionClamAVUpdate      = "security.clamav.update"
+	ActionClamAVJob         = "security.clamav.job"
+	ActionClamAVReport      = "security.clamav.report"
 )
 
 // Error codes returned in Response.Error.Code.
@@ -447,9 +450,24 @@ type NginxSnippetListResult struct {
 	Snippets []NginxSnippetInfo `json:"snippets"`
 }
 
+type SelfUpdateArgs struct {
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
+}
+
 // SelfUpdateResult is returned by ActionSystemSelfUpdate.
 type SelfUpdateResult struct {
 	Unit string `json:"unit"`
+	ID   string `json:"id"`
+}
+
+type SelfUpdateStatusArgs struct {
+	ID string `json:"id" validate:"required"`
+}
+
+type SelfUpdateStatus struct {
+	Version string `json:"version"`
+	State   string `json:"state"`
 }
 
 // NginxSnippetArgs: Vars are string values (missing ones take the default).
@@ -1000,8 +1018,9 @@ type BackupRemoteListArgs struct {
 }
 
 type BackupRemoteDeleteArgs struct {
-	ID     string     `json:"id"`
-	Target TargetSpec `json:"target"`
+	ID        string     `json:"id"`
+	Target    TargetSpec `json:"target"`
+	Encrypted *bool      `json:"encrypted,omitempty"` // nil allows either archive format
 }
 
 type TargetTestArgs struct {
@@ -1125,6 +1144,11 @@ type PHPVersionInfo struct {
 	FPMService string            `json:"fpm_service"`
 	Active     bool              `json:"active"`
 	Default    bool              `json:"default"`
+}
+
+type PHPListArgs struct {
+	InventoryOnly bool   `json:"inventory_only,omitempty"`
+	Version       string `json:"version,omitempty"`
 }
 
 type PHPListResult struct {

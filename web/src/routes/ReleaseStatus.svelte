@@ -16,6 +16,15 @@
 	let { user }: { user?: User | null } = $props();
 	const canUpdate = $derived(can(user, 'admin'));
 	const ctrl = createReleaseStatusController();
+	const updateTarget = $derived(ctrl.notesData?.version || ctrl.release?.latest || 'latest');
+	const updateTitle = $derived.by(() => {
+		switch (ctrl.updatePhase) {
+			case 'restarting': return `Updating meow to ${updateTarget}…`;
+			case 'failed':
+			case 'timeout': return `Meow update to ${updateTarget}`;
+			default: return `Update meow to ${updateTarget}?`;
+		}
+	});
 </script>
 
 <Popover.Root bind:open={ctrl.open}>
@@ -62,29 +71,27 @@
 
 <Modal
 	bind:open={() => ctrl.updateOpen, (v) => ctrl.setUpdateOpen(v)}
-	title={ctrl.updatePhase === 'restarting'
-		? `Updating meow to ${ctrl.release?.latest ?? 'latest'}…`
-		: `Update meow to ${ctrl.release?.latest ?? 'latest'}?`}
+	title={updateTitle}
 	busy={ctrl.updating}
 >
 	{#if ctrl.updatePhase === 'confirm'}
 		<div class="grid gap-4 text-sm">
 			<p class="text-xs text-muted-foreground">
-				Current: <span class="font-mono text-foreground">{ctrl.release?.current}</span> → Target: <span class="font-mono text-primary">{ctrl.release?.latest}</span>
+				Current: <span class="font-mono text-foreground">{ctrl.release?.current}</span> → Target: <span class="font-mono text-primary">{updateTarget}</span>
 			</p>
 
 			<div class="grid gap-1.5">
 				<div class="flex items-center justify-between gap-2">
 					<span class="text-xs font-medium text-muted-foreground">Release notes</span>
-					{#if ctrl.notesData?.release_url || ctrl.release?.release_url}
-						<a class="text-xs text-primary underline underline-offset-4" href={ctrl.notesData?.release_url ?? ctrl.release?.release_url} target="_blank" rel="noreferrer">View on GitHub</a>
+					{#if ctrl.notesData?.release_url}
+						<a class="text-xs text-primary underline underline-offset-4" href={ctrl.notesData.release_url} target="_blank" rel="noreferrer">View on GitHub</a>
 					{/if}
 				</div>
 				{#if ctrl.notesLoading}
 					<LoadingPlaceholder label="Loading release notes" kind="form" />
 				{:else if ctrl.notesData?.notes_unavailable || !ctrl.notesData?.notes}
 					<Alert.Root variant="notice">
-						<p class="text-xs">Release notes could not be loaded here. You can still review them on GitHub before confirming.</p>
+						<p class="text-xs">Release notes are unavailable here.</p>
 					</Alert.Root>
 				{:else}
 					<div class="max-h-64 overflow-auto border bg-background p-3">
@@ -92,6 +99,12 @@
 					</div>
 				{/if}
 			</div>
+
+			{#if !ctrl.notesLoading && !ctrl.notesData?.sha256}
+				<Alert.Root variant="notice">
+					<p class="text-xs">The release checksum is unavailable. Reopen this dialog to try again.</p>
+				</Alert.Root>
+			{/if}
 
 			<Alert.Root variant="notice">
 				<p class="text-xs">The panel and helper services restart briefly during the update. This page will reconnect automatically once the new version is running.</p>
@@ -101,16 +114,16 @@
 		</div>
 	{:else if ctrl.updatePhase === 'restarting'}
 		<div class="grid gap-3 text-sm" role="status">
-			<p>Installing <span class="font-mono">{ctrl.release?.latest}</span> and restarting the panel…</p>
+			<p>Installing <span class="font-mono">{ctrl.notesData?.version}</span> and restarting the panel…</p>
 			{#if ctrl.updateUnit}
 				<p class="text-xs text-muted-foreground">Systemd unit: <code class="text-foreground">{ctrl.updateUnit}</code></p>
 			{/if}
-			<p class="text-xs text-muted-foreground">Waiting for the panel to come back online.</p>
+			<p class="text-xs text-muted-foreground">Waiting for this update to finish.</p>
 		</div>
 	{:else}
 		<div class="grid gap-3 text-sm">
 			<Alert.Root variant="destructive">
-				<p class="text-xs">The update was started, but the panel did not report the new version within 90 seconds.</p>
+				<p class="text-xs">{ctrl.updatePhase === 'timeout' ? 'The panel has yet to report an update result.' : ctrl.updateError}</p>
 			</Alert.Root>
 			{#if ctrl.updateUnit}
 				<p class="text-xs text-muted-foreground">Check the update log on the server: <code>journalctl -u {ctrl.updateUnit}</code> or <code>/var/log/meow-lemp/cli</code>.</p>
@@ -121,10 +134,10 @@
 	{#snippet footer()}
 		{#if ctrl.updatePhase === 'confirm'}
 			<Button variant="outline" size="sm" disabled={ctrl.updating} onclick={() => ctrl.setUpdateOpen(false)}>Cancel</Button>
-			<Button size="sm" disabled={ctrl.updating} onclick={ctrl.confirmUpdate}>
+			<Button size="sm" disabled={ctrl.updating || ctrl.notesLoading || !ctrl.notesData?.sha256} onclick={ctrl.confirmUpdate}>
 				<ArrowUpCircle />{ctrl.updating ? 'Starting…' : 'Confirm and update'}
 			</Button>
-		{:else if ctrl.updatePhase === 'timeout'}
+		{:else if ctrl.updatePhase === 'timeout' || ctrl.updatePhase === 'failed'}
 			<Button variant="outline" size="sm" onclick={() => window.location.reload()}>Reload page</Button>
 			<Button size="sm" onclick={() => ctrl.setUpdateOpen(false)}>Close</Button>
 		{/if}

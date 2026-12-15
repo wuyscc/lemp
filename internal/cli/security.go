@@ -36,24 +36,10 @@ Run it with sudo; use --dry-run to see the changes first.`,
 			e.ui.Title("Hardening security")
 			switch firewall {
 			case "nftables":
-				manager := hostsecurity.Manager{Root: e.root, Runner: e.runner}
 				if e.ui.DrySkip(fmt.Sprintf("stage native nftables with SSH, HTTP, HTTPS and extra TCP ports %v", ports)) {
 					return nil
 				}
-				if pending, err := manager.Pending(); err != nil {
-					return err
-				} else if pending != nil {
-					return fmt.Errorf("finish the pending %s change first", pending.Kind)
-				}
-				if info, err := manager.NFT(e.ctx); err != nil {
-					return err
-				} else if info.Blocked {
-					return errors.New("another firewall manages input traffic")
-				}
-				if err := e.stack.PrepareNativeFirewall(e.ctx, false); err != nil {
-					return err
-				}
-				pending, err := manager.StageNFT(e.ctx, ports)
+				pending, err := e.stack.StageNativeFirewall(e.ctx, ports)
 				if err != nil {
 					return err
 				}

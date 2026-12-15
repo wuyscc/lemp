@@ -1,5 +1,4 @@
-import { droppedConnection } from '#lib/timezone-save.js';
-import type { ReleaseNotes, ReleaseStatus, SelfUpdateStart } from '#lib/api/system.js';
+import type { ReleaseApproval, ReleaseNotes, ReleaseStatus, SelfUpdateStart, SelfUpdateStatus } from '#lib/api/system.js';
 
 export type ReleaseTone = 'ok' | 'update' | 'error' | 'neutral';
 
@@ -31,17 +30,15 @@ export function serverNow(serverTime: string | undefined, receivedAt: number, cl
 
 export type SelfUpdatePollOutcome =
 	| { ok: true; version: string }
-	| { ok: false; reason: 'timeout' };
+	| { ok: false; reason: 'timeout' | 'failed' | 'interrupted' };
 
 /**
  * Polls `readStatus` while meow-panel restarts after a self-update, tolerating
- * dropped connections / 502 / 503 / 504 until the server reports `targetVersion`
- * (or another non-empty version different from `fromVersion`).
+ * temporary connection and gateway errors until this attempt finishes.
  */
 export async function pollUntilUpdated(
-	fromVersion: string,
 	targetVersion: string,
-	readStatus: () => Promise<Pick<ReleaseStatus, 'current'>>,
+	readStatus: () => Promise<SelfUpdateStatus>,
 	wait: () => Promise<void>,
 	maxAttempts = 45
 ): Promise<SelfUpdatePollOutcome> {
@@ -49,13 +46,11 @@ export async function pollUntilUpdated(
 		await wait();
 		try {
 			const s = await readStatus();
-			if (s.current === targetVersion || (s.current !== '' && s.current !== fromVersion)) {
-				return { ok: true, version: s.current };
-			}
-		} catch (e) {
-			if (!droppedConnection(e)) {
-				// Non-network API errors still mean the server is up; keep polling until version flips or attempts exhaust.
-			}
+			if (s.version !== targetVersion) continue;
+			if (s.state === 'completed') return { ok: true, version: s.version };
+			if (s.state === 'failed' || s.state === 'interrupted') return { ok: false, reason: s.state };
+		} catch {
+			// The helper and panel may still be restarting.
 		}
 	}
 	return { ok: false, reason: 'timeout' };
@@ -200,7 +195,7 @@ export function createReleaseScheduler(deps: ReleaseSchedulerDeps) {
 	};
 }
 
-export type SelfUpdatePhase = 'confirm' | 'restarting' | 'timeout';
+export type SelfUpdatePhase = 'confirm' | 'restarting' | 'timeout' | 'failed';
 
 export type SelfUpdateState = {
 	open: boolean;
@@ -214,8 +209,8 @@ export type SelfUpdateState = {
 
 export type SelfUpdateDeps = {
 	getReleaseNotes: () => Promise<ReleaseNotes>;
-	startSelfUpdate: () => Promise<SelfUpdateStart>;
-	getReleaseStatus: () => Promise<Pick<ReleaseStatus, 'current'>>;
+	startSelfUpdate: (approval: ReleaseApproval) => Promise<SelfUpdateStart>;
+	getSelfUpdateStatus: (id: string) => Promise<SelfUpdateStatus>;
 	wait?: () => Promise<void>;
 	maxAttempts?: number;
 	formatError?: (err: unknown) => string;
@@ -298,17 +293,17 @@ export function createSelfUpdateController(deps: SelfUpdateDeps) {
 	}
 
 	async function confirm() {
-		if (state.updating || !state.open || state.phase !== 'confirm') return;
+		const notes = state.notesData;
+		if (state.updating || !state.open || state.phase !== 'confirm' || state.notesLoading || !notes?.version || !notes.sha256) return;
 		state = { ...state, updating: true, error: '' };
 		notify();
 		try {
-			const started = await deps.startSelfUpdate();
+			const started = await deps.startSelfUpdate({ version: notes.version, sha256: notes.sha256 });
 			state = { ...state, unit: started.unit, phase: 'restarting' };
 			notify();
 			const outcome = await pollUntilUpdated(
-				started.from_version,
-				started.target_version,
-				deps.getReleaseStatus,
+				notes.version,
+				() => deps.getSelfUpdateStatus(started.id),
 				wait,
 				maxAttempts
 			);
@@ -316,7 +311,11 @@ export function createSelfUpdateController(deps: SelfUpdateDeps) {
 				deps.onUpdated?.(outcome.version);
 				return;
 			}
-			state = { ...state, phase: 'timeout' };
+			state = {
+				...state,
+				phase: outcome.reason === 'timeout' ? 'timeout' : 'failed',
+				error: outcome.reason === 'interrupted' ? 'The update stopped before it could report a result.' : 'The update failed.'
+			};
 			notify();
 		} catch (e) {
 			state = { ...state, error: formatError(e) };

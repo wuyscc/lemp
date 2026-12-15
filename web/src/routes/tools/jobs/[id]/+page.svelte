@@ -10,7 +10,9 @@
 	import RetryMessage from '#lib/components/RetryMessage.svelte';
 	import SecretDialog from '#lib/components/SecretDialog.svelte';
 	import { HTTPS_STEP } from '#lib/api/sites.js';
-	import { duration, getToolHTTPS, getToolSite, jobSubject, PACKAGE_UPGRADE, toolLabel, type ToolHTTPS, type ToolSite, type Tool } from '#lib/api/tools.js';
+	import ClamAVReports from '#lib/components/ClamAVReports.svelte';
+	import { duration, getToolHTTPS, getToolSite, jobSubject, type ToolHTTPS, type ToolSite, type Tool } from '#lib/api/tools.js';
+	import { describeConsoleJob, fetchConsoleJob, followsConsoleSite } from '#lib/job-console.js';
 	import { createJobPoller } from '#lib/jobs.svelte.js';
 	import { createToolHTTPSWatcher } from '#lib/site-https-watcher.js';
 	import { wwwSkippedMessage } from '#lib/www.js';
@@ -24,8 +26,12 @@
 		return () => { active = false; };
 	});
 
-	const poller = createJobPoller();
+	const poller = createJobPoller((id, offset) =>
+		fetchConsoleJob({ ...data.reference, id }, offset)
+	);
 	const pollError = $derived(poller.result?.kind === 'error' ? poller.result.message : '');
+	const job = $derived(poller.job?.id === data.reference.id ? poller.job : null);
+	let outputExpired = $state(false);
 	let copyError = $state('');
 	let secret = $state<{ user: string; password: string; items: { label: string; value: string }[] } | null>(null);
 	let copied = $state(false);
@@ -36,6 +42,9 @@
 	let httpsSetup = $state<ToolHTTPS | null>();
 	let siteWatcherError = $state('');
 	let activeWatcher: ReturnType<typeof createToolHTTPSWatcher> | null = null;
+	const presentation = $derived(describeConsoleJob(data.reference, job, tools, !!site || !!httpsSetup));
+	const scan = $derived(presentation.scan ? job : null);
+	const followSite = $derived(followsConsoleSite(data.reference, job?.tool, outputExpired));
 
 	async function toBottom() {
 		await tick();
@@ -45,13 +54,29 @@
 	// The output fetch may deliver credentials once. Site and HTTPS status
 	// are durable and continue to load after the helper forgets that output.
 	$effect(() => {
-		const id = data.id;
+		const id = data.reference.id;
 		copyError = '';
 		secret = null;
+		outputExpired = false;
 		let active = true;
 		site = undefined;
 		httpsSetup = undefined;
 		siteWatcherError = '';
+		void poller.start(id).then((result) => {
+			if (!active || result.kind === 'cancelled') return;
+			outputExpired = result.kind === 'gone';
+			if (poller.secrets?.length) secret = { user: '', password: '', items: poller.secrets };
+		});
+		return () => {
+			active = false;
+			poller.cancel();
+		};
+	});
+
+	$effect(() => {
+		const id = data.reference.id;
+		if (!followSite) return;
+		let active = true;
 		const watcher = createToolHTTPSWatcher({
 			fetchSite: () => getToolSite(id),
 			fetchHTTPS: () => getToolHTTPS(id),
@@ -67,15 +92,10 @@
 		});
 		activeWatcher = watcher;
 		watcher.start();
-		void poller.start(id).then((result) => {
-			if (!active || result.kind === 'cancelled') return;
-			if (poller.secrets?.length) secret = { user: '', password: '', items: poller.secrets };
-		});
 		return () => {
 			active = false;
 			watcher.cancel();
 			if (activeWatcher === watcher) activeWatcher = null;
-			poller.cancel();
 		};
 	});
 
@@ -97,8 +117,7 @@
 		return poller.job ? duration(poller.job.started_at, poller.job.state === 'running' ? null : poller.job.finished_at) : '';
 	});
 
-	const upgrade = $derived(poller.job?.tool === PACKAGE_UPGRADE);
-	const back = $derived(upgrade ? { href: '/updates', label: 'Updates' } : { href: '/tools', label: 'Tools' });
+	const { back, title, upgrade } = $derived(presentation);
 
 	async function copy() {
 		copyError = '';
@@ -112,9 +131,10 @@
 	}
 </script>
 
-<svelte:head><title>{poller.job ? toolLabel(tools, poller.job.tool) : 'Job'} · Tools · meow</title></svelte:head>
+<svelte:head><title>{title} · meow</title></svelte:head>
 
-<PageHeader title={poller.job ? toolLabel(tools, poller.job.tool) : 'Tool job'} subtitle={poller.job ? jobSubject(poller.job.tool, poller.job.domain) : undefined}>
+<PageHeader {title} subtitle={poller.job ? jobSubject(poller.job.tool, poller.job.domain) : undefined}>
+	{#if scan}<Button variant="outline" href="#scan-report" class="h-9">Scan report</Button>{/if}
 	<Button variant="outline" href={back.href} class="h-9 text-[11px] tracking-[0.14em] uppercase"><ArrowLeft />{back.label}</Button>
 </PageHeader>
 
@@ -131,7 +151,7 @@
 					{#if poller.job}
 						<JobStateBadge state={poller.job.state} />
 						<span class="text-muted-foreground">{elapsed}</span>
-						{#if poller.job.state !== 'running'}<span class="text-muted-foreground">exit code {poller.job.exit_code}</span>{/if}
+						{#if poller.job.state !== 'running' && poller.job.exit_code >= 0}<span class="text-muted-foreground">exit code {poller.job.exit_code}</span>{/if}
 					{:else}
 						<Skeleton class="h-5 w-20" />
 						<Skeleton class="h-4 w-14" />
@@ -143,6 +163,9 @@
 			</div>
 
 			{#if pollError || copyError}<Alert.Root variant="destructive">{pollError || copyError}</Alert.Root>{/if}
+			{#if poller.job?.error_code === 'interrupted'}
+				<Alert.Root variant="destructive">The ClamAV job stopped before it could finish.</Alert.Root>
+			{/if}
 			{#if poller.result?.kind === 'timeout'}
 				<Alert.Root variant="destructive">{upgrade ? 'The panel stopped following the upgrade after 3 hours. It keeps running on the server.' : 'The job ran longer than 30 minutes and was stopped.'}</Alert.Root>
 			{/if}
@@ -158,7 +181,7 @@
 					tabindex="0"
 					aria-label="Job output"
 					aria-busy={poller.job?.state === 'running'}
-					class="h-[55vh] overflow-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all md:text-xs">{#if poller.truncated}<span class="text-muted-foreground">[earlier output was dropped]
+					class="h-[55vh] overflow-auto p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all md:text-xs">{#if poller.truncated && data.reference.adapter === 'tools'}<span class="text-muted-foreground">[earlier output was dropped]
 </span>{/if}{#if poller.output === '' && !poller.job}<span class="grid gap-2">{#each ['w-2/3', 'w-4/5', 'w-1/2', 'w-3/4', 'w-5/6'] as w, i (i)}<Skeleton class="h-3.5 {w}" />{/each}</span>{:else if poller.output === ''}<span class="text-muted-foreground">{poller.job?.state === 'running' ? 'Waiting for output…' : 'The job printed nothing.'}</span>{:else}{poller.output}{/if}</pre>
 				<Button variant="outline" size="icon-sm" aria-label="Scroll to bottom" onclick={toBottom} class="absolute right-3 bottom-3 bg-card"><ArrowDown /></Button>
 			</div>
@@ -166,6 +189,21 @@
 
 		</div>
 	</Panel>
+{/if}
+
+{#if scan}
+	<div id="scan-report" class="mt-4 scroll-mt-4">
+		<Panel title="Scan report">
+			{#if scan.reports?.length}
+				<ClamAVReports reports={scan.reports} />
+				<p class="mt-2 text-sm text-muted-foreground">ClamAV history keeps the latest 100 site reports for up to 30 days.</p>
+			{:else}
+				<p class="text-sm text-muted-foreground">
+					{scan.state === 'running' ? 'Reports will appear here as each site finishes.' : 'No site reports are available for this scan.'}
+				</p>
+			{/if}
+		</Panel>
+	</div>
 {/if}
 
 {#if siteWatcherError}

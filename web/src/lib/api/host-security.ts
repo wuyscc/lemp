@@ -1,4 +1,5 @@
 import { api } from './client.js';
+import type { ToolJobStatus } from './tools.js';
 
 export type PendingSecurityChange = {
 	id: string;
@@ -40,7 +41,7 @@ export type NFTStatus = {
 	last_change: SecurityChangeOutcome | null;
 };
 
-export type ProbePolicy = { mode: 'direct' | 'proxy'; trusted_proxies: string[] };
+export type ProbePolicy = { mode: 'direct' | 'proxy'; trusted_proxies: string[]; extended_signatures?: boolean };
 
 export type ClamAVConfig = {
 	daily: boolean;
@@ -60,15 +61,27 @@ export type ClamAVFeed = {
 	error?: string;
 };
 
-export type ClamAVReport = {
+export type ClamAVReportSummary = {
+	id: string;
+	job?: string;
 	domain: string;
 	at: string;
 	status: string;
-	findings: string[] | null;
+	finding_count: number;
 	error?: string;
 };
 
+export type ClamAVFindingPage = {
+	findings: string[];
+	next_offset?: number;
+};
+
+export type ClamAVJobStatus = ToolJobStatus & {
+	reports?: ClamAVReportSummary[];
+};
+
 export type ClamAVJob = {
+	id?: string;
 	kind: 'install' | 'update' | 'scan' | 'daily';
 	state: 'running' | 'completed' | 'failed' | 'interrupted';
 	at?: string;
@@ -79,7 +92,7 @@ export type ClamAVStatus = {
 	version: string;
 	config: ClamAVConfig;
 	feeds: ClamAVFeed[] | null;
-	reports: ClamAVReport[] | null;
+	reports: ClamAVReportSummary[] | null;
 	jobs: ClamAVJob[];
 	scan_running: boolean;
 	update_running: boolean;
@@ -96,6 +109,11 @@ export const getProbePolicy = (f: typeof fetch = fetch) => api<ProbePolicy>('GET
 export const setProbePolicy = (body: ProbePolicy) => api<ProbePolicy>('PUT', 'security/probes', body);
 export const getClamAV = (f: typeof fetch = fetch) => api<ClamAVStatus>('GET', 'security/clamav', undefined, f);
 export const setClamAV = (body: ClamAVConfig) => api<ClamAVStatus>('PUT', 'security/clamav', body);
-export const startClamAVInstall = () => api<void>('POST', 'security/clamav/install');
-export const startClamAVUpdate = () => api<void>('POST', 'security/clamav/update');
-export const startClamAVScan = (domain: string) => api<void>('POST', 'security/clamav/scan', { domain });
+export const startClamAVInstall = () => api<{ job: string }>('POST', 'security/clamav/install');
+export const startClamAVUpdate = () => api<{ job: string }>('POST', 'security/clamav/update');
+export const startClamAVScan = (domain: string) => api<{ job: string }>('POST', 'security/clamav/scan', { domain });
+export const clamAVJobHref = (id: string) => `/tools/jobs/${id}?source=clamav`;
+export const getClamAVJob = (id: string, offset: number, f: typeof fetch = fetch) =>
+	api<ClamAVJobStatus>('GET', `security/clamav/jobs/${id}?offset=${offset}`, undefined, f);
+export const getClamAVReportFindings = (id: string, offset: number, f: typeof fetch = fetch) =>
+	api<ClamAVFindingPage>('GET', `security/clamav/reports/${encodeURIComponent(id)}?offset=${offset}`, undefined, f);

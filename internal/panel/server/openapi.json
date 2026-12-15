@@ -2043,7 +2043,7 @@
     "summary": "Queue installation of ClamAV packages (admin session only)",
     "responses": {
      "200": {
-      "description": "Host security result",
+      "description": "ClamAV console job ID",
       "content": {
        "application/json": {
         "schema": {
@@ -2056,7 +2056,15 @@
            "properties": {
             "data": {
              "type": "object",
-             "properties": {}
+             "properties": {
+              "job": {
+               "type": "string",
+               "pattern": "^[0-9a-f]{16}$"
+              }
+             },
+             "required": [
+              "job"
+             ]
             }
            }
           }
@@ -2101,7 +2109,7 @@
     "summary": "Queue an update of ClamAV signature databases (admin session only)",
     "responses": {
      "200": {
-      "description": "Host security result",
+      "description": "ClamAV console job ID",
       "content": {
        "application/json": {
         "schema": {
@@ -2114,7 +2122,15 @@
            "properties": {
             "data": {
              "type": "object",
-             "properties": {}
+             "properties": {
+              "job": {
+               "type": "string",
+               "pattern": "^[0-9a-f]{16}$"
+              }
+             },
+             "required": [
+              "job"
+             ]
             }
            }
           }
@@ -2151,6 +2167,125 @@
     ]
    }
   },
+  "/security/clamav/jobs/{id}": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Read a ClamAV console job (admin session only)",
+    "description": "Poll with the previous next_offset while the job is running. Output is retained for recent ClamAV jobs. Manual scans include retained per-site report summaries. Capture stops at the per-job output limit.",
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{16}$"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ClamAVJobResult"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/components/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    }
+   }
+  },
+  "/security/clamav/reports/{id}": {
+   "get": {
+    "tags": ["security"],
+    "summary": "Read findings from a retained ClamAV scan report (admin session only)",
+    "description": "Omit offset for the first page. Use next_offset, when present, to retrieve the remaining findings.",
+    "security": [{"cookieAuth": []}],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "schema": {"type": "integer", "minimum": 0, "default": 0}
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {"$ref": "#/components/schemas/Envelope"},
+          {
+           "type": "object",
+           "properties": {
+            "data": {"$ref": "#/components/schemas/ClamAVFindingPage"}
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {"$ref": "#/components/responses/Unauthorized"},
+     "403": {"$ref": "#/components/responses/Forbidden"},
+     "404": {"$ref": "#/components/responses/NotFound"},
+     "422": {"$ref": "#/components/responses/Unprocessable"},
+     "502": {"$ref": "#/components/responses/BadGateway"}
+    }
+   }
+  },
   "/security/clamav/scan": {
    "post": {
     "tags": [
@@ -2159,7 +2294,7 @@
     "summary": "Queue a report-only scan for one or all sites (admin session only)",
     "responses": {
      "200": {
-      "description": "Host security result",
+      "description": "ClamAV console job ID",
       "content": {
        "application/json": {
         "schema": {
@@ -2172,7 +2307,10 @@
            "properties": {
             "data": {
              "type": "object",
-             "properties": {}
+             "properties": {
+              "job": {"type": "string", "pattern": "^[0-9a-f]{16}$"}
+             },
+             "required": ["job"]
             }
            }
           }
@@ -2889,7 +3027,17 @@
     "tags": [
      "system"
     ],
-    "summary": "Start a detached meow self-update",
+    "summary": "Install the approved Meow release in a detached unit",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReleaseApproval"
+       }
+      }
+     }
+    },
     "security": [
      {
       "cookieAuth": []
@@ -2924,6 +3072,32 @@
      "422": {
       "$ref": "#/components/responses/Unprocessable"
      }
+    }
+   }
+  },
+  "/system/version/update/{id}": {
+   "get": {
+    "tags": ["system"],
+    "summary": "Read the result of a specific Meow update attempt",
+    "security": [{"cookieAuth": []}],
+    "parameters": [
+     {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "pattern": "^[0-9a-f]{16}$"}}
+    ],
+    "responses": {
+     "200": {
+      "description": "Update attempt status",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {"$ref": "#/components/schemas/Envelope"},
+          {"type": "object", "properties": {"data": {"$ref": "#/components/schemas/SelfUpdateStatus"}}}
+         ]
+        }
+       }
+      }
+     },
+     "404": {"$ref": "#/components/responses/NotFound"}
     }
    }
   },
@@ -8061,6 +8235,7 @@
      "backups"
     ],
     "summary": "Replace a target",
+    "description": "Credentials can rotate while the target is in use. Changing the destination returns 409 while a backup run can still upload to it or needs it for restore or cleanup.",
     "parameters": [
      {
       "name": "id",
@@ -8117,6 +8292,9 @@
      },
      "404": {
       "$ref": "#/components/responses/NotFound"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
      },
      "422": {
       "$ref": "#/components/responses/Unprocessable"
@@ -11263,6 +11441,10 @@
        "type": "string"
       },
       "maxItems": 128
+     },
+     "extended_signatures": {
+      "type": "boolean",
+      "description": "Enable additional configuration-file probe signatures for direct connections"
      }
     },
     "required": [
@@ -11321,9 +11503,26 @@
      }
     }
    },
-   "ClamAVReport": {
+   "ClamAVJobResult": {
+    "allOf": [
+     {"$ref": "#/components/schemas/ToolJobStatus"},
+     {
+      "type": "object",
+      "properties": {
+       "reports": {
+        "type": "array",
+        "items": {"$ref": "#/components/schemas/ClamAVReportSummary"}
+       }
+      }
+     }
+    ]
+   },
+   "ClamAVReportSummary": {
     "type": "object",
+    "required": ["id", "domain", "at", "status", "finding_count"],
     "properties": {
+     "id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+     "job": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
      "domain": {
       "type": "string"
      },
@@ -11334,15 +11533,18 @@
      "status": {
       "type": "string"
      },
-     "findings": {
-      "type": "array",
-      "items": {
-       "type": "string"
-      }
-     },
+     "finding_count": {"type": "integer", "minimum": 0},
      "error": {
       "type": "string"
      }
+    }
+   },
+   "ClamAVFindingPage": {
+    "type": "object",
+    "required": ["findings"],
+    "properties": {
+     "findings": {"type": "array", "items": {"type": "string"}},
+     "next_offset": {"type": "integer", "minimum": 1}
     }
    },
    "ClamAVJob": {
@@ -11360,6 +11562,10 @@
      "at": {
       "type": "string",
       "format": "date-time"
+     },
+     "id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
      }
     }
    },
@@ -11384,7 +11590,7 @@
      "reports": {
       "type": "array",
       "items": {
-       "$ref": "#/components/schemas/ClamAVReport"
+       "$ref": "#/components/schemas/ClamAVReportSummary"
       }
      },
      "jobs": {
@@ -11670,6 +11876,10 @@
      "version": {
       "type": "string"
      },
+     "sha256": {
+      "type": "string",
+      "description": "Checksum of the full release archive for this host"
+     },
      "release_url": {
       "type": "string",
       "format": "uri"
@@ -11682,14 +11892,34 @@
      }
     }
    },
+   "ReleaseApproval": {
+    "type": "object",
+    "required": ["version", "sha256"],
+    "properties": {
+     "version": {"type": "string"},
+     "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}
+    }
+   },
+   "SelfUpdateStatus": {
+    "type": "object",
+    "required": ["version", "state"],
+    "properties": {
+     "version": {"type": "string"},
+     "state": {"type": "string", "enum": ["running", "completed", "failed", "interrupted"]}
+    }
+   },
    "SelfUpdateStart": {
     "type": "object",
     "required": [
+     "id",
      "unit",
      "from_version",
      "target_version"
     ],
     "properties": {
+     "id": {
+      "type": "string"
+     },
      "unit": {
       "type": "string"
      },

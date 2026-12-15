@@ -212,7 +212,7 @@
 			});
 			const r = await runTool(tool, body);
 			open = false;
-			await goto(`/tools/jobs/${r.job}`);
+			await goto(`/tools/jobs/${r.job}?source=sites`);
 		} catch (err) {
 			const mapped = mapInstallerError(err);
 			pDomainError = mapped.domainError;

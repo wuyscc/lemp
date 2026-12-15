@@ -138,8 +138,12 @@ func (c *Client) SetACMEEmail(ctx context.Context, email string) (ACMEEmailInfo,
 	return callResult[ACMEEmailInfo](ctx, c, ActionACMEEmailSet, ACMEEmailArgs{Email: email})
 }
 
-func (c *Client) SystemSelfUpdate(ctx context.Context) (SelfUpdateResult, error) {
-	return callResult[SelfUpdateResult](ctx, c, ActionSystemSelfUpdate, struct{}{})
+func (c *Client) SystemSelfUpdate(ctx context.Context, args SelfUpdateArgs) (SelfUpdateResult, error) {
+	return callResult[SelfUpdateResult](ctx, c, ActionSystemSelfUpdate, args)
+}
+
+func (c *Client) SystemSelfUpdateStatus(ctx context.Context, args SelfUpdateStatusArgs) (SelfUpdateStatus, error) {
+	return callResult[SelfUpdateStatus](ctx, c, ActionSystemSelfUpdateStatus, args)
 }
 
 func (c *Client) SiteScan(ctx context.Context) (SiteScanResult, error) {
@@ -187,7 +191,11 @@ func (c *Client) PHPExtRemove(ctx context.Context, args PHPExtArgs) (ToolRunResu
 }
 
 func (c *Client) PHPList(ctx context.Context) (PHPListResult, error) {
-	return callResult[PHPListResult](ctx, c, ActionPHPList, struct{}{})
+	return c.PHPListScoped(ctx, PHPListArgs{})
+}
+
+func (c *Client) PHPListScoped(ctx context.Context, args PHPListArgs) (PHPListResult, error) {
+	return callResult[PHPListResult](ctx, c, ActionPHPList, args)
 }
 
 func (c *Client) PHPLegacy(ctx context.Context) (PHPLegacyResult, error) {

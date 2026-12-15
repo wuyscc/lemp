@@ -9,6 +9,7 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -140,6 +141,7 @@ type Updater struct {
 	DryRun              bool
 	InteractiveDownload bool
 	LocalSHA256         string // optional expected sha256 of the currently installed release tarball
+	approvedSHA256      string // panel approval must match the checked archive and any pending checkpoint
 	ChecksumPath        string // optional path to read/write the installed release .sha256
 	Root                string // optional filesystem root for server migration (default "/")
 	UnitDir             string // optional systemd unit directory (default <Root>/etc/systemd/system)
@@ -276,6 +278,19 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	}
 	defer installation.close()
 	in.pending = installation.pendingAsset()
+	if u.approvedSHA256 != "" {
+		if installation.checkpoint != nil {
+			asset, err := AssetName(u.Edition, u.Arch)
+			if err != nil {
+				return err
+			}
+			_, err = installation.resumeChecked(ctx, checkedRelease{asset: asset, sha256: u.approvedSHA256})
+			return err
+		}
+		if order, stable := CompareStableReleases(u.CurrentVersion, u.Ref); !stable || order >= 0 {
+			return errors.New("the approved release is not newer than the installed release")
+		}
+	}
 	plan := planUpdate(in)
 	printPlan(uOut, plan)
 	switch plan.step {
@@ -298,6 +313,13 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 	if err != nil {
 		return fmt.Errorf("release check: %w", err)
 	}
+	if u.approvedSHA256 != "" {
+		if !strings.EqualFold(res.RemoteSHA256, u.approvedSHA256) {
+			return errors.New("release checksum changed since approval")
+		}
+		// A stale installed sidecar cannot stand in for running the approved update.
+		res.UpdateAvailable = true
+	}
 	if plan.step == stepResumeChecked {
 		_, err := installation.resumeChecked(ctx, res.release)
 		return err
@@ -314,13 +336,15 @@ func (u *Updater) Run(ctx context.Context, checkOnly bool) error {
 		return nil
 	}
 
-	ok, err := u.askUpdate(uOut)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		uOut.Info("Cancelled.")
-		return nil
+	if u.approvedSHA256 == "" {
+		ok, err := u.askUpdate(uOut)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			uOut.Info("Cancelled.")
+			return nil
+		}
 	}
 
 	if u.File == "" {

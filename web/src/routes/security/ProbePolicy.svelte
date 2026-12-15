@@ -10,11 +10,13 @@
 	let { initial, editable, refresh }: { initial: ProbePolicy; editable: boolean; refresh: () => Promise<void> } = $props();
 	let current = $derived(initial);
 	let mode = $derived(current.mode);
+	let extended = $derived(current.extended_signatures ?? false);
 	const format = (value: string[] | null) => (value ?? []).join('\n');
 	let trusted = $derived(format(current.trusted_proxies));
 	let busy = $state(false);
 	let error = $state('');
-	const changed = $derived(mode !== current.mode || (mode === 'proxy' && trusted.trim() !== format(current.trusted_proxies)));
+	const changed = $derived(mode !== current.mode || extended !== (current.extended_signatures ?? false) ||
+		(mode === 'proxy' && trusted.trim() !== format(current.trusted_proxies)));
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
@@ -24,6 +26,7 @@
 		try {
 			current = await setProbePolicy({
 				mode,
+				extended_signatures: extended,
 				trusted_proxies: mode === 'proxy' ? trusted.trim().split(/[,\s]+/).filter(Boolean) : []
 			});
 			toast.success('Probe protection saved');
@@ -47,6 +50,10 @@
 				<option value="proxy">Behind a reverse proxy or CDN</option>
 			</select>
 		</Field>
+		<label class="flex items-center gap-2 text-sm">
+			<input type="checkbox" bind:checked={extended} disabled={!editable || busy || mode === 'proxy'} />
+			Ban repeated requests for additional configuration files
+		</label>
 		{#if mode === 'proxy'}
 			<Field id="trusted-proxies" label="Trusted proxy addresses" hint="Enter one IPv4 address, IPv6 address, or CIDR per line.">
 				<Textarea id="trusted-proxies" class="max-w-lg" bind:value={trusted} required disabled={!editable || busy} />

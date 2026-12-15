@@ -65,7 +65,7 @@
 		try {
 			const r = await startPackageUpgrade(scope);
 			confirmOpen = false;
-			await goto(`/tools/jobs/${r.job}`);
+			await goto(`/tools/jobs/${r.job}?source=updates`);
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 409) {
 				confirmOpen = false;

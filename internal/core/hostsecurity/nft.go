@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -209,6 +211,16 @@ func (m Manager) LoadNft(ctx context.Context) error {
 }
 
 func (m Manager) StageNFT(ctx context.Context, ports []int) (*Pending, error) {
+	return m.stageNFT(ctx, ports, nil)
+}
+
+// StageNFTWithPackages lets the CLI supply missing dependencies and the
+// distribution's Fail2ban backend. The callback runs outside the Config lock.
+func (m Manager) StageNFTWithPackages(ctx context.Context, ports []int, prepare func(context.Context) (string, error)) (*Pending, error) {
+	return m.stageNFT(ctx, ports, prepare)
+}
+
+func (m Manager) stageNFT(ctx context.Context, ports []int, prepare func(context.Context) (string, error)) (*Pending, error) {
 	if len(ports) > 32 {
 		return nil, errors.New("at most 32 extra TCP ports are supported")
 	}
@@ -220,23 +232,31 @@ func (m Manager) StageNFT(ctx context.Context, ports []int) (*Pending, error) {
 			return nil, errors.New("TCP ports must be between 1 and 65535")
 		}
 	}
+	var backend string
+	if prepare != nil {
+		if _, err := m.nftTrialSSH(ctx, false); err != nil {
+			return nil, err
+		}
+		for _, name := range []string{
+			nftFile, nftUnit, nftJailFile, recoverUnit,
+			Fail2banJailFile, Fail2banBadReqFilter, Fail2banProbeFilter, ExtendedProbeFilter,
+		} {
+			if _, err := m.owned(name); err != nil {
+				return nil, err
+			}
+		}
+		var err error
+		if backend, err = prepare(ctx); err != nil {
+			return nil, err
+		}
+	}
 	ctx, unlock, err := m.lock(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
-	status, err := m.NFT(ctx)
+	ssh, err := m.nftTrialSSH(ctx, true)
 	if err != nil {
-		return nil, err
-	}
-	if status.Blocked || !status.Installed {
-		return nil, errors.New("nftables must be installed and available as the only host firewall")
-	}
-	ssh, err := m.SSH(ctx)
-	if err != nil || ssh.Service == "" || len(ssh.Ports) == 0 {
-		return nil, errors.New("could not identify active SSH ports")
-	}
-	if err := m.verifySSHPorts(ctx, ssh.Ports, ssh.Service); err != nil {
 		return nil, err
 	}
 	st := &staged{Pending: Pending{Kind: "nftables", Ports: ports}, Final: map[string]string{
@@ -244,9 +264,35 @@ func (m Manager) StageNFT(ctx context.Context, ports []int) (*Pending, error) {
 		nftJailFile: managed + "[DEFAULT]\nbanaction = nftables-multiport\n",
 		nftUnit:     managed + "[Unit]\nDescription=Meow native nftables firewall\nDefaultDependencies=no\nAfter=local-fs.target meow-security-recover.service\nWants=network-pre.target\nBefore=network-pre.target fail2ban.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=" + m.bin() + " security nft-load\n[Install]\nWantedBy=multi-user.target\n",
 	}}
+	if backend != "" {
+		maps.Copy(st.Final, Fail2banFiles("nftables-multiport", backend, ssh.Ports[0]))
+	}
 	return m.stageTrial(ctx, st, func(ctx context.Context) error {
 		return m.loadNft(ctx, st.Final[nftFile])
 	})
+}
+
+func (m Manager) nftTrialSSH(ctx context.Context, requireNFT bool) (SSHStatus, error) {
+	if pending, err := m.Pending(); err != nil {
+		return SSHStatus{}, err
+	} else if pending != nil {
+		return SSHStatus{}, fmt.Errorf("finish the pending %s change first", pending.Kind)
+	}
+	status, err := m.NFT(ctx)
+	if err != nil {
+		return SSHStatus{}, err
+	}
+	if status.Blocked || (!status.Installed && (requireNFT || m.otherFirewall(ctx))) {
+		return SSHStatus{}, errors.New("nftables must be installed and available as the only host firewall")
+	}
+	ssh, err := m.SSH(ctx)
+	if err != nil || ssh.Service == "" || len(ssh.Ports) == 0 {
+		return SSHStatus{}, errors.New("could not identify active SSH ports")
+	}
+	if err := m.verifySSHPorts(ctx, ssh.Ports, ssh.Service); err != nil {
+		return SSHStatus{}, err
+	}
+	return ssh, nil
 }
 
 func (m Manager) commitNFT(ctx context.Context, st *staged) error {
@@ -257,6 +303,9 @@ func (m Manager) commitNFT(ctx context.Context, st *staged) error {
 	if rules.input || m.otherFirewall(ctx) {
 		return errors.New("another firewall started managing input traffic during the trial")
 	}
+	if err := m.snapshotFail2ban(ctx, st); err != nil {
+		return err
+	}
 	if err := m.files(st.Final); err != nil {
 		return err
 	}
@@ -266,13 +315,22 @@ func (m Manager) commitNFT(ctx context.Context, st *staged) error {
 	if _, err := m.run(ctx, "systemctl", "enable", "meow-nftables.service"); err != nil {
 		return err
 	}
+	if st.Fail2ban != nil {
+		return m.applyFail2ban(ctx, st.Fail2ban)
+	}
 	return m.reloadJails(ctx)
 }
 
 func (m Manager) recoverNFT(ctx context.Context, st *staged, boot bool) error {
 	var err error
 	if !boot {
-		err = errors.Join(m.restoreNft(ctx, st.Previous[nftFile]), m.reloadJails(ctx))
+		err = m.restoreNft(ctx, st.Previous[nftFile])
+		if _, jailChanged := st.Previous[nftJailFile]; jailChanged && st.Fail2ban == nil {
+			err = errors.Join(err, m.reloadJails(ctx))
+		}
+	}
+	if st.Fail2ban != nil {
+		err = errors.Join(err, m.restoreFail2ban(ctx, st.Fail2ban, boot))
 	}
 	if st.Previous[nftFile] == "" && st.Previous[nftUnit] == "" {
 		// A failed enable can leave the link after restoring the previous files.
@@ -281,14 +339,24 @@ func (m Manager) recoverNFT(ctx context.Context, st *staged, boot bool) error {
 	return err
 }
 
+const (
+	ExtendedProbeJail   = "meow-nginx-config-probe"
+	ExtendedProbeFilter = "/etc/fail2ban/filter.d/" + ExtendedProbeJail + ".conf"
+	extendedProbeMarker = "# Additional probe signatures enabled\n"
+)
+
+var ErrExtendedProbeFilterMissing = errors.New("install the additional probe filter with sudo meow security harden")
+
 type Probes struct {
-	Mode    string   `json:"mode"`
-	Trusted []string `json:"trusted_proxies"`
+	Mode     string   `json:"mode"`
+	Trusted  []string `json:"trusted_proxies"`
+	Extended *bool    `json:"extended_signatures,omitempty"`
 }
 
 func (m Manager) Probes() (Probes, error) {
 	body, err := m.owned(probeFile)
-	out := Probes{Mode: "direct", Trusted: []string{}}
+	extended := strings.Contains(body, extendedProbeMarker)
+	out := Probes{Mode: "direct", Trusted: []string{}, Extended: &extended}
 	for line := range strings.SplitSeq(body, "\n") {
 		if prefixes, ok := strings.CutPrefix(line, "# Trusted proxies: "); ok {
 			out.Mode = "proxy"
@@ -323,13 +391,32 @@ func (m Manager) SetProbes(ctx context.Context, cfg Probes) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Mode == "direct" {
+	extended := strings.Contains(before, extendedProbeMarker)
+	if cfg.Extended != nil {
+		extended = *cfg.Extended
+	}
+	if extended && cfg.Mode == "direct" {
+		if _, err := os.Stat(m.path(ExtendedProbeFilter)); errors.Is(err, os.ErrNotExist) {
+			return ErrExtendedProbeFilterMissing
+		} else if err != nil {
+			return err
+		}
+	}
+	if cfg.Mode == "direct" && !extended {
 		err = m.remove(probeFile)
 	} else {
-		trusted := strings.Join(cfg.Trusted, " ")
-		body := managed + "# Trusted proxies: " + trusted + "\n"
-		for _, jail := range []string{"meow-nginx-probe", "meow-nginx-bad-request", "nginx-http-auth", "nginx-botsearch"} {
-			body += fmt.Sprintf("[%s]\nenabled = false\nignoreip = %%(known/ignoreip)s %s\n", jail, trusted)
+		body := managed
+		if extended {
+			body += extendedProbeMarker
+		}
+		if cfg.Mode == "proxy" {
+			trusted := strings.Join(cfg.Trusted, " ")
+			body += "# Trusted proxies: " + trusted + "\n"
+			for _, jail := range []string{"meow-nginx-probe", "meow-nginx-bad-request", "nginx-http-auth", "nginx-botsearch", ExtendedProbeJail} {
+				body += fmt.Sprintf("[%s]\nenabled = false\nignoreip = %%(known/ignoreip)s %s\n", jail, trusted)
+			}
+		} else {
+			body += "[" + ExtendedProbeJail + "]\nenabled = true\n"
 		}
 		err = m.write(probeFile, []byte(body), 0644)
 	}

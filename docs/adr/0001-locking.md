@@ -40,6 +40,12 @@ The panel starts the same upgrade as the helper job `packages.upgrade`, recorded
 
 ClamAV installation holds the Install lock before the ClamAV worker lock. Package installation runs outside the Config lock. Signature updates and scans hold the ClamAV worker lock. Scans take one Site lifecycle lock at a time, after the worker lock. The launcher serializes admission and leaves worker lock acquisition to the new process.
 
+## Native firewall trials
+
+The CLI can install prerequisite packages before staging a native firewall trial. Package installation and distribution package scripts run outside the Config lock and are independent of confirmation. The trial rechecks host readiness under the Config lock before reserving recovery and loading the temporary rules.
+
+Confirmation takes the Config lock and records the previous managed Fail2ban files and, when applying the base jails, whether Fail2ban was running and disabled. Managed jail writes and activation follow that record. Recovery can then restore the prior settings after a failed or interrupted confirmation. Normal hardening and installation use the same lock for managed Fail2ban writes and activation, after checking for a pending trial.
+
 ## Rules
 
 - **A.** A subprocess never takes a lock its parent holds, because the ctx does not cross exec. This applies to `meow isolation account *`, `meow php ext *` and the certbot renew hook.

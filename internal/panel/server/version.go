@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"sync"
 	"time"
@@ -29,27 +30,30 @@ type releaseStatus struct {
 
 type releaseNotes struct {
 	Version          string `json:"version"`
+	SHA256           string `json:"sha256,omitempty"`
 	ReleaseURL       string `json:"release_url,omitempty"`
 	Notes            string `json:"notes"`
 	NotesUnavailable bool   `json:"notes_unavailable,omitempty"`
 }
 
 type selfUpdateStart struct {
+	ID            string `json:"id"`
 	Unit          string `json:"unit"`
 	FromVersion   string `json:"from_version"`
 	TargetVersion string `json:"target_version"`
 }
 
 type releaseCheck struct {
-	mu          sync.Mutex
-	flight      chan struct{}
-	status      releaseStatus
-	now         func() time.Time
-	lookup      func(context.Context) (string, error)
-	notesLookup func(context.Context, string) (string, error)
-	notesTag    string
-	notesBody   string
-	h           *rpc.Client
+	mu             sync.Mutex
+	flight         chan struct{}
+	status         releaseStatus
+	now            func() time.Time
+	lookup         func(context.Context) (string, error)
+	notesLookup    func(context.Context, string) (string, error)
+	approvalLookup func(context.Context, string) (update.ReleaseApproval, error)
+	notesTag       string
+	notesBody      string
+	h              *rpc.Client
 }
 
 func newReleaseCheck(h ...*rpc.Client) *releaseCheck {
@@ -66,6 +70,9 @@ func newReleaseCheck(h ...*rpc.Client) *releaseCheck {
 		},
 		notesLookup: func(ctx context.Context, tag string) (string, error) {
 			return update.ReleaseNotes(ctx, nil, tag)
+		},
+		approvalLookup: func(ctx context.Context, tag string) (update.ReleaseApproval, error) {
+			return update.CheckReleaseApproval(ctx, nil, tag, runtime.GOARCH)
 		},
 	}
 }
@@ -165,44 +172,85 @@ func (r *releaseCheck) notes(c fiber.Ctx) error {
 		return api.OK(c, releaseNotes{Version: "", NotesUnavailable: true})
 	}
 
+	notes := releaseNotes{Version: status.Latest, ReleaseURL: status.ReleaseURL}
+	approvalCtx, cancelApproval := context.WithTimeout(c.Context(), 5*time.Second)
+	approval, err := r.approvalLookup(approvalCtx, status.Latest)
+	cancelApproval()
+	if err == nil {
+		notes.SHA256 = approval.SHA256
+	}
+
 	r.mu.Lock()
 	cached := r.notesTag == status.Latest && r.notesBody != ""
 	body := r.notesBody
 	r.mu.Unlock()
 	if cached {
-		return api.OK(c, releaseNotes{Version: status.Latest, ReleaseURL: status.ReleaseURL, Notes: body})
+		notes.Notes = body
+		return api.OK(c, notes)
 	}
 
 	noteCtx, cancel := context.WithTimeout(context.WithoutCancel(c.Context()), 5*time.Second)
 	defer cancel()
 	fetched, err := r.notesLookup(noteCtx, status.Latest)
 	if err != nil {
-		return api.OK(c, releaseNotes{Version: status.Latest, ReleaseURL: status.ReleaseURL, NotesUnavailable: true})
+		notes.NotesUnavailable = true
+		return api.OK(c, notes)
 	}
 
 	r.mu.Lock()
 	r.notesTag = status.Latest
 	r.notesBody = fetched
 	r.mu.Unlock()
-	return api.OK(c, releaseNotes{Version: status.Latest, ReleaseURL: status.ReleaseURL, Notes: fetched})
+	notes.Notes = fetched
+	return api.OK(c, notes)
 }
 
 func (r *releaseCheck) startUpdate(c fiber.Ctx) error {
+	approval, err := api.Bind[update.ReleaseApproval](c)
+	if err != nil {
+		return err
+	}
+	if !update.IsStableRelease(approval.Version) {
+		return api.FieldErr("version", "must be a stable release tag")
+	}
 	status := r.snapshot()
-	if status.Status != "update_available" || status.Latest == "" {
+	if order, comparable := update.CompareStableReleases(status.Current, approval.Version); !comparable || order >= 0 {
 		return api.Err(fiber.StatusUnprocessableEntity, "not_updatable", "no stable meow update is available")
 	}
 	res, err := callHelper(helperTimeout, helperErr, func(ctx context.Context) (rpc.SelfUpdateResult, error) {
-		return r.h.SystemSelfUpdate(ctx)
+		return r.h.SystemSelfUpdate(ctx, rpc.SelfUpdateArgs(approval))
 	})
 	if err != nil {
 		return err
 	}
 	return c.Status(fiber.StatusAccepted).JSON(api.Envelope{
 		Data: selfUpdateStart{
+			ID:            res.ID,
 			Unit:          res.Unit,
 			FromVersion:   status.Current,
-			TargetVersion: status.Latest,
+			TargetVersion: approval.Version,
 		},
 	})
+}
+
+func (r *releaseCheck) updateStatus(c fiber.Ctx) error {
+	id := c.Params("id")
+	if !rpc.ValidJobID(id) {
+		return api.FieldErr("id", "must be a release attempt ID")
+	}
+	result, err := callHelper(toolHelperTimeout, selfUpdateStatusErr, func(ctx context.Context) (rpc.SelfUpdateStatus, error) {
+		return r.h.SystemSelfUpdateStatus(ctx, rpc.SelfUpdateStatusArgs{ID: id})
+	})
+	if err != nil {
+		return err
+	}
+	return api.OK(c, result)
+}
+
+func selfUpdateStatusErr(err error) error {
+	var he *rpc.Error
+	if errors.As(err, &he) && he.Code == rpc.CodeNotFound {
+		return api.Err(fiber.StatusNotFound, "not_found", "release attempt not found")
+	}
+	return helperErr(err)
 }

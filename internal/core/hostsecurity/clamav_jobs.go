@@ -35,6 +35,7 @@ type ClamAVJob struct {
 	Kind  string     `json:"kind"`
 	State string     `json:"state"`
 	At    *time.Time `json:"at,omitempty"`
+	ID    string     `json:"id,omitempty"`
 }
 
 func clamWorkerCommand(bin, kind, domain string) []string {
@@ -45,68 +46,113 @@ func clamWorkerCommand(bin, kind, domain string) []string {
 	return command
 }
 
-func (m Manager) StartClamAVInstall(ctx context.Context) error {
+func (m Manager) StartClamAVInstall(ctx context.Context) (string, error) {
 	return m.startClamJob(ctx, clamInstall, "", 10*time.Minute)
 }
 
-func (m Manager) StartClamAVScan(ctx context.Context, domain string) error {
+func (m Manager) StartClamAVScan(ctx context.Context, domain string) (string, error) {
 	if domain != "" {
 		if _, err := m.clamSite(domain); err != nil {
-			return err
+			return "", err
 		}
 	}
 	return m.startClamJob(ctx, clamScan, domain, time.Hour)
 }
 
-func (m Manager) StartClamAVUpdate(ctx context.Context) error {
+func (m Manager) StartClamAVUpdate(ctx context.Context) (string, error) {
 	return m.startClamJob(ctx, clamUpdate, "", time.Hour)
 }
 
-func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime time.Duration) error {
+func clamUnit(kind, id string) string {
+	unit := clamUnitPrefix + kind
+	if id != "" {
+		unit += "-" + id
+	}
+	return unit + ".service"
+}
+
+// activeClamJob accepts the fixed unit names used by earlier releases too.
+func activeClamJob(active []string, kind string) (id string, running bool) {
+	for _, unit := range active {
+		if unit == clamUnit(kind, "") {
+			return "", true
+		}
+		if suffix, ok := strings.CutPrefix(unit, clamUnitPrefix+kind+"-"); ok {
+			id, ok := strings.CutSuffix(suffix, ".service")
+			if ok && validClamRunID(id) {
+				return id, true
+			}
+		}
+	}
+	return "", false
+}
+
+// A deactivating unit can still be executing or publishing its final outcome.
+// Use the same worker states for admission and both job status views.
+func (m Manager) activeClamUnits(ctx context.Context, pattern string) ([]string, error) {
+	out, err := m.run(ctx, "systemctl", "list-units", "--type=service",
+		"--state=activating,active,deactivating", "--no-legend", "--plain", pattern)
+	if err != nil {
+		return nil, err
+	}
+	var units []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			units = append(units, fields[0])
+		}
+	}
+	return units, nil
+}
+
+func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime time.Duration) (string, error) {
 	bin, err := m.clamBinary()
 	if err != nil {
-		return err
+		return "", err
 	}
 	// Serialize admissions until systemd has started the unit. The worker
 	// acquires its own execution lock, including when started by the timer.
 	launch := hostlock.Spec{Path: hostlock.Path(m.Root, "clamav-launch"), Label: "ClamAV job admission", Rank: hostlock.RankSite - 2}
 	ctx, releaseLaunch, err := hostlock.Acquire(ctx, launch, hostlock.Options{Wait: 3 * time.Second})
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer releaseLaunch()
 	units := hostunit.Runner{Sys: m.Runner}
-	active, err := units.ActiveUnits(ctx, clamUnitPrefix+"*.service")
+	active, err := m.activeClamUnits(ctx, clamUnitPrefix+"*.service")
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, other := range clamJobKinds {
-		if slices.Contains(active, clamUnitPrefix+other+".service") {
-			return fmt.Errorf("%w: ClamAV %s is already running", hostlock.ErrBusy, other)
+		if _, running := activeClamJob(active, other); running {
+			return "", fmt.Errorf("%w: ClamAV %s is already running", hostlock.ErrBusy, other)
 		}
 	}
 	// Check work initiated directly through the CLI as well as service units.
 	_, releaseWork, err := m.clamLock(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	releaseWork()
 	if kind != clamInstall {
 		if _, err := m.run(ctx, "clamscan", "--version"); err != nil {
-			return errors.New("install ClamAV before starting a job")
+			return "", errors.New("install ClamAV before starting a job")
 		}
 	}
+	id, err := m.prepareClamRun(kind, domain)
+	if err != nil {
+		return "", err
+	}
+	command := append(clamWorkerCommand(bin, kind, domain), "--job-id", id)
 	_, err = units.Start(ctx, hostunit.UnitSpec{
-		Unit: clamUnitPrefix + kind, ServiceType: "exec", RuntimeMax: runtime,
-		Command: clamWorkerCommand(bin, kind, domain),
+		Unit: strings.TrimSuffix(clamUnit(kind, id), ".service"), ServiceType: "exec", RuntimeMax: runtime,
+		Command: command,
 	})
-	return err
+	return id, err
 }
 
 func (m Manager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {
-	units := hostunit.Runner{Sys: m.Runner}
 	pattern := clamUnitPrefix + "*.service"
-	active, err := units.ActiveUnits(ctx, pattern)
+	active, err := m.activeClamUnits(ctx, pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -116,14 +162,10 @@ func (m Manager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {
 		if err != nil {
 			return nil, err
 		}
-		unit := clamUnitPrefix + kind + ".service"
-		if slices.Contains(active, unit) {
-			if job.State != clamJobRunning {
-				job = ClamAVJob{Kind: kind, State: clamJobRunning}
-			}
-		} else if job.State == clamJobRunning {
+		id, running := activeClamJob(active, kind)
+		if !running && job.State == clamJobRunning && job.ID == "" {
 			// A worker can start between listing the units and reading the file.
-			active, err = units.ActiveUnits(ctx, pattern)
+			active, err = m.activeClamUnits(ctx, pattern)
 			if err != nil {
 				return nil, err
 			}
@@ -131,15 +173,56 @@ func (m Manager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {
 			if err != nil {
 				return nil, err
 			}
-			if job.State == clamJobRunning && !slices.Contains(active, unit) {
-				job.State = "interrupted"
-			}
+			id, running = activeClamJob(active, kind)
+		}
+		job, err = m.observeClamJob(ctx, job, id, running)
+		if err != nil {
+			return nil, err
 		}
 		if job.State != "" {
 			jobs = append(jobs, job)
 		}
 	}
 	return jobs, nil
+}
+
+func (m Manager) observeClamJob(ctx context.Context, job ClamAVJob, activeID string, running bool) (ClamAVJob, error) {
+	if running && activeID == "" {
+		if job.State == clamJobRunning && job.ID == "" {
+			return job, nil
+		}
+		return ClamAVJob{Kind: job.Kind, State: clamJobRunning}, nil
+	}
+	id := job.ID
+	if running {
+		id = activeID
+	}
+	if id != "" {
+		run, err := m.observeClamRun(ctx, id)
+		switch {
+		case err == nil:
+			if run.Kind != job.Kind {
+				return ClamAVJob{}, fmt.Errorf("ClamAV job %s is %s, expected %s", id, run.Kind, job.Kind)
+			}
+			at := &run.StartedAt
+			if run.FinishedAt != nil {
+				at = run.FinishedAt
+			}
+			return ClamAVJob{Kind: job.Kind, ID: id, State: run.State, At: at}, nil
+		case !errors.Is(err, os.ErrNotExist):
+			return ClamAVJob{}, err
+		}
+		// Earlier versions could prune the transcript of the last job of a
+		// kind. Preserve a recorded legacy outcome without a dead link.
+		job.ID = ""
+		if running {
+			return ClamAVJob{Kind: job.Kind, State: clamJobRunning}, nil
+		}
+	}
+	if job.State == clamJobRunning {
+		job.State = "interrupted"
+	}
+	return job, nil
 }
 
 func (m Manager) readClamJob(kind string) (ClamAVJob, error) {
@@ -157,13 +240,17 @@ func (m Manager) readClamJob(kind string) (ClamAVJob, error) {
 	return job, nil
 }
 
-func (m Manager) saveClamJob(kind, status string) error {
-	now := time.Now().UTC()
-	data, err := json.Marshal(ClamAVJob{Kind: kind, State: status, At: &now})
+func (m Manager) writeClamJob(job ClamAVJob) error {
+	data, err := json.Marshal(job)
 	if err != nil {
 		return err
 	}
-	return m.write(clamStateDir+"/jobs/"+kind+".json", data, 0600)
+	return m.write(clamStateDir+"/jobs/"+job.Kind+".json", data, 0600)
+}
+
+func (m Manager) saveClamJob(kind, status string) error {
+	now := time.Now().UTC()
+	return m.writeClamJob(ClamAVJob{Kind: kind, State: status, At: &now})
 }
 
 // RunClamAVJob runs the systemd worker and records its outcome before the
@@ -175,25 +262,22 @@ func (m Manager) RunClamAVJob(ctx context.Context, kind, domain string, install 
 	if err := m.saveClamJob(kind, clamJobRunning); err != nil {
 		return err
 	}
-	var err error
+	err := m.runClamWork(ctx, kind, domain, "", install)
+	return errors.Join(err, ctx.Err(), m.saveClamJob(kind, clamRunState(ctx, err)))
+}
+
+func (m Manager) runClamWork(ctx context.Context, kind, domain, id string, install func() error) error {
 	switch kind {
 	case clamInstall:
-		err = install()
+		return install()
 	case clamUpdate:
-		err = m.UpdateClamAV(ctx)
+		return m.UpdateClamAV(ctx)
 	case clamScan:
-		err = m.scanClamWithLock(ctx, domain, clamUnitPrefix+clamScan+".service")
+		return m.scanClamWithLock(ctx, domain, clamUnit(clamScan, id), id)
 	case clamDaily:
-		err = m.runClamDaily(ctx)
+		return m.runClamDaily(ctx)
 	}
-	status := "completed"
-	switch {
-	case ctx.Err() != nil:
-		status = "interrupted"
-	case err != nil:
-		status = "failed"
-	}
-	return errors.Join(err, ctx.Err(), m.saveClamJob(kind, status))
+	return errors.New("invalid ClamAV worker kind")
 }
 
 func (m Manager) runClamDaily(ctx context.Context) error {
@@ -204,7 +288,7 @@ func (m Manager) runClamDaily(ctx context.Context) error {
 	defer release()
 	// Continue to scan with the available signatures if an update fails.
 	updateErr := m.updateClamAV(ctx)
-	return errors.Join(updateErr, m.scanClamAV(ctx, "", clamDailyUnit+".service"))
+	return errors.Join(updateErr, m.scanClamAV(ctx, "", clamDailyUnit+".service", ""))
 }
 
 type clamPackageInstaller interface {
@@ -213,6 +297,7 @@ type clamPackageInstaller interface {
 
 func (m Manager) InstallClamAV(ctx context.Context, pkg clamPackageInstaller, dryRun bool) error {
 	install := func(ctx context.Context) error {
+		clamProgress(ctx, "Installing ClamAV and FreshClam packages")
 		return pkg.PkgInstall(ctx, "Installing ClamAV and FreshClam", "clamav", "clamav-freshclam")
 	}
 	if dryRun {
@@ -235,12 +320,14 @@ func (m Manager) InstallClamAV(ctx context.Context, pkg clamPackageInstaller, dr
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	clamProgress(ctx, "ClamAV packages installed")
 	// FreshClam keeps official definitions current between Meow jobs.
 	for _, unit := range clamUpdaterUnits {
 		out, err := m.run(ctx, "systemctl", "show", "-p", "LoadState", "--value", unit)
 		if err != nil || strings.TrimSpace(out) != "loaded" {
 			continue
 		}
+		clamProgress(ctx, "Enabling the FreshClam service")
 		if _, err := m.run(ctx, "systemctl", "enable", "--now", unit); err != nil {
 			return err
 		}

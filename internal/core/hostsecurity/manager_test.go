@@ -12,21 +12,25 @@ import (
 	"testing"
 	"time"
 
+	"meow/internal/core/hostlock"
 	"meow/internal/core/sys"
 )
 
 type hostFixture struct {
-	cancelOnLoad  context.CancelFunc
-	occupiedPort  bool
-	manager       Manager
-	calls         []string
-	ownedTable    bool
-	unownedChain  bool
-	failLoad      bool
-	daemonReloads int
-	sshMode       string
-	portChecks    []string
-	dropInPaths   string
+	cancelOnLoad       context.CancelFunc
+	occupiedPort       bool
+	manager            Manager
+	calls              []string
+	ownedTable         bool
+	unownedChain       bool
+	failLoad           bool
+	daemonReloads      int
+	sshMode            string
+	portChecks         []string
+	dropInPaths        string
+	fail2banInactive   bool
+	fail2banDisabled   bool
+	failFail2banEnable bool
 }
 
 func newHostFixture(t *testing.T) *hostFixture {
@@ -65,7 +69,30 @@ func (f *hostFixture) Run(ctx context.Context, cmd sys.Cmd) (sys.Result, error) 
 	case key == "systemctl is-active "+f.sshMode:
 		return ok("active\n")
 	case key == "systemctl is-active fail2ban.service":
+		if f.fail2banInactive {
+			return sys.Result{}, errors.New("inactive")
+		}
 		return ok("active\n")
+	case key == "systemctl show -p ActiveState -p UnitFileState fail2ban.service":
+		active, enabled := "active", "enabled"
+		if f.fail2banInactive {
+			active = "inactive"
+		}
+		if f.fail2banDisabled {
+			enabled = "disabled"
+		}
+		return ok("ActiveState=" + active + "\nUnitFileState=" + enabled + "\n")
+	case key == "systemctl restart fail2ban.service":
+		f.fail2banInactive = false
+	case key == "systemctl stop fail2ban.service":
+		f.fail2banInactive = true
+	case key == "systemctl enable fail2ban.service":
+		f.fail2banDisabled = false
+		if f.failFail2banEnable {
+			return sys.Result{}, errors.New("Fail2ban enable failed after creating a link")
+		}
+	case key == "systemctl disable fail2ban.service":
+		f.fail2banDisabled = true
 	case strings.HasPrefix(key, "systemctl is-active "):
 		return sys.Result{}, errors.New("inactive")
 	case key == "systemctl show -p DropInPaths --value "+f.sshMode:
@@ -253,6 +280,125 @@ func TestNativeFirewallTrialConfirmAndRevert(t *testing.T) {
 	}
 }
 
+func TestNativeFirewallDefersManagedFail2banUntilConfirmation(t *testing.T) {
+	f := newHostFixture(t)
+	ctx := t.Context()
+	const original = fail2banManaged + "[DEFAULT]\nbanaction = ufw\n"
+	if err := f.manager.write(Fail2banJailFile, []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	preparations := 0
+	prepare := func(context.Context) (string, error) {
+		preparations++
+		// Look at the lock from an independent caller during package setup.
+		_, release, err := hostlock.Acquire(t.Context(), hostlock.Config(f.manager.Root), hostlock.Options{})
+		if err != nil {
+			t.Fatalf("package setup could not acquire the Config lock: %v", err)
+		}
+		release()
+		return "systemd", nil
+	}
+	if _, err := f.manager.StageNFTWithPackages(ctx, []int{0}, prepare); err == nil || preparations != 0 {
+		t.Fatalf("invalid ports ran setup %d times, err %v", preparations, err)
+	}
+	for _, recover := range []func(context.Context, string) error{
+		func(ctx context.Context, id string) error { return f.manager.Finish(ctx, id, false, false) },
+		f.manager.Recover,
+		func(ctx context.Context, _ string) error { return f.manager.Finish(ctx, "", false, true) },
+	} {
+		change, err := f.manager.StageNFTWithPackages(ctx, []int{8443}, prepare)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := preparations
+		if _, err := f.manager.StageNFTWithPackages(ctx, nil, prepare); err == nil || preparations != before {
+			t.Fatalf("pending trial ran package setup again, err %v", err)
+		}
+		if err := recover(ctx, change.ID); err != nil {
+			t.Fatal(err)
+		}
+		body, err := f.manager.owned(Fail2banJailFile)
+		if err != nil || body != original {
+			t.Fatalf("unconfirmed trial changed the original jail: %q, %v", body, err)
+		}
+	}
+	for _, call := range f.calls {
+		if strings.Contains(call, "fail2ban") {
+			t.Fatalf("unconfirmed trial changed Fail2ban runtime: %s", call)
+		}
+	}
+	change, err := f.manager.StageNFTWithPackages(ctx, nil, prepare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.Finish(ctx, change.ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	body, err := f.manager.owned(Fail2banJailFile)
+	if err != nil || !strings.Contains(body, "banaction = nftables-multiport") {
+		t.Fatalf("confirmed trial did not install the jail: %q, %v", body, err)
+	}
+	if !slices.Contains(f.calls, "systemctl restart fail2ban.service") {
+		t.Fatal("confirmed trial did not start the managed jails")
+	}
+}
+
+func TestFailedFirewallConfirmationRestoresFail2ban(t *testing.T) {
+	f := newHostFixture(t)
+	f.fail2banInactive, f.fail2banDisabled, f.failFail2banEnable = true, true, true
+	ctx := t.Context()
+	const original = fail2banManaged + "[DEFAULT]\nbanaction = ufw\n"
+	if err := f.manager.write(Fail2banJailFile, []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	change, err := f.manager.StageNFTWithPackages(ctx, []int{8443}, func(context.Context) (string, error) {
+		return "systemd", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.Finish(ctx, change.ID, true, false); err == nil || !strings.Contains(err.Error(), "Fail2ban enable failed") {
+		t.Fatalf("confirmation error = %v", err)
+	}
+	body, err := f.manager.owned(Fail2banJailFile)
+	if err != nil || body != original || !f.fail2banInactive || !f.fail2banDisabled || f.ownedTable {
+		t.Fatalf("confirmation rollback left the jail %q, inactive=%v, disabled=%v, firewall=%v, err=%v",
+			body, f.fail2banInactive, f.fail2banDisabled, f.ownedTable, err)
+	}
+	if _, err := os.Stat(f.manager.path(Fail2banBadReqFilter)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("confirmation rollback left a newly written filter: %v", err)
+	}
+	if pending, err := f.manager.Pending(); err != nil || pending != nil {
+		t.Fatalf("rollback left a pending trial: %+v, %v", pending, err)
+	}
+}
+
+func TestNativeFirewallRechecksPendingTrialAfterPackages(t *testing.T) {
+	f := newHostFixture(t)
+	ctx := t.Context()
+	var other *Pending
+	_, err := f.manager.StageNFTWithPackages(ctx, []int{8443}, func(ctx context.Context) (string, error) {
+		var err error
+		other, err = f.manager.StageNFT(ctx, []int{7443})
+		return "systemd", err
+	})
+	if err == nil || !strings.Contains(err.Error(), "finish the pending") || other == nil {
+		t.Fatalf("concurrent trial = %+v, staging error = %v", other, err)
+	}
+	pending, err := f.manager.Pending()
+	if err != nil || pending == nil || pending.ID != other.ID {
+		t.Fatalf("concurrent trial was replaced: %+v, %v", pending, err)
+	}
+	if err := f.manager.Finish(ctx, other.ID, false, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range f.calls {
+		if strings.Contains(call, "fail2ban") {
+			t.Fatalf("unconfirmed trial changed Fail2ban runtime: %s", call)
+		}
+	}
+}
+
 func TestCancelledFirewallStageRestoresRuntime(t *testing.T) {
 	f := newHostFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -290,7 +436,7 @@ func TestProxyPolicyExemptsUpstreamsAndUsesEdgeEnforcement(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := f.manager.owned(probeFile)
-	for _, jail := range []string{"meow-nginx-probe", "meow-nginx-bad-request", "nginx-http-auth", "nginx-botsearch"} {
+	for _, jail := range []string{"meow-nginx-probe", "meow-nginx-bad-request", "nginx-http-auth", "nginx-botsearch", ExtendedProbeJail} {
 		if !strings.Contains(body, fmt.Sprintf("[%s]\nenabled = false\n", jail)) {
 			t.Fatalf("jail %s not disabled: %s", jail, body)
 		}
@@ -305,4 +451,39 @@ func TestProxyPolicyExemptsUpstreamsAndUsesEdgeEnforcement(t *testing.T) {
 	if got, _ := f.manager.owned(probeFile); got != "" {
 		t.Fatalf("proxy override remained: %s", got)
 	}
+}
+
+func TestAdditionalProbeSignaturesRequireOptInAndDirectTraffic(t *testing.T) {
+	f := newHostFixture(t)
+	m := f.manager
+	enable, disable := true, false
+	ctx := t.Context()
+	if got, err := m.Probes(); err != nil || *got.Extended {
+		t.Fatalf("initial probe policy: %+v, %v", got, err)
+	}
+	if err := m.SetProbes(ctx, Probes{Mode: "direct", Extended: &enable}); err == nil {
+		t.Fatal("enabled an additional jail before its filter was installed")
+	}
+	if err := m.write(ExtendedProbeFilter, []byte("# fixture\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	check := func(cfg Probes, state string, preference bool) {
+		t.Helper()
+		if err := m.SetProbes(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		got, err := m.Probes()
+		if err != nil || *got.Extended != preference || got.Mode != cfg.Mode {
+			t.Fatalf("probe policy: %+v, %v", got, err)
+		}
+		body, err := m.owned(probeFile)
+		if err != nil || (state == "" && body != "") ||
+			(state != "" && !strings.Contains(body, "["+ExtendedProbeJail+"]\nenabled = "+state+"\n")) {
+			t.Fatalf("probe override: %q, %v", body, err)
+		}
+	}
+	check(Probes{Mode: "direct", Extended: &enable}, "true", true)
+	check(Probes{Mode: "proxy", Trusted: []string{"192.0.2.19"}}, "false", true)
+	check(Probes{Mode: "direct"}, "true", true)
+	check(Probes{Mode: "direct", Extended: &disable}, "", false)
 }

@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"regexp"
 
 	"meow/internal/core/hostsecurity"
 )
@@ -27,6 +28,20 @@ type SecurityFinishArgs struct {
 type ClamAVScanArgs struct {
 	Domain string `json:"domain" validate:"omitempty,domain"`
 }
+
+type ClamAVJobResult struct {
+	ToolStatusResult
+	Reports []hostsecurity.ClamAVReportSummary `json:"reports,omitempty"`
+}
+
+type ClamAVReportArgs struct {
+	ID     string `json:"id"`
+	Offset int    `json:"offset,omitempty"`
+}
+
+var clamAVReportID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func ValidClamAVReportID(id string) bool { return clamAVReportID.MatchString(id) }
 
 func (c *Client) SecuritySSH(ctx context.Context) (hostsecurity.SSHStatus, error) {
 	return callResult[hostsecurity.SSHStatus](ctx, c, ActionSecuritySSH, struct{}{})
@@ -64,14 +79,22 @@ func (c *Client) ConfigureClamAV(ctx context.Context, args hostsecurity.ClamAVCo
 	return callResult[hostsecurity.ClamAVStatus](ctx, c, ActionClamAVConfigure, args)
 }
 
-func (c *Client) InstallClamAV(ctx context.Context) error {
-	return c.Call(ctx, ActionClamAVInstall, struct{}{}, nil)
+func (c *Client) InstallClamAV(ctx context.Context) (ToolRunResult, error) {
+	return callResult[ToolRunResult](ctx, c, ActionClamAVInstall, struct{}{})
 }
 
-func (c *Client) StartClamAVScan(ctx context.Context, args ClamAVScanArgs) error {
-	return c.Call(ctx, ActionClamAVScan, args, nil)
+func (c *Client) StartClamAVScan(ctx context.Context, args ClamAVScanArgs) (ToolRunResult, error) {
+	return callResult[ToolRunResult](ctx, c, ActionClamAVScan, args)
 }
 
-func (c *Client) StartClamAVUpdate(ctx context.Context) error {
-	return c.Call(ctx, ActionClamAVUpdate, struct{}{}, nil)
+func (c *Client) StartClamAVUpdate(ctx context.Context) (ToolRunResult, error) {
+	return callResult[ToolRunResult](ctx, c, ActionClamAVUpdate, struct{}{})
+}
+
+func (c *Client) ClamAVJob(ctx context.Context, args ToolStatusArgs) (ClamAVJobResult, error) {
+	return callResult[ClamAVJobResult](ctx, c, ActionClamAVJob, args)
+}
+
+func (c *Client) ClamAVReport(ctx context.Context, args ClamAVReportArgs) (hostsecurity.ClamAVFindingPage, error) {
+	return callResult[hostsecurity.ClamAVFindingPage](ctx, c, ActionClamAVReport, args)
 }

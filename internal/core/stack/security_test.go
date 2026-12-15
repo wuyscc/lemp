@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"meow/internal/core/distro"
+	"meow/internal/core/hostsecurity"
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
@@ -84,7 +85,7 @@ func TestHardenSecurityDebian(t *testing.T) {
 		t.Fatalf("HardenSecurity: %v", err)
 	}
 
-	confBytes, err := os.ReadFile(filepath.Join(root, fail2banJailRel))
+	confBytes, err := os.ReadFile(sys.NewRoot(root).Path(hostsecurity.Fail2banJailFile))
 	if err != nil {
 		t.Fatalf("reading jail conf: %v", err)
 	}
@@ -109,7 +110,7 @@ func TestHardenSecurityDebian(t *testing.T) {
 		}
 	}
 
-	filterBytes, err := os.ReadFile(filepath.Join(root, fail2banBadReqFilterRel))
+	filterBytes, err := os.ReadFile(sys.NewRoot(root).Path(hostsecurity.Fail2banBadReqFilter))
 	if err != nil {
 		t.Fatalf("reading bad-request filter: %v", err)
 	}
@@ -165,7 +166,7 @@ func TestHardenSecurityRHELAndExistingFail2ban(t *testing.T) {
 		t.Fatalf("HardenSecurity: %v", err)
 	}
 
-	confBytes, err := os.ReadFile(filepath.Join(root, fail2banJailRel))
+	confBytes, err := os.ReadFile(sys.NewRoot(root).Path(hostsecurity.Fail2banJailFile))
 	if err != nil {
 		t.Fatalf("reading jail conf: %v", err)
 	}
@@ -180,7 +181,7 @@ func TestHardenSecurityRHELAndExistingFail2ban(t *testing.T) {
 
 func TestHardenSecurityRollbackOnTestFailure(t *testing.T) {
 	root := t.TempDir()
-	confPath := filepath.Join(root, fail2banJailRel)
+	confPath := sys.NewRoot(root).Path(hostsecurity.Fail2banJailFile)
 	if err := os.MkdirAll(filepath.Dir(confPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestHardenSecurityRollbackOnTestFailure(t *testing.T) {
 
 func TestHardenSecurityRollbackRemovesNewFileOnTestFailure(t *testing.T) {
 	root := t.TempDir()
-	confPath := filepath.Join(root, fail2banJailRel)
+	confPath := sys.NewRoot(root).Path(hostsecurity.Fail2banJailFile)
 
 	fake := sys.NewFake()
 	fake.On("fail2ban-client -t", sys.Result{Stderr: []byte("bad config")}, errors.New("exit 1"))
@@ -257,7 +258,7 @@ func TestHardenSecurityRollbackRemovesNewFileOnTestFailure(t *testing.T) {
 	if _, err := os.Stat(confPath); !os.IsNotExist(err) {
 		t.Fatalf("expected %s to be removed on rollback, stat err=%v", confPath, err)
 	}
-	filterPath := filepath.Join(root, fail2banBadReqFilterRel)
+	filterPath := sys.NewRoot(root).Path(hostsecurity.Fail2banBadReqFilter)
 	if _, err := os.Stat(filterPath); !os.IsNotExist(err) {
 		t.Fatalf("expected %s to be removed on rollback, stat err=%v", filterPath, err)
 	}
@@ -290,8 +291,8 @@ func TestHardenSecurityDryRun(t *testing.T) {
 	if err := stk.HardenSecurity(context.Background(), true); err != nil {
 		t.Fatalf("dry-run HardenSecurity: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, fail2banJailRel)); !os.IsNotExist(err) {
-		t.Fatalf("dry-run should not write %s", fail2banJailRel)
+	if _, err := os.Stat(sys.NewRoot(root).Path(hostsecurity.Fail2banJailFile)); !os.IsNotExist(err) {
+		t.Fatalf("dry-run should not write %s", hostsecurity.Fail2banJailFile)
 	}
 	if !strings.Contains(out.String(), "[dry-run]") {
 		t.Fatalf("expected [dry-run] output, got %q", out.String())
@@ -299,7 +300,8 @@ func TestHardenSecurityDryRun(t *testing.T) {
 }
 
 func TestFail2banBadReqFilterMatchesScannerLogs(t *testing.T) {
-	filter := renderFail2banBadReqFilter() + renderFail2banProbeFilter()
+	files := hostsecurity.Fail2banFiles("nftables-multiport", "systemd", 22)
+	filter := files[hostsecurity.Fail2banBadReqFilter] + files[hostsecurity.Fail2banProbeFilter]
 	var patterns []*regexp.Regexp
 	for _, line := range strings.Split(filter, "\n") {
 		line = strings.TrimSpace(line)
@@ -374,7 +376,37 @@ func probeLogFixtures() (matches, misses []string) {
 }
 
 func TestFail2banProbeFilterMatchesOnlyCuratedRequests(t *testing.T) {
-	lines := strings.Split(renderFail2banProbeFilter(), "\n")
+	files := hostsecurity.Fail2banFiles("nftables-multiport", "systemd", 22)
+	t.Run("default", func(t *testing.T) {
+		positive, negative := probeLogFixtures()
+		checkProbeMatches(t, files[hostsecurity.Fail2banProbeFilter], positive, negative)
+	})
+	t.Run("additional configuration paths", func(t *testing.T) {
+		positive, negative := extendedProbeLogFixtures()
+		checkProbeMatches(t, files[hostsecurity.ExtendedProbeFilter], positive, negative)
+	})
+	jail := files[hostsecurity.Fail2banJailFile]
+	if !strings.Contains(jail, "[meow-nginx-config-probe]\nenabled = false\n") {
+		t.Fatal("additional probe jail must be disabled by default")
+	}
+}
+
+func extendedProbeLogFixtures() (positive, negative []string) {
+	return []string{
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /.config/sftp.json HTTP/1.1" 404 162 "-" "-" "-"`,
+		`{"time":"2026-12-14T13:53:09+00:00","host":"example.org","remote_addr":"2001:db8::8","x_forwarded_for":"192.0.2.99","method":"HEAD","uri":"/assets/js/config.codekit3?v=1","status":308,"bytes":0}`,
+	}, []string{
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /config.json HTTP/1.1" 404 162 "-" "Nuclei" "-"`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "GET /sftp.json/docs HTTP/1.1" 404 162 "-" "-" "-"`,
+		`192.0.2.8 - - [14/Dec/2026:13:53:09 +0000] "POST /sftp.json HTTP/1.1" 404 162 "-" "-" "-"`,
+		`{"time":"2026-12-14T13:53:09+00:00","host":"example.org","remote_addr":"192.0.2.8","x_forwarded_for":"192.0.2.99","method":"GET","uri":"/config.codekit3","status":200,"bytes":50}`,
+		`{"time":"2026-12-14T13:53:09+00:00","host":"example.org","remote_addr":"192.0.2.8","x_forwarded_for":"","method":"GET","uri":"/status?next=/config.codekit3","status":403,"bytes":0}`,
+	}
+}
+
+func checkProbeMatches(t *testing.T, filter string, positives, negatives []string) {
+	t.Helper()
+	lines := strings.Split(filter, "\n")
 	var patterns []*regexp.Regexp
 	for _, line := range lines {
 		re, ok := strings.CutPrefix(strings.TrimSpace(line), "failregex = ")
@@ -397,7 +429,6 @@ func TestFail2banProbeFilterMatchesOnlyCuratedRequests(t *testing.T) {
 		}
 		return false
 	}
-	positives, negatives := probeLogFixtures()
 	for _, line := range positives {
 		if !match(line) {
 			t.Errorf("probe filter missed %s", line)
@@ -418,12 +449,24 @@ func TestRealFail2banProbeFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	files := hostsecurity.Fail2banFiles("nftables-multiport", "systemd", 22)
+	t.Run("default", func(t *testing.T) {
+		positive, negative := probeLogFixtures()
+		checkRealProbeMatches(t, binary, files[hostsecurity.Fail2banProbeFilter], positive, negative)
+	})
+	t.Run("additional configuration paths", func(t *testing.T) {
+		positive, negative := extendedProbeLogFixtures()
+		checkRealProbeMatches(t, binary, files[hostsecurity.ExtendedProbeFilter], positive, negative)
+	})
+}
+
+func checkRealProbeMatches(t *testing.T, binary, filter string, positive, negative []string) {
+	t.Helper()
 	dir := t.TempDir()
-	positive, negative := probeLogFixtures()
 	logPath, filterPath := filepath.Join(dir, "access.log"), filepath.Join(dir, "probe.conf")
 	for path, content := range map[string]string{
 		logPath:    strings.Join(append(positive, negative...), "\n") + "\n",
-		filterPath: renderFail2banProbeFilter(),
+		filterPath: filter,
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)

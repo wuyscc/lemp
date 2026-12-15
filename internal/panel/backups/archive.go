@@ -1,5 +1,7 @@
 package backups
 
+import "meow/internal/panel/helper/rpc"
+
 type remoteCopy uint8
 
 const (
@@ -22,19 +24,19 @@ type archiveState struct {
 func (r *BackupRun) archive() archiveState {
 	hasID := r.ArchiveID != ""
 	uploading := r.RemoteStatus == "running"
-	uploadInterrupted := r.RemoteError == "interrupted"
+	uploadUnconfirmed := r.RemoteError == "interrupted" || r.RemoteError == uploadUnconfirmedError || r.RemoteError == rpc.CodeUploadUnverified
 	state := archiveState{
 		successful:  hasID && r.Status == "ok",
 		local:       hasID && r.LocalPresent,
 		busy:        r.Status == "running" || uploading || r.RestoreStatus == "running",
-		interrupted: uploadInterrupted || r.RestoreError == "interrupted",
+		interrupted: uploadUnconfirmed || r.RestoreError == "interrupted",
 		cleaning:    r.CleanupPending,
 	}
 	if hasID && r.TargetID != nil {
 		switch {
 		case r.RemoteStatus == "ok":
 			state.remote = remoteVerified
-		case uploading || uploadInterrupted:
+		case (uploading && !r.uploadQueued) || uploadUnconfirmed:
 			state.remote = remoteUnconfirmed
 		}
 	}

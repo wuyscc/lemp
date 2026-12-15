@@ -108,7 +108,7 @@ func TestGetRulesContract(t *testing.T) {
 		CodeNoSpace, CodeDBFailed, CodeBusy, CodeTimeout, CodeIO, CodeNotFound,
 		CodeBadPassphrase, CodeBadArchive, CodeInvalidArgs, CodeAuthFailed,
 		CodeUnreachable, CodeHostKeyBad, CodeHostKeyMissing, CodeNoPermission,
-		CodeTLS, CodeNoBucket, CodeRemoteFailed, CodeChecksum,
+		CodeTLS, CodeNoBucket, CodeRemoteFailed, CodeChecksum, CodeUploadUnverified,
 	}
 	for _, code := range wantCodes {
 		if strings.TrimSpace(r.Backup.ErrorLabels[code]) == "" {

@@ -80,6 +80,10 @@ func (s *Server) backupPush(ctx context.Context, raw json.RawMessage) (any, erro
 	defer t.Close()
 	h := sha256.New()
 	if err := t.Put(ctx, name, io.TeeReader(ctxReader{ctx, f}, h), fi.Size()); err != nil {
+		var unverified unverifiedPut
+		if errors.As(err, &unverified) {
+			return nil, tokenErr(rpc.CodeUploadUnverified)
+		}
 		return nil, mapNetErr(ctx, err)
 	}
 	return rpc.BackupPushResult{Name: name, Size: fi.Size(), SHA256: hex.EncodeToString(h.Sum(nil))}, nil
@@ -207,7 +211,7 @@ func (s *Server) backupRemoteList(ctx context.Context, raw json.RawMessage) (any
 	return res, nil
 }
 
-// backupRemoteDelete removes both possible names of the archive; absent is fine.
+// backupRemoteDelete removes the selected archive format or both legacy names.
 func (s *Server) backupRemoteDelete(ctx context.Context, raw json.RawMessage) (any, error) {
 	a, err := decodeArgs[rpc.BackupRemoteDeleteArgs](raw)
 	if err != nil {
@@ -221,7 +225,15 @@ func (s *Server) backupRemoteDelete(ctx context.Context, raw json.RawMessage) (a
 		return nil, err
 	}
 	defer t.Close()
-	for _, n := range archiveNames(a.ID) {
+	names := archiveNames(a.ID)
+	if a.Encrypted != nil {
+		if *a.Encrypted {
+			names = names[1:]
+		} else {
+			names = names[:1]
+		}
+	}
+	for _, n := range names {
 		if err := t.Delete(ctx, n); err != nil {
 			var he *rpc.Error
 			if e := mapNetErr(ctx, err); !(errors.As(e, &he) && he.Code == rpc.CodeNotFound) {

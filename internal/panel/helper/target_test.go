@@ -316,6 +316,7 @@ type fakeS3 struct {
 	mu       sync.Mutex
 	objs     map[string][]byte
 	denyPut  bool
+	denyStat bool
 	badCreds bool
 }
 
@@ -389,6 +390,10 @@ func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.objs[key] = b
 	case r.Method == "GET" || r.Method == "HEAD":
+		if r.Method == "HEAD" && f.denyStat {
+			xmlErr(403, "AccessDenied")
+			return
+		}
 		b, ok := f.objs[key]
 		if !ok {
 			xmlErr(404, "NoSuchKey")
@@ -467,6 +472,40 @@ func TestS3TargetAgainstFakeServer(t *testing.T) {
 	fs3.denyPut, fs3.badCreds = false, true
 	if r := do(f.s, rpc.ActionBackupTargetTest, rpc.TargetTestArgs{Target: spec}); code(r) != rpc.CodeRemoteFailed && code(r) != rpc.CodeAuthFailed {
 		t.Fatalf("creds: %s", code(r))
+	}
+}
+
+func TestS3PushPreservesAcknowledgedWriteOnVerificationError(t *testing.T) {
+	remote := &fakeS3{objs: map[string][]byte{}, denyStat: true}
+	srv := httptest.NewServer(remote)
+	defer srv.Close()
+	spec := rpc.TargetSpec{Type: rpc.TargetS3, Endpoint: strings.TrimPrefix(srv.URL, "http://"), Region: "us-east-1", Bucket: "backups",
+		AccessKey: "AK", SecretKey: "SK", PathStyle: true, Insecure: true}
+	f, _ := remoteFix(t)
+	f.s.cfg.OpenTarget = nil
+	f.put(t, "a", "x", 0o640)
+	info := decode[rpc.BackupInfo](t, do(f.s, rpc.ActionBackupRun, rpc.BackupRunArgs{Domain: "example.com"}))
+	plain, encrypted := info.ID+archiveExt, info.ID+archiveExt+encryptedExt
+	remote.mu.Lock()
+	remote.objs[encrypted] = []byte("another archive")
+	remote.mu.Unlock()
+	if r := do(f.s, rpc.ActionBackupPush, rpc.BackupPushArgs{ID: info.ID, Target: spec}); code(r) != rpc.CodeUploadUnverified {
+		t.Fatalf("upload result: %+v", r)
+	}
+	remote.mu.Lock()
+	_, stored := remote.objs[plain]
+	remote.denyStat = false
+	remote.mu.Unlock()
+	if !stored {
+		t.Fatal("the archive was not stored")
+	}
+	if r := do(f.s, rpc.ActionBackupRemoteDelete, rpc.BackupRemoteDeleteArgs{ID: info.ID, Target: spec, Encrypted: new(false)}); !r.OK {
+		t.Fatalf("cleanup result: %+v", r)
+	}
+	remote.mu.Lock()
+	defer remote.mu.Unlock()
+	if _, exists := remote.objs[plain]; exists || string(remote.objs[encrypted]) != "another archive" {
+		t.Fatalf("cleanup touched the wrong archive: %v", remote.objs)
 	}
 }
 

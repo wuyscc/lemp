@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -962,8 +963,14 @@ func TestBackupPushFailureKeepsLocal(t *testing.T) {
 	delete(e.h.fail, rpc.ActionBackupPush)
 	e.h.pushSum = "different"
 	r = e.runJob(t, j.ID)
-	if r.RemoteStatus != "failed" || r.RemoteError != "checksum" || len(e.h.deleted) != 0 {
+	if r.RemoteStatus != "failed" || r.RemoteError != rpc.CodeUploadUnverified || r.archive().remote != remoteUnconfirmed || len(e.h.deleted) != 0 {
 		t.Fatalf("run %+v deleted %v", r, e.h.deleted)
+	}
+	if err := e.bk.DeleteRun(t.Context(), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.h.rdel) != 1 || e.h.rdel[0].Encrypted == nil || !*e.h.rdel[0].Encrypted {
+		t.Fatalf("cleanup should select the encrypted archive: %+v", e.h.rdel)
 	}
 	// Jobs without a target never push.
 	n := len(e.h.pushed)
@@ -1223,6 +1230,114 @@ func TestBackupPushRequiresDurableSuccessBeforeDeletingLocal(t *testing.T) {
 		t.Fatalf("explicit deletion missed ambiguous remote copy: %v", e.h.rdel)
 	}
 
+}
+
+func TestBackupRecoveryBeforeUploadDispatch(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "queued intent"
+		if legacy {
+			name = "legacy local success"
+		}
+		t.Run(name, func(t *testing.T) {
+			e := newBkTestEnv(t)
+			target, err := e.bk.CreateTarget(s3Input(nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := e.createJob(t, func(in *JobInput) {
+				in.TargetID, in.KeepLocal = &target.ID, new(false)
+				in.Encrypted, in.Passphrase = true, tgPass
+			})
+			if _, err := e.db.Exec(`CREATE TRIGGER deny_dispatch BEFORE UPDATE OF remote_status ON backup_runs
+				WHEN NEW.remote_status = 'running' BEGIN SELECT RAISE(ABORT, 'deny dispatch'); END`); err != nil {
+				t.Fatal(err)
+			}
+			run := e.runJob(t, job.ID)
+			if run.Status != "ok" || run.RemoteStatus != "running" || !run.uploadQueued ||
+				!run.LocalPresent || run.CanRestore || run.archive().remote != remoteAbsent ||
+				len(e.h.pushed) != 0 || len(e.h.deleted) != 0 {
+				t.Fatalf("local success with a queued upload: %+v, pushed=%v deleted=%v", run, e.h.pushed, e.h.deleted)
+			}
+			if legacy {
+				if _, err := e.db.Exec(`UPDATE backup_runs SET remote_status = '' WHERE id = ?`, run.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.bk.DeleteJob(job.ID); err != nil {
+				t.Fatal(err)
+			}
+			moved := s3Input(func(in *TargetInput) { in.Config.Bucket = "different" })
+			_, err = e.bk.UpdateTarget(target.ID, moved)
+			requireErrKind(t, err, KindConflict, "in_use")
+
+			e.bk = NewBackups(e.db, rpc.NewClientWithCaller(e.h), e.sealer, func() time.Time { return e.clock })
+			recovered, err := e.bk.run(run.ID)
+			if err != nil || recovered.Status != "ok" || recovered.RemoteStatus != "failed" ||
+				recovered.RemoteError != uploadNotStartedError || !recovered.CanRestore || !recovered.LocalPresent {
+				t.Fatalf("recovered local copy: %+v, error=%v", recovered, err)
+			}
+			if _, err := e.bk.UpdateTarget(target.ID, moved); err != nil {
+				t.Fatalf("an upload that did not start still blocked the old destination: %v", err)
+			}
+			if _, err := e.bk.RestoreRun(run.ID, RestoreInput{Files: true, Passphrase: tgPass}); err != nil {
+				t.Fatal(err)
+			}
+			e.bk.Wait()
+			if len(e.h.restore) != 1 || len(e.h.pulled) != 0 {
+				t.Fatalf("restore did not use the local copy: restores=%v pulls=%v", e.h.restore, e.h.pulled)
+			}
+			if err := e.bk.DeleteRun(t.Context(), run.ID); err != nil {
+				t.Fatal(err)
+			}
+			if len(e.h.rdel) != 0 {
+				t.Fatalf("an upload that never started attempted remote cleanup: %v", e.h.rdel)
+			}
+		})
+	}
+}
+
+func TestBackupLostUploadReplyKeepsCopyAndDestination(t *testing.T) {
+	e := newBkTestEnv(t)
+	target, err := e.bk.CreateTarget(s3Input(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := e.createJob(t, func(in *JobInput) {
+		in.TargetID, in.KeepLocal = &target.ID, new(false)
+		in.Encrypted, in.Passphrase = true, tgPass
+		in.KeepLast = 1
+	})
+	e.h.fail[rpc.ActionBackupPush] = io.ErrUnexpectedEOF
+	run := e.runJob(t, job.ID)
+	if !slices.Contains(e.h.order, rpc.ActionBackupPush) || run.Status != "ok" || run.RemoteStatus != "failed" ||
+		run.RemoteError != uploadUnconfirmedError || !run.CanRestore || !run.LocalPresent || len(e.h.deleted) != 0 {
+		t.Fatalf("lost upload reply: %+v, helper calls=%v", run, e.h.order)
+	}
+	e.bk = NewBackups(e.db, rpc.NewClientWithCaller(e.h), e.sealer, func() time.Time { return e.clock })
+	delete(e.h.fail, rpc.ActionBackupPush)
+	next := e.runJob(t, job.ID)
+	if _, err := e.bk.run(run.ID); err != nil || slices.Contains(e.h.deleted, run.ArchiveID) {
+		t.Fatalf("rotation removed the fallback copy: err=%v deletes=%v", err, e.h.deleted)
+	}
+	if err := e.bk.DeleteRun(t.Context(), next.ID); err != nil {
+		t.Fatal(err)
+	}
+	remoteDeletionsBefore := len(e.h.rdel)
+	if err := e.bk.DeleteJob(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	moved := s3Input(func(in *TargetInput) { in.Config.Bucket = "different" })
+	_, err = e.bk.UpdateTarget(target.ID, moved)
+	requireErrKind(t, err, KindConflict, "in_use")
+	if err := e.bk.DeleteRun(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.h.rdel) != remoteDeletionsBefore+1 || e.h.rdel[remoteDeletionsBefore].ID != run.ArchiveID {
+		t.Fatalf("possible remote copy was not included in cleanup: %v", e.h.rdel)
+	}
+	if _, err := e.bk.UpdateTarget(target.ID, moved); err != nil {
+		t.Fatalf("cleaned destination still blocked target updates: %v", err)
+	}
 }
 
 func TestBackupRestoreCannotStartDuringArchiveDeletion(t *testing.T) {

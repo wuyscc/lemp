@@ -18,6 +18,10 @@ type s3Target struct {
 	prefix string // "" or "a/b/"
 }
 
+type unverifiedPut struct{ error }
+
+func (e unverifiedPut) Unwrap() error { return e.error }
+
 func newS3Target(spec rpc.TargetSpec) (Target, error) {
 	lookup := minio.BucketLookupDNS
 	if spec.PathStyle {
@@ -85,10 +89,10 @@ func (t *s3Target) Put(ctx context.Context, name string, r io.Reader, size int64
 	}
 	st, err := t.c.StatObject(ctx, t.bucket, k, minio.StatObjectOptions{})
 	if err != nil {
-		return mapS3Err(ctx, err)
+		return unverifiedPut{mapS3Err(ctx, err)}
 	}
 	if st.Size != size {
-		return tokenErr(rpc.CodeChecksum)
+		return unverifiedPut{tokenErr(rpc.CodeChecksum)}
 	}
 	return nil
 }

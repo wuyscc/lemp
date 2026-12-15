@@ -8,15 +8,16 @@ import (
 
 // Target error codes (Error.Code and Error.Message are the same token).
 const (
-	CodeAuthFailed     = "auth_failed"
-	CodeUnreachable    = "unreachable"
-	CodeHostKeyBad     = "host_key_mismatch"
-	CodeHostKeyMissing = "host_key_required" // sftp target without a pinned host key
-	CodeNoPermission   = "no_permission"
-	CodeTLS            = "tls"
-	CodeNoBucket       = "no_bucket"
-	CodeRemoteFailed   = "remote_failed"
-	CodeChecksum       = "checksum" // the transferred bytes do not match the expected size or hash
+	CodeAuthFailed       = "auth_failed"
+	CodeUnreachable      = "unreachable"
+	CodeHostKeyBad       = "host_key_mismatch"
+	CodeHostKeyMissing   = "host_key_required" // sftp target without a pinned host key
+	CodeNoPermission     = "no_permission"
+	CodeTLS              = "tls"
+	CodeNoBucket         = "no_bucket"
+	CodeRemoteFailed     = "remote_failed"
+	CodeChecksum         = "checksum"          // the transferred bytes do not match the expected size or hash
+	CodeUploadUnverified = "upload_unverified" // the remote write succeeded but verification failed
 )
 
 // ErrorToken returns the fixed error code for a helper *Error, or fallback

@@ -103,6 +103,8 @@ type BackupRun struct {
 	LocalPresent   bool   `json:"local_present"` // recorded local presence once an archive ID is assigned
 	CanRestore     bool   `json:"can_restore"`   // based on this run's recorded copies and operation status
 	CleanupPending bool   `json:"cleanup_pending"`
+
+	uploadQueued bool // waiting for dispatch, presented as running
 }
 
 type BackupJob struct {
@@ -165,7 +167,7 @@ func NewBackups(db *sql.DB, h *rpc.Client, sealer *secrets.Sealer, now func() ti
 			log.Printf("backups: recover: %v", err)
 		}
 	}
-	if _, err := db.Exec(`UPDATE backup_runs SET remote_status = 'failed', remote_error = 'interrupted' WHERE remote_status = 'running'`); err != nil {
+	if err := b.recoverUploads(); err != nil {
 		log.Printf("backups: recover: %v", err)
 	}
 	return b
@@ -212,6 +214,10 @@ func scanRun(r scanner) (*BackupRun, error) {
 	}
 	if target.Valid {
 		x.TargetID = &target.Int64
+	}
+	if x.RemoteStatus == remoteUploadQueued {
+		x.uploadQueued = true
+		x.RemoteStatus = "running"
 	}
 	x.LocalPresent = local != 0
 	x.CleanupPending = cleanup != 0
@@ -431,52 +437,17 @@ func (b *Backups) finish(ctx context.Context, j *BackupJob, r *BackupRun) {
 		b.pruneFailed(j.ID)
 		return
 	}
-	if err := writeOne(b.db, `UPDATE backup_runs SET status = 'ok', archive_id = ?, size = ?, sha256 = ?, finished_at = ? WHERE id = ?`,
-		info.ID, info.Size, info.SHA256, t, r.ID); err != nil {
+	if err := b.recordLocalArchive(r.ID, info, t); err != nil {
 		log.Printf("backups: run %d: record archive: %v", r.ID, err)
 		return
 	}
-	if j.TargetID != nil {
+	if r.TargetID != nil {
 		if err := b.push(ctx, j, r, info); err != nil {
 			log.Printf("backups: run %d: update remote copy: %v", r.ID, err)
 			return
 		}
 	}
 	b.prune(ctx, j)
-}
-
-// push uploads the archive of a successful run. A failed push is recorded on
-// the run (the local backup itself succeeded) and the local copy is only
-// removed after the helper verified the stored size and the sent checksum.
-func (b *Backups) push(ctx context.Context, j *BackupJob, r *BackupRun, info rpc.BackupInfo) error {
-	if err := writeOne(b.db, `UPDATE backup_runs SET remote_status = 'running', remote_error = '' WHERE id = ?`, r.ID); err != nil {
-		return err
-	}
-	spec, err := b.targetSpec(*j.TargetID)
-	var res rpc.BackupPushResult
-	if err == nil {
-		cctx, cancel := context.WithTimeout(ctx, backupHelperTimeout)
-		res, err = b.h.BackupPush(cctx, rpc.BackupPushArgs{ID: info.ID, Target: spec})
-		cancel()
-	}
-	if err == nil && (res.SHA256 != info.SHA256 || res.Size != info.Size) {
-		err = &rpc.Error{Code: rpc.CodeChecksum, Message: rpc.CodeChecksum}
-	}
-	if err != nil {
-		log.Printf("backups: %s: push failed: %v", j.Domain, err)
-		return writeOne(b.db, `UPDATE backup_runs SET remote_status = 'failed', remote_error = ? WHERE id = ?`, errToken(err), r.ID)
-	}
-	if err := writeOne(b.db, `UPDATE backup_runs SET remote_status = 'ok' WHERE id = ?`, r.ID); err != nil {
-		return err
-	}
-	if !j.KeepLocal {
-		if err := b.deleteArchive(ctx, info.ID); err != nil {
-			log.Printf("backups: %s: remove local copy: %v", j.Domain, err)
-			return nil
-		}
-		return writeOne(b.db, `UPDATE backup_runs SET local_present = 0 WHERE id = ?`, r.ID)
-	}
-	return nil
 }
 
 func (b *Backups) pruneFailed(jobID int64) {
@@ -590,7 +561,11 @@ func (b *Backups) deleteRemoteArchive(ctx context.Context, r *BackupRun) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	err = b.h.BackupRemoteDelete(cctx, rpc.BackupRemoteDeleteArgs{ID: r.ArchiveID, Target: spec})
+	args := rpc.BackupRemoteDeleteArgs{ID: r.ArchiveID, Target: spec}
+	if r.RemoteError == rpc.CodeUploadUnverified {
+		args.Encrypted = &r.Encrypted
+	}
+	err = b.h.BackupRemoteDelete(cctx, args)
 	var he *rpc.Error
 	if err != nil && (!errors.As(err, &he) || he.Code != rpc.CodeNotFound) {
 		return backupHelperErr(err)

@@ -57,13 +57,15 @@ const targetCols = `id, name, type, config, secret, created_at, updated_at,
 	(SELECT COUNT(*) FROM backup_jobs j WHERE j.target_id = backup_targets.id),
 	(SELECT COUNT(*) FROM backup_runs r WHERE r.target_id = backup_targets.id AND r.remote_status = 'ok' AND r.cleanup_pending = 0)`
 
-// Check references in the mutation itself so a new run cannot slip between
-// checking the destination and changing its type or deleting it.
-const targetUnused = `NOT EXISTS (SELECT 1 FROM backup_jobs j WHERE j.target_id = backup_targets.id)
-	AND NOT EXISTS (SELECT 1 FROM backup_runs r WHERE r.target_id = backup_targets.id AND (
-		r.remote_status IN ('ok', 'running') OR r.remote_error = 'interrupted'
-		OR (r.remote_status = '' AND r.status IN ('running', 'ok'))
-	))`
+// A run reserves its destination from admission through any remote cleanup.
+// Keep this check in the mutation so an upload cannot race a target edit.
+const targetHasNoRemoteRuns = `NOT EXISTS (SELECT 1 FROM backup_runs r WHERE r.target_id = backup_targets.id AND (
+	r.remote_status IN ('ok', 'running', '` + remoteUploadQueued + `')
+	OR r.remote_error IN ('interrupted', '` + uploadUnconfirmedError + `', '` + rpc.CodeUploadUnverified + `')
+	OR (r.remote_status = '' AND r.status IN ('running', 'ok'))
+))`
+
+const targetUnused = `NOT EXISTS (SELECT 1 FROM backup_jobs j WHERE j.target_id = backup_targets.id) AND ` + targetHasNoRemoteRuns
 
 func scanTarget(r scanner) (*BackupTarget, error) {
 	var t BackupTarget
@@ -214,6 +216,35 @@ func (b *Backups) CreateTarget(in TargetInput) (*BackupTarget, error) {
 	return b.target(id)
 }
 
+// sameDestination compares the location used by archived runs. Credentials
+// and the SSH trust pin can rotate without changing that location.
+func sameDestination(typ string, prev, next rpc.TargetSpec) bool {
+	if typ == rpc.TargetS3 {
+		return prev.Insecure == next.Insecure && s3Endpoint(prev) == s3Endpoint(next) &&
+			prev.Bucket == next.Bucket && prev.Prefix == next.Prefix &&
+			prev.Region == next.Region && prev.PathStyle == next.PathStyle
+	}
+	// A zero port uses SSH's default. The account can select a different
+	// login directory or chroot even when the configured path is absolute.
+	return strings.EqualFold(prev.Host, next.Host) && sftpPort(prev.Port) == sftpPort(next.Port) &&
+		prev.User == next.User && prev.Dir == next.Dir
+}
+
+func s3Endpoint(spec rpc.TargetSpec) string {
+	defaultPort := ":443"
+	if spec.Insecure {
+		defaultPort = ":80"
+	}
+	return strings.ToLower(strings.TrimSuffix(spec.Endpoint, defaultPort))
+}
+
+func sftpPort(port int) int {
+	if port == 0 {
+		return 22
+	}
+	return port
+}
+
 // UpdateTarget validates and updates an existing remote backup target.
 func (b *Backups) UpdateTarget(id int64, in TargetInput) (*BackupTarget, error) {
 	b.mu.Lock()
@@ -229,9 +260,17 @@ func (b *Backups) UpdateTarget(id int64, in TargetInput) (*BackupTarget, error) 
 	if err != nil {
 		return nil, err
 	}
+	condition := ""
+	updateError := newError(KindNotFound, "not_found", "backup target not found")
+	if in.Type != prev.Type {
+		condition = " AND " + targetUnused
+		updateError = fieldErr("type", "cannot be changed while jobs or remote copies use this target")
+	} else if !sameDestination(in.Type, prev.Config, in.Config) {
+		condition = " AND " + targetHasNoRemoteRuns
+		updateError = newError(KindConflict, "in_use", "backup runs use this destination. Create a new target to change where backups are stored")
+	}
 	res, err := b.db.Exec(`UPDATE backup_targets SET name = ?, type = ?, config = ?, secret = ?, updated_at = ?
-		WHERE id = ? AND (type = ? OR (`+targetUnused+`))`,
-		strings.TrimSpace(in.Name), in.Type, cfg, secret, b.now().Unix(), id, in.Type)
+		WHERE id = ?`+condition, strings.TrimSpace(in.Name), in.Type, cfg, secret, b.now().Unix(), id)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +279,7 @@ func (b *Backups) UpdateTarget(id int64, in TargetInput) (*BackupTarget, error) 
 		return nil, err
 	}
 	if n == 0 {
-		return nil, fieldErr("type", "cannot be changed while jobs or remote copies use this target")
+		return nil, updateError
 	}
 	return b.target(id)
 }

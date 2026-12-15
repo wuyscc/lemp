@@ -37,6 +37,8 @@ var panelBackupErrorLabels = map[string]string{
 	"interrupted":        "Interrupted by a panel restart",
 	"no_key":             "Encryption key unavailable",
 	"helper_unavailable": "The privileged helper is unavailable",
+	"upload_not_started": "The remote upload did not start",
+	"upload_unconfirmed": "The remote upload could not be confirmed",
 }
 
 func systemRules(c fiber.Ctx) error {

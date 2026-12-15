@@ -75,7 +75,9 @@ const ERROR_TEXT: Record<string, string> = {
 	connect_failed: 'Connection failed',
 	status_5xx: 'Server error (5xx)',
 	too_many_redirects: 'Too many redirects',
-	bad_request: 'Bad request'
+	bad_request: 'Bad request',
+	blocked: 'Blocked by another firewall',
+	feed_failed: 'Signature update failed'
 };
 const TEST_ERROR_TEXT: Record<string, string> = {
 	connect_failed: 'Could not connect to the server.',

@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"slices"
-	"strings"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -46,13 +45,7 @@ func (s *services) status(ctx context.Context, unit string) string {
 		log.Printf("services: status %s: %v", unit, err)
 		return "unknown"
 	}
-	switch strings.TrimSpace(res.State) {
-	case "active", "reloading", "activating":
-		return "active"
-	case "failed":
-		return "failed"
-	}
-	return "inactive"
+	return rpc.NormalizeServiceState(res.State)
 }
 
 func (s *services) list(c fiber.Ctx) error {

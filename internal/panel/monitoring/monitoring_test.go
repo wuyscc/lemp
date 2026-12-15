@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"meow/internal/core/hostsecurity"
 	"meow/internal/core/secrets"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
@@ -94,7 +95,10 @@ func (h *hook) events() (out []string) {
 type scriptedMonHelper struct {
 	fail  map[string]error
 	svc   map[string]string
+	phps  []rpc.PHPVersionInfo
 	certs []rpc.CertInfo
+	nft   hostsecurity.NFTStatus
+	clam  hostsecurity.ClamAVStatus
 }
 
 func decodeOut(res, out any) error {
@@ -121,6 +125,12 @@ func (h *scriptedMonHelper) Call(_ context.Context, action string, args any, out
 		return decodeOut(rpc.SvcControlResult{State: st}, out)
 	case rpc.ActionCertList:
 		return decodeOut(rpc.CertListResult{Certs: h.certs}, out)
+	case rpc.ActionPHPList:
+		return decodeOut(rpc.PHPListResult{Versions: h.phps}, out)
+	case rpc.ActionSecurityNFT:
+		return decodeOut(h.nft, out)
+	case rpc.ActionClamAV:
+		return decodeOut(h.clam, out)
 	}
 	return nil
 }
@@ -867,5 +877,114 @@ func TestEmailRefusesUnverifiedTLSAndMissingStartTLS(t *testing.T) {
 	res, err = e.ntf.TestChannel(context.Background(), ch.ID)
 	if err != nil || res.OK || res.Error != "tls_failed" {
 		t.Errorf("no STARTTLS: %+v %v", res, err)
+	}
+}
+
+func TestMonitorsNFTablesAndClamAVWhenEnabled(t *testing.T) {
+	e := newMonTestEnv(t, false)
+	checkByKey := func(key string) (CheckState, bool) {
+		st, err := e.mon.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range st.Checks {
+			if c.Key == key {
+				return c, true
+			}
+		}
+		return CheckState{}, false
+	}
+
+	// Disabled / unmanaged: neither check appears.
+	e.mon.RunOnce(context.Background())
+	if _, ok := checkByKey("service:nftables"); ok {
+		t.Fatal("unexpected nftables check when unmanaged")
+	}
+	if _, ok := checkByKey("service:clamav"); ok {
+		t.Fatal("unexpected clamav check when not installed")
+	}
+
+	// Enabled & healthy: both appear as ok.
+	e.h.nft = hostsecurity.NFTStatus{Installed: true, Managed: true, Blocked: false}
+	e.h.clam = hostsecurity.ClamAVStatus{
+		Installed: true,
+		Feeds:     []hostsecurity.ClamAVFeed{{ID: "talos", Enabled: true, Status: "ok"}},
+		Jobs:      []hostsecurity.ClamAVJob{{Kind: "scan", State: "completed"}},
+	}
+	e.mon.RunOnce(context.Background())
+	if c, ok := checkByKey("service:nftables"); !ok || c.Status != "ok" {
+		t.Fatalf("nftables check = %+v (ok=%v), want ok", c, ok)
+	}
+	if c, ok := checkByKey("service:clamav"); !ok || c.Status != "ok" {
+		t.Fatalf("clamav check = %+v (ok=%v), want ok", c, ok)
+	}
+
+	// Failing states: blocked firewall and failed ClamAV feed (2 consecutive failures = failing).
+	e.h.nft.Blocked = true
+	e.h.clam.Feeds = []hostsecurity.ClamAVFeed{{ID: "interserver", Enabled: true, Status: "failed"}}
+	e.mon.RunOnce(context.Background())
+	e.mon.RunOnce(context.Background())
+	if c, ok := checkByKey("service:nftables"); !ok || c.Status != "failing" || c.Error != "blocked" {
+		t.Fatalf("blocked nftables check = %+v (ok=%v), want failing/blocked", c, ok)
+	}
+	if c, ok := checkByKey("service:clamav"); !ok || c.Status != "failing" || c.Error != "feed_failed" {
+		t.Fatalf("failed clamav check = %+v (ok=%v), want failing/feed_failed", c, ok)
+	}
+
+	// Uninstalled / unmanaged again: checks are pruned from state.
+	e.h.nft = hostsecurity.NFTStatus{}
+	e.h.clam = hostsecurity.ClamAVStatus{}
+	e.mon.RunOnce(context.Background())
+	if _, ok := checkByKey("service:nftables"); ok {
+		t.Fatal("expected nftables check to be pruned when unmanaged")
+	}
+	if _, ok := checkByKey("service:clamav"); ok {
+		t.Fatal("expected clamav check to be pruned when uninstalled")
+	}
+}
+
+func TestMonitorsPHPServiceCatalogueLifecycle(t *testing.T) {
+	e := newMonTestEnv(t, false)
+	checkByKey := func(key string) (CheckState, bool) {
+		st, err := e.mon.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range st.Checks {
+			if c.Key == key {
+				return c, true
+			}
+		}
+		return CheckState{}, false
+	}
+
+	// Initial pass with PHP 8.3 installed.
+	e.h.phps = []rpc.PHPVersionInfo{{Version: "8.3", FPMService: "php8.3-fpm"}}
+	e.pass(t)
+	if c, ok := checkByKey("service:php8.3-fpm"); !ok || c.Status != "ok" {
+		t.Fatalf("php8.3-fpm check = %+v (ok=%v), want ok", c, ok)
+	}
+	if _, ok := checkByKey("service:php8.4-fpm"); ok {
+		t.Fatal("unexpected php8.4-fpm check before install")
+	}
+
+	// Install PHP 8.4 between passes: its check appears immediately.
+	e.h.phps = []rpc.PHPVersionInfo{
+		{Version: "8.3", FPMService: "php8.3-fpm"},
+		{Version: "8.4", FPMService: "php8.4-fpm"},
+	}
+	e.pass(t)
+	if c, ok := checkByKey("service:php8.4-fpm"); !ok || c.Status != "ok" {
+		t.Fatalf("php8.4-fpm check = %+v (ok=%v), want ok", c, ok)
+	}
+
+	// Remove PHP 8.3 between passes: its stale check is pruned while 8.4 stays.
+	e.h.phps = []rpc.PHPVersionInfo{{Version: "8.4", FPMService: "php8.4-fpm"}}
+	e.pass(t)
+	if _, ok := checkByKey("service:php8.3-fpm"); ok {
+		t.Fatal("expected php8.3-fpm check to be pruned after removal")
+	}
+	if c, ok := checkByKey("service:php8.4-fpm"); !ok || c.Status != "ok" {
+		t.Fatalf("php8.4-fpm check = %+v (ok=%v), want ok", c, ok)
 	}
 }

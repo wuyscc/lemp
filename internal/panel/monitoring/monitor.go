@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"meow/internal/core/hostsecurity"
 	"meow/internal/core/isolation"
 	coresite "meow/internal/core/stack/site"
 	"meow/internal/core/state"
@@ -91,7 +92,11 @@ type result struct {
 // HelperClient queries certificate and service state from the privileged helper.
 type HelperClient interface {
 	CertList(ctx context.Context) (rpc.CertListResult, error)
+	PHPList(ctx context.Context) (rpc.PHPListResult, error)
+	PHPListScoped(ctx context.Context, args rpc.PHPListArgs) (rpc.PHPListResult, error)
 	SvcControl(ctx context.Context, args rpc.SvcControlArgs) (rpc.SvcControlResult, error)
+	SecurityNFT(ctx context.Context) (hostsecurity.NFTStatus, error)
+	ClamAV(ctx context.Context) (hostsecurity.ClamAVStatus, error)
 }
 
 // DiskFunc returns total and free bytes for the monitored filesystem.
@@ -231,25 +236,32 @@ func (m *Monitor) RunOnce(ctx context.Context) {
 	m.apply(ctx, s, results, scopes)
 }
 
-type serviceEntry struct {
-	unit, name string
-}
-
-func serviceCatalogue(e *state.Env) []serviceEntry {
-	out := []serviceEntry{{unit: "nginx", name: "nginx"}}
-	for _, p := range e.PHP {
-		if p.FPMService != "" {
-			out = append(out, serviceEntry{unit: p.FPMService, name: "PHP " + p.Ver + " FPM"})
+// managedServices resolves the managed service catalogue from live helper PHP
+// inventory, falling back to env.json when the helper is unreachable or errors.
+func (m *Monitor) managedServices(ctx context.Context, unreachable bool) ([]rpc.UnitInfo, bool) {
+	if !unreachable && m.h != nil {
+		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		res, err := m.h.PHPListScoped(pctx, rpc.PHPListArgs{InventoryOnly: true})
+		cancel()
+		var he *rpc.Error
+		// An older helper can still answer the full query during a rolling update.
+		if errors.As(err, &he) && he.Code == rpc.CodeInvalidArgs {
+			pctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+			res, err = m.h.PHPList(pctx)
+			cancel()
+		}
+		switch {
+		case err != nil && isTransport(err):
+			unreachable = true
+		case err == nil && (res.Versions != nil || res.Available != nil):
+			var db state.DB
+			if m.env != nil {
+				db = m.env.DB
+			}
+			return rpc.Services(res.Versions, db), unreachable
 		}
 	}
-	if e.DB.Service != "" {
-		name := e.DB.Engine
-		if name == "" {
-			name = e.DB.Service
-		}
-		out = append(out, serviceEntry{unit: e.DB.Service, name: name})
-	}
-	return out
+	return rpc.ServicesFromEnv(m.env), unreachable
 }
 
 // collect runs the checks. scopes lists the kinds whose result set is complete,
@@ -283,15 +295,16 @@ func (m *Monitor) collect(ctx context.Context, s Settings) ([]result, []string) 
 		unreachable = true
 	}
 
-	for _, v := range serviceCatalogue(m.env) {
-		r := result{key: kindService + ":" + v.unit, kind: kindService, name: v.name}
+	services, unreachable := m.managedServices(ctx, unreachable)
+	for _, v := range services {
+		r := result{key: kindService + ":" + v.Unit, kind: kindService, name: v.Name}
 		if unreachable {
 			r.unknown = true
 			out = append(out, r)
 			continue
 		}
 		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		res, err := m.h.SvcControl(sctx, rpc.SvcControlArgs{Unit: v.unit, Op: "status"})
+		res, err := m.h.SvcControl(sctx, rpc.SvcControlArgs{Unit: v.Unit, Op: "status"})
 		cancel()
 		switch {
 		case err != nil && isTransport(err):
@@ -299,8 +312,8 @@ func (m *Monitor) collect(ctx context.Context, s Settings) ([]result, []string) 
 		case err != nil:
 			r.unknown = true
 		default:
-			switch strings.TrimSpace(res.State) {
-			case "active", "reloading", "activating":
+			switch rpc.NormalizeServiceState(res.State) {
+			case "active":
 				r.ok = true
 			case "failed":
 				r.err = "failed"
@@ -309,6 +322,47 @@ func (m *Monitor) collect(ctx context.Context, s Settings) ([]result, []string) 
 			}
 		}
 		out = append(out, r)
+	}
+	if !unreachable {
+		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		nft, err := m.h.SecurityNFT(sctx)
+		cancel()
+		switch {
+		case err != nil && isTransport(err):
+			unreachable = true
+		case err == nil && nft.Managed:
+			r := result{key: kindService + ":nftables", kind: kindService, name: "nftables", ok: !nft.Blocked}
+			if nft.Blocked {
+				r.err = "blocked"
+			}
+			out = append(out, r)
+		}
+	}
+	if !unreachable {
+		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		clam, err := m.h.ClamAV(sctx)
+		cancel()
+		switch {
+		case err != nil && isTransport(err):
+			unreachable = true
+		case err == nil && clam.Installed:
+			r := result{key: kindService + ":clamav", kind: kindService, name: "ClamAV", ok: true}
+			for _, feed := range clam.Feeds {
+				if feed.Enabled && feed.Status == "failed" {
+					r.ok, r.err = false, "feed_failed"
+					break
+				}
+			}
+			if r.ok {
+				for _, job := range clam.Jobs {
+					if job.State == "failed" || job.State == "interrupted" {
+						r.ok, r.err = false, "failed"
+						break
+					}
+				}
+			}
+			out = append(out, r)
+		}
 	}
 	scopes = append(scopes, kindService)
 	h := result{key: kindHelper, kind: kindHelper, name: "Helper", ok: !unreachable}

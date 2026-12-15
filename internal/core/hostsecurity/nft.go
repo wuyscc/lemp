@@ -46,7 +46,7 @@ func (m Manager) nftRules(ctx context.Context) (nftRules, error) {
 	for _, obj := range rules.Nftables {
 		if t := obj.Table; t != nil && t.Family == "inet" && t.Name == "meow_host" {
 			if t.Comment != "Managed by meow security" && !m.hasNftOwnershipComment(ctx, t.Comment) {
-				return nftRules{}, errors.New("inet meow_host is managed outside Meow")
+				return nftRules{}, conflictError("inet meow_host is managed outside Meow")
 			}
 			res.own = true
 		}
@@ -106,7 +106,7 @@ func nftExtra(body string) ([]int, error) {
 	}
 	_, after, ok := strings.Cut(body, "# Extra TCP ports: ")
 	if !ok {
-		return nil, errors.New("missing managed port list")
+		return nil, conflictError("missing managed port list")
 	}
 	line, _, _ := strings.Cut(after, "\n")
 	var result []int
@@ -117,7 +117,7 @@ func nftExtra(body string) ([]int, error) {
 		}
 		p, err := strconv.Atoi(token)
 		if err != nil || p < 1 || p > 65535 {
-			return nil, errors.New("invalid managed port list")
+			return nil, conflictError("invalid managed port list")
 		}
 		result = append(result, p)
 	}
@@ -205,7 +205,7 @@ func (m Manager) LoadNft(ctx context.Context) error {
 		return err
 	}
 	if rules.input || m.otherFirewall(ctx) {
-		return errors.New("another firewall manages input traffic")
+		return conflictError("another firewall manages input traffic")
 	}
 	return m.loadNft(ctx, body)
 }
@@ -222,14 +222,14 @@ func (m Manager) StageNFTWithPackages(ctx context.Context, ports []int, prepare 
 
 func (m Manager) stageNFT(ctx context.Context, ports []int, prepare func(context.Context) (string, error)) (*Pending, error) {
 	if len(ports) > 32 {
-		return nil, errors.New("at most 32 extra TCP ports are supported")
+		return nil, validationFieldError("ports", "at most 32 extra TCP ports are supported")
 	}
 	ports = slices.Clone(ports)
 	slices.Sort(ports)
 	ports = slices.Compact(ports)
 	for _, port := range ports {
 		if port < 1 || port > 65535 {
-			return nil, errors.New("TCP ports must be between 1 and 65535")
+			return nil, validationFieldError("ports", "TCP ports must be between 1 and 65535")
 		}
 	}
 	var backend string
@@ -276,18 +276,18 @@ func (m Manager) nftTrialSSH(ctx context.Context, requireNFT bool) (SSHStatus, e
 	if pending, err := m.Pending(); err != nil {
 		return SSHStatus{}, err
 	} else if pending != nil {
-		return SSHStatus{}, fmt.Errorf("finish the pending %s change first", pending.Kind)
+		return SSHStatus{}, conflictError(fmt.Sprintf("finish the pending %s change first", pending.Kind))
 	}
 	status, err := m.NFT(ctx)
 	if err != nil {
 		return SSHStatus{}, err
 	}
 	if status.Blocked || (!status.Installed && (requireNFT || m.otherFirewall(ctx))) {
-		return SSHStatus{}, errors.New("nftables must be installed and available as the only host firewall")
+		return SSHStatus{}, conflictError("nftables must be installed and available as the only host firewall")
 	}
 	ssh, err := m.SSH(ctx)
 	if err != nil || ssh.Service == "" || len(ssh.Ports) == 0 {
-		return SSHStatus{}, errors.New("could not identify active SSH ports")
+		return SSHStatus{}, conflictError("could not identify active SSH ports")
 	}
 	if err := m.verifySSHPorts(ctx, ssh.Ports, ssh.Service); err != nil {
 		return SSHStatus{}, err
@@ -301,7 +301,7 @@ func (m Manager) commitNFT(ctx context.Context, st *staged) error {
 		return err
 	}
 	if rules.input || m.otherFirewall(ctx) {
-		return errors.New("another firewall started managing input traffic during the trial")
+		return conflictError("another firewall started managing input traffic during the trial")
 	}
 	if err := m.snapshotFail2ban(ctx, st); err != nil {
 		return err
@@ -345,18 +345,26 @@ const (
 	extendedProbeMarker = "# Additional probe signatures enabled\n"
 )
 
-var ErrExtendedProbeFilterMissing = errors.New("install the additional probe filter with sudo meow security harden")
+var (
+	ErrExtendedProbeFilterMissing = errors.New("install the additional probe filter with sudo meow security harden")
+	ErrInvalidProbePolicy         = errors.New("invalid probe mode or proxy list")
+	ErrTrustedProxiesRequired     = errors.New("enter the addresses or CIDRs of the trusted proxies")
+	ErrInvalidTrustedProxy        = errors.New("trusted proxies must be IP addresses or non-default CIDRs")
+)
 
 type Probes struct {
-	Mode     string   `json:"mode"`
-	Trusted  []string `json:"trusted_proxies"`
-	Extended *bool    `json:"extended_signatures,omitempty"`
+	Mode              string   `json:"mode"`
+	Trusted           []string `json:"trusted_proxies"`
+	Extended          *bool    `json:"extended_signatures,omitempty"`
+	ExtendedAvailable *bool    `json:"extended_available,omitempty"`
 }
 
 func (m Manager) Probes() (Probes, error) {
 	body, err := m.owned(probeFile)
 	extended := strings.Contains(body, extendedProbeMarker)
-	out := Probes{Mode: "direct", Trusted: []string{}, Extended: &extended}
+	_, statErr := os.Stat(m.path(ExtendedProbeFilter))
+	avail := statErr == nil
+	out := Probes{Mode: "direct", Trusted: []string{}, Extended: &extended, ExtendedAvailable: &avail}
 	for line := range strings.SplitSeq(body, "\n") {
 		if prefixes, ok := strings.CutPrefix(line, "# Trusted proxies: "); ok {
 			out.Mode = "proxy"
@@ -368,10 +376,10 @@ func (m Manager) Probes() (Probes, error) {
 
 func (m Manager) SetProbes(ctx context.Context, cfg Probes) error {
 	if len(cfg.Trusted) > 128 || (cfg.Mode != "direct" && cfg.Mode != "proxy") || (cfg.Mode == "direct" && len(cfg.Trusted) > 0) {
-		return errors.New("invalid probe mode or proxy list")
+		return validationSentinelError("mode", ErrInvalidProbePolicy)
 	}
 	if cfg.Mode == "proxy" && len(cfg.Trusted) == 0 {
-		return errors.New("enter the addresses or CIDRs of the trusted proxies")
+		return validationSentinelError("trusted_proxies", ErrTrustedProxiesRequired)
 	}
 	for i, value := range cfg.Trusted {
 		if addr, err := netip.ParseAddr(value); err == nil && addr.Zone() == "" {
@@ -379,7 +387,7 @@ func (m Manager) SetProbes(ctx context.Context, cfg Probes) error {
 		} else if cidr, err := netip.ParsePrefix(value); err == nil && cidr.Bits() != 0 {
 			cfg.Trusted[i] = cidr.Masked().String()
 		} else {
-			return errors.New("trusted proxies must be IP addresses or non-default CIDRs")
+			return validationSentinelError("trusted_proxies", ErrInvalidTrustedProxy)
 		}
 	}
 	ctx, unlock, err := m.lock(ctx)
@@ -397,7 +405,7 @@ func (m Manager) SetProbes(ctx context.Context, cfg Probes) error {
 	}
 	if extended && cfg.Mode == "direct" {
 		if _, err := os.Stat(m.path(ExtendedProbeFilter)); errors.Is(err, os.ErrNotExist) {
-			return ErrExtendedProbeFilterMissing
+			return validationSentinelError("extended_signatures", ErrExtendedProbeFilterMissing)
 		} else if err != nil {
 			return err
 		}

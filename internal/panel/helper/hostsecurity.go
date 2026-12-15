@@ -21,14 +21,22 @@ func (s *Server) hostSecurity() hostsecurity.Manager {
 }
 
 func securityChangeResult[T any](result T, err error) (T, error) {
-	if err != nil {
-		code := rpc.CodeExecFailed
-		if errors.Is(err, hostlock.ErrBusy) {
-			code = rpc.CodeBusy
-		}
-		return result, errf(code, err.Error())
+	if err == nil {
+		return result, nil
 	}
-	return result, nil
+	var he *hostsecurity.Error
+	if errors.As(err, &he) {
+		switch he.Kind {
+		case hostsecurity.KindValidation:
+			return result, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: he.Field, Message: he.Error()}
+		case hostsecurity.KindConflict:
+			return result, errf(rpc.CodeConflict, he.Error())
+		}
+	}
+	if errors.Is(err, hostlock.ErrBusy) {
+		return result, errf(rpc.CodeBusy, err.Error())
+	}
+	return result, errf(rpc.CodeExecFailed, err.Error())
 }
 
 func (s *Server) securitySSH(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -91,11 +99,8 @@ func (s *Server) securityProbesSet(ctx context.Context, raw json.RawMessage) (an
 		return nil, err
 	}
 	host := s.hostSecurity()
-	if err := host.SetProbes(ctx, args); err != nil {
-		if errors.Is(err, hostsecurity.ErrExtendedProbeFilterMissing) {
-			return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "extended_signatures", Message: err.Error()}
-		}
-		return securityChangeResult(struct{}{}, err)
+	if _, err := securityChangeResult(struct{}{}, host.SetProbes(ctx, args)); err != nil {
+		return nil, err
 	}
 	return host.Probes()
 }

@@ -116,8 +116,11 @@ func (m Manager) ClamAV(ctx context.Context) (ClamAVStatus, error) {
 }
 
 func (m Manager) ConfigureClamAV(ctx context.Context, cfg ClamAVConfig) error {
-	if cfg.Hour < 0 || cfg.Hour > 23 || cfg.Minute < 0 || cfg.Minute > 59 {
-		return errors.New("scan time must be a valid hour and minute")
+	if cfg.Hour < 0 || cfg.Hour > 23 {
+		return validationFieldError("hour", "scan time must be a valid hour and minute")
+	}
+	if cfg.Minute < 0 || cfg.Minute > 59 {
+		return validationFieldError("minute", "scan time must be a valid hour and minute")
 	}
 	bin, err := m.clamBinary()
 	if err != nil {
@@ -195,7 +198,7 @@ func (m Manager) clamBinary() (string, error) {
 	case "/usr/bin/meow", "/usr/local/bin/meow":
 		return bin, nil
 	default:
-		return "", errors.New("ClamAV jobs require Meow at its system install path")
+		return "", conflictError("ClamAV jobs require Meow at its system install path")
 	}
 }
 
@@ -208,7 +211,7 @@ func (m Manager) clamSite(domain string) (isolation.Entry, error) {
 		return entry, err
 	}
 	if !found || entry.State != isolation.StateActive {
-		return entry, errors.New("only active managed sites can be scanned")
+		return entry, validationFieldError("domain", "only active managed sites can be scanned")
 	}
 	return entry, nil
 }

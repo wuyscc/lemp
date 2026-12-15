@@ -11445,6 +11445,11 @@
      "extended_signatures": {
       "type": "boolean",
       "description": "Enable additional configuration-file probe signatures for direct connections"
+     },
+     "extended_available": {
+      "type": "boolean",
+      "readOnly": true,
+      "description": "Whether the additional configuration-file probe filter is installed on the host"
      }
     },
     "required": [

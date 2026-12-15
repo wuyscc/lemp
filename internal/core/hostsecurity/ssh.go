@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"meow/internal/core/sys"
 )
 
 type SSHSettings struct {
@@ -74,6 +76,37 @@ func (m Manager) sshConfig(ctx context.Context) (SSHStatus, error) {
 	return parseSSH(out), err
 }
 
+// DetectSSHPort detects the configured SSH port via `sshd -T` or
+// /etc/ssh/sshd_config under m.Root, defaulting to 22.
+func (m Manager) DetectSSHPort(ctx context.Context) int {
+	if m.Runner != nil {
+		if st, err := m.sshConfig(ctx); err == nil {
+			for _, p := range st.Ports {
+				if p >= 1 && p <= 65535 {
+					return p
+				}
+			}
+		}
+	}
+	if data, err := os.ReadFile(m.path("/etc/ssh/sshd_config")); err == nil {
+		for line := range strings.SplitSeq(string(data), "\n") {
+			fields := strings.Fields(strings.SplitN(line, "#", 2)[0])
+			if len(fields) >= 2 && strings.EqualFold(fields[0], "port") {
+				if p, err := strconv.Atoi(fields[1]); err == nil && p >= 1 && p <= 65535 {
+					return p
+				}
+			}
+		}
+	}
+	return 22
+}
+
+// DetectSSHPort detects the configured SSH port via `sshd -T` or
+// /etc/ssh/sshd_config, defaulting to 22.
+func DetectSSHPort(ctx context.Context, runner sys.Runner) int {
+	return (Manager{Runner: runner}).DetectSSHPort(ctx)
+}
+
 func (m Manager) SSH(ctx context.Context) (SSHStatus, error) {
 	st, err := m.sshConfig(ctx)
 	if err != nil {
@@ -122,10 +155,10 @@ func (m Manager) simpleSSHConfig(changePort bool) error {
 			}
 			switch strings.ToLower(f[0]) {
 			case "match":
-				return errors.New("host-specific SSH Match blocks require manual management")
+				return conflictError("host-specific SSH Match blocks require manual management")
 			case "authenticationmethods":
 				if len(f) != 2 || f[1] != "any" {
-					return errors.New("custom SSH authentication flows require manual management")
+					return conflictError("custom SSH authentication flows require manual management")
 				}
 			case "include":
 				if !cryptoIncluded && m.Family == "rhel" && len(f) == 2 && f[1] == "/etc/crypto-policies/back-ends/opensshserver.config" {
@@ -134,18 +167,18 @@ func (m Manager) simpleSSHConfig(changePort bool) error {
 					continue
 				}
 				if i != 0 || len(f) != 2 || (f[1] != "/etc/ssh/sshd_config.d/*.conf" && f[1] != "sshd_config.d/*.conf") {
-					return errors.New("custom SSH includes require manual management")
+					return conflictError("custom SSH includes require manual management")
 				}
 				includeFound = true
 			case "port", "listenaddress":
 				if changePort {
-					return errors.New("move custom Port or ListenAddress directives out of the SSH configuration before changing ports in Meow")
+					return conflictError("move custom Port or ListenAddress directives out of the SSH configuration before changing ports in Meow")
 				}
 			}
 		}
 	}
 	if !includeFound {
-		return errors.New("the SSH configuration does not include sshd_config.d drop-ins")
+		return conflictError("the SSH configuration does not include sshd_config.d drop-ins")
 	}
 	return nil
 }
@@ -305,9 +338,17 @@ func (m Manager) inspectRetiredSSHPorts(ctx context.Context, retired []int) erro
 }
 
 func (m Manager) StageSSH(ctx context.Context, u SSHSettings) (*Pending, error) {
-	if u.Port < 1 || u.Port > 65535 || u.MaxTries < 1 || u.MaxTries > 20 || u.Grace < 5 || u.Grace > 600 ||
-		!slices.Contains([]string{"no", "prohibit-password", "yes", "forced-commands-only"}, u.RootLogin) {
-		return nil, errors.New("invalid SSH settings")
+	if u.Port < 1 || u.Port > 65535 {
+		return nil, validationFieldError("port", "SSH port must be between 1 and 65535")
+	}
+	if u.MaxTries < 1 || u.MaxTries > 20 {
+		return nil, validationFieldError("max_tries", "max auth tries must be between 1 and 20")
+	}
+	if u.Grace < 5 || u.Grace > 600 {
+		return nil, validationFieldError("grace", "login grace time must be between 5 and 600 seconds")
+	}
+	if !slices.Contains([]string{"no", "prohibit-password", "yes", "forced-commands-only"}, u.RootLogin) {
+		return nil, validationFieldError("root_login", "invalid root login policy")
 	}
 	ctx, unlock, err := m.lock(ctx)
 	if err != nil {
@@ -316,16 +357,16 @@ func (m Manager) StageSSH(ctx context.Context, u SSHSettings) (*Pending, error) 
 	defer unlock()
 	current, err := m.SSH(ctx)
 	if err != nil || !current.Editable {
-		return nil, errors.Join(err, errors.New("the SSH service requires manual management"))
+		return nil, errors.Join(err, conflictError("the SSH service requires manual management"))
 	}
 	if u.RootLogin != "no" && u.RootLogin != "prohibit-password" && u.RootLogin != current.RootLogin {
-		return nil, errors.New("choose disabled or keys only for remote root login")
+		return nil, validationFieldError("root_login", "choose disabled or keys only for remote root login")
 	}
 	if !u.Password && !u.Interactive && !current.PublicKey {
-		return nil, errors.New("no enabled authentication method would remain")
+		return nil, validationError("no enabled authentication method would remain")
 	}
 	if u == current.SSHSettings {
-		return nil, errors.New("no SSH settings changed")
+		return nil, validationError("no SSH settings changed")
 	}
 	portChange := u.Port != current.Port
 	if err := m.simpleSSHConfig(portChange); err != nil {
@@ -338,7 +379,7 @@ func (m Manager) StageSSH(ctx context.Context, u SSHSettings) (*Pending, error) 
 			return nil, err
 		}
 		if strings.TrimSpace(bound) != "" {
-			return nil, fmt.Errorf("TCP port %d already has a listener", u.Port)
+			return nil, conflictError(fmt.Sprintf("TCP port %d already has a listener", u.Port))
 		}
 		ports = []int{current.Port, u.Port}
 	}
@@ -370,7 +411,7 @@ func (m Manager) StageSSH(ctx context.Context, u SSHSettings) (*Pending, error) 
 		}
 		if st.Socket {
 			if st.Unit != "ssh.socket" || m.customSocket(ctx, st.Unit) {
-				return nil, errors.New("this SSH socket layout requires manual port management")
+				return nil, conflictError("this SSH socket layout requires manual port management")
 			}
 			stage[sshSocketFile], st.Final[sshSocketFile] = socketConfig(ports), socketConfig([]int{u.Port})
 		}
@@ -478,7 +519,7 @@ func (m Manager) sshLabelNeeded(ctx context.Context, port int) (int, error) {
 				return 0, nil
 			}
 			if !interval || (f[0] != "unreserved_port_t" && f[0] != "reserved_port_t" && f[0] != "ephemeral_port_t") {
-				return 0, fmt.Errorf("TCP port %d has a pre-existing SELinux assignment", port)
+				return 0, conflictError(fmt.Sprintf("TCP port %d has a pre-existing SELinux assignment", port))
 			}
 		}
 	}

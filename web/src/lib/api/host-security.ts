@@ -41,7 +41,12 @@ export type NFTStatus = {
 	last_change: SecurityChangeOutcome | null;
 };
 
-export type ProbePolicy = { mode: 'direct' | 'proxy'; trusted_proxies: string[]; extended_signatures?: boolean };
+export type ProbePolicy = {
+	mode: 'direct' | 'proxy';
+	trusted_proxies: string[];
+	extended_signatures?: boolean;
+	extended_available?: boolean;
+};
 
 export type ClamAVConfig = {
 	daily: boolean;

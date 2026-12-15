@@ -61,6 +61,7 @@ func TestHardenSecurityDebian(t *testing.T) {
 	fake := sys.NewFake()
 	fake.On("sshd -T", sys.Result{Stdout: []byte("port 2222\n")}, nil)
 	fake.On(`dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n ufw`, sys.Result{Stdout: []byte("ii  ufw\n")}, nil)
+	fake.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=inactive\nUnitFileState=disabled\n")}, nil)
 
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out, DebugDir: "/nonexistent-meow-test", Runner: fake})
@@ -125,8 +126,8 @@ func TestHardenSecurityDebian(t *testing.T) {
 		"ufw --force enable",
 		"apt-get -o DPkg::Lock::Timeout=300 install -y -qq fail2ban",
 		"fail2ban-client -t",
-		"systemctl enable --now fail2ban",
-		"systemctl restart fail2ban",
+		"systemctl restart fail2ban.service",
+		"systemctl enable fail2ban.service",
 	} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("commands missing %q:\n%s", want, lines)
@@ -139,6 +140,7 @@ func TestHardenSecurityRHELAndExistingFail2ban(t *testing.T) {
 	fake := sys.NewFake()
 	fake.On("sshd -T", sys.Result{Stdout: []byte("port 22\n")}, nil)
 	fake.On("rpm -qa firewalld", sys.Result{Stdout: []byte("firewalld-1.3.4\n")}, nil)
+	fake.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=active\nUnitFileState=enabled\n")}, nil)
 
 	var out bytes.Buffer
 	u := ui.New(ui.Options{Out: &out, Err: &out, DebugDir: "/nonexistent-meow-test", Runner: fake})
@@ -185,11 +187,12 @@ func TestHardenSecurityRollbackOnTestFailure(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(confPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(confPath, []byte("# previous\n"), 0o644); err != nil {
+	if err := os.WriteFile(confPath, []byte("# Managed by meow\n# previous\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	fake := sys.NewFake()
+	fake.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=active\nUnitFileState=enabled\n")}, nil)
 	fake.On("fail2ban-client -t", sys.Result{Stderr: []byte("bad config")}, errors.New("exit 1"))
 
 	var out bytes.Buffer
@@ -212,7 +215,7 @@ func TestHardenSecurityRollbackOnTestFailure(t *testing.T) {
 	stk.Distro = d
 
 	err = stk.HardenSecurity(context.Background(), false)
-	if err == nil || !strings.Contains(err.Error(), "fail2ban-client -t failed") {
+	if err == nil || !strings.Contains(err.Error(), "fail2ban-client") {
 		t.Fatalf("expected fail2ban-client -t error, got %v", err)
 	}
 
@@ -220,7 +223,7 @@ func TestHardenSecurityRollbackOnTestFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != "# previous\n" {
+	if string(got) != "# Managed by meow\n# previous\n" {
 		t.Fatalf("rollback failed, got %q", string(got))
 	}
 }
@@ -230,6 +233,7 @@ func TestHardenSecurityRollbackRemovesNewFileOnTestFailure(t *testing.T) {
 	confPath := sys.NewRoot(root).Path(hostsecurity.Fail2banJailFile)
 
 	fake := sys.NewFake()
+	fake.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=inactive\nUnitFileState=disabled\n")}, nil)
 	fake.On("fail2ban-client -t", sys.Result{Stderr: []byte("bad config")}, errors.New("exit 1"))
 
 	var out bytes.Buffer
@@ -252,7 +256,7 @@ func TestHardenSecurityRollbackRemovesNewFileOnTestFailure(t *testing.T) {
 	stk.Distro = d
 
 	err = stk.HardenSecurity(context.Background(), false)
-	if err == nil || !strings.Contains(err.Error(), "fail2ban-client -t failed") {
+	if err == nil || !strings.Contains(err.Error(), "fail2ban-client") {
 		t.Fatalf("expected fail2ban-client -t error, got %v", err)
 	}
 	if _, err := os.Stat(confPath); !os.IsNotExist(err) {
@@ -495,6 +499,7 @@ func TestHardenSecurityRestrictsUnsetMySQLToLocal(t *testing.T) {
 	f := sys.NewFake()
 	f.On("sshd -T", sys.Result{Stdout: []byte("port 22\n")}, nil)
 	f.On(`dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n ufw`, sys.Result{Stdout: []byte("ii  ufw\n")}, nil)
+	f.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=inactive\nUnitFileState=disabled\n")}, nil)
 	f.On("mysql --batch --skip-column-names --default-character-set=utf8mb4", sys.Result{Stdout: []byte("127.0.0.1\t3306\t0\n")}, nil)
 	fake := mysqlNetFake{Fake: f}
 

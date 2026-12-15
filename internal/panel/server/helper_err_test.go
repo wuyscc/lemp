@@ -192,6 +192,21 @@ var helperErrRows = []helperErrRow{
 	// Timezone.
 	{"timezone", he(rpc.CodeInvalidArgs), 422, "validation_failed", "validation failed", []api.FieldError{{Field: "zone", Message: "is not a timezone this server knows"}}},
 	{"timezone", he(rpc.CodeExecFailed), 502, "helper_failed", applyFail, nil},
+
+	// Host security.
+	{"host_security", he(rpc.CodeExecFailed), 409, "security_change_failed", "the host could not apply the security change; check the Meow helper log for details", nil},
+	{"host_security", he(rpc.CodeConflict), 409, "security_conflict", "helper said", nil},
+	{"host_security", heField(rpc.CodeInvalidArgs, "extended_signatures"), 422, rpc.CodeInvalidArgs, "helper said", []api.FieldError{{Field: "extended_signatures", Message: "helper said"}}},
+	{"host_security", he(rpc.CodeInvalidArgs), 422, "helper_rejected", rejected, nil},
+	{"host_security", heMsg(rpc.CodeBusy, ""), 409, "busy", "another change is still running; try again shortly", nil},
+
+	// ClamAV report.
+	{"clamav_report", he(rpc.CodeNotFound), 404, "not_found", "no such ClamAV report", nil},
+	{"clamav_report", he(rpc.CodeExecFailed), 502, "helper_failed", applyFail, nil},
+
+	// Self-update status.
+	{"self_update_status", he(rpc.CodeNotFound), 404, "not_found", "release attempt not found", nil},
+	{"self_update_status", he(rpc.CodeExecFailed), 502, "helper_failed", applyFail, nil},
 }
 
 var helperErrMappers = map[string]func(error) error{
@@ -204,8 +219,11 @@ var helperErrMappers = map[string]func(error) error{
 	"log":         logErr,
 	"cron":        cronErr,
 	"db_network":  remoteAccessErr,
-	"fail2ban":    fail2banErr,
-	"timezone":    timezoneErr,
+	"fail2ban":           fail2banErr,
+	"timezone":           timezoneErr,
+	"host_security":      hostSecurityErr,
+	"clamav_report":      clamAVReportErr,
+	"self_update_status": selfUpdateStatusErr,
 }
 
 func TestHelperErrTable(t *testing.T) {

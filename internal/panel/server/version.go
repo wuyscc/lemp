@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"runtime"
 	"sync"
 	"time"
@@ -245,12 +244,4 @@ func (r *releaseCheck) updateStatus(c fiber.Ctx) error {
 		return err
 	}
 	return api.OK(c, result)
-}
-
-func selfUpdateStatusErr(err error) error {
-	var he *rpc.Error
-	if errors.As(err, &he) && he.Code == rpc.CodeNotFound {
-		return api.Err(fiber.StatusNotFound, "not_found", "release attempt not found")
-	}
-	return helperErr(err)
 }

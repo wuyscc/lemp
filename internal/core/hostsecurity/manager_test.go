@@ -31,6 +31,7 @@ type hostFixture struct {
 	fail2banInactive   bool
 	fail2banDisabled   bool
 	failFail2banEnable bool
+	failFail2banTest   bool
 }
 
 func newHostFixture(t *testing.T) *hostFixture {
@@ -82,6 +83,10 @@ func (f *hostFixture) Run(ctx context.Context, cmd sys.Cmd) (sys.Result, error) 
 			enabled = "disabled"
 		}
 		return ok("ActiveState=" + active + "\nUnitFileState=" + enabled + "\n")
+	case key == "fail2ban-client -t":
+		if f.failFail2banTest {
+			return sys.Result{Stderr: []byte("bad config")}, errors.New("exit 1")
+		}
 	case key == "systemctl restart fail2ban.service":
 		f.fail2banInactive = false
 	case key == "systemctl stop fail2ban.service":
@@ -458,14 +463,23 @@ func TestAdditionalProbeSignaturesRequireOptInAndDirectTraffic(t *testing.T) {
 	m := f.manager
 	enable, disable := true, false
 	ctx := t.Context()
-	if got, err := m.Probes(); err != nil || *got.Extended {
+	if got, err := m.Probes(); err != nil || *got.Extended || got.ExtendedAvailable == nil || *got.ExtendedAvailable {
 		t.Fatalf("initial probe policy: %+v, %v", got, err)
 	}
-	if err := m.SetProbes(ctx, Probes{Mode: "direct", Extended: &enable}); err == nil {
-		t.Fatal("enabled an additional jail before its filter was installed")
+	if err := m.SetProbes(ctx, Probes{Mode: "direct", Extended: &enable}); !errors.Is(err, ErrExtendedProbeFilterMissing) {
+		t.Fatalf("expected ErrExtendedProbeFilterMissing, got %v", err)
+	}
+	if err := m.SetProbes(ctx, Probes{Mode: "proxy"}); !errors.Is(err, ErrTrustedProxiesRequired) {
+		t.Fatalf("expected ErrTrustedProxiesRequired, got %v", err)
+	}
+	if err := m.SetProbes(ctx, Probes{Mode: "proxy", Trusted: []string{"not-an-ip"}}); !errors.Is(err, ErrInvalidTrustedProxy) {
+		t.Fatalf("expected ErrInvalidTrustedProxy, got %v", err)
 	}
 	if err := m.write(ExtendedProbeFilter, []byte("# fixture\n"), 0644); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := m.Probes(); err != nil || got.ExtendedAvailable == nil || !*got.ExtendedAvailable {
+		t.Fatalf("extended_available after filter install: %+v, %v", got, err)
 	}
 	check := func(cfg Probes, state string, preference bool) {
 		t.Helper()
@@ -486,4 +500,149 @@ func TestAdditionalProbeSignaturesRequireOptInAndDirectTraffic(t *testing.T) {
 	check(Probes{Mode: "proxy", Trusted: []string{"192.0.2.19"}}, "false", true)
 	check(Probes{Mode: "direct"}, "true", true)
 	check(Probes{Mode: "direct", Extended: &disable}, "", false)
+}
+
+func TestApplyBaseFail2banRejectsAdminOwnedFile(t *testing.T) {
+	f := newHostFixture(t)
+	const adminFile = "# Custom administrator jail\n[sshd]\nenabled = false\n"
+	if err := f.manager.write(Fail2banJailFile, []byte(adminFile), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := f.manager.ApplyBaseFail2ban(t.Context(), "nftables-multiport", "systemd", 22)
+	if err == nil || !strings.Contains(err.Error(), "managed outside Meow") {
+		t.Fatalf("expected ownership error, got %v", err)
+	}
+	got, readErr := os.ReadFile(f.manager.path(Fail2banJailFile))
+	if readErr != nil || string(got) != adminFile {
+		t.Fatalf("admin file was modified: %q, %v", got, readErr)
+	}
+	for _, call := range f.calls {
+		if strings.Contains(call, "fail2ban") {
+			t.Fatalf("ownership check did not abort before %s", call)
+		}
+	}
+}
+
+func TestApplyBaseFail2banRejectsPendingTrial(t *testing.T) {
+	f := newHostFixture(t)
+	ctx := t.Context()
+	change, err := f.manager.StageNFT(ctx, []int{8443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.calls = nil
+	err = f.manager.ApplyBaseFail2ban(ctx, "nftables-multiport", "systemd", 22)
+	if err == nil || !strings.Contains(err.Error(), "finish the pending nftables change first") {
+		t.Fatalf("expected pending-trial error, got %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("pending trial ran commands: %v", f.calls)
+	}
+	if err := f.manager.Finish(ctx, change.ID, false, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyBaseFail2banRollsBackOnConfigTestFailure(t *testing.T) {
+	f := newHostFixture(t)
+	f.failFail2banTest = true
+	const original = fail2banManaged + "[DEFAULT]\nbanaction = ufw\n"
+	if err := f.manager.write(Fail2banJailFile, []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := f.manager.ApplyBaseFail2ban(t.Context(), "nftables-multiport", "systemd", 2222)
+	if err == nil || !strings.Contains(err.Error(), "fail2ban-client") {
+		t.Fatalf("expected fail2ban-client -t error, got %v", err)
+	}
+	got, err := f.manager.owned(Fail2banJailFile)
+	if err != nil || got != original {
+		t.Fatalf("jail file not restored: %q, %v", got, err)
+	}
+	if _, err := os.Stat(f.manager.path(Fail2banBadReqFilter)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("newly written filter was not removed: %v", err)
+	}
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "systemctl restart") || strings.HasPrefix(call, "systemctl enable") {
+			t.Fatalf("failed config test should not restart or enable service: %s", call)
+		}
+	}
+}
+
+func TestApplyBaseFail2banRestoresServiceOnEnableFailure(t *testing.T) {
+	f := newHostFixture(t)
+	f.fail2banInactive, f.fail2banDisabled, f.failFail2banEnable = true, true, true
+	const original = fail2banManaged + "[DEFAULT]\nbanaction = ufw\n"
+	if err := f.manager.write(Fail2banJailFile, []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	err := f.manager.ApplyBaseFail2ban(t.Context(), "nftables-multiport", "systemd", 22)
+	if err == nil || !strings.Contains(err.Error(), "Fail2ban enable failed") {
+		t.Fatalf("expected enable failure, got %v", err)
+	}
+	got, err := f.manager.owned(Fail2banJailFile)
+	if err != nil || got != original || !f.fail2banInactive || !f.fail2banDisabled {
+		t.Fatalf("rollback left jail=%q inactive=%v disabled=%v err=%v", got, f.fail2banInactive, f.fail2banDisabled, err)
+	}
+	if _, err := os.Stat(f.manager.path(Fail2banBadReqFilter)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("newly written filter was not removed: %v", err)
+	}
+}
+
+func TestDetectSSHPort(t *testing.T) {
+	f := newHostFixture(t)
+	if err := f.manager.write(sshFile, []byte(sshConfig(SSHSettings{Port: 2222, RootLogin: "no", MaxTries: 3, Grace: 60}, []int{2222})), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.manager.DetectSSHPort(t.Context()); got != 2222 {
+		t.Fatalf("DetectSSHPort via sshd -T = %d, want 2222", got)
+	}
+	// Fallback to sshd_config when Runner is nil.
+	m := Manager{Root: t.TempDir()}
+	if err := m.write("/etc/ssh/sshd_config", []byte("# Port 9999\nPort 2202 # custom\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.DetectSSHPort(t.Context()); got != 2202 {
+		t.Fatalf("DetectSSHPort via sshd_config = %d, want 2202", got)
+	}
+	// Default 22 when neither sshd -T nor sshd_config has a port.
+	if got := (Manager{Root: t.TempDir()}).DetectSSHPort(t.Context()); got != 22 {
+		t.Fatalf("DetectSSHPort default = %d, want 22", got)
+	}
+}
+
+func TestTypedHostSecurityErrors(t *testing.T) {
+	f := newHostFixture(t)
+	ctx := context.Background()
+
+	assertTyped := func(t *testing.T, err error, wantKind ErrorKind, wantField string, wantSentinel error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("expected error, got nil")
+		}
+		var he *Error
+		if !errors.As(err, &he) {
+			t.Fatalf("expected *hostsecurity.Error, got %T (%v)", err, err)
+		}
+		if he.Kind != wantKind || he.Field != wantField {
+			t.Fatalf("got kind=%v field=%q, want kind=%v field=%q (err=%v)", he.Kind, he.Field, wantKind, wantField, err)
+		}
+		if wantSentinel != nil && !errors.Is(err, wantSentinel) {
+			t.Fatalf("expected errors.Is(%v, %v) to be true", err, wantSentinel)
+		}
+	}
+
+	enable := true
+	assertTyped(t, f.manager.SetProbes(ctx, Probes{Mode: "invalid"}), KindValidation, "mode", ErrInvalidProbePolicy)
+	assertTyped(t, f.manager.SetProbes(ctx, Probes{Mode: "proxy"}), KindValidation, "trusted_proxies", ErrTrustedProxiesRequired)
+	assertTyped(t, f.manager.SetProbes(ctx, Probes{Mode: "proxy", Trusted: []string{"bad"}}), KindValidation, "trusted_proxies", ErrInvalidTrustedProxy)
+	assertTyped(t, f.manager.SetProbes(ctx, Probes{Mode: "direct", Extended: &enable}), KindValidation, "extended_signatures", ErrExtendedProbeFilterMissing)
+
+	_, err := f.manager.StageNFT(ctx, []int{70000})
+	assertTyped(t, err, KindValidation, "ports", nil)
+
+	_, err = f.manager.StageSSH(ctx, SSHSettings{Port: 0, RootLogin: "no", MaxTries: 3, Grace: 60})
+	assertTyped(t, err, KindValidation, "port", nil)
+
+	assertTyped(t, f.manager.ConfigureClamAV(ctx, ClamAVConfig{Hour: 24, Minute: 0}), KindValidation, "hour", nil)
+	assertTyped(t, f.manager.Finish(ctx, "0123456789abcdef01234567", true, false), KindConflict, "", nil)
 }

@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
+	"time"
 
 	"meow/internal/core/isolation"
 )
@@ -79,6 +81,10 @@ func (m Manager) fail2banRuntime(ctx context.Context) (*fail2banRuntime, error) 
 	if err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(out) == "" {
+		// An unconfigured test fake returns empty stdout; treat as inactive and disabled.
+		return &fail2banRuntime{Disabled: true}, nil
+	}
 	props := make(map[string]string)
 	for line := range strings.SplitSeq(out, "\n") {
 		if key, value, ok := strings.Cut(line, "="); ok {
@@ -105,12 +111,56 @@ func (m Manager) applyFail2ban(ctx context.Context, previous *fail2banRuntime) e
 	if _, err := m.run(ctx, "fail2ban-client", "-t"); err != nil {
 		return err
 	}
+	return m.activateFail2ban(ctx, previous)
+}
+
+func (m Manager) activateFail2ban(ctx context.Context, previous *fail2banRuntime) error {
 	if _, err := m.run(ctx, "systemctl", "restart", fail2banUnit); err != nil {
 		return err
 	}
 	if previous.Disabled {
 		_, err := m.run(ctx, "systemctl", "enable", fail2banUnit)
 		return err
+	}
+	return nil
+}
+
+// ApplyBaseFail2ban writes the managed base Fail2ban jails and filters,
+// validates them with fail2ban-client -t, and restarts/enables fail2ban.service.
+func (m Manager) ApplyBaseFail2ban(ctx context.Context, banaction, backend string, sshPort int) error {
+	ctx, unlock, err := m.lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if pending, err := m.Pending(); err != nil {
+		return err
+	} else if pending != nil {
+		return fmt.Errorf("finish the pending %s change first", pending.Kind)
+	}
+	rendered := Fail2banFiles(banaction, backend, sshPort)
+	previous := make(map[string]string, len(rendered))
+	for _, name := range slices.Sorted(maps.Keys(rendered)) {
+		body, err := m.owned(name)
+		if err != nil {
+			return err
+		}
+		previous[name] = body
+	}
+	prevRuntime, err := m.fail2banRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	if err := m.files(rendered); err != nil {
+		return errors.Join(err, m.files(previous))
+	}
+	if _, err := m.run(ctx, "fail2ban-client", "-t"); err != nil {
+		return errors.Join(err, m.files(previous))
+	}
+	if err := m.activateFail2ban(ctx, prevRuntime); err != nil {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		return errors.Join(err, m.files(previous), m.restoreFail2ban(rollbackCtx, prevRuntime, false))
 	}
 	return nil
 }

@@ -56,8 +56,11 @@ const (
 	hcLog        helperCtx = "log"
 	hcCron       helperCtx = "cron"
 	hcDBNetwork  helperCtx = "db_network"
-	hcFail2ban   helperCtx = "fail2ban"
-	hcTimezone   helperCtx = "timezone"
+	hcFail2ban         helperCtx = "fail2ban"
+	hcTimezone         helperCtx = "timezone"
+	hcHostSecurity     helperCtx = "host_security"
+	hcClamAVReport     helperCtx = "clamav_report"
+	hcSelfUpdateStatus helperCtx = "self_update_status"
 )
 
 // helperRule answers one helper error code. A nil answer defers to the base
@@ -220,6 +223,27 @@ var helperTable = map[helperCtx]map[string]helperRule{
 	hcTimezone: {
 		rpc.CodeInvalidArgs: fieldErr("zone", "is not a timezone this server knows"),
 	},
+	hcHostSecurity: {
+		rpc.CodeExecFailed: fixedErr(fiber.StatusConflict, "security_change_failed", "the host could not apply the security change; check the Meow helper log for details"),
+		rpc.CodeConflict:   echoErr(fiber.StatusConflict, "security_conflict"),
+		rpc.CodeInvalidArgs: func(he *rpc.Error) error {
+			if he.Field != "" && he.Message != "" {
+				return &api.Error{
+					Status:  fiber.StatusUnprocessableEntity,
+					Code:    rpc.CodeInvalidArgs,
+					Message: he.Message,
+					Fields:  []api.FieldError{{Field: he.Field, Message: he.Message}},
+				}
+			}
+			return nil
+		},
+	},
+	hcClamAVReport: {
+		rpc.CodeNotFound: fixedErr(fiber.StatusNotFound, "not_found", "no such ClamAV report"),
+	},
+	hcSelfUpdateStatus: {
+		rpc.CodeNotFound: fixedErr(fiber.StatusNotFound, "not_found", "release attempt not found"),
+	},
 }
 
 // helperBase lists the contexts that extend another feature's rules rather
@@ -268,8 +292,11 @@ func nginxErr(err error) error        { return mapHelperErr(hcNginx, err) }
 func logErr(err error) error          { return mapHelperErr(hcLog, err) }
 func cronErr(err error) error         { return mapHelperErr(hcCron, err) }
 func remoteAccessErr(err error) error { return mapHelperErr(hcDBNetwork, err) }
-func fail2banErr(err error) error     { return mapHelperErr(hcFail2ban, err) }
-func timezoneErr(err error) error     { return mapHelperErr(hcTimezone, err) }
+func fail2banErr(err error) error         { return mapHelperErr(hcFail2ban, err) }
+func timezoneErr(err error) error         { return mapHelperErr(hcTimezone, err) }
+func hostSecurityErr(err error) error     { return mapHelperErr(hcHostSecurity, err) }
+func clamAVReportErr(err error) error     { return mapHelperErr(hcClamAVReport, err) }
+func selfUpdateStatusErr(err error) error { return mapHelperErr(hcSelfUpdateStatus, err) }
 
 // mapDomainErr translates sealedcfg.Error values from domain services into HTTP
 // api.Error responses, passing non-domain errors through unchanged.

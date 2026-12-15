@@ -97,7 +97,7 @@ func (m Manager) owned(name string) (string, error) {
 		return "", err
 	}
 	if !st.Mode().IsRegular() || st.Size() > 64*1024 {
-		return "", fmt.Errorf("%s is not a managed regular file", name)
+		return "", conflictError(fmt.Sprintf("%s is not a managed regular file", name))
 	}
 	b, err := os.ReadFile(m.path(name))
 	if err != nil {
@@ -108,7 +108,7 @@ func (m Manager) owned(name string) (string, error) {
 		marker = fail2banManaged
 	}
 	if !strings.HasPrefix(string(b), marker) {
-		return "", fmt.Errorf("%s is managed outside Meow", name)
+		return "", conflictError(fmt.Sprintf("%s is managed outside Meow", name))
 	}
 	return string(b), nil
 }
@@ -217,7 +217,7 @@ func (m Manager) reserve(ctx context.Context, st *staged) error {
 	if current, err := m.pending(); err != nil {
 		return err
 	} else if current != nil {
-		return errors.New("a change is already awaiting confirmation")
+		return conflictError("a change is already awaiting confirmation")
 	}
 	st.Previous = make(map[string]string, len(st.Final))
 	for _, name := range slices.Sorted(maps.Keys(st.Final)) {
@@ -319,18 +319,18 @@ func (m Manager) Finish(ctx context.Context, id string, confirm, boot bool) erro
 	}
 	if st == nil {
 		if confirm {
-			return errors.New("no change is awaiting confirmation")
+			return conflictError("no change is awaiting confirmation")
 		}
 		return nil
 	}
 	if !boot && id != st.ID {
-		return errors.New("this security operation is no longer pending")
+		return conflictError("this security operation is no longer pending")
 	}
 	if !confirm || boot {
 		return m.revert(ctx, st, boot)
 	}
 	if !time.Now().Before(st.Deadline) {
-		return errors.Join(errors.New("the confirmation expired"), m.revert(ctx, st, false))
+		return errors.Join(conflictError("the confirmation expired"), m.revert(ctx, st, false))
 	}
 	if err := m.commit(ctx, st); err != nil {
 		return errors.Join(err, m.revert(ctx, st, false))

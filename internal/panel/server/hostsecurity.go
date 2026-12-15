@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"strconv"
 
 	"github.com/gofiber/fiber/v3"
@@ -11,16 +10,6 @@ import (
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
-
-// The helper validates changes against the live machine. Security controls use
-// the admin session guard before any input can reach the root service.
-func hostSecurityErr(err error) error {
-	var he *rpc.Error
-	if errors.As(err, &he) && he.Code == rpc.CodeExecFailed {
-		return api.Err(fiber.StatusConflict, "security_change_failed", "the host could not apply the security change; check the Meow helper log for details")
-	}
-	return helperErr(err)
-}
 
 func readHostSecurity[T any](read func(context.Context) (T, error)) fiber.Handler {
 	return func(c fiber.Ctx) error {
@@ -86,12 +75,4 @@ func readClamAVReport(h *rpc.Client) fiber.Handler {
 		}
 		return api.OK(c, page)
 	}
-}
-
-func clamAVReportErr(err error) error {
-	var he *rpc.Error
-	if errors.As(err, &he) && he.Code == rpc.CodeNotFound {
-		return api.Err(fiber.StatusNotFound, "not_found", "no such ClamAV report")
-	}
-	return helperErr(err)
 }

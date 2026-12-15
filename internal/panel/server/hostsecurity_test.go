@@ -134,3 +134,25 @@ func TestHostSecurityRejectsIncompleteStagingRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestSetProbesPreservesHelperValidationErrors(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.fail = map[string]error{
+		rpc.ActionSecurityProbesSet: &rpc.Error{
+			Code:    rpc.CodeInvalidArgs,
+			Field:   "extended_signatures",
+			Message: hostsecurity.ErrExtendedProbeFilterMissing.Error(),
+		},
+	}
+	code, out := se.req(t, "PUT", "/api/v1/security/probes", map[string]any{
+		"mode":                "direct",
+		"extended_signatures": true,
+	})
+	errCode, msg, fields := errOf(out)
+	if code != 422 || errCode != rpc.CodeInvalidArgs || msg != hostsecurity.ErrExtendedProbeFilterMissing.Error() {
+		t.Fatalf("PUT /security/probes returned %d %v", code, out)
+	}
+	if fields["extended_signatures"] != hostsecurity.ErrExtendedProbeFilterMissing.Error() {
+		t.Fatalf("unexpected error fields: %v", out)
+	}
+}

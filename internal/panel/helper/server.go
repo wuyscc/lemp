@@ -21,6 +21,7 @@ import (
 
 	"meow/internal/core/errs"
 	"meow/internal/core/hostlock"
+	"meow/internal/core/hostunit"
 	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
 	"meow/internal/core/stack/db"
@@ -481,6 +482,12 @@ func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 		var he *rpc.Error
 		if !errors.As(err, &he) {
 			he = errf(rpc.CodeInternal, err.Error())
+		}
+		if he.Code == rpc.CodeExecFailed || he.Code == rpc.CodeIO {
+			switch req.Action {
+			case rpc.ActionClamAVConfigure, rpc.ActionClamAVInstall, rpc.ActionClamAVScan, rpc.ActionClamAVUpdate:
+				log.Printf("helper: action=%q detail=%q", req.Action, hostunit.CompactDiagnostic(he.Message))
+			}
 		}
 		return rpc.Response{Error: he}
 	}

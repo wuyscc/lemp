@@ -555,16 +555,31 @@ func TestClamAVPackageInstallTakesInstallLockOutsideConfig(t *testing.T) {
 
 func TestActivateClamFeedKeepsLastKnownGood(t *testing.T) {
 	var reject bool
-	m := Manager{Root: t.TempDir(), Runner: clamTestRunner(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
+	m := Manager{Root: t.TempDir()}
+	m.Runner = clamTestRunner(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
 		if cmd.Name != "systemd-run" || !slices.Contains(cmd.Args, "--uid=nobody") ||
 			!slices.Contains(cmd.Args, "--bytecode-unsigned=no") {
 			t.Fatalf("unexpected validation invocation: %s", cmd.String())
 		}
+		info, err := os.Stat(m.path(clamStateDir))
+		if err != nil || info.Mode().Perm() != 0711 {
+			return sys.Result{}, fmt.Errorf("ClamAV state must be traversable by the validator: %v, %v", info, err)
+		}
 		if reject {
-			return sys.Result{ExitCode: 2}, errors.New("malformed signature")
+			return sys.Result{ExitCode: 2, Stderr: []byte("malformed signature at https://user:secret@example.test/db\n\x1b")}, errors.New("exit status 2")
 		}
 		return sys.Result{}, nil
-	})}
+	})
+	if _, err := m.prepareClamRun(clamUpdate, ""); err != nil {
+		t.Fatal(err)
+	}
+	state, err := os.Stat(m.path(clamStateDir))
+	if err != nil || state.Mode().Perm() != 0711 {
+		t.Errorf("initial ClamAV state mode: %v, %v", state, err)
+	}
+	if err := os.Chmod(m.path(clamStateDir), 0700); err != nil {
+		t.Fatal(err)
+	}
 	current := m.path(clamStateDir + "/feeds/interserver/current/interserver256.hdb")
 	for _, step := range []struct {
 		name   string
@@ -582,6 +597,11 @@ func TestActivateClamFeedKeepsLastKnownGood(t *testing.T) {
 			if (err != nil) != step.reject {
 				t.Fatalf("activate: %v", err)
 			}
+			if step.reject && (!strings.Contains(err.Error(), "exit status 2") ||
+				!strings.Contains(err.Error(), "malformed signature") ||
+				strings.ContainsAny(err.Error(), "\n\x1b") || strings.Contains(err.Error(), "secret")) {
+				t.Fatalf("missing sanitized validation diagnostic: %v", err)
+			}
 			data, err := os.ReadFile(current)
 			if err != nil || string(data) != step.active {
 				t.Fatalf("last available generation = %q, error %v", data, err)
@@ -591,6 +611,57 @@ func TestActivateClamFeedKeepsLastKnownGood(t *testing.T) {
 				t.Fatalf("expected only current link and active generation, got %v %v", all, err)
 			}
 		})
+	}
+	runs, err := os.Stat(m.path(clamRunsDir))
+	if err != nil || runs.Mode().Perm() != 0700 {
+		t.Fatalf("ClamAV console is private: %v, %v", runs, err)
+	}
+}
+
+func TestClamAVScanRepairsLegacyFeedDirectory(t *testing.T) {
+	const domain = "example.org"
+	m := Manager{Root: t.TempDir()}
+	if err := isolation.RegistryAt(m.Root).Put(isolation.Entry{
+		Domain: domain, ID: "0123abcd", User: "s_example", UID: 1051, GID: 1052, State: isolation.StateActive,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := isolation.PathsFor(m.Root, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(paths.Code, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.write(clamConfigPath, []byte(`{"interserver":true,"lmd":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var databases []string
+	for _, provider := range []string{"interserver", "lmd"} {
+		current := m.path(clamStateDir + "/feeds/" + provider + "/current")
+		if err := os.MkdirAll(current, 0755); err != nil {
+			t.Fatal(err)
+		}
+		databases = append(databases, "--database="+current)
+	}
+	if err := os.Chmod(m.path(clamStateDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var scanned []string
+	m.Runner = clamTestRunner(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
+		for _, database := range databases {
+			if slices.Contains(cmd.Args, database) {
+				state, err := os.Stat(m.path(clamStateDir))
+				if err != nil || state.Mode().Perm() != 0711 || !slices.Contains(cmd.Args, "--property=User=1051") {
+					t.Fatalf("supplemental scanner cannot traverse its state: %v, %v, %s", state, err, cmd.String())
+				}
+				scanned = append(scanned, database)
+			}
+		}
+		return sys.Result{Stdout: []byte("Scanned files: 1\nInfected files: 0\nTotal errors: 0\n")}, nil
+	})
+	if err := m.ScanClamAV(t.Context(), domain); err != nil || !slices.Equal(scanned, databases) {
+		t.Fatalf("scanned %v, want %v, error %v", scanned, databases, err)
 	}
 }
 

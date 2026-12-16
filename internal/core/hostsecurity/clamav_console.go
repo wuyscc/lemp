@@ -47,6 +47,9 @@ func clamRunFile(id string) string { return clamRunsDir + "/" + id + ".json" }
 func clamRunLog(id string) string  { return clamRunsDir + "/" + id + ".log" }
 
 func (m Manager) prepareClamRun(kind, domain string) (string, error) {
+	if err := m.ensureClamStateDir(); err != nil {
+		return "", fmt.Errorf("prepare ClamAV state directory: %w", err)
+	}
 	if err := os.MkdirAll(m.path(clamRunsDir), 0700); err != nil {
 		return "", err
 	}

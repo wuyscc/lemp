@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"meow/internal/core/hostunit"
 	"meow/internal/core/sys"
 )
 
@@ -30,6 +31,16 @@ type clamFeedState struct {
 	Checked   time.Time  `json:"checked"`
 	Error     string     `json:"error,omitempty"`
 }
+
+type clamFeedError struct {
+	stage string
+	cause error
+}
+
+func (e *clamFeedError) Error() string {
+	return e.stage + ": " + hostunit.CompactDiagnostic(e.cause.Error())
+}
+func (e *clamFeedError) Unwrap() error { return e.cause }
 
 func showFeed(id string, enabled, signed bool, state clamFeedState, now time.Time) ClamAVFeed {
 	f := ClamAVFeed{ID: id, Enabled: enabled, Signed: signed, UpdatedAt: state.Published, Error: state.Error}
@@ -60,17 +71,25 @@ func (m Manager) feedState(id string) clamFeedState {
 	return s
 }
 
-func (m Manager) clamFeeds(cfg ClamAVConfig, now time.Time) []ClamAVFeed {
-	talos := m.feedState("talos")
+func (m Manager) talosPublished() *time.Time {
+	var latest *time.Time
 	for _, name := range []string{"daily.cld", "daily.cvd"} {
 		info, err := os.Stat(m.path("/var/lib/clamav/" + name))
 		if err != nil {
 			continue
 		}
 		stamp := info.ModTime().UTC()
-		if talos.Published == nil || stamp.After(*talos.Published) {
-			talos.Published = &stamp
+		if latest == nil || stamp.After(*latest) {
+			latest = &stamp
 		}
+	}
+	return latest
+}
+
+func (m Manager) clamFeeds(cfg ClamAVConfig, now time.Time) []ClamAVFeed {
+	talos := m.feedState("talos")
+	if stamp := m.talosPublished(); stamp != nil && (talos.Published == nil || stamp.After(*talos.Published)) {
+		talos.Published = stamp
 	}
 	return []ClamAVFeed{
 		showFeed("talos", true, true, talos, now),
@@ -103,9 +122,23 @@ func (m Manager) updateClamAV(ctx context.Context) error {
 		clamProgress(ctx, "Refreshing signature source: "+id)
 		stamp, err := update()
 		if err != nil {
-			clamProgress(ctx, "Signature refresh failed for "+id+"; existing signatures retained")
-			state.Error = "The update did not complete. Existing signatures were retained."
-			failures = append(failures, fmt.Errorf("%s: %w", id, err))
+			var feedErr *clamFeedError
+			if !errors.As(err, &feedErr) {
+				feedErr = &clamFeedError{"FreshClam update check failed", err}
+			}
+			var available bool
+			if id == "talos" {
+				available = m.talosPublished() != nil
+			} else {
+				info, statErr := os.Stat(m.path(clamStateDir + "/feeds/" + id + "/current"))
+				available = statErr == nil && info.IsDir()
+			}
+			state.Error = feedErr.stage + ". No prior signatures are available."
+			if available {
+				state.Error = feedErr.stage + ". Existing signatures were retained."
+			}
+			clamProgress(ctx, id+": "+state.Error)
+			failures = append(failures, fmt.Errorf("%s: %w", id, feedErr))
 		} else {
 			if id != "talos" {
 				clamProgress(ctx, "Signature refresh completed for "+id)
@@ -142,11 +175,11 @@ func (m Manager) updateClamAV(ctx context.Context) error {
 		record("interserver", func() (*time.Time, error) {
 			hashes, modified, err := fetchClamFeed(ctx, interServerURL+"interserver256.hdb", maxFeedFile)
 			if err != nil {
-				return nil, err
+				return nil, &clamFeedError{"Could not download interserver256.hdb", err}
 			}
 			logical, _, err := fetchClamFeed(ctx, interServerURL+"shell.ldb", maxFeedFile)
 			if err != nil {
-				return nil, err
+				return nil, &clamFeedError{"Could not download shell.ldb", err}
 			}
 			// Keep allowlists, cleanup definitions, and executable bytecode
 			// out of the scanner's supplemental database directory.
@@ -159,11 +192,11 @@ func (m Manager) updateClamAV(ctx context.Context) error {
 		record("lmd", func() (*time.Time, error) {
 			archive, modified, err := fetchClamFeed(ctx, lmdURL, maxFeedArchive)
 			if err != nil {
-				return nil, err
+				return nil, &clamFeedError{"Could not download the LMD archive", err}
 			}
 			files, revision, err := readLMDSignatures(archive)
 			if err != nil {
-				return nil, err
+				return nil, &clamFeedError{"Could not read the LMD archive", err}
 			}
 			if revision != nil {
 				modified = revision
@@ -270,9 +303,18 @@ func readLMDSignatures(raw []byte) (map[string][]byte, *time.Time, error) {
 	return nil, nil, errors.New("LMD archive contains too many entries")
 }
 
-func (m Manager) activateClamFeed(ctx context.Context, name string, files map[string][]byte) error {
+func (m Manager) activateClamFeed(ctx context.Context, name string, files map[string][]byte) (err error) {
 	if name != "interserver" && name != "lmd" {
 		return errors.New("unknown supplemental ClamAV feed")
+	}
+	stage := "Could not stage the signature database"
+	defer func() {
+		if err != nil {
+			err = &clamFeedError{stage, err}
+		}
+	}()
+	if err := m.ensureClamStateDir(); err != nil {
+		return err
 	}
 	root := m.path(clamStateDir + "/feeds/" + name)
 	if err := os.MkdirAll(root, 0755); err != nil {
@@ -303,15 +345,21 @@ func (m Manager) activateClamFeed(ctx context.Context, name string, files map[st
 	}
 	// Let the installed engine validate downloads as an unprivileged,
 	// networkless worker. The current generation is untouched on failure.
+	stage = "Could not validate the staged signature database"
 	res, err := m.Runner.Run(ctx, sys.Cmd{Name: "systemd-run", Args: []string{
 		"--quiet", "--pipe", "--wait", "--collect", "--uid=nobody", "--property=Type=exec",
 		"--property=RuntimeMaxSec=2min", "--property=PrivateNetwork=yes", "--property=PrivateTmp=yes",
 		"--property=ProtectSystem=strict", "--property=ProtectHome=yes", "--property=NoNewPrivileges=yes", "--property=MemoryMax=2G",
 		"--", "/usr/bin/clamscan", "--bytecode-unsigned=no", "--database=" + dir, "--", "/etc/hostname",
-	}, Stdout: io.Discard, Stderr: io.Discard})
+	}, Stdout: io.Discard})
 	if err != nil || res.ExitCode != 0 {
-		return errors.New("ClamAV rejected the staged signature database")
+		diagnostic := hostunit.CompactDiagnostic(string(res.Stderr))
+		if diagnostic == "" && err != nil {
+			diagnostic = hostunit.CompactDiagnostic(err.Error())
+		}
+		return fmt.Errorf("validator exit status %d: %s", res.ExitCode, diagnostic)
 	}
+	stage = "Could not activate the signature database"
 	current := filepath.Join(root, "current")
 	link := filepath.Join(root, ".next-"+filepath.Base(dir))
 	if err := os.Symlink(filepath.Base(dir), link); err != nil {

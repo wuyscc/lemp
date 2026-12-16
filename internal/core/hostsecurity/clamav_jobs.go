@@ -111,7 +111,7 @@ func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime 
 	units := hostunit.Runner{Sys: m.Runner}
 	active, err := units.ActiveUnits(ctx, clamUnitPrefix+"*.service")
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("list ClamAV jobs: %w", err)
 	}
 	for _, other := range clamJobKinds {
 		if _, running := activeClamJob(active, other); running {
@@ -126,19 +126,25 @@ func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime 
 	releaseWork()
 	if kind != clamInstall {
 		if _, err := m.run(ctx, "clamscan", "--version"); err != nil {
-			return "", errors.New("install ClamAV before starting a job")
+			return "", fmt.Errorf("check ClamAV installation: %w", err)
 		}
 	}
 	id, err := m.prepareClamRun(kind, domain)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("prepare ClamAV job: %w", err)
 	}
 	command := append(clamWorkerCommand(bin, kind, domain), "--job-id", id)
-	_, err = units.Start(ctx, hostunit.UnitSpec{
+	res, err := units.Start(ctx, hostunit.UnitSpec{
 		Unit: strings.TrimSuffix(clamUnit(kind, id), ".service"), ServiceType: "exec", RuntimeMax: runtime,
 		Command: command,
 	})
-	return id, err
+	if err != nil {
+		if detail := hostunit.CompactDiagnostic(string(res.Stderr)); detail != "" {
+			return id, fmt.Errorf("start ClamAV %s job: %w: %s", kind, err, detail)
+		}
+		return id, fmt.Errorf("start ClamAV %s job: %w", kind, err)
+	}
+	return id, nil
 }
 
 func (m Manager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"meow/internal/core/sys"
 )
@@ -222,6 +223,18 @@ var urlAuthPattern = regexp.MustCompile(`://[^/\s]+@`)
 // RedactURLAuth replaces userinfo in URLs with "://***@".
 func RedactURLAuth(s string) string {
 	return urlAuthPattern.ReplaceAllString(s, "://***@")
+}
+
+// CompactDiagnostic makes command output safe for a bounded journal entry.
+func CompactDiagnostic(s string) string {
+	s = strings.Join(strings.Fields(RedactURLAuth(s)), " ")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
+	return fmt.Sprintf("%.512s", s)
 }
 
 // LineWriter splits written bytes into lines on '\n' or '\r' (for progress

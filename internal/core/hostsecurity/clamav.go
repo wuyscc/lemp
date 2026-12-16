@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"meow/internal/core/hostlock"
 	"meow/internal/core/isolation"
@@ -23,6 +26,34 @@ const (
 )
 
 const maxClamDailyTimes = 12
+
+func (m Manager) ensureClamStateDir() error {
+	dir := m.path(clamStateDir)
+	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
+		return err
+	}
+	created := false
+	if err := os.Mkdir(dir, 0711); err == nil {
+		created = true
+	} else if !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	f, err := os.OpenFile(dir, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	// Older panel jobs created this parent with the console directory's
+	// private mode, blocking the unprivileged validator and site scanners.
+	if created || info.Mode().Perm() == 0700 {
+		return f.Chmod(0711)
+	}
+	return nil
+}
 
 type ClamAVScanTime struct {
 	Hour   int `json:"hour"`
@@ -180,11 +211,11 @@ func (m Manager) ConfigureClamAV(ctx context.Context, cfg ClamAVConfig) error {
 	defer unlock()
 	oldTimer, err := m.owned(clamTimerFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("read ClamAV timer: %w", err)
 	}
 	oldUnit, err := m.owned(clamDailyFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("read ClamAV service: %w", err)
 	}
 	previousCfg, err := m.clamConfig()
 	if err != nil {
@@ -208,25 +239,27 @@ func (m Manager) ConfigureClamAV(ctx context.Context, cfg ClamAVConfig) error {
 		if !active {
 			if oldTimer != "" {
 				if _, err := m.run(ctx, "systemctl", "disable", "--now", clamDailyTimer); err != nil {
-					return err
+					return fmt.Errorf("disable ClamAV timer: %w", err)
 				}
 			}
 			return errors.Join(m.remove(clamTimerFile), m.remove(clamDailyFile))
 		}
 		if err := m.write(clamDailyFile, []byte(unit), 0644); err != nil {
-			return err
+			return fmt.Errorf("write ClamAV service: %w", err)
 		}
 		if err := m.write(clamTimerFile, []byte(timer), 0644); err != nil {
-			return err
+			return fmt.Errorf("write ClamAV timer: %w", err)
 		}
 		if _, err := m.run(ctx, "systemctl", "daemon-reload"); err != nil {
-			return err
+			return fmt.Errorf("reload systemd units: %w", err)
 		}
 		if _, err := m.run(ctx, "systemctl", "enable", clamDailyTimer); err != nil {
-			return err
+			return fmt.Errorf("enable ClamAV timer: %w", err)
 		}
-		_, err := m.run(ctx, "systemctl", "restart", clamDailyTimer)
-		return err
+		if _, err := m.run(ctx, "systemctl", "restart", clamDailyTimer); err != nil {
+			return fmt.Errorf("restart ClamAV timer: %w", err)
+		}
+		return nil
 	}
 	if err := apply(timer, unit, cfg.Daily); err != nil {
 		if !previousCfg.Daily && cfg.Daily {
@@ -238,7 +271,7 @@ func (m Manager) ConfigureClamAV(ctx context.Context, cfg ClamAVConfig) error {
 		if !previousCfg.Daily && cfg.Daily {
 			_, _ = m.run(ctx, "systemctl", "disable", "--now", clamDailyTimer)
 		}
-		return errors.Join(err, apply(oldTimer, oldUnit, previousCfg.Daily && oldTimer != "" && oldUnit != ""))
+		return errors.Join(fmt.Errorf("write ClamAV settings: %w", err), apply(oldTimer, oldUnit, previousCfg.Daily && oldTimer != "" && oldUnit != ""))
 	}
 	return nil
 }
@@ -284,6 +317,11 @@ func (m Manager) scanClamAV(ctx context.Context, domain, parent, job string) err
 	cfg, err := m.clamConfig()
 	if err != nil {
 		return err
+	}
+	if cfg.InterServer || cfg.LMD {
+		if err := m.ensureClamStateDir(); err != nil {
+			return fmt.Errorf("prepare supplemental signature directory: %w", err)
+		}
 	}
 	var sites []isolation.Entry
 	if domain != "" {

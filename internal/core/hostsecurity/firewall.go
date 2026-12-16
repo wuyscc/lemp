@@ -12,47 +12,41 @@ import (
 	"meow/internal/core/sys"
 )
 
-const MaxFirewallList = 100
+const (
+	MaxFirewallList         = 100
+	maxFirewallRulesetBytes = 131072
+)
 
 // FirewallBackend is one firewall implementation. Ports and Services are
 // rule summaries ("22/tcp", "ssh"), capped at MaxFirewallList.
 type FirewallBackend struct {
-	Name      string   `json:"name"` // ufw | firewalld | nftables
+	Name      string   `json:"name"` // nftables
 	Installed bool     `json:"installed"`
 	Active    bool     `json:"active"`
 	Ports     []string `json:"ports"`
 	Services  []string `json:"services"`
 	Rules     int      `json:"rules"` // nftables: number of rule lines
+	Ruleset   string   `json:"ruleset,omitempty"`
 	Truncated bool     `json:"truncated"`
 }
 
-// FirewallStatus reports the state of ufw, firewalld, and nftables on the host.
+// FirewallStatus reports the state of nftables on the host.
 type FirewallStatus struct {
 	Backends []FirewallBackend `json:"backends"`
 }
 
-// Firewall probes ufw, firewalld, and nftables and returns their status.
+// Firewall probes nftables and returns its status.
 func (m Manager) Firewall(ctx context.Context) (FirewallStatus, error) {
-	o := m.ops()
-	res := FirewallStatus{}
-	for _, probe := range []func(context.Context) (FirewallBackend, error){o.probeUFW, o.probeFirewalld, o.probeNFT} {
-		b, err := probe(ctx)
-		if err != nil {
-			return FirewallStatus{}, err
-		}
-		res.Backends = append(res.Backends, b)
+	b, err := m.ops().probeNFT(ctx)
+	if err != nil {
+		return FirewallStatus{}, err
 	}
-	return res, nil
+	return FirewallStatus{Backends: []FirewallBackend{b}}, nil
 }
 
-// ProbeUFW probes the ufw firewall backend.
-func (m Manager) ProbeUFW(ctx context.Context) (FirewallBackend, error) {
-	return m.ops().probeUFW(ctx)
-}
-
-// ProbeFirewalld probes the firewalld backend.
-func (m Manager) ProbeFirewalld(ctx context.Context) (FirewallBackend, error) {
-	return m.ops().probeFirewalld(ctx)
+// ProbeNFT probes the nftables firewall backend.
+func (m Manager) ProbeNFT(ctx context.Context) (FirewallBackend, error) {
+	return m.ops().probeNFT(ctx)
 }
 
 func newFirewallBackend(name string) FirewallBackend {
@@ -93,91 +87,11 @@ func (o hostOps) runProbe(ctx context.Context, name string, args ...string) (out
 	return string(combinedOutput(res)), true, runErr == nil, nil
 }
 
-func (o hostOps) probeUFW(ctx context.Context) (FirewallBackend, error) {
-	b := newFirewallBackend("ufw")
-	out, present, ok, err := o.runProbe(ctx, "ufw", "status")
-	if err != nil {
-		return b, err
-	}
-	b.Installed = present
-	if !ok || !strings.Contains(out, "Status: active") {
-		return b, nil
-	}
-	b.Active = true
-	seen := map[string]bool{}
-	for _, l := range strings.Split(out, "\n") {
-		f := strings.Fields(l)
-		i := -1
-		for k, w := range f {
-			if w == "ALLOW" || w == "LIMIT" {
-				i = k
-				break
-			}
-		}
-		if i < 1 {
-			continue
-		}
-		var to []string
-		for _, w := range f[:i] {
-			if w != "(v6)" {
-				to = append(to, w)
-			}
-		}
-		t := strings.Join(to, " ")
-		if t == "" || seen[t] {
-			continue
-		}
-		seen[t] = true
-		if len(b.Ports) >= MaxFirewallList {
-			b.Truncated = true
-			break
-		}
-		b.Ports = append(b.Ports, t)
-	}
-	return b, nil
-}
-
-func (o hostOps) probeFirewalld(ctx context.Context) (FirewallBackend, error) {
-	b := newFirewallBackend("firewalld")
-	out, present, _, err := o.runProbe(ctx, "firewall-cmd", "--state")
-	if err != nil {
-		return b, err
-	}
-	b.Installed = present
-	if !present || strings.TrimSpace(out) != "running" {
-		return b, nil
-	}
-	b.Active = true
-	all, _, ok, err := o.runProbe(ctx, "firewall-cmd", "--list-all")
-	if err != nil || !ok {
-		return b, err
-	}
-	for _, l := range strings.Split(all, "\n") {
-		k, v, found := strings.Cut(l, ":")
-		if !found {
-			continue
-		}
-		var dst *[]string
-		switch strings.TrimSpace(k) {
-		case "ports":
-			dst = &b.Ports
-		case "services":
-			dst = &b.Services
-		default:
-			continue
-		}
-		for _, w := range strings.Fields(v) {
-			if len(*dst) >= MaxFirewallList {
-				b.Truncated = true
-				break
-			}
-			*dst = append(*dst, w)
-		}
-	}
-	return b, nil
-}
-
-var nftRuleRe = regexp.MustCompile(`\b(accept|drop|reject)\b`)
+var (
+	nftRuleRe   = regexp.MustCompile(`\b(accept|drop|reject)\b`)
+	nftAcceptRe = regexp.MustCompile(`\baccept\b`)
+	nftDportRe  = regexp.MustCompile(`\b(tcp|udp)\s+dport\s+(?:\{\s*([^}]+)\}|(\d+(?:-\d+)?))`)
+)
 
 func (o hostOps) probeNFT(ctx context.Context) (FirewallBackend, error) {
 	b := newFirewallBackend("nftables")
@@ -189,7 +103,26 @@ func (o hostOps) probeNFT(ctx context.Context) (FirewallBackend, error) {
 	if !ok {
 		return b, nil
 	}
+	ruleset := strings.TrimSpace(out)
+	if len(ruleset) > maxFirewallRulesetBytes {
+		ruleset = ruleset[:maxFirewallRulesetBytes]
+		b.Truncated = true
+	}
+	b.Ruleset = ruleset
+
 	tables := 0
+	seen := map[string]bool{}
+	addPort := func(entry string) {
+		if seen[entry] {
+			return
+		}
+		seen[entry] = true
+		if len(b.Ports) >= MaxFirewallList {
+			b.Truncated = true
+			return
+		}
+		b.Ports = append(b.Ports, entry)
+	}
 	for _, l := range strings.Split(out, "\n") {
 		t := strings.TrimSpace(l)
 		switch {
@@ -197,6 +130,22 @@ func (o hostOps) probeNFT(ctx context.Context) (FirewallBackend, error) {
 			tables++
 		case nftRuleRe.MatchString(t) && !strings.HasPrefix(t, "type ") && !strings.HasPrefix(t, "policy "):
 			b.Rules++
+			if nftAcceptRe.MatchString(t) {
+				for _, m := range nftDportRe.FindAllStringSubmatch(t, -1) {
+					proto := m[1]
+					if m[2] != "" {
+						for _, tok := range strings.Split(m[2], ",") {
+							tok = strings.TrimSpace(tok)
+							if tok == "" {
+								continue
+							}
+							addPort(tok + "/" + proto)
+						}
+					} else if m[3] != "" {
+						addPort(m[3] + "/" + proto)
+					}
+				}
+			}
 		}
 	}
 	b.Active = tables > 0

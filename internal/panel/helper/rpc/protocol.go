@@ -393,9 +393,8 @@ type DBNetworkLive struct {
 	Public bool `json:"public"`
 }
 
-// DBFirewallHint is a best-effort look at ufw and firewalld: whether one
-// is active and whether one of its rules names the server's port or the
-// mysql service. nftables rules are not read.
+// DBFirewallHint is a best-effort look at nftables: whether it is active
+// and whether an allow rule covers the server's TCP port.
 type DBFirewallHint struct {
 	Active   bool   `json:"active"`
 	Backend  string `json:"backend,omitempty"`

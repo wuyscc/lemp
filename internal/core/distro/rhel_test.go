@@ -358,34 +358,34 @@ func TestELNginxFixLabels(t *testing.T) {
 
 func TestELFirewall(t *testing.T) {
 	e := newEL(t, "rocky", 9)
-	e.f.On("systemctl is-active --quiet firewalld", sys.Result{}, errors.New("inactive"))
 	if err := e.d.FirewallOpen(bg); err != nil {
 		t.Fatal(err)
 	}
-	eqLines(t, e.f.Lines(), []string{"systemctl is-active --quiet firewalld"})
-	a := newEL(t, "rocky", 9)
-	if err := a.d.FirewallOpen(bg); err != nil {
-		t.Fatal(err)
+	if lines := e.f.Lines(); len(lines) != 0 {
+		t.Fatalf("unexpected commands: %v", lines)
 	}
-	eqLines(t, a.f.Lines(), []string{
-		"systemctl is-active --quiet firewalld",
-		"firewall-cmd --permanent --add-service=http --add-service=https",
-		"firewall-cmd --reload",
-	})
 }
 
 func TestELFirewallStatus(t *testing.T) {
 	e := newEL(t, "rocky", 9)
+	e.f.On("nft list ruleset", sys.Result{Stdout: []byte("table inet meow_host {\n}\n")}, nil)
 	active, detail, err := e.d.FirewallStatus(bg)
-	if err != nil || !active || detail != "firewalld is active" {
+	if err != nil || !active || detail != "nftables firewall is active" {
 		t.Fatalf("active: (%v, %q, %v)", active, detail, err)
 	}
 
 	e = newEL(t, "rocky", 9)
-	e.f.On("systemctl is-active --quiet firewalld", sys.Result{}, errors.New("inactive"))
+	e.f.On("nft list ruleset", sys.Result{Stdout: []byte("")}, nil)
 	active, detail, err = e.d.FirewallStatus(bg)
-	if err != nil || active || detail != "firewalld is not active" {
+	if err != nil || active || detail != "nftables firewall is not active" {
 		t.Fatalf("inactive: (%v, %q, %v)", active, detail, err)
+	}
+
+	e = newEL(t, "rocky", 9)
+	e.f.On("nft list ruleset", sys.Result{}, errors.New("not found"))
+	active, detail, err = e.d.FirewallStatus(bg)
+	if err != nil || active || detail != "nftables firewall is not active" {
+		t.Fatalf("missing: (%v, %q, %v)", active, detail, err)
 	}
 
 	cctx, cancel := context.WithCancel(bg)
@@ -397,40 +397,30 @@ func TestELFirewallStatus(t *testing.T) {
 }
 
 func TestELFirewallHardenAndFail2banConfig(t *testing.T) {
-	// firewalld missing, custom SSH port
+	// nftables missing
 	e := newEL(t, "rocky", 9)
-	e.f.On("rpm -qa firewalld", sys.Result{}, errors.New("not installed"))
-	e.f.On("systemctl is-active --quiet firewalld", sys.Result{}, errors.New("inactive"))
+	e.f.On("rpm -qa nftables", sys.Result{}, errors.New("not installed"))
 	if err := e.d.FirewallHarden(bg, 2222); err != nil {
 		t.Fatal(err)
 	}
 	eqLines(t, e.f.Lines(), []string{
-		"rpm -qa firewalld",
-		"dnf -q install -y firewalld",
-		"systemctl is-active --quiet firewalld",
-		"firewall-offline-cmd --add-service=ssh",
-		"firewall-offline-cmd --add-service=http",
-		"firewall-offline-cmd --add-service=https",
-		"firewall-offline-cmd --add-port=2222/tcp",
-		"systemctl enable --now firewalld",
+		"rpm -qa nftables",
+		"dnf -q install -y nftables",
 	})
 
-	// firewalld installed, default SSH port 22
+	// nftables installed
 	a := newEL(t, "rocky", 9)
-	a.f.On("rpm -qa firewalld", sys.Result{Stdout: []byte("firewalld-1.3.4-1.el9.noarch\n")}, nil)
+	a.f.On("rpm -qa nftables", sys.Result{Stdout: []byte("nftables-1.0.9-1.el9.x86_64\n")}, nil)
 	if err := a.d.FirewallHarden(bg, 22); err != nil {
 		t.Fatal(err)
 	}
 	eqLines(t, a.f.Lines(), []string{
-		"rpm -qa firewalld",
-		"systemctl is-active --quiet firewalld",
-		"firewall-cmd --permanent --add-service=ssh --add-service=http --add-service=https",
-		"firewall-cmd --reload",
+		"rpm -qa nftables",
 	})
 
 	ban, backend := a.d.Fail2banConfig()
-	if ban != "firewallcmd-rich-rules" || backend != "systemd" {
-		t.Fatalf("Fail2banConfig = (%q, %q), want (firewallcmd-rich-rules, systemd)", ban, backend)
+	if ban != "nftables-multiport" || backend != "systemd" {
+		t.Fatalf("Fail2banConfig = (%q, %q), want (nftables-multiport, systemd)", ban, backend)
 	}
 }
 

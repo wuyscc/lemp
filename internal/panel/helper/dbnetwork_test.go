@@ -26,7 +26,7 @@ type netHelper struct {
 	restarts int
 }
 
-func newNetHelper(t *testing.T, restartFails func(n int) bool, ufw string) *netHelper {
+func newNetHelper(t *testing.T, restartFails func(n int) bool, nftRuleset string) *netHelper {
 	t.Helper()
 	root := t.TempDir()
 	h := &netHelper{live: "*"}
@@ -42,13 +42,11 @@ func newNetHelper(t *testing.T, restartFails func(n int) bool, ufw string) *netH
 			return nil, nil, true
 		case c[0] == "mariadb":
 			return []byte(h.live + "\t3306\t0\n"), nil, true
-		case c[0] == "ufw":
-			if ufw == "" {
+		case c[0] == "nft":
+			if nftRuleset == "" {
 				return nil, exec.ErrNotFound, true
 			}
-			return []byte(ufw), nil, true
-		case c[0] == "firewall-cmd":
-			return nil, exec.ErrNotFound, true
+			return []byte(nftRuleset), nil, true
 		}
 		return nil, nil, false
 	}
@@ -90,7 +88,7 @@ func netInfo(t *testing.T, r rpc.Response) rpc.DBNetworkInfo {
 }
 
 func TestDBNetworkGetReportsFileServerAndFirewall(t *testing.T) {
-	h := newNetHelper(t, nil, "Status: active\n\nTo                         Action      From\n--                         ------      ----\n22/tcp                     ALLOW       Anywhere\n3306/tcp                   ALLOW       Anywhere\n")
+	h := newNetHelper(t, nil, "table inet meow_host {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\ttcp dport { 22, 3306 } accept\n\t}\n}\n")
 	info := netInfo(t, do(h.s, rpc.ActionDBNetworkGet, struct{}{}))
 	if info.Setting != "unset" || info.Engine != "mariadb" || info.File != "/etc/mysql/mariadb.conf.d/99-lemp-network.cnf" {
 		t.Fatalf("%+v", info)
@@ -98,7 +96,7 @@ func TestDBNetworkGetReportsFileServerAndFirewall(t *testing.T) {
 	if info.Live == nil || info.Live.BindAddress != "*" || info.Live.Port != 3306 || !info.Live.Public {
 		t.Fatalf("live %+v", info.Live)
 	}
-	if !info.Firewall.Active || info.Firewall.Backend != "ufw" || !info.Firewall.PortRule {
+	if !info.Firewall.Active || info.Firewall.Backend != "nftables" || !info.Firewall.PortRule {
 		t.Fatalf("firewall %+v", info.Firewall)
 	}
 	if h.restarts != 0 {
@@ -266,7 +264,7 @@ func TestDBNetworkSetSucceedsWhenTheStateReadAfterwardFails(t *testing.T) {
 }
 
 func TestDBNetworkAppliedLeavesUnreadablePartsUnknown(t *testing.T) {
-	h := newNetHelper(t, nil, "Status: active\n")
+	h := newNetHelper(t, nil, "table inet meow_host {\n}\n")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // the firewall probe now fails (the fake client ignores ctx)
 	info := h.s.dbNetworkApplied(ctx, false)

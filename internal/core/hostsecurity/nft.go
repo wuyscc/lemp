@@ -22,6 +22,7 @@ type NFTStatus struct {
 	Blocked    bool     `json:"blocked"`
 	Ports      []int    `json:"ports"`
 	SSHPorts   []int    `json:"ssh_ports"`
+	Rules      string   `json:"rules,omitempty"`
 	Pending    *Pending `json:"pending"`
 	LastChange *Outcome `json:"last_change"`
 }
@@ -149,6 +150,11 @@ func (t trialManager) nft(ctx context.Context) (NFTStatus, error) {
 	}
 	status.Managed = persisted != ""
 	status.Blocked = rules.input || t.otherFirewall(ctx)
+	if rules.own {
+		if out, err := t.run(ctx, "nft", "list", "table", "inet", "meow_host"); err == nil {
+			status.Rules = strings.TrimSpace(out)
+		}
+	}
 	status.Ports, err = nftExtra(persisted)
 	if err != nil {
 		return status, err

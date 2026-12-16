@@ -489,67 +489,34 @@ func (d *rhel) SELinuxProxy(ctx context.Context) error {
 }
 
 func (d *rhel) FirewallStatus(ctx context.Context) (active bool, detail string, err error) {
-	_, err = d.o.Runner.Run(ctx, sys.Cmd{Name: "systemctl", Args: []string{"is-active", "--quiet", "firewalld"}})
+	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "nft", Args: []string{"list", "ruleset"}})
 	if cerr := ctx.Err(); cerr != nil {
-		return false, "", fmt.Errorf("checking firewalld: %w", cerr)
+		return false, "", fmt.Errorf("checking nftables: %w", cerr)
 	}
 	if err == nil {
-		return true, "firewalld is active", nil
-	}
-	return false, "firewalld is not active", nil
-}
-
-func (d *rhel) FirewallOpen(ctx context.Context) error {
-	active, _, err := d.FirewallStatus(ctx)
-	if err != nil {
-		return err
-	}
-	if !active {
-		return nil // not running
-	}
-	if err := d.o.UI.Run(ctx, "Opening HTTP and HTTPS in firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--permanent", "--add-service=http", "--add-service=https"}}); err != nil {
-		return err
-	}
-	return d.o.UI.Run(ctx, "Reloading firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--reload"}})
-}
-
-func (d *rhel) FirewallHarden(ctx context.Context, sshPort int) error {
-	if sshPort <= 0 {
-		sshPort = 22
-	}
-	if !d.PkgInstalled(ctx, "firewalld") {
-		if cerr := ctx.Err(); cerr != nil {
-			return fmt.Errorf("checking firewalld: %w", cerr)
-		}
-		if err := d.PkgInstall(ctx, "Installing firewalld", "firewalld"); err != nil {
-			return err
-		}
-	}
-	active, _, err := d.FirewallStatus(ctx)
-	if err != nil {
-		return err
-	}
-	args := []string{"--add-service=ssh", "--add-service=http", "--add-service=https"}
-	if sshPort != 22 {
-		args = append(args, fmt.Sprintf("--add-port=%d/tcp", sshPort))
-	}
-	if !active {
-		for _, rule := range args {
-			if err := d.o.UI.Run(ctx, "Preparing firewalld rule "+rule, sys.Cmd{Name: "firewall-offline-cmd", Args: []string{rule}}); err != nil {
-				return err
+		for _, l := range strings.Split(string(res.Stdout), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(l), "table ") {
+				return true, "nftables firewall is active", nil
 			}
 		}
-		return d.o.UI.Run(ctx, "Enabling firewalld", sys.Cmd{Name: "systemctl", Args: []string{"enable", "--now", "firewalld"}})
 	}
-	args = append([]string{"--permanent"}, args...)
-	if err := d.o.UI.Run(ctx, "Configuring firewalld rules", sys.Cmd{Name: "firewall-cmd", Args: args}); err != nil {
-		return err
+	return false, "nftables firewall is not active", nil
+}
+
+func (d *rhel) FirewallOpen(context.Context) error { return nil }
+
+func (d *rhel) FirewallHarden(ctx context.Context, _ int) error {
+	if !d.PkgInstalled(ctx, "nftables") {
+		if cerr := ctx.Err(); cerr != nil {
+			return fmt.Errorf("checking nftables: %w", cerr)
+		}
+		return d.PkgInstall(ctx, "Installing nftables", "nftables")
 	}
-	return d.o.UI.Run(ctx, "Reloading firewalld", sys.Cmd{Name: "firewall-cmd", Args: []string{"--reload"}})
+	return nil
 }
 
 func (d *rhel) Fail2banConfig() (banaction, backend string) {
-	return "firewallcmd-rich-rules", "systemd"
+	return "nftables-multiport", "systemd"
 }
 
 func (d *rhel) CertbotInstall(ctx context.Context) error {

@@ -32,18 +32,18 @@ test('an existing host exposed by the engine defaults warns and offers to restri
 	assert.match(v.status, /remote access is off here/);
 	assert.match(v.status, /every interface, port 3306/);
 	assert.ok(v.notes.some((n) => n.includes('X Protocol') && n.includes('33060')));
-	assert.ok(v.notes.some((n) => n.startsWith('No active ufw or firewalld detected') && n.includes('cloud firewall')));
+	assert.ok(v.notes.some((n) => n.startsWith('No active nftables firewall detected') && n.includes('cloud firewall')));
 });
 
 test('remote access on warns, names the firewall state and offers to restrict', () => {
 	const on = { ...base, enabled: true, setting: 'remote', bind_address: '0.0.0.0', listening_public: true };
-	let v = m.remoteAccessView({ ...on, firewall: { active: true, backend: 'ufw', port_rule: false } });
+	let v = m.remoteAccessView({ ...on, firewall: { active: true, backend: 'nftables', port_rule: false } });
 	assert.equal(v.tone, 'warn');
 	assert.equal(v.restrict, true);
 	assert.match(v.status, /^Remote access is on/);
-	assert.ok(v.notes.includes('ufw is active with no rule for port 3306, so external hosts are blocked unless allowed.'));
-	v = m.remoteAccessView({ ...on, firewall: { active: true, backend: 'firewalld', port_rule: true } });
-	assert.ok(v.notes.some((n) => n.startsWith('firewalld allows port 3306')));
+	assert.ok(v.notes.includes('nftables is active with no rule for port 3306, so external hosts are blocked unless allowed.'));
+	v = m.remoteAccessView({ ...on, firewall: { active: true, backend: 'nftables', port_rule: true } });
+	assert.ok(v.notes.some((n) => n.startsWith('nftables allows port 3306')));
 });
 
 test('a hand-edited file is reported and never offered for restricting', () => {

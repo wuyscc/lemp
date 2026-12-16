@@ -37,7 +37,7 @@ Run it with sudo; use --dry-run to see the changes first.`,
 			e.ui.Title("Hardening security")
 			sshPort := stack.DetectSSHPort(e.root, e.ctx, e.runner)
 			switch firewall {
-			case "nftables":
+			case "nftables", "auto":
 				if e.ui.DrySkip(fmt.Sprintf("stage native nftables with SSH, HTTP, HTTPS and extra TCP ports %v", ports)) {
 					return nil
 				}
@@ -49,24 +49,12 @@ Run it with sudo; use --dry-run to see the changes first.`,
 				fmt.Fprintf(e.out, "Firewall trial active until %s. Test a new SSH connection and panel access before confirming.\n", pending.Deadline.Format(time.RFC3339))
 				fmt.Fprintf(e.out, "Confirm: sudo meow security confirm %s\nCancel: sudo meow security cancel %s\n", pending.ID, pending.ID)
 				return nil
-			case "auto":
-				if len(ports) != 0 {
-					return errors.New("--allow-tcp requires --firewall nftables")
-				}
 			default:
-				return errors.New("--firewall must be auto or nftables")
+				return errors.New("--firewall must be nftables")
 			}
-			if !e.ui.DryRun() {
-				e.ui.Warn("Firewall and Fail2ban hardening allows only SSH (port %d), HTTP (80), and HTTPS (443). Keep this SSH session open, verify a new SSH login before closing it, and ensure you have console recovery access to avoid lockout.", sshPort)
-			}
-			if err := e.stack.HardenSecurity(e.ctx, e.ui.DryRun()); err != nil {
-				return err
-			}
-			e.ui.OK("Security hardening complete")
-			return nil
 		}),
 	}
-	harden.Flags().StringVar(&firewall, "firewall", "auto", "auto or native nftables (staged for confirmation)")
+	harden.Flags().StringVar(&firewall, "firewall", "nftables", "firewall backend: nftables (staged for confirmation)")
 	harden.Flags().IntSliceVar(&ports, "allow-tcp", nil, "additional TCP ports for the native firewall")
 	root.AddCommand(harden, newFail2banCmd(h))
 	for _, name := range []string{"confirm", "cancel", "recover"} {

@@ -60,7 +60,7 @@ func TestHardenSecurityDebian(t *testing.T) {
 	root := t.TempDir()
 	fake := sys.NewFake()
 	fake.On("sshd -T", sys.Result{Stdout: []byte("port 2222\n")}, nil)
-	fake.On(`dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n ufw`, sys.Result{Stdout: []byte("ii  ufw\n")}, nil)
+	fake.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[{"metainfo":{}}]}`)}, nil)
 	fake.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=inactive\nUnitFileState=disabled\n")}, nil)
 
 	var out bytes.Buffer
@@ -93,7 +93,7 @@ func TestHardenSecurityDebian(t *testing.T) {
 	conf := string(confBytes)
 	for _, want := range []string{
 		"backend = systemd",
-		"banaction = ufw",
+		"banaction = nftables-multiport",
 		"[sshd]",
 		"port = 2222",
 		"[nginx-http-auth]",
@@ -121,10 +121,10 @@ func TestHardenSecurityDebian(t *testing.T) {
 
 	lines := strings.Join(fake.Lines(), "\n")
 	for _, want := range []string{
-		"ufw allow 2222/tcp",
-		"ufw allow 80,443/tcp",
-		"ufw --force enable",
+		"apt-get -o DPkg::Lock::Timeout=300 install -y -qq nftables",
 		"apt-get -o DPkg::Lock::Timeout=300 install -y -qq fail2ban",
+		"nft -f -",
+		"systemctl enable meow-nftables.service",
 		"fail2ban-client -t",
 		"systemctl restart fail2ban.service",
 		"systemctl enable fail2ban.service",
@@ -139,7 +139,7 @@ func TestHardenSecurityRHELAndExistingFail2ban(t *testing.T) {
 	root := t.TempDir()
 	fake := sys.NewFake()
 	fake.On("sshd -T", sys.Result{Stdout: []byte("port 22\n")}, nil)
-	fake.On("rpm -qa firewalld", sys.Result{Stdout: []byte("firewalld-1.3.4\n")}, nil)
+	fake.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[{"metainfo":{}}]}`)}, nil)
 	fake.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=active\nUnitFileState=enabled\n")}, nil)
 
 	var out bytes.Buffer
@@ -173,7 +173,7 @@ func TestHardenSecurityRHELAndExistingFail2ban(t *testing.T) {
 		t.Fatalf("reading jail conf: %v", err)
 	}
 	conf := string(confBytes)
-	if !strings.Contains(conf, "banaction = firewallcmd-rich-rules") || !strings.Contains(conf, "backend = systemd") {
+	if !strings.Contains(conf, "banaction = nftables-multiport") || !strings.Contains(conf, "backend = systemd") {
 		t.Errorf("unexpected rhel jail conf:\n%s", conf)
 	}
 	if strings.Contains(strings.Join(fake.Lines(), "\n"), "dnf -q install -y fail2ban") {
@@ -192,6 +192,7 @@ func TestHardenSecurityRollbackOnTestFailure(t *testing.T) {
 	}
 
 	fake := sys.NewFake()
+	fake.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[{"metainfo":{}}]}`)}, nil)
 	fake.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=active\nUnitFileState=enabled\n")}, nil)
 	fake.On("fail2ban-client -t", sys.Result{Stderr: []byte("bad config")}, errors.New("exit 1"))
 
@@ -233,6 +234,7 @@ func TestHardenSecurityRollbackRemovesNewFileOnTestFailure(t *testing.T) {
 	confPath := sys.NewRoot(root).Path(hostsecurity.Fail2banJailFile)
 
 	fake := sys.NewFake()
+	fake.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[{"metainfo":{}}]}`)}, nil)
 	fake.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=inactive\nUnitFileState=disabled\n")}, nil)
 	fake.On("fail2ban-client -t", sys.Result{Stderr: []byte("bad config")}, errors.New("exit 1"))
 
@@ -498,7 +500,7 @@ func TestHardenSecurityRestrictsUnsetMySQLToLocal(t *testing.T) {
 	root := t.TempDir()
 	f := sys.NewFake()
 	f.On("sshd -T", sys.Result{Stdout: []byte("port 22\n")}, nil)
-	f.On(`dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n ufw`, sys.Result{Stdout: []byte("ii  ufw\n")}, nil)
+	f.On("nft -j list ruleset", sys.Result{Stdout: []byte(`{"nftables":[{"metainfo":{}}]}`)}, nil)
 	f.On("systemctl show -p ActiveState -p UnitFileState fail2ban.service", sys.Result{Stdout: []byte("ActiveState=inactive\nUnitFileState=disabled\n")}, nil)
 	f.On("mysql --batch --skip-column-names --default-character-set=utf8mb4", sys.Result{Stdout: []byte("127.0.0.1\t3306\t0\n")}, nil)
 	fake := mysqlNetFake{Fake: f}

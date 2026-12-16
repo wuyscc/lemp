@@ -164,8 +164,8 @@ func TestDoctorInstalled(t *testing.T) {
 		switch c.Name {
 		case "uname":
 			return sys.Result{Stdout: []byte("x86_64\n")}, nil
-		case "ufw":
-			return sys.Result{Stdout: []byte("Status: active\n")}, nil
+		case "nft":
+			return sys.Result{Stdout: []byte("table inet meow_host {\n}\n")}, nil
 		}
 		return sys.Result{}, nil
 	}}
@@ -218,8 +218,8 @@ func TestDoctorSecurityWarnings(t *testing.T) {
 		switch c.Name {
 		case "uname":
 			return sys.Result{Stdout: []byte("x86_64\n")}, nil
-		case "ufw":
-			return sys.Result{Stdout: []byte("Status: inactive\n")}, nil
+		case "nft":
+			return sys.Result{Stdout: []byte("")}, nil
 		case "systemctl":
 			if len(c.Args) >= 3 && c.Args[2] == "fail2ban" {
 				return sys.Result{}, errors.New("inactive")
@@ -269,10 +269,13 @@ func TestDoctorSecurityRHELFirewall(t *testing.T) {
 	}
 	withFakeStatfs(t, func(string) (uint64, error) { return 10 * 1024 * 1024 * 1024, nil })
 
-	// firewalld active
+	// nftables active
 	r := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
-		if c.Name == "uname" {
+		switch c.Name {
+		case "uname":
 			return sys.Result{Stdout: []byte("x86_64\n")}, nil
+		case "nft":
+			return sys.Result{Stdout: []byte("table inet meow_host {\n}\n")}, nil
 		}
 		return sys.Result{}, nil
 	}}
@@ -289,17 +292,14 @@ func TestDoctorSecurityRHELFirewall(t *testing.T) {
 	for _, c := range doc.Checks {
 		got[c.Name] = c
 	}
-	if got["firewall"].Status != "ok" || got["firewall"].Message != "firewalld is active" {
-		t.Errorf("expected ok firewalld, got %+v", got["firewall"])
+	if got["firewall"].Status != "ok" || got["firewall"].Message != "nftables firewall is active" {
+		t.Errorf("expected ok nftables, got %+v", got["firewall"])
 	}
 
-	// firewalld inactive
+	// nftables inactive
 	r.fn = func(c sys.Cmd) (sys.Result, error) {
 		if c.Name == "uname" {
 			return sys.Result{Stdout: []byte("x86_64\n")}, nil
-		}
-		if c.Name == "systemctl" && len(c.Args) >= 3 && c.Args[2] == "firewalld" {
-			return sys.Result{}, errors.New("inactive")
 		}
 		return sys.Result{}, nil
 	}
@@ -313,7 +313,7 @@ func TestDoctorSecurityRHELFirewall(t *testing.T) {
 	for _, c := range doc.Checks {
 		got[c.Name] = c
 	}
-	if got["firewall"].Status != "warn" || !strings.Contains(got["firewall"].Message, "firewalld is not active") {
-		t.Errorf("expected warn firewalld, got %+v", got["firewall"])
+	if got["firewall"].Status != "warn" || !strings.Contains(got["firewall"].Message, "nftables firewall is not active") {
+		t.Errorf("expected warn nftables, got %+v", got["firewall"])
 	}
 }

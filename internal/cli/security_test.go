@@ -13,44 +13,44 @@ import (
 )
 
 func TestSecurityHarden(t *testing.T) {
-	root := t.TempDir()
-	writeOSRelease(t, root)
+	for _, extraArgs := range [][]string{nil, {"--firewall", "auto"}} {
+		root := t.TempDir()
+		writeOSRelease(t, root)
 
-	r := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
-		switch c.Name {
-		case "uname":
-			return sys.Result{Stdout: []byte("x86_64\n")}, nil
-		case "sshd":
-			return sys.Result{Stdout: []byte("port 2222\n")}, nil
-		case "dpkg-query":
-			return sys.Result{Stdout: []byte("ii  ufw\n")}, nil
+		r := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+			switch c.String() {
+			case "uname -m":
+				return sys.Result{Stdout: []byte("x86_64\n")}, nil
+			case "nft -j list ruleset":
+				return sys.Result{Stdout: []byte(`{"nftables":[{"metainfo":{}}]}`)}, nil
+			case "sshd -T":
+				return sys.Result{Stdout: []byte("port 2222\n")}, nil
+			case "systemctl is-active ssh.service":
+				return sys.Result{Stdout: []byte("active\n")}, nil
+			case "ss -H -lntp sport = :2222":
+				return sys.Result{Stdout: []byte(`LISTEN users:(("sshd",pid=55,fd=3))`)}, nil
+			}
+			return sys.Result{}, nil
+		}}
+		h := testHost(root, nil, false, r)
+		h.LookPath = func(name string) (string, error) {
+			if name == "fail2ban-client" || name == "nft" {
+				return "/usr/bin/" + name, nil
+			}
+			return "", errors.New("not found")
 		}
-		return sys.Result{}, nil
-	}}
-	h := testHost(root, nil, false, r)
-	h.LookPath = func(name string) (string, error) {
-		if name == "fail2ban-client" {
-			return "/usr/bin/fail2ban-client", nil
-		}
-		return "", errors.New("not found")
-	}
 
-	code, out, errb := runWith(h, "security", "harden")
-	if code != 0 {
-		t.Fatalf("security harden: code=%d out=%q err=%q", code, out, errb)
-	}
-	if !strings.Contains(out, "Security hardening complete") {
-		t.Errorf("missing completion message in %q", out)
-	}
-	if !strings.Contains(errb, "port 2222") || !strings.Contains(errb, "lockout") {
-		t.Errorf("expected lockout warning with SSH port 2222 in %q", errb)
-	}
-	conf, err := os.ReadFile(filepath.Join(root, "etc/fail2ban/jail.d/99-meow.conf"))
-	if err != nil {
-		t.Fatalf("reading 99-meow.conf: %v", err)
-	}
-	if !strings.Contains(string(conf), "banaction = ufw") || !strings.Contains(string(conf), "port = 2222") {
-		t.Errorf("unexpected 99-meow.conf:\n%s", string(conf))
+		args := append([]string{"security", "harden"}, extraArgs...)
+		code, out, errb := runWith(h, args...)
+		if code != 0 {
+			t.Fatalf("security harden (%v): code=%d out=%q err=%q", extraArgs, code, out, errb)
+		}
+		if !strings.Contains(out, "Firewall trial active until") {
+			t.Errorf("missing trial message in %q", out)
+		}
+		if !strings.Contains(errb, "port 2222") || !strings.Contains(errb, "console recovery access") {
+			t.Errorf("expected lockout warning with SSH port 2222 in %q", errb)
+		}
 	}
 }
 

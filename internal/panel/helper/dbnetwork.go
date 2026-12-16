@@ -99,28 +99,25 @@ func portOf(l *rpc.DBNetworkLive) int {
 	return 3306
 }
 
-// dbFirewallHint reuses the Security page's ufw and firewalld probes.
+// dbFirewallHint probes nftables to see whether it is active and whether an
+// allow rule covers the database port.
 func (s *Server) dbFirewallHint(ctx context.Context, port int) (rpc.DBFirewallHint, error) {
-	p := strconv.Itoa(port)
-	for _, probe := range []func(context.Context) (rpc.FirewallBackend, error){s.probeUFW, s.probeFirewalld} {
-		b, err := probe(ctx)
-		if err != nil {
-			return rpc.DBFirewallHint{}, err
-		}
-		if !b.Active {
-			continue
-		}
-		h := rpc.DBFirewallHint{Active: true, Backend: b.Name}
-		for _, r := range append(append([]string{}, b.Ports...), b.Services...) {
-			first, _, _ := strings.Cut(r, " ")
-			num, _, _ := strings.Cut(first, "/")
-			if num == p || strings.EqualFold(first, "mysql") {
-				h.PortRule = true
-			}
-		}
-		return h, nil
+	b, err := coreErrResult(s.hostSecurity().ProbeNFT(ctx))
+	if err != nil {
+		return rpc.DBFirewallHint{}, err
 	}
-	return rpc.DBFirewallHint{}, nil
+	if !b.Active {
+		return rpc.DBFirewallHint{}, nil
+	}
+	h := rpc.DBFirewallHint{Active: true, Backend: b.Name}
+	want := strconv.Itoa(port) + "/tcp"
+	for _, p := range b.Ports {
+		if p == want {
+			h.PortRule = true
+			break
+		}
+	}
+	return h, nil
 }
 
 // elInclude is the line EL's /etc/my.cnf needs to read /etc/my.cnf.d

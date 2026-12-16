@@ -297,9 +297,9 @@ func TestCancelledContext(t *testing.T) {
 	if err := e.d.PkgRefresh(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("PkgRefresh err=%v", err)
 	}
-	e.f.On("ufw status", sys.Result{}, context.Canceled)
-	if err := e.d.FirewallOpen(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("FirewallOpen err=%v", err)
+	e.f.On(`dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n nftables`, sys.Result{}, context.Canceled)
+	if err := e.d.FirewallHarden(ctx, 22); !errors.Is(err, context.Canceled) {
+		t.Fatalf("FirewallHarden err=%v", err)
 	}
 }
 
@@ -500,48 +500,35 @@ func TestDBRepoCurlFails(t *testing.T) {
 func TestFirewall(t *testing.T) {
 	e := newEnv(t, "debian", "bookworm")
 	ctx := context.Background()
-	e.f.On("ufw status", sys.Result{Stdout: []byte("Status: inactive\n")}, nil)
 	if err := e.d.FirewallOpen(ctx); err != nil {
 		t.Fatal(err)
 	}
-	eqLines(t, e.f.Lines(), []string{"ufw status"})
-
-	e = newEnv(t, "debian", "bookworm")
-	e.f.On("ufw status", sys.Result{Stdout: []byte("Status: active\n")}, nil)
-	if err := e.d.FirewallOpen(ctx); err != nil {
-		t.Fatal(err)
+	if lines := e.f.Lines(); len(lines) != 0 {
+		t.Fatalf("unexpected commands: %v", lines)
 	}
-	eqLines(t, e.f.Lines(), []string{"ufw status", "ufw allow 80,443/tcp"})
-
-	e = newEnv(t, "debian", "bookworm")
-	e.f.On("ufw status", sys.Result{}, errors.New("not found"))
-	if err := e.d.FirewallOpen(ctx); err != nil {
-		t.Fatal(err)
-	}
-	eqLines(t, e.f.Lines(), []string{"ufw status"})
 }
 
 func TestDebianFirewallStatus(t *testing.T) {
 	ctx := context.Background()
 
 	e := newEnv(t, "debian", "bookworm")
-	e.f.On("ufw status", sys.Result{Stdout: []byte("Status: active\nTo Action From\n")}, nil)
+	e.f.On("nft list ruleset", sys.Result{Stdout: []byte("table inet meow_host {\n}\n")}, nil)
 	active, detail, err := e.d.FirewallStatus(ctx)
-	if err != nil || !active || detail != "ufw firewall is active" {
+	if err != nil || !active || detail != "nftables firewall is active" {
 		t.Fatalf("active: (%v, %q, %v)", active, detail, err)
 	}
 
 	e = newEnv(t, "debian", "bookworm")
-	e.f.On("ufw status", sys.Result{Stdout: []byte("Status: inactive\n")}, nil)
+	e.f.On("nft list ruleset", sys.Result{Stdout: []byte("")}, nil)
 	active, detail, err = e.d.FirewallStatus(ctx)
-	if err != nil || active || detail != "ufw firewall is not active" {
+	if err != nil || active || detail != "nftables firewall is not active" {
 		t.Fatalf("inactive: (%v, %q, %v)", active, detail, err)
 	}
 
 	e = newEnv(t, "debian", "bookworm")
-	e.f.On("ufw status", sys.Result{}, errors.New("not found"))
+	e.f.On("nft list ruleset", sys.Result{}, errors.New("not found"))
 	active, detail, err = e.d.FirewallStatus(ctx)
-	if err != nil || active || detail != "ufw firewall is not active" {
+	if err != nil || active || detail != "nftables firewall is not active" {
 		t.Fatalf("missing: (%v, %q, %v)", active, detail, err)
 	}
 
@@ -555,9 +542,9 @@ func TestDebianFirewallStatus(t *testing.T) {
 
 func TestFirewallHardenAndFail2banConfig(t *testing.T) {
 	ctx := context.Background()
-	q := `dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n ufw`
+	q := `dpkg-query -W -f=${db:Status-Abbrev} ${Package}\n nftables`
 
-	// ufw missing -> installs ufw then configures rules for custom SSH port
+	// nftables missing -> installs nftables
 	e := newEnv(t, "debian", "bookworm")
 	e.f.On(q, sys.Result{}, errors.New("not installed"))
 	if err := e.d.FirewallHarden(ctx, 2222); err != nil {
@@ -565,32 +552,20 @@ func TestFirewallHardenAndFail2banConfig(t *testing.T) {
 	}
 	eqLines(t, e.f.Lines(), []string{
 		q,
-		install + "ufw",
-		"ufw default deny incoming",
-		"ufw default allow outgoing",
-		"ufw allow 2222/tcp",
-		"ufw allow 80,443/tcp",
-		"ufw --force enable",
+		install + "nftables",
 	})
 
-	// ufw already installed -> skips PkgInstall
+	// nftables already installed -> skips PkgInstall
 	e = newEnv(t, "debian", "bookworm")
-	e.f.On(q, sys.Result{Stdout: []byte("ii  ufw\n")}, nil)
+	e.f.On(q, sys.Result{Stdout: []byte("ii  nftables\n")}, nil)
 	if err := e.d.FirewallHarden(ctx, 22); err != nil {
 		t.Fatal(err)
 	}
-	eqLines(t, e.f.Lines(), []string{
-		q,
-		"ufw default deny incoming",
-		"ufw default allow outgoing",
-		"ufw allow 22/tcp",
-		"ufw allow 80,443/tcp",
-		"ufw --force enable",
-	})
+	eqLines(t, e.f.Lines(), []string{q})
 
 	ban, backend := e.d.Fail2banConfig()
-	if ban != "ufw" || backend != "systemd" {
-		t.Fatalf("Fail2banConfig = (%q, %q), want (ufw, systemd)", ban, backend)
+	if ban != "nftables-multiport" || backend != "systemd" {
+		t.Fatalf("Fail2banConfig = (%q, %q), want (nftables-multiport, systemd)", ban, backend)
 	}
 }
 

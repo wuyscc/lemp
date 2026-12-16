@@ -26,7 +26,7 @@ export function firewallNote(ra: RemoteAccess): string {
 	const fw = ra.firewall;
 	if (!fw) return `Could not inspect the firewall. Verify port ${p} is only reachable from trusted hosts.`;
 	if (!fw.active)
-		return `No active ufw or firewalld detected. Verify nftables, iptables, or your cloud firewall blocks port ${p} from the public internet.`;
+		return `No active nftables firewall detected. Verify iptables or your cloud firewall blocks port ${p} from the public internet.`;
 	const name = fw.backend ?? 'The firewall';
 	if (fw.port_rule) return `${name} allows port ${p} (or the mysql service). Verify it is restricted to trusted hosts.`;
 	return `${name} is active with no rule for port ${p}, so external hosts are blocked unless allowed.`;

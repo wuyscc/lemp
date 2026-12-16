@@ -88,47 +88,34 @@ func fw(t *testing.T, s *Server) map[string]rpc.FirewallBackend {
 
 func TestFirewallNothingInstalled(t *testing.T) {
 	s, fx := newTestServer(t)
-	nf := &exec.Error{Name: "x", Err: exec.ErrNotFound}
-	for _, k := range []string{"ufw status", "firewall-cmd --state", "nft list ruleset"} {
-		fx.fail[k] = nf
-	}
+	fx.fail["nft list ruleset"] = &exec.Error{Name: "nft", Err: exec.ErrNotFound}
 	m := fw(t, s)
-	if len(m) != 3 || m["ufw"].Installed || m["firewalld"].Installed || m["nftables"].Installed || m["ufw"].Ports == nil {
+	if len(m) != 1 || m["nftables"].Installed || m["nftables"].Ports == nil {
 		t.Errorf("%+v", m)
 	}
 }
 
-func TestFirewallUFW(t *testing.T) {
+func TestFirewallNFT(t *testing.T) {
 	s, fx := newTestServer(t)
-	fx.out["ufw status"] = []byte("Status: active\n\nTo                         Action      From\n--                         ------      ----\n22/tcp                     ALLOW       Anywhere\n80,443/tcp                 ALLOW IN    Anywhere\nNginx Full                 ALLOW       Anywhere\n22/tcp (v6)                ALLOW       Anywhere (v6)\n3306                       DENY        Anywhere\n")
-	fx.fail["firewall-cmd --state"] = &exec.Error{Name: "x", Err: exec.ErrNotFound}
-	fx.fail["nft list ruleset"] = &exec.Error{Name: "x", Err: exec.ErrNotFound}
-	u := fw(t, s)["ufw"]
-	if !u.Installed || !u.Active || strings.Join(u.Ports, "|") != "22/tcp|80,443/tcp|Nginx Full" {
-		t.Errorf("%+v", u)
-	}
-	fx.out["ufw status"] = []byte("Status: inactive\n")
-	if u = fw(t, s)["ufw"]; !u.Installed || u.Active {
-		t.Errorf("inactive: %+v", u)
-	}
-}
-
-func TestFirewalldAndNft(t *testing.T) {
-	s, fx := newTestServer(t)
-	fx.out["firewall-cmd --state"] = []byte("running\n")
-	fx.out["firewall-cmd --list-all"] = []byte("public (active)\n  target: default\n  services: ssh http https\n  ports: 8080/tcp 9000/udp\n  masquerade: no\n")
-	fx.out["nft list ruleset"] = []byte("table inet filter {\n\tchain input {\n\t\ttype filter hook input priority 0; policy drop;\n\t\ttcp dport 22 accept\n\t\tct state established accept\n\t}\n}\n")
+	ruleset := "table inet filter {\n\tchain input {\n\t\ttype filter hook input priority 0; policy drop;\n\t\ttcp dport 22 accept\n\t\ttcp dport { 22, 80, 443 } accept\n\t\tudp dport 53 accept\n\t\ttcp dport 3306 drop\n\t\tct state established accept\n\t}\n}"
+	fx.out["nft list ruleset"] = []byte(ruleset + "\n")
 	m := fw(t, s)
-	f := m["firewalld"]
-	if !f.Active || strings.Join(f.Services, ",") != "ssh,http,https" || strings.Join(f.Ports, ",") != "8080/tcp,9000/udp" {
-		t.Errorf("%+v", f)
-	}
-	if n := m["nftables"]; !n.Active || n.Rules != 2 {
+	n := m["nftables"]
+	if !n.Installed || !n.Active || n.Rules != 5 || n.Ruleset != ruleset {
 		t.Errorf("%+v", n)
 	}
-	fx.out["firewall-cmd --state"] = []byte("not running\n")
-	fx.fail["firewall-cmd --state"] = fmt.Errorf("exit status 252")
-	if f = fw(t, s)["firewalld"]; !f.Installed || f.Active {
-		t.Errorf("not running: %+v", f)
+	if got := strings.Join(n.Ports, ","); got != "22/tcp,80/tcp,443/tcp,53/udp" {
+		t.Errorf("ports=%q, want 22/tcp,80/tcp,443/tcp,53/udp", got)
+	}
+
+	fx.out["nft list ruleset"] = []byte("")
+	if n = fw(t, s)["nftables"]; !n.Installed || n.Active || len(n.Ports) != 0 {
+		t.Errorf("empty ruleset: %+v", n)
+	}
+
+	big := "table inet big {\n\tchain input {\n\t\t# " + strings.Repeat("a", 131072) + "\n\t}\n}\n"
+	fx.out["nft list ruleset"] = []byte(big)
+	if n = fw(t, s)["nftables"]; !n.Truncated || len(n.Ruleset) != 131072 {
+		t.Errorf("truncated=%v len=%d", n.Truncated, len(n.Ruleset))
 	}
 }

@@ -37,6 +37,7 @@ type hostFixture struct {
 	fail2banDisabled   bool
 	failFail2banEnable bool
 	failFail2banTest   bool
+	nftTable           string
 }
 
 func newHostFixture(t *testing.T) *hostFixture {
@@ -188,16 +189,59 @@ func (f *hostFixture) Run(ctx context.Context, cmd sys.Cmd) (sys.Result, error) 
 			return sys.Result{}, errors.New("missing managed table")
 		}
 		f.ownedTable = true
+		f.nftTable = string(data)
 		if f.cancelOnLoad != nil {
 			f.cancelOnLoad()
 			return sys.Result{}, ctx.Err()
 		}
+	case key == "nft list table inet meow_host":
+		if !f.ownedTable {
+			return sys.Result{}, errors.New("table not found")
+		}
+		return ok(f.nftTable)
 	case key == "nft delete table inet meow_host":
 		f.ownedTable = false
+		f.nftTable = ""
 	case key == "systemctl daemon-reload":
 		f.daemonReloads++
 	}
 	return ok("")
+}
+
+func TestNFTStatusIncludesAppliedRules(t *testing.T) {
+	f := newHostFixture(t)
+	ctx := context.Background()
+
+	before, err := f.manager.NFT(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Rules != "" {
+		t.Fatalf("expected empty Rules before trial, got %q", before.Rules)
+	}
+
+	pending, err := f.manager.StageNFT(ctx, []int{8443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	during, err := f.manager.NFT(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(during.Rules, "table inet meow_host") || !strings.Contains(during.Rules, "8443") {
+		t.Fatalf("expected live Rules during trial, got %q", during.Rules)
+	}
+
+	if err := f.manager.Finish(ctx, pending.ID, true, false); err != nil {
+		t.Fatal(err)
+	}
+	after, err := f.manager.NFT(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.Managed || !strings.Contains(after.Rules, "table inet meow_host") {
+		t.Fatalf("expected Managed=true and live Rules after confirm, got %+v", after)
+	}
 }
 
 func TestSSHTwoPortsDuringTrialAndOneOnConfirmation(t *testing.T) {

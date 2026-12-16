@@ -43,11 +43,3 @@ func (s *Server) fail2banChange(ctx context.Context, raw json.RawMessage) (any, 
 func (s *Server) firewall(ctx context.Context, raw json.RawMessage) (any, error) {
 	return hostSecRead(s, hostsecurity.Manager.Firewall)(ctx, raw)
 }
-
-func (s *Server) probeUFW(ctx context.Context) (rpc.FirewallBackend, error) {
-	return coreErrResult(s.hostSecurity().ProbeUFW(ctx))
-}
-
-func (s *Server) probeFirewalld(ctx context.Context) (rpc.FirewallBackend, error) {
-	return coreErrResult(s.hostSecurity().ProbeFirewalld(ctx))
-}

@@ -37,12 +37,12 @@ test('fail2banSummary totals banned IPs and reports unavailable states', () => {
 
 test('firewallSummary names active backends', () => {
 	assert.equal(m.firewallSummary(null).value, 'Unavailable');
-	assert.equal(m.firewallSummary({ backends: [be('ufw', true, false)] }).value, 'None active');
-	assert.equal(m.firewallSummary({ backends: [be('ufw', true, true), be('nftables', true, true)] }).value, 'ufw, nftables');
+	assert.equal(m.firewallSummary({ backends: [be('nftables', true, false)] }).value, 'None active');
+	assert.equal(m.firewallSummary({ backends: [be('nftables', true, true)] }).value, 'nftables');
 });
 
 test('sortBackends puts active first, then installed; sortJails puts banned first', () => {
-	const sorted = m.sortBackends([be('ufw', false, false), be('nftables', true, false), be('firewalld', true, true)]);
-	assert.deepEqual(sorted.map((b) => b.name), ['firewalld', 'nftables', 'ufw']);
+	const sorted = m.sortBackends([be('nftables', false, false), be('nftables', true, false), be('nftables', true, true)]);
+	assert.deepEqual(sorted.map((b) => [b.installed, b.active]), [[true, true], [true, false], [false, false]]);
 	assert.deepEqual(m.sortJails([jail('b', 0), jail('a', 0), jail('z', 4)]).map((j) => j.name), ['z', 'a', 'b']);
 });

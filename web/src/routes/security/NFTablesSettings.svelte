@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { ShieldCheck } from '@lucide/svelte';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import Chip from '#lib/components/Chip.svelte';
 	import Field from '#lib/components/Field.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import SecurityTrial from '#lib/components/SecurityTrial.svelte';
@@ -12,10 +15,22 @@
 	let current = $derived(initial);
 	let additional = $derived((current.ports ?? []).join(', '));
 	let reviewed = $state(false);
+	let showRawRules = $state(false);
 	let error = $state('');
 	let busy = $state(false);
 	const pending = $derived(current.pending);
-	const allowed = $derived([...new Set([...(current.ssh_ports ?? []), 80, 443])].sort((a, b) => a - b));
+	const sshPorts = $derived(current.ssh_ports ?? []);
+	const allowed = $derived([...new Set([...sshPorts, 80, 443])].sort((a, b) => a - b));
+	const activeExtraPorts = $derived(pending ? (pending.ports ?? []) : (current.ports ?? []));
+	const effectivePorts = $derived([...new Set([...allowed, ...activeExtraPorts])].sort((a, b) => a - b));
+
+	function portLabel(port: number): string {
+		const tags: string[] = [];
+		if (sshPorts.includes(port)) tags.push('SSH');
+		if (port === 80) tags.push('HTTP');
+		if (port === 443) tags.push('HTTPS');
+		return tags.length > 0 ? `${port}/tcp (${tags.join(', ')})` : `${port}/tcp`;
+	}
 
 	async function refresh() { current = await getNFT(); }
 
@@ -68,10 +83,45 @@
 				<Input id="nft-extra-ports" placeholder="8443, 9000" bind:value={additional} disabled={!editable || busy} class="max-w-lg" />
 			</Field>
 			{#if editable}
-				<label class="flex items-center gap-2 text-sm"><input type="checkbox" bind:checked={reviewed} disabled={busy} /> I’ve reviewed the ports I need and can test from another connection</label>
+				<label for="nft-reviewed" class="flex items-center gap-2 text-sm">
+					<Checkbox id="nft-reviewed" bind:checked={reviewed} disabled={busy} />
+					I’ve reviewed the ports I need and can test from another connection
+				</label>
 				<Button type="submit" disabled={busy || !reviewed}><ShieldCheck />{busy ? 'Applying…' : 'Start firewall trial'}</Button>
 			{/if}
 		</form>
+	{/if}
+	{#if current.managed || pending || current.rules}
+		<div class="mt-4 space-y-3 border-t pt-4">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<h3 class="text-sm font-semibold">Applied Meow rules</h3>
+					<Badge variant="outline">Default: drop</Badge>
+					{#if pending}
+						<Badge variant="secondary">Trial active</Badge>
+					{/if}
+				</div>
+				{#if current.rules}
+					<Button type="button" variant="outline" size="sm" onclick={() => (showRawRules = !showRawRules)}>
+						{showRawRules ? 'Hide raw ruleset' : 'Show raw ruleset'}
+					</Button>
+				{/if}
+			</div>
+			<div class="space-y-2 text-xs">
+				<div class="flex flex-wrap items-center gap-1.5">
+					<span class="text-muted-foreground">Allowed inbound TCP:</span>
+					{#each effectivePorts as port (port)}
+						<Chip>{portLabel(port)}</Chip>
+					{/each}
+				</div>
+				<p class="text-muted-foreground">
+					Also permitted: loopback (<code class="font-mono">lo</code>), established &amp; related connections, ICMPv4/ICMPv6, and DHCP client traffic.
+				</p>
+			</div>
+			{#if current.rules && showRawRules}
+				<pre class="max-h-72 overflow-auto border bg-background p-3 font-mono text-xs leading-relaxed text-foreground">{current.rules}</pre>
+			{/if}
+		</div>
 	{/if}
 	{#if error}<p class="mt-3 text-sm text-destructive" role="alert">{error}</p>{/if}
 </Panel>

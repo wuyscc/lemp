@@ -25,7 +25,7 @@ func TestDBServerInfoReportsRemoteAccess(t *testing.T) {
 		}
 		return rpc.DBNetworkInfo{Engine: "mariadb", File: "/etc/mysql/mariadb.conf.d/99-lemp-network.cnf", Setting: "unset",
 			Live:     &rpc.DBNetworkLive{BindAddress: "*", Port: 3306, Public: true},
-			Firewall: &rpc.DBFirewallHint{Active: true, Backend: "ufw"}}, true
+			Firewall: &rpc.DBFirewallHint{Active: true, Backend: "nftables"}}, true
 	}
 	code, out := de.req(t, "GET", "/api/v1/db-server", nil)
 	r := remoteOf(t, out)

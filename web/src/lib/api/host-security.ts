@@ -37,6 +37,7 @@ export type NFTStatus = {
 	blocked: boolean;
 	ports: number[] | null;
 	ssh_ports: number[] | null;
+	rules?: string;
 	pending: PendingSecurityChange | null;
 	last_change: SecurityChangeOutcome | null;
 };

@@ -48,12 +48,13 @@ export type Jail = {
 export type Fail2ban = { installed: boolean; running: boolean; jails: Jail[]; truncated: boolean };
 
 export type FirewallBackend = {
-	name: 'ufw' | 'firewalld' | 'nftables';
+	name: 'nftables';
 	installed: boolean;
 	active: boolean;
 	ports: string[];
 	services: string[];
 	rules: number;
+	ruleset?: string;
 	truncated: boolean;
 };
 export type Firewall = { backends: FirewallBackend[] };

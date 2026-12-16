@@ -11368,8 +11368,6 @@
      "name": {
       "type": "string",
       "enum": [
-       "ufw",
-       "firewalld",
        "nftables"
       ]
      },
@@ -11393,6 +11391,9 @@
      },
      "rules": {
       "type": "integer"
+     },
+     "ruleset": {
+      "type": "string"
      },
      "truncated": {
       "type": "boolean"
@@ -11599,6 +11600,9 @@
        "minimum": 1,
        "maximum": 65535
       }
+     },
+     "rules": {
+      "type": "string"
      },
      "pending": {
       "oneOf": [
@@ -15486,7 +15490,7 @@
        "object",
        "null"
       ],
-      "description": "Best-effort look at ufw and firewalld (nftables, raw iptables rules and cloud security groups are not read); null when it could not be checked",
+      "description": "Best-effort look at nftables (raw iptables rules and cloud security groups are not read); null when it could not be checked",
       "properties": {
        "active": {
         "type": "boolean"
@@ -15496,7 +15500,7 @@
        },
        "port_rule": {
         "type": "boolean",
-        "description": "A rule names the server's port or the mysql service"
+        "description": "An nftables rule allows the server's TCP port"
        }
       }
      }

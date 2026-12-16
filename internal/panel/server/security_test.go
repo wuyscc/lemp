@@ -398,7 +398,7 @@ func TestFail2banAndFirewallEndpoints(t *testing.T) {
 		case rpc.ActionSecurityFail2ban:
 			return rpc.Fail2banResult{Installed: true, Running: true, Jails: []rpc.Jail{{Name: "sshd", CurrentlyBanned: 2, BannedIPs: []string{"1.2.3.4"}}}}, true
 		case rpc.ActionSecurityFirewall:
-			return rpc.FirewallResult{Backends: []rpc.FirewallBackend{{Name: "ufw", Installed: true, Active: true, Ports: []string{"22/tcp"}}}}, true
+			return rpc.FirewallResult{Backends: []rpc.FirewallBackend{{Name: "nftables", Installed: true, Active: true, Ports: []string{"22/tcp"}}}}, true
 		}
 		return nil, false
 	}
@@ -408,7 +408,7 @@ func TestFail2banAndFirewallEndpoints(t *testing.T) {
 		t.Errorf("%v", out)
 	}
 	_, out = se.req(t, "GET", "/api/v1/security/firewall", nil)
-	if b := out["data"].(map[string]any)["backends"].([]any); len(b) != 1 || b[0].(map[string]any)["name"] != "ufw" {
+	if b := out["data"].(map[string]any)["backends"].([]any); len(b) != 1 || b[0].(map[string]any)["name"] != "nftables" {
 		t.Errorf("%v", out)
 	}
 	se.h.fail = map[string]error{rpc.ActionSecurityFail2ban: io.ErrUnexpectedEOF}

@@ -14,11 +14,10 @@ func DetectSSHPort(root string, ctx context.Context, r sys.Runner) int {
 	return (hostsecurity.Manager{Root: root, Runner: r}).DetectSSHPort(ctx)
 }
 
-// HardenSecurity configures the OS firewall for SSH/HTTP/HTTPS and installs
-// and configures fail2ban for sshd, nginx-http-auth, and nginx-botsearch.
+// HardenSecurity configures Meow's native nftables firewall for SSH/HTTP/HTTPS
+// and installs and configures fail2ban for sshd, nginx-http-auth, and nginx-botsearch.
 func (s *Stack) HardenSecurity(ctx context.Context, dry bool) error {
-	d, err := s.EnsureDistro()
-	if err != nil {
+	if _, err := s.EnsureDistro(); err != nil {
 		return err
 	}
 
@@ -34,17 +33,17 @@ func (s *Stack) HardenSecurity(ctx context.Context, dry bool) error {
 	if err != nil {
 		return err
 	}
-	s.step("Hardening firewall")
 	sshPort := DetectSSHPort(s.opts.Root, ctx, s.opts.Runner)
 	if !native {
-		if err := d.FirewallHarden(ctx, sshPort); err != nil {
+		s.step("Hardening firewall")
+		if err := s.configureFreshFirewallAndFail2ban(ctx, sshPort, isDry); err != nil {
 			return err
 		}
-	}
-
-	s.step(fail2banPhaseName)
-	if err := s.configureFail2ban(ctx, sshPort, isDry, !native); err != nil {
-		return err
+	} else {
+		s.step(fail2banPhaseName)
+		if err := s.configureFail2ban(ctx, sshPort, isDry, false); err != nil {
+			return err
+		}
 	}
 
 	if s.DB == nil {

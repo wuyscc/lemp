@@ -238,15 +238,15 @@
 						{/if}
 						{#if filteredPackages?.length}
 							<!-- svelte-ignore a11y_no_noninteractive_tabindex (Scroll the result list with the keyboard.) -->
-							<ul class="max-h-96 divide-y overflow-auto border focus-visible:outline-2 focus-visible:outline-ring" aria-label={extView === 'available' ? 'Available package results' : 'Installed package results'} tabindex="0">
+							<ul class="@container max-h-96 divide-y overflow-auto border focus-visible:outline-2 focus-visible:outline-ring" aria-label={extView === 'available' ? 'Available package results' : 'Installed package results'} tabindex="0">
 								{#each filteredPackages as pkg (pkg.name)}
-									<li class="flex items-center justify-between gap-3 px-3 py-2">
+									<li class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2 @min-[27rem]:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_6rem]">
 										<div class="min-w-0">
 											<span class="wrap-anywhere block font-mono text-xs">{pkg.name}</span>
 											{#if pkg.modules?.length}<span class="wrap-anywhere block text-xs text-muted-foreground">Modules {pkg.modules.join(', ')}</span>{/if}
 										</div>
-										<span class="shrink-0 text-xs text-muted-foreground tabular-nums">{pkg.version}</span>
-										<div class="flex w-24 shrink-0 justify-end">
+										<span class="wrap-anywhere col-start-1 row-start-2 min-w-0 text-left text-xs text-muted-foreground tabular-nums @min-[27rem]:col-start-2 @min-[27rem]:row-start-1">{pkg.version}</span>
+										<div class="col-start-2 row-span-2 row-start-1 flex justify-end @min-[27rem]:col-start-3 @min-[27rem]:row-span-1">
 											{#if extView === 'available'}
 												<Button variant="outline" size="sm" disabled={extBusy} aria-label="Install {pkg.name}" onclick={() => changePackage(pkg)}><Plus />Install</Button>
 											{:else if pkg.removable}

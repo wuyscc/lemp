@@ -151,7 +151,7 @@ export type ProbeMonitorStatus = {
 	findings: ProbeFinding[];
 	blocks: { address: string; until: string }[];
 	uncovered: string[];
-	feeds: { name: string; updated: string; error?: string }[];
+	feeds: { name: string; updated: string | null | undefined; error?: string }[];
 	last_run: string | null;
 	error: string;
 	more: boolean;

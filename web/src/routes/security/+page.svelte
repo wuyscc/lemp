@@ -23,6 +23,7 @@
 
 	const loadingLabel: Record<string, string> = {
 		fail2ban: 'Loading fail2ban status',
+		probes: 'Loading probe protection',
 		firewall: 'Loading firewall status',
 		clamav: 'Loading ClamAV',
 		tokens: 'Loading API tokens',
@@ -31,12 +32,13 @@
 	let { data } = $props();
 	let createTokenOpen = $state(false);
 	const isAdmin = $derived(can(data.user, 'admin'));
-	const tabs = localTabs(['overview', 'fail2ban', 'firewall', 'audit', 'tokens', 'bans', 'clamav'] as const, {
+	const tabs = localTabs(['overview', 'fail2ban', 'probes', 'firewall', 'audit', 'tokens', 'bans', 'clamav'] as const, {
 		audit: ['q', 'user', 'method', 'status', 'from', 'to', 'page']
 	});
 	const tabList = $derived([
 		{ value: 'overview', label: 'Overview' },
 		{ value: 'fail2ban', label: 'Fail2ban' },
+		{ value: 'probes', label: 'Probes' },
 		{ value: 'firewall', label: 'Firewall' },
 		...(isAdmin || tabs.tab === 'clamav' ? [{ value: 'clamav', label: 'ClamAV' }] : []),
 		{ value: 'audit', label: 'Audit log' },
@@ -50,7 +52,7 @@
 
 <svelte:head><title>Security · meow</title></svelte:head>
 
-<PageHeader title="Security" subtitle="Two-factor sign-in, sessions, fail2ban, firewall, ClamAV, API tokens, login bans, and audit history">
+<PageHeader title="Security" subtitle="Two-factor sign-in, sessions, fail2ban, probes, firewall, ClamAV, API tokens, login bans, and audit history">
 	{#if tabs.tab === 'tokens'}
 		<Button onclick={() => (createTokenOpen = true)} class="text-xs"><Plus />Create token</Button>
 	{/if}
@@ -68,11 +70,16 @@
 						<OverviewTab totp={security.totp} sessions={security.sessions} passkeys={security.passkeys} fail2ban={security.fail2ban} firewall={security.firewall} />
 					</div>
 				{:else if security.tab === 'fail2ban'}
-					<div class="grid gap-4">
-						{#if security.probes}<ProbePolicy initial={security.probes} editable={isAdmin} refresh={() => invalidateSecurity()} />{/if}
-							{#if isAdmin}<ProbeMonitor />{/if}
-						<Fail2banTab fail2ban={security.fail2ban} />
-					</div>
+					<Fail2banTab fail2ban={security.fail2ban} />
+				{:else if security.tab === 'probes'}
+					{#if isAdmin}
+						<ProbeMonitor initial={security.probeMonitor} policy={security.probes} editable={isAdmin} refreshPolicy={() => invalidateSecurity()} />
+					{:else}
+						<div class="grid gap-4">
+							{#if security.probes}<ProbePolicy initial={security.probes} editable={false} refresh={() => invalidateSecurity()} />{/if}
+							<p class="text-sm text-muted-foreground">Probe monitoring findings and settings are available to administrators.</p>
+						</div>
+					{/if}
 				{:else if security.tab === 'firewall'}
 					<div class="grid gap-4">
 						{#if security.nftables}<NFTablesSettings initial={security.nftables} editable={isAdmin} />{/if}

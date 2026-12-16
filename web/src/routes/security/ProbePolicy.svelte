@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { Save } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { NativeSelect } from '#lib/components/ui/native-select/index.js';
 	import Field from '#lib/components/Field.svelte';
 	import Panel from '#lib/components/Panel.svelte';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
@@ -67,15 +69,15 @@
 			Meow matches inbound requests in Nginx logs and sends repeated high-confidence matches to the probe jail.
 		</p>
 		<Field id="probe-mode" label="How visitors reach Nginx">
-			<select id="probe-mode" class="h-9 w-full max-w-lg rounded border bg-background px-2 text-sm" bind:value={mode} disabled={!editable || busy}>
+			<NativeSelect id="probe-mode" class="w-full max-w-lg" bind:value={mode} disabled={!editable || busy}>
 				<option value="direct">Direct connections</option>
 				<option value="proxy">Behind a reverse proxy or CDN</option>
-			</select>
+			</NativeSelect>
 		</Field>
 		<div class="space-y-1">
-			<label class="flex items-center gap-2 text-sm">
-				<input
-					type="checkbox"
+			<label for="probe-extended" class="flex items-center gap-2 text-sm">
+				<Checkbox
+					id="probe-extended"
 					bind:checked={extended}
 					disabled={!editable || busy || mode === 'proxy' || (!extendedAvailable && !extended)}
 				/>

@@ -1,5 +1,14 @@
 import { loadSiteOptions, type SiteSelectionPage } from '#lib/site-selection.svelte.js';
-import { getClamAV, getNFT, getProbePolicy, type ClamAVStatus, type NFTStatus, type ProbePolicy } from '#lib/api/host-security.js';
+import {
+	getClamAV,
+	getNFT,
+	getProbePolicy,
+	loadProbeMonitor,
+	type ClamAVStatus,
+	type NFTStatus,
+	type ProbeMonitorStatus,
+	type ProbePolicy
+} from '#lib/api/host-security.js';
 import { totpStatus } from '#lib/api/auth.js';
 import type { Meta } from '#lib/api/client.js';
 import {
@@ -36,11 +45,12 @@ const none = {
 	firewall: null as Firewall | null,
 	nftables: null as NFTStatus | null,
 	probes: null as ProbePolicy | null,
+	probeMonitor: null as ProbeMonitorStatus | null,
 	clamav: null as ClamAVStatus | null,
 	sites: null as SiteSelectionPage | null
 };
 
-export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'firewall' | 'audit' | 'tokens' | 'bans' | 'clamav', p: URLSearchParams, fetch = globalThis.fetch, isAdmin = false) {
+export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'probes' | 'firewall' | 'audit' | 'tokens' | 'bans' | 'clamav', p: URLSearchParams, fetch = globalThis.fetch, isAdmin = false) {
 	if (tab === 'audit') {
 		const qs = new URLSearchParams({ page: p.get('page') ?? '1', per_page: String(PER_PAGE), sort: '-ts' });
 		if (p.get('q')) qs.set('q', p.get('q')!);
@@ -49,8 +59,14 @@ export async function loadSecurityTab(tab: 'overview' | 'fail2ban' | 'firewall' 
 		return { ...none, tab, audit: audit.data, meta: audit.meta };
 	}
 	if (tab === 'fail2ban') {
-		const [fail2ban, probes] = await Promise.all([getFail2ban(fetch), orNull(getProbePolicy(fetch))]);
-		return { ...none, tab, fail2ban, probes };
+		return { ...none, tab, fail2ban: await getFail2ban(fetch) };
+	}
+	if (tab === 'probes') {
+		const [probes, probeMonitor] = await Promise.all([
+			orNull(getProbePolicy(fetch)),
+			isAdmin ? orNull(loadProbeMonitor(0, fetch)) : Promise.resolve(null)
+		]);
+		return { ...none, tab, probes, probeMonitor };
 	}
 	if (tab === 'firewall') {
 		const [firewall, nftables] = await Promise.all([getFirewall(fetch), orNull(getNFT(fetch))]);

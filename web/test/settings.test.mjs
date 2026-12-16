@@ -67,3 +67,37 @@ test('Security loads ClamAV and site options only for administrators', async () 
 	assert.deepEqual(admin.clamav, { installed: true });
 	assert.deepEqual(seen.sort(), ['/api/v1/security/clamav', '/api/v1/sites?per_page=100&sort=domain']);
 });
+
+test('Security fail2ban tab loads only fail2ban status', async () => {
+	const { loadSecurityTab } = await server.ssrLoadModule('/src/routes/security/load-tab.ts');
+	const seen = [];
+	const fetch = async (path) => {
+		seen.push(path);
+		return Response.json({ data: { installed: true, running: true, jails: [], truncated: false } });
+	};
+	const result = await loadSecurityTab('fail2ban', new URLSearchParams(), fetch, true);
+	assert.equal(result.tab, 'fail2ban');
+	assert.equal(result.probes, null);
+	assert.equal(result.probeMonitor, null);
+	assert.deepEqual(seen, ['/api/v1/security/fail2ban']);
+});
+
+test('Security probes tab loads probe policy and admin-only findings', async () => {
+	const { loadSecurityTab } = await server.ssrLoadModule('/src/routes/security/load-tab.ts');
+	const seenNonAdmin = [];
+	const fetch = (seen) => async (path) => {
+		seen.push(path);
+		return Response.json({ data: path.endsWith('/probes') ? { mode: 'direct', trusted_proxies: [] } : { config: { mode: 'off', reputation: false, allow: [] }, proxy: false, findings: [], blocks: [], uncovered: [], feeds: [], last_run: null, error: '', more: false } });
+	};
+	const viewer = await loadSecurityTab('probes', new URLSearchParams(), fetch(seenNonAdmin), false);
+	assert.equal(viewer.tab, 'probes');
+	assert.deepEqual(viewer.probes, { mode: 'direct', trusted_proxies: [] });
+	assert.equal(viewer.probeMonitor, null);
+	assert.deepEqual(seenNonAdmin, ['/api/v1/security/probes']);
+
+	const seenAdmin = [];
+	const admin = await loadSecurityTab('probes', new URLSearchParams(), fetch(seenAdmin), true);
+	assert.equal(admin.tab, 'probes');
+	assert.ok(admin.probeMonitor);
+	assert.deepEqual(seenAdmin.sort(), ['/api/v1/security/probes', '/api/v1/security/probes/findings?offset=0']);
+});

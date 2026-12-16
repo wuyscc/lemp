@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { ColumnDef } from '@tanstack/table-core';
 	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import DataTable from '#lib/components/DataTable.svelte';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
 	import { invalidateAll } from '$app/navigation';
@@ -34,6 +35,13 @@
 		ssh: '/settings?tab=ssh', firewall: '/security?tab=firewall', fail2ban: '/security?tab=fail2ban',
 		clamav: '/security?tab=clamav', certbot: '/settings'
 	} as Partial<Record<Service['kind'], string>>;
+
+	const managed = $derived(data.services.filter((s) => !s.read_only));
+	const observed = $derived(data.services.filter((s) => s.read_only));
+	const activeCount = $derived(data.services.filter((s) => s.status === 'active').length);
+	const inactiveCount = $derived(data.services.filter((s) => s.status === 'inactive').length);
+	const failedCount = $derived(data.services.filter((s) => s.status === 'failed').length);
+	const otherCount = $derived(data.services.length - activeCount - inactiveCount - failedCount);
 
 	async function run(s: Service, action: ServiceAction) {
 		error = '';
@@ -78,10 +86,11 @@
 		}
 	}
 	const isBusy = (s: Service) => busy?.startsWith(`${s.unit} `) ?? false;
+	const rowClass = (s: Service) => (s.status === 'failed' ? 'bg-destructive/5' : undefined);
 </script>
 
 <PageHeader title="Services" subtitle="Stack services, security tools, and scheduled tasks">
-	<Button variant="outline" onclick={refresh} disabled={refreshing} class="h-9 {btn}"><RefreshCw />Refresh</Button>
+	<Button variant="outline" onclick={refresh} disabled={refreshing} class="h-9 {btn}"><RefreshCw class={refreshing ? 'animate-spin' : ''} />Refresh</Button>
 </PageHeader>
 
 {#if error}<Alert.Root variant="destructive" class="mb-4">{error}</Alert.Root>{/if}
@@ -110,7 +119,10 @@
 	<HelperUnavailable />
 {:else}
 	{#snippet serviceNameCell(s: Service)}
-		{s.name}<span class="ml-2 text-xs font-normal text-muted-foreground">{s.unit}</span>
+		<div class="flex flex-col gap-0.5 leading-tight">
+			<span class="font-medium text-foreground">{s.name}</span>
+			<code class="font-mono text-[11px] text-muted-foreground">{s.unit}</code>
+		</div>
 	{/snippet}
 	{#snippet serviceTypeCell(s: Service)}
 		<Chip>{KIND[s.kind]}</Chip>
@@ -118,32 +130,109 @@
 	{#snippet serviceStatusCell(s: Service)}
 		<ServiceBadge status={s.status} />
 	{/snippet}
-	{#snippet serviceActionsCell(s: Service)}
-		{#if s.read_only}
-			{#if settings[s.kind] && (s.kind !== 'clamav' || can(data.user, 'admin'))}
-				<a class="text-xs text-primary underline-offset-4 hover:underline focus-visible:underline" href={settings[s.kind]}>Open settings</a>
-			{/if}
-		{:else}
-		<span class="inline-flex flex-wrap gap-1 max-md:mt-1">
+	{#snippet managedActionsCell(s: Service)}
+		<div class="inline-flex items-center justify-end gap-1.5 whitespace-nowrap max-md:mt-1 max-md:flex-wrap max-md:justify-start">
 			{#if s.test_config}
-				<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => testConfig(s)} class={btn}>
-					<FileCheck2 />{busy === `${s.unit} test` ? 'Testing…' : 'Test config'}
+				<Button
+					variant="outline"
+					size="sm"
+					title="Test configuration"
+					disabled={isBusy(s)}
+					onclick={() => testConfig(s)}
+					class="h-7 px-2 {btn}"
+				>
+					<FileCheck2 />{busy === `${s.unit} test` ? 'Testing…' : 'Test'}
 				</Button>
 			{/if}
-			<Button variant="outline" size="sm" disabled={isBusy(s) || s.status === 'active'} onclick={() => run(s, 'start')} class={btn}><Play />Start</Button>
-			<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => run(s, 'restart')} class={btn}><RotateCw />Restart</Button>
-			<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => run(s, 'reload')} class={btn}><RefreshCw />Reload</Button>
-			<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => { error = ''; toStop = s; }} class={btn}><Square />Stop</Button>
-		</span>
+			{#if s.status !== 'active'}
+				<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => run(s, 'start')} class="h-7 px-2 {btn}">
+					<Play />Start
+				</Button>
+			{/if}
+			<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => run(s, 'restart')} class="h-7 px-2 {btn}">
+				<RotateCw />Restart
+			</Button>
+			{#if s.status === 'active'}
+				<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => run(s, 'reload')} class="h-7 px-2 {btn}">
+					<RefreshCw />Reload
+				</Button>
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={isBusy(s)}
+					onclick={() => { error = ''; toStop = s; }}
+					class="h-7 px-2 hover:border-destructive/50 hover:text-destructive {btn}"
+				>
+					<Square />Stop
+				</Button>
+			{/if}
+		</div>
+	{/snippet}
+	{#snippet observedActionsCell(s: Service)}
+		{#if settings[s.kind] && (s.kind !== 'clamav' || can(data.user, 'admin'))}
+			<a class="text-xs text-primary underline-offset-4 hover:underline focus-visible:underline" href={settings[s.kind]}>
+				Open settings →
+			</a>
+		{:else}
+			<span class="text-xs text-muted-foreground">—</span>
 		{/if}
 	{/snippet}
-	{@const columns: ColumnDef<Service, unknown>[] = [
-		{ id: 'service', header: 'Service', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(serviceNameCell, row.original) },
+	{@const managedColumns: ColumnDef<Service, unknown>[] = [
+		{ id: 'service', header: 'Service', cell: ({ row }) => renderSnippet(serviceNameCell, row.original) },
 		{ id: 'type', header: 'Type', cell: ({ row }) => renderSnippet(serviceTypeCell, row.original) },
 		{ id: 'status', header: 'Status', cell: ({ row }) => renderSnippet(serviceStatusCell, row.original) },
-		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(serviceActionsCell, row.original) }
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(managedActionsCell, row.original) }
 	]}
-	<DataTable data={data.services} {columns} getRowId={(s) => s.unit} />
+	{@const observedColumns: ColumnDef<Service, unknown>[] = [
+		{ id: 'service', header: 'Service', cell: ({ row }) => renderSnippet(serviceNameCell, row.original) },
+		{ id: 'type', header: 'Type', cell: ({ row }) => renderSnippet(serviceTypeCell, row.original) },
+		{ id: 'status', header: 'Status', cell: ({ row }) => renderSnippet(serviceStatusCell, row.original) },
+		{ id: 'actions', header: 'Actions', meta: { srOnlyHeader: true, cellClass: 'text-right max-md:px-0 max-md:py-1 max-md:text-left' }, cell: ({ row }) => renderSnippet(observedActionsCell, row.original) }
+	]}
+
+	<div class="space-y-6">
+		<div class="flex flex-wrap items-center gap-3 border bg-card px-3 py-2 text-xs">
+			<span class="inline-flex items-center gap-1.5 text-muted-foreground">
+				<span class="size-2 rounded-full bg-ok" aria-hidden="true"></span>
+				<strong class="font-medium text-foreground tabular-nums">{activeCount}</strong> active
+			</span>
+			<span class="inline-flex items-center gap-1.5 text-muted-foreground">
+				<span class="size-2 rounded-full bg-muted-foreground/50" aria-hidden="true"></span>
+				<strong class="font-medium text-foreground tabular-nums">{inactiveCount}</strong> inactive
+			</span>
+			{#if failedCount > 0}
+				<Badge variant="destructive" class="gap-1.5">
+					<span class="size-1.5 rounded-full bg-destructive" aria-hidden="true"></span>
+					<span class="tabular-nums">{failedCount}</span> failed
+				</Badge>
+			{/if}
+			{#if otherCount > 0}
+				<span class="inline-flex items-center gap-1.5 text-muted-foreground">
+					<strong class="font-medium text-foreground tabular-nums">{otherCount}</strong> other
+				</span>
+			{/if}
+		</div>
+
+		{#if managed.length > 0}
+			<section class="space-y-2">
+				<div class="flex items-center justify-between gap-2">
+					<h2 class="text-sm font-semibold">Stack services</h2>
+					<span class="text-xs text-muted-foreground tabular-nums">{managed.length}</span>
+				</div>
+				<DataTable data={managed} columns={managedColumns} getRowId={(s) => s.unit} {rowClass} />
+			</section>
+		{/if}
+
+		{#if observed.length > 0}
+			<section class="space-y-2">
+				<div class="flex items-center justify-between gap-2">
+					<h2 class="text-sm font-semibold">System &amp; security</h2>
+					<span class="text-xs text-muted-foreground tabular-nums">{observed.length}</span>
+				</div>
+				<DataTable data={observed} columns={observedColumns} getRowId={(s) => s.unit} {rowClass} />
+			</section>
+		{/if}
+	</div>
 {/if}
 
 <Modal bind:open={() => toStop !== null, (v) => { if (!v) toStop = null; }} title="Stop service">

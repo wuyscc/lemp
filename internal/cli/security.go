@@ -90,6 +90,14 @@ Run it with sudo; use --dry-run to see the changes first.`,
 			return m.LoadNft(cmdCtx(cmd))
 		}),
 	})
+	root.AddCommand(&cobra.Command{Use: "probe-monitor-run", Short: "process passive web probe observations", Hidden: true, Args: cobra.NoArgs,
+		RunE: runHostSecurity(h, func(m hostsecurity.Manager, cmd *cobra.Command, _ []string) error {
+			if _, err := m.Runner.Run(cmdCtx(cmd), sys.Cmd{Name: "getenforce"}); err == nil {
+				m.Family = "rhel"
+			}
+			return m.RunProbeMonitor(cmdCtx(cmd))
+		}),
+	})
 	root.AddCommand(newClamAVCommands(h)...)
 
 	return root

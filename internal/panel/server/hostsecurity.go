@@ -125,3 +125,17 @@ func readClamAVReport(h *rpc.Client) fiber.Handler {
 		return api.OK(c, page)
 	}
 }
+
+func (s *hostSecurity) probeFindings(c fiber.Ctx) error {
+	offset, err := strconv.Atoi(c.Query("offset", "0"))
+	if err != nil || offset < 0 || offset > 10000 {
+		return api.Err(fiber.StatusUnprocessableEntity, "invalid_offset", "invalid findings offset")
+	}
+	res, err := callHelper(helperTimeout, hostSecurityErr, func(ctx context.Context) (hostsecurity.ProbeMonitorStatus, error) {
+		return s.h.ProbeMonitor(ctx, hostsecurity.ProbeMonitorQuery{Offset: offset})
+	})
+	if err != nil {
+		return err
+	}
+	return api.OK(c, res)
+}

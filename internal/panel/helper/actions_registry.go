@@ -120,9 +120,9 @@ func (s *Server) declare() map[string]actionDecl {
 		rpc.ActionNginxSnippetApply:   {run: s.nginxSnippetApply, site: takesSiteLock},
 		rpc.ActionNginxSnippetRemove:  {run: s.nginxSnippetRemove, site: takesSiteLock},
 		rpc.ActionSiteCreate:          {run: s.siteCreate, site: takesSiteLock},
+		rpc.ActionSitePrepareCreation: {run: s.sitePrepareCreation, site: takesSiteLock, timeout: siteCreationTimeout},
 		rpc.ActionSiteDatabase:        {run: s.siteDatabase, site: takesSiteLock},
 		rpc.ActionSiteIdentity:        {run: s.siteIdentity, site: readOnly},
-		rpc.ActionSitePrepareCreation: {run: s.sitePrepareCreation, site: takesSiteLock, timeout: siteCreationTimeout},
 		// The vhost a site.www read parses is replaced atomically.
 		rpc.ActionSiteWWW: {run: s.siteWWW, site: readOnly, mutex: networkOnly},
 		// site.linked_database reads the site registry, the credentials store
@@ -203,9 +203,9 @@ func (s *Server) declare() map[string]actionDecl {
 		rpc.ActionBackupRemoteDelete: {run: s.backupRemoteDelete, site: backupHost, mutex: networkOnly},
 		rpc.ActionBackupTargetTest:   {run: s.backupTargetTest, site: readOnly, mutex: networkOnly},
 
-		rpc.ActionSecurityFail2ban:  {run: s.fail2ban, site: readOnly},
-		rpc.ActionFail2banChange:    {run: s.fail2banChange, site: hostWide},
-		rpc.ActionSecurityFirewall:  {run: s.firewall, site: readOnly},
+		rpc.ActionSecurityFail2ban: {run: s.fail2ban, site: readOnly},
+		rpc.ActionFail2banChange:   {run: s.fail2banChange, site: hostWide},
+		rpc.ActionSecurityFirewall: {run: s.firewall, site: readOnly},
 		rpc.ActionSecuritySSH:      {run: hostSecRead(s, hostsecurity.Manager.SSH), site: readOnly},
 		rpc.ActionSecuritySSHStage: {run: hostSecCall(s, hostsecurity.Manager.StageSSHArgs), site: hostWide},
 		rpc.ActionSecurityNFT:      {run: hostSecRead(s, hostsecurity.Manager.NFT), site: readOnly},
@@ -218,7 +218,10 @@ func (s *Server) declare() map[string]actionDecl {
 			}
 			return m.Probes()
 		}), site: hostWide},
-		rpc.ActionClamAV: {run: hostSecRead(s, hostsecurity.Manager.ClamAV), site: readOnly, mutex: networkOnly},
+		rpc.ActionProbeMonitor:       {run: hostSecCall(s, hostsecurity.Manager.ProbeMonitor), site: readOnly},
+		rpc.ActionProbeMonitorSet:    {run: hostSecCall(s, hostsecurity.Manager.ConfigureProbeMonitor), site: hostWide},
+		rpc.ActionProbeMonitorAction: {run: hostSecCall(s, hostsecurity.Manager.HandleProbeFinding), site: hostWide},
+		rpc.ActionClamAV:             {run: hostSecRead(s, hostsecurity.Manager.ClamAV), site: readOnly, mutex: networkOnly},
 		rpc.ActionClamAVConfigure: {run: hostSecCall(s, func(m hostsecurity.Manager, ctx context.Context, args hostsecurity.ClamAVConfig) (hostsecurity.ClamAVStatus, error) {
 			if err := m.ConfigureClamAV(ctx, args); err != nil {
 				return hostsecurity.ClamAVStatus{}, err

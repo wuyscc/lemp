@@ -79,6 +79,8 @@ var auditActionLabels = map[string]string{
 	"PUT /api/v1/security/ssh":                      "security.ssh.stage",
 	"PUT /api/v1/security/nftables":                 "security.nftables.stage",
 	"POST /api/v1/security/change/finish":           "security.change.finish",
+	"PUT /api/v1/security/probes/monitor":           "security.probes.monitor",
+	"POST /api/v1/security/probes/action":           "security.probes.action",
 	"PUT /api/v1/security/probes":                   "security.probes.update",
 	"PUT /api/v1/security/clamav":                   "security.clamav.configure",
 	"POST /api/v1/security/clamav/install":          "security.clamav.install",

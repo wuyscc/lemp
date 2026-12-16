@@ -66,7 +66,9 @@ sha256sum -c meowlemp-cli-linux-amd64.tar.gz.sha256 &&
 | Host security | Managed Fail2ban jails, SSH changes with automatic rollback if unconfirmed, optional native nftables management, and report-only ClamAV scans. |
 | Panel access | Admin, operator, and viewer roles, two-factor authentication, passkeys over HTTPS, and an audit log. |
 
-Under **Security → Fail2ban**, administrators can enable additional probe signatures for direct web traffic. They are off by default. For sites behind a CDN or reverse proxy, apply client IP bans at the edge.
+Under **Security → Fail2ban**, administrators can enable **Probe monitoring** for Meow-managed public sites. Start in **Report only** to review suspicious requests and possible exposures. **Active blocking** is available for direct connections and serves a static HTTP 403 on Meow web blocks. Sites behind a CDN or reverse proxy use report-only monitoring. Network bans can stop a request before it reaches Nginx.
+
+Optional reputation enrichment uses Spamhaus DROP from [The Spamhaus Project](https://www.spamhaus.org/faqs/do-not-route-or-peer-drop/), DShield data from [SANS Technology Institute, Internet Storm Center](https://isc.sans.edu/feeds_doc.html), [FireHOL Level 1](https://iplists.firehol.org/?ipset=firehol_level1), and the [blocklist.de 48-hour export](https://www.blocklist.de/en/export.html). Reputation corroborates observed probes. Multiple feed matches for an address count as one corroboration. Admins can review findings, dismiss them, unblock clients, and allowlist addresses.
 
 Under **Security → ClamAV**, install the scanner, refresh signatures, or scan managed sites. Results appear in the scan console and report history. Expand a report to load findings for that site. History keeps the latest 100 site reports for up to 30 days.
 

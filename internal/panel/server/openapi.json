@@ -1806,6 +1806,203 @@
     ]
    }
   },
+  "/security/probes/findings": {
+   "get": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Page through probe findings (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ProbeMonitorStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "offset",
+      "in": "query",
+      "schema": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 10000
+      }
+     }
+    ]
+   }
+  },
+  "/security/probes/monitor": {
+   "put": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Configure passive probe monitoring (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ProbeMonitorStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProbeMonitorConfig"
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
+  "/security/probes/action": {
+   "post": {
+    "tags": [
+     "security"
+    ],
+    "summary": "Dismiss a probe finding or change its IP block (admin session only)",
+    "responses": {
+     "200": {
+      "description": "Host security result",
+      "content": {
+       "application/json": {
+        "schema": {
+         "allOf": [
+          {
+           "$ref": "#/components/schemas/Envelope"
+          },
+          {
+           "type": "object",
+           "properties": {
+            "data": {
+             "$ref": "#/components/schemas/ProbeMonitorStatus"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     },
+     "401": {
+      "$ref": "#/components/responses/Unauthorized"
+     },
+     "403": {
+      "$ref": "#/components/responses/Forbidden"
+     },
+     "409": {
+      "$ref": "#/components/responses/Conflict"
+     },
+     "422": {
+      "$ref": "#/components/responses/Unprocessable"
+     },
+     "502": {
+      "$ref": "#/components/responses/BadGateway"
+     }
+    },
+    "security": [
+     {
+      "cookieAuth": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProbeFindingAction"
+       }
+      }
+     }
+    },
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/CsrfHeaderRequired"
+     }
+    ]
+   }
+  },
   "/security/probes": {
    "get": {
     "tags": [
@@ -11425,6 +11622,166 @@
      }
     }
    },
+   "ProbeMonitorQuery": {
+    "type": "object",
+    "properties": {
+     "offset": {
+      "type": "integer"
+     }
+    }
+   },
+   "ProbeMonitorConfig": {
+    "type": "object",
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "off",
+       "report",
+       "active"
+      ]
+     },
+     "reputation": {
+      "type": "boolean"
+     },
+     "allow": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "ProbeFindingAction": {
+    "type": "object",
+    "required": ["id", "action"],
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "dismiss",
+       "block",
+       "unblock"
+      ]
+     }
+    }
+   },
+   "ProbeFinding": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "site": {
+      "type": "string"
+     },
+     "address": {
+      "type": "string"
+     },
+     "rule": {
+      "type": "string"
+     },
+     "count": {
+      "type": "integer"
+     },
+     "last_seen": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "possible_exposure": {
+      "type": "boolean"
+     },
+     "dismissed": {
+      "type": "boolean"
+     },
+     "sources": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "ProbeBlock": {
+    "type": "object",
+    "properties": {
+     "address": {
+      "type": "string"
+     },
+     "until": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "ProbeFeedStatus": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "checked": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "error": {
+      "type": "string"
+     }
+    }
+   },
+   "ProbeMonitorStatus": {
+    "type": "object",
+    "properties": {
+     "config": {
+      "$ref": "#/components/schemas/ProbeMonitorConfig"
+     },
+     "proxy": {
+      "type": "boolean"
+     },
+     "findings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ProbeFinding"
+      }
+     },
+     "blocks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ProbeBlock"
+      }
+     },
+     "uncovered": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "feeds": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ProbeFeedStatus"
+      }
+     },
+     "last_run": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "error": {
+      "type": "string"
+     },
+     "more": {
+      "type": "boolean"
+     }
+    }
+   },
    "ProbePolicy": {
     "type": "object",
     "properties": {
@@ -13238,7 +13595,13 @@
       "enum": [
        "nginx",
        "php-fpm",
-       "database"
+       "database",
+       "ssh",
+       "firewall",
+       "fail2ban",
+       "clamav",
+       "certbot",
+       "panel"
       ]
      },
      "status": {
@@ -13250,6 +13613,13 @@
        "unknown",
        "on_demand"
       ]
+     },
+     "read_only": {
+      "type": "boolean"
+     },
+     "test_config": {
+      "type": "boolean",
+      "description": "Whether the helper can test this unit’s configuration"
      }
     }
    },
@@ -13269,13 +13639,7 @@
        "nginx",
        "sites",
        "php-fpm",
-       "database",
-       "ssh",
-       "firewall",
-       "fail2ban",
-       "clamav",
-       "certbot",
-       "panel"
+       "database"
       ]
      }
     }
@@ -13613,13 +13977,6 @@
     }
    },
    "TargetSecrets": {
-     },
-     "read_only": {
-      "type": "boolean"
-     },
-     "test_config": {
-      "type": "boolean",
-      "description": "Whether the helper can test this unit’s configuration"
     "type": "object",
     "properties": {
      "secret_key": {

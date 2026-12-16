@@ -18,6 +18,7 @@
 	import FirewallTab from './FirewallTab.svelte';
 	import NFTablesSettings from './NFTablesSettings.svelte';
 	import ProbePolicy from './ProbePolicy.svelte';
+	import ProbeMonitor from './ProbeMonitor.svelte';
 	import ClamAVSettings from './ClamAVSettings.svelte';
 
 	const loadingLabel: Record<string, string> = {
@@ -69,6 +70,7 @@
 				{:else if security.tab === 'fail2ban'}
 					<div class="grid gap-4">
 						{#if security.probes}<ProbePolicy initial={security.probes} editable={isAdmin} refresh={() => invalidateSecurity()} />{/if}
+							{#if isAdmin}<ProbeMonitor />{/if}
 						<Fail2banTab fail2ban={security.fail2ban} />
 					</div>
 				{:else if security.tab === 'firewall'}

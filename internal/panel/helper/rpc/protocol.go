@@ -131,23 +131,27 @@ const (
 	ActionBackupRemoteDelete = "backup.remote_delete"
 	ActionBackupTargetTest   = "backup.target_test"
 
-	ActionSecurityFail2ban  = "security.fail2ban"
-	ActionFail2banChange    = "security.fail2ban.change"
-	ActionSecurityFirewall  = "security.firewall"
-	ActionSecuritySSH       = "security.ssh"
-	ActionSecuritySSHStage  = "security.ssh.stage"
-	ActionSecurityNFT       = "security.nft"
-	ActionSecurityNFTStage  = "security.nft.stage"
-	ActionSecurityFinish    = "security.finish"
-	ActionSecurityProbes    = "security.probes"
-	ActionSecurityProbesSet = "security.probes.set"
-	ActionClamAV            = "security.clamav"
-	ActionClamAVConfigure   = "security.clamav.configure"
-	ActionClamAVInstall     = "security.clamav.install"
-	ActionClamAVScan        = "security.clamav.scan"
-	ActionClamAVUpdate      = "security.clamav.update"
-	ActionClamAVJob         = "security.clamav.job"
-	ActionClamAVReport      = "security.clamav.report"
+	ActionSecurityFail2ban   = "security.fail2ban"
+	ActionFail2banChange     = "security.fail2ban.change"
+	ActionSecurityFirewall   = "security.firewall"
+	ActionSecuritySSH        = "security.ssh"
+	ActionSecuritySSHStage   = "security.ssh.stage"
+	ActionSecurityNFT        = "security.nft"
+	ActionSecurityNFTStage   = "security.nft.stage"
+	ActionSecurityFinish     = "security.finish"
+	ActionSecurityProbes     = "security.probes"
+	ActionSecurityProbesSet  = "security.probes.set"
+	ActionProbeMonitor       = "security.probe_monitor"
+	ActionProbeMonitorSet    = "security.probe_monitor.configure"
+	ActionProbeMonitorAction = "security.probe_monitor.action"
+
+	ActionClamAV          = "security.clamav"
+	ActionClamAVConfigure = "security.clamav.configure"
+	ActionClamAVInstall   = "security.clamav.install"
+	ActionClamAVScan      = "security.clamav.scan"
+	ActionClamAVUpdate    = "security.clamav.update"
+	ActionClamAVJob       = "security.clamav.job"
+	ActionClamAVReport    = "security.clamav.report"
 )
 
 // Error codes returned in Response.Error.Code.
@@ -231,12 +235,12 @@ func (e *Error) Error() string {
 type SvcControlArgs struct {
 	Unit string `json:"unit"`
 	Op   string `json:"op"`
+	// WithStatus requests the managed inventory row after a successful action.
+	WithStatus bool `json:"with_status,omitempty"`
 }
 
 // SvcControlResult.State is the systemd ActiveState, set only for Op status.
 type SvcControlResult struct {
-	// WithStatus requests the managed inventory row after a successful action.
-	WithStatus bool `json:"with_status,omitempty"`
 	State   string   `json:"state,omitempty"`
 	Service *Service `json:"service,omitempty"`
 }
@@ -274,15 +278,6 @@ type SiteCreateArgs struct {
 	CreationKey string `json:"creation_key,omitempty"`
 }
 
-// SiteInfo describes the account and base directory of a site.
-type SiteInfo struct {
-	HostID string `json:"host_id,omitempty"`
-	Domain string `json:"domain"`
-	User   string `json:"user"`
-	Dir    string `json:"dir"`
-	Reused bool   `json:"reused,omitempty"`
-}
-
 // SitePrepareCreationArgs describes the host work of a reserved Creation attempt.
 type SitePrepareCreationArgs struct {
 	SiteCreateArgs
@@ -298,6 +293,15 @@ type SiteCreationDatabase struct {
 type SitePrepareCreationResult struct {
 	SiteInfo
 	Database *db.Provisioned `json:"database,omitempty"`
+}
+
+// SiteInfo describes the account and base directory of a site.
+type SiteInfo struct {
+	HostID string `json:"host_id,omitempty"`
+	Domain string `json:"domain"`
+	User   string `json:"user"`
+	Dir    string `json:"dir"`
+	Reused bool   `json:"reused,omitempty"`
 }
 
 type SiteDatabaseArgs struct {

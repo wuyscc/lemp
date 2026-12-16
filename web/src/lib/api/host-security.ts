@@ -128,3 +128,37 @@ export const getClamAVJob = (id: string, offset: number, f: typeof fetch = fetch
 	api<ClamAVJobStatus>('GET', `security/clamav/jobs/${id}?offset=${offset}`, undefined, f);
 export const getClamAVReportFindings = (id: string, offset: number, f: typeof fetch = fetch) =>
 	api<ClamAVFindingPage>('GET', `security/clamav/reports/${encodeURIComponent(id)}?offset=${offset}`, undefined, f);
+
+export type ProbeMonitorConfig = {
+	mode: 'off' | 'report' | 'active';
+	reputation: boolean;
+	allow: string[];
+};
+export type ProbeFinding = {
+	id: string;
+	site: string;
+	address: string;
+	rule: string;
+	count: number;
+	last_seen: string;
+	possible_exposure: boolean;
+	dismissed: boolean;
+	sources?: string[];
+};
+export type ProbeMonitorStatus = {
+	config: ProbeMonitorConfig;
+	proxy: boolean;
+	findings: ProbeFinding[];
+	blocks: { address: string; until: string }[];
+	uncovered: string[];
+	feeds: { name: string; updated: string; error?: string }[];
+	last_run: string | null;
+	error: string;
+	more: boolean;
+};
+export const loadProbeMonitor = (offset = 0, f: typeof fetch = fetch) =>
+	api<ProbeMonitorStatus>('GET', `security/probes/findings?offset=${offset}`, undefined, f);
+export const configureProbeMonitor = (config: ProbeMonitorConfig) =>
+	api<ProbeMonitorStatus>('PUT', 'security/probes/monitor', config);
+export const handleProbeFinding = (id: string, action: 'block' | 'unblock' | 'dismiss') =>
+	api<ProbeMonitorStatus>('POST', 'security/probes/action', { id, action });

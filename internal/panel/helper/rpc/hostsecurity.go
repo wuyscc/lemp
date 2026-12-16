@@ -66,3 +66,15 @@ func (c *Client) ClamAVJob(ctx context.Context, args ToolStatusArgs) (ClamAVJobR
 func (c *Client) ClamAVReport(ctx context.Context, args hostsecurity.ClamAVReportArgs) (hostsecurity.ClamAVFindingPage, error) {
 	return callResult[hostsecurity.ClamAVFindingPage](ctx, c, ActionClamAVReport, args)
 }
+
+func (c *Client) ProbeMonitor(ctx context.Context, args hostsecurity.ProbeMonitorQuery) (hostsecurity.ProbeMonitorStatus, error) {
+	return callResult[hostsecurity.ProbeMonitorStatus](ctx, c, ActionProbeMonitor, args)
+}
+
+func (c *Client) ConfigureProbeMonitor(ctx context.Context, args hostsecurity.ProbeMonitorConfig) (hostsecurity.ProbeMonitorStatus, error) {
+	return callResult[hostsecurity.ProbeMonitorStatus](ctx, c, ActionProbeMonitorSet, args)
+}
+
+func (c *Client) HandleProbeFinding(ctx context.Context, args hostsecurity.ProbeFindingAction) (hostsecurity.ProbeMonitorStatus, error) {
+	return callResult[hostsecurity.ProbeMonitorStatus](ctx, c, ActionProbeMonitorAction, args)
+}

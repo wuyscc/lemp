@@ -72,7 +72,7 @@ func TestPanelDNSReviewKeepsEditedDomainWhenPlannerReplays(t *testing.T) {
 				return nil, nil
 			}
 		}}
-		got, err := reviewPanelDNS(context.Background(), prompter, preview, cache.lookupAttempt(), planAccess)
+		got, err := cache.lookupAttempt().review(context.Background(), prompter, preview, planAccess)
 		if err != nil || got.Domain != corrected || !got.access.NeedsCertificate() || got.DeferHTTPS {
 			t.Fatalf("edited panel review = %+v, err = %v", got, err)
 		}
@@ -103,19 +103,18 @@ func TestPanelDNSReviewCanContinueWithHTTPSPending(t *testing.T) {
 		return []string{"defer"}, nil
 	}}
 	dns := certbot.DNSPreflight{Unverified: []string{"could not verify the server's public address for A records"}}
-	got, err := reviewPanelDNS(context.Background(), p, preview, panelDNSReview{lookup: func(context.Context, string) certbot.DNSPreflight { return dns }}, nil)
+	got, err := (panelDNSReview{lookup: func(context.Context, string) certbot.DNSPreflight { return dns }}).review(context.Background(), p, preview, nil)
 	if err != nil || !got.DeferHTTPS || got.HTTP || !got.access.NeedsCertificate() || got.dns == nil || menu.Default != "recheck" {
 		t.Fatalf("deferred HTTPS review = %+v, default = %q, err = %v", got, menu.Default, err)
 	}
-	cache := &installPanelDNS{}
-	refreshed := got
-	refreshed.dns = &certbot.DNSPreflight{}
-	cache.recordReview(refreshed)
-	plan := &preparedInstallPlan{extras: preparedInstallExtras{
+	cache := &installPanelDNS{lookup: func(context.Context, string) certbot.DNSPreflight {
+		return certbot.DNSPreflight{}
+	}}
+	plan := preparedInstallPlan{extras: preparedInstallExtras{
 		{name: "panel", panel: &got},
 	}}
-	cache.applyReview(plan)
-	got = *plan.extras[0].panel
+	refreshed := cache.refreshReview(context.Background(), plan)
+	got = *refreshed.extras[0].panel
 	if !got.DeferHTTPS || len(got.dns.Unverified) > 0 {
 		t.Fatalf("refresh should update DNS status while retaining the defer choice: %+v", got)
 	}

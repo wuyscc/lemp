@@ -39,6 +39,12 @@ ok()   { printf '%s%s%s %s\n' "$c_green" "$sym_ok" "$c_reset" "$*" >&2; }
 die()  { printf '%s%s%s %sinstall.sh:%s %s\n' "$c_red" "$sym_err" "$c_reset" "$c_bold" "$c_reset" "$*" >&2; exit 1; }
 [ -n "${MEOW_BIN_DIR:-}" ] || [ "$(id -u)" = 0 ] || die "run as root (use sudo)"
 available() { command -v "$1" >/dev/null 2>&1; }
+handoff_tty() {
+  # Setting sudo's PTY to its existing mode triggers the foreground handoff.
+  if [ -t 1 ]; then
+    ( settings=$(stty -g) && stty "$settings" ) <"$TTY" 2>/dev/null || :
+  fi
+}
 
 check_os() {
   [ "$(uname -s)" = Linux ] || die "Linux is required"
@@ -151,18 +157,29 @@ ensure_dependencies() {
   fi
   [ "$#" -gt 0 ] || return 0
 
-  info "Installing required packages: $*"
+  info "Installing required packages"
+  dependency_output=$tmp/dependencies.log
   # Keep package managers from reading the rest of a piped installer.
+  failure=
   if available apt-get; then
-    apt-get update || die "could not refresh apt package lists"
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@" || die "could not install $*"
+    apt-get -qq update || failure="could not refresh apt package lists"
+    if [ -z "$failure" ]; then
+      DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends "$@" || failure="could not install $*"
+    fi
   elif available dnf; then
-    dnf install -y "$@" || die "could not install $*"
+    dnf -q install -y "$@" || failure="could not install $*"
   elif available yum; then
-    yum install -y "$@" || die "could not install $*"
+    yum -q install -y "$@" || failure="could not install $*"
   else
-    die "install these packages first: $*"
-  fi </dev/null
+    failure="install these packages first: $*"
+  fi </dev/null >"$dependency_output" 2>&1
+  if [ -n "$bootstrap_log" ]; then
+    (umask 077; cat "$dependency_output" >>"$bootstrap_log") 2>/dev/null || :
+  fi
+  if [ -n "$failure" ]; then
+    tail -n 15 "$dependency_output" >&2
+    die "$failure"
+  fi
 
   for tool in curl tar gzip; do
     available "$tool" || die "$tool still missing after package installation"
@@ -199,6 +216,24 @@ if [ -z "$ed" ]; then
   ed=cli
   if [ -f "$BIN/meow-panel" ] || { [ -z "${MEOW_BIN_DIR:-}" ] && [ -f /opt/meow-lemp/panel/meow-panel ]; }; then
     ed=full
+  elif [ "${MEOW_YES:-}" != 1 ] && [ "${MEOW_NO_EXEC:-}" != 1 ] &&
+       [ -z "${MEOW_INSTALL_PROFILE:-}" ] &&
+       { [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = install ]; }; } &&
+       { [ -t 0 ] || { [ -t 0 ] <"$TTY"; } 2>/dev/null; }; then
+    if [ ! -t 0 ]; then handoff_tty; fi
+    while :; do
+      printf 'Install Meow edition [1] CLI + web panel, [2] CLI only (default 1): ' >&2
+      if [ -t 0 ]; then
+        IFS= read -r answer || exit 1
+      else
+        IFS= read -r answer <"$TTY" || exit 1
+      fi
+      case "$answer" in
+        ''|1|full) ed=full; break ;;
+        2|cli) ed=cli; break ;;
+        *) info "Enter 1 or 2." ;;
+      esac
+    done
   fi
 fi
 case ${ed:-cli} in
@@ -207,7 +242,6 @@ case ${ed:-cli} in
   *) die "unknown edition '$ed' (use cli or full)" ;;
 esac
 
-ensure_dependencies
 tmp=$(mktemp -d)
 cleanup() { rm -rf "$tmp"; for b in ${files:-}; do rm -f "$BIN/.$b.new.$$"; done; }
 finish() {
@@ -218,6 +252,7 @@ finish() {
 trap 'finish "$?"' EXIT
 trap "exit 130" INT
 trap "exit 143" TERM
+ensure_dependencies
 record "download started"
 info "[1/3] Downloading meow ${ed:-cli} ${c_dim}(linux/$arch)${c_reset}..."
 if [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
@@ -256,11 +291,7 @@ fi
 export MEOW_EDITION="${ed:-cli}"
 export MEOW_BOOTSTRAPPED=1
 if [ ! -t 0 ] && ( : <"$TTY" ) 2>/dev/null; then
-  # sudo may start pipeline commands in the background of its PTY. Setting
-  # the existing mode triggers the foreground handoff before meow polls.
-  if [ -t 1 ]; then
-    ( settings=$(stty -g) && stty "$settings" ) <"$TTY" 2>/dev/null || :
-  fi
+  handoff_tty
   exec "$BIN/meow" "$@" <"$TTY"
 fi
 exec "$BIN/meow" "$@"

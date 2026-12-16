@@ -107,9 +107,6 @@ var installApps = map[string]installApp{
 	},
 	"panel": {
 		answer: func(a installAnswers, p *extraPrep, extra *preparedInstallExtra) error {
-			if p.checkPanelDNS.lookup == nil {
-				p.checkPanelDNS.lookup = p.e.stack.Certbot().CheckDNS
-			}
 			opts, err := p.e.preparePanelWithDomainCheck(p.e.prompter, panel.InstallOptions{Domain: extra.siteDomain}, p.advancedPanel, func(domain string) error {
 				_, err := stack.ValidateExtraDomain("panel", domain, p.domains)
 				return err

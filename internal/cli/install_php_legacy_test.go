@@ -37,7 +37,7 @@ func TestAdvancedInstallPHPRequiresAcknowledgement(t *testing.T) {
 	}
 	finder := &versions.Finder{Distro: installPHPFixture{}, CacheDir: root, Now: time.Now}
 	env := &cliEnv{ctx: context.Background(), getenv: func(string) string { return "" }}
-	for _, ack := range []string{"cancel", "install"} {
+	for _, ack := range []string{"n", "y", "cancel", "install"} {
 		t.Run(ack, func(t *testing.T) {
 			asked := false
 			p := &ui.Prompter{UI: ui.New(ui.Options{Out: io.Discard, Err: io.Discard}), Getenv: env.getenv,
@@ -52,7 +52,7 @@ func TestAdvancedInstallPHPRequiresAcknowledgement(t *testing.T) {
 						return []string{"8.4", "5.6"}, nil
 					case "PHP_EOL_CONFIRM":
 						asked = true
-						if q.Default != "cancel" {
+						if q.Default != "n" || len(q.Options) != 0 {
 							t.Fatalf("legacy acknowledgement defaults to %q", q.Default)
 						}
 						return []string{ack}, nil
@@ -67,7 +67,7 @@ func TestAdvancedInstallPHPRequiresAcknowledgement(t *testing.T) {
 			if !asked {
 				t.Fatal("legacy selection did not request acknowledgement")
 			}
-			if ack == "cancel" {
+			if ack == "cancel" || ack == "n" {
 				if !errors.Is(err, ui.ErrPromptCancelled) {
 					t.Fatalf("expected cancellation, got %v", err)
 				}

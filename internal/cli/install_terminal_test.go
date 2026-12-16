@@ -43,7 +43,8 @@ func TestInstallTerminalDriver(t *testing.T) {
 		return sys.Result{}, fmt.Errorf("unexpected host command: %s", cmd.Name)
 	}}
 	host := testHost(root, map[string]string{
-		"MEOW_DB_ENGINE": "none", "TERM": os.Getenv("TERM"), "NO_COLOR": os.Getenv("NO_COLOR"),
+		"MEOW_DB_ENGINE": "none", "MEOW_EDITION": os.Getenv("MEOW_EDITION"), "MEOW_NGINX_TRACK": "stable",
+		"MEOW_UPGRADE_PACKAGES": "skip", "MEOW_INSTALL_OPTIONAL_APPS": "skip", "TERM": os.Getenv("TERM"), "NO_COLOR": os.Getenv("NO_COLOR"),
 	}, true, runner)
 	cmd := NewRootWith(os.Stdout, os.Stderr, host)
 	cmd.SetIn(os.Stdin)

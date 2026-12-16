@@ -182,39 +182,38 @@ class SetupTranscript(unittest.TestCase):
         )
         return tty
 
-    def test_guided_review_opens_php_editor_and_cancels(self):
+    def select_setup(self, tty, edition=b"2", mode=b"1"):
+        tty.wait_for(b"Which edition would you like to install?")
+        tty.send(edition + b"\n")
+        tty.wait_for(b"How would you like to set up this server?")
+        tty.send(mode + b"\n")
+
+    def test_simple_cli_review_and_cancel(self):
         tty = self.start("setup", columns=40, rows=10)
-        tty.wait_for(b"Choose [1]")
-        tty.send(b"\n")
-        tty.wait_for(b"3) Edit PHP")
-        self.assertIn(b"1) Install now", tty.output)
-        self.assertIn(b"2) Cancel", tty.output)
-        tty.send(b"3\n")
-        tty.wait_for(b"Which PHP versions should be shown?")
-        tty.process.send_signal(signal.SIGINT)
+        self.select_setup(tty)
+        tty.wait_for(b"1) Install now")
+        self.assertIn(b"Edition: CLI only", tty.output)
+        self.assertNotIn(b"Edit stack settings", tty.output)
+        self.assertNotIn(b"Edit PHP", tty.output)
+        tty.send(b"2\n")
         tty.wait_for(b"Installation cancelled")
         self.assertNotIn(b"\x1b[?1049h", tty.output)
         tty.wait()
 
-    def test_review_defaults_to_install_and_keeps_profile_in_scrollback(self):
+    def test_review_defaults_to_cancel_and_keeps_mode_in_scrollback(self):
         tty = self.start("setup")
-        tty.wait_for(b"Choose [1]")
-        mark = len(tty.output)
-        tty.send(b"\n")
-        tty.wait_for(b"Choose [1]", mark)
-        self.assertIn(b"1) Install now", tty.output[mark:])
-        tty.send(b"2\n")
-        tty.wait_for(b"Installation cancelled")
-        self.assertIn(b"What would you like to set up?", tty.output)
+        self.select_setup(tty)
+        tty.wait_for(b"1) Install now")
         self.assertIn(b"Default PHP for new sites: 8.4", tty.output)
+        tty.wait_for(b"Choose [2]")
+        tty.send(b"\n")
+        tty.wait_for(b"Installation cancelled")
+        self.assertIn(b"How would you like to set up this server?", tty.output)
         tty.wait()
 
     def open_php_checkboxes(self):
         tty = self.start("setup")
-        tty.wait_for(b"Choose [1]")
-        tty.send(b"\n")
-        tty.wait_for(b"3) Edit PHP")
-        tty.send(b"3\n")
+        self.select_setup(tty, mode=b"2")
         tty.wait_for(b"Which PHP versions should be shown?")
         tty.send(b"\n")
         tty.wait_for(b"Space toggle")
@@ -244,7 +243,7 @@ class SetupTranscript(unittest.TestCase):
         tty.send(b"2\n")
         tty.wait_for(b"Installation cancelled")
         self.assertIn(b"Default PHP for new sites: 8.3", tty.output)
-        self.assertEqual(tty.output.count(b"Review installation"), 3)
+        self.assertEqual(tty.output.count(b"Review installation"), 2)
         tty.wait()
 
     def test_escape_from_php_checkboxes_restores_terminal(self):
@@ -255,8 +254,7 @@ class SetupTranscript(unittest.TestCase):
 
     def test_panel_password_can_be_left_empty_in_the_installer(self):
         tty = self.start("setup")
-        tty.wait_for(b"Choose [1]")
-        tty.send(b"2\n")
+        self.select_setup(tty, edition=b"", mode=b"")
         tty.wait_for(b"Control panel domain")
         tty.send(b"panel.example.com\n2\noperator\n")
         tty.wait_for(b"press Enter to generate")
@@ -271,7 +269,7 @@ class SetupTranscript(unittest.TestCase):
         sys.platform == "linux" and os.geteuid() == 0 and shutil.which("sudo") and shutil.which("script"),
         "requires root, sudo and util-linux script",
     )
-    def test_sudo_pipeline_accepts_profile_choice(self):
+    def test_sudo_pipeline_accepts_setup_choice(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         release = Path(work.name)
@@ -292,9 +290,9 @@ class SetupTranscript(unittest.TestCase):
         # script supplies the controlling terminal that sudo uses for its PTY.
         tty = Terminal(self)
         tty.start(["script", "-qec", f"cat {shlex.quote(str(ROOT / 'install.sh'))} | {sudo}", "/dev/null"])
-        tty.wait_for(b"Choose [1]")
-        tty.send(b"2\n")
-        tty.wait_for(b"Control panel domain")
+        tty.wait_for(b"How would you like to set up this server?")
+        tty.send(b"1\n")
+        tty.wait_for(b"1) Install now")
         tty.send(b"\x03")
         tty.wait_for(b"Installation cancelled")
         tty.wait()
@@ -344,7 +342,7 @@ class ShellBootstrap(unittest.TestCase):
                 checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
                 archive.with_suffix(".gz.sha256").write_text(f"{checksum}  {archive.name}\n")
 
-    def start(self, term="xterm", existing=False, edition=""):
+    def start(self, term="xterm", existing=False, edition="", no_exec="1"):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
         tty = Terminal(self)
@@ -361,7 +359,7 @@ class ShellBootstrap(unittest.TestCase):
                 "MEOW_EDITION": edition,
                 "MEOW_BIN_DIR": str(binary_dir),
                 "MEOW_BASE_URL": self.releases.as_uri(),
-                "MEOW_NO_EXEC": "1",
+                "MEOW_NO_EXEC": no_exec,
             },
             stdin=subprocess.DEVNULL,
         )
@@ -375,6 +373,16 @@ class ShellBootstrap(unittest.TestCase):
                 tty.wait()
                 self.assertTrue((binary_dir / "meow").is_file())
                 self.assertFalse((binary_dir / "meow-panel").exists())
+
+    def test_interactive_bootstrap_defaults_to_panel_and_accepts_cli(self):
+        for answer, panel in ((b"", True), (b"2", False)):
+            with self.subTest(answer=answer):
+                tty, binary_dir = self.start(no_exec="0")
+                tty.wait_for(b"Install Meow edition")
+                tty.send(answer + b"\n")
+                tty.wait()
+                self.assertTrue((binary_dir / "meow").is_file())
+                self.assertEqual((binary_dir / "meow-panel").exists(), panel)
 
     def test_tty_rerun_detects_full_and_accepts_an_override(self):
         for edition, expected in (("", b"full"), ("cli", b"cli")):

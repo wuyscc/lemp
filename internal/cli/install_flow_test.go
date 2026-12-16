@@ -62,7 +62,8 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 				}
 				return sys.Result{}, nil
 			}}
-			env := map[string]string{"MEOW_DB_ENGINE": "none"}
+			choice, input, _ := strings.Cut(tc.input, "\n")
+			env := map[string]string{"MEOW_DB_ENGINE": "none", "MEOW_INSTALL_PROFILE": map[string]string{"1": "web", "2": "panel", "3": "custom"}[choice]}
 			for name, value := range tc.env {
 				env[name] = value
 			}
@@ -70,7 +71,7 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 			h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
 			var out, stderr bytes.Buffer
 			cmd := NewRootWith(&out, &stderr, h)
-			cmd.SetIn(strings.NewReader(tc.input))
+			cmd.SetIn(strings.NewReader(input))
 			args := []string{"install"}
 			if tc.dry {
 				args = append(args, "--dry-run")
@@ -98,12 +99,15 @@ func TestInstallGuidedPanelReviewsBeforeApplying(t *testing.T) {
 				domain := strings.Index(got, "Control panel on panel.example.com")
 				summary := strings.Index(got, "Stack and system changes")
 				confirm := strings.Index(got, "Apply this install plan")
-				if err != nil || review < 0 || domain <= review || summary <= domain || confirm <= summary || !strings.Contains(got, tc.want) {
+				if err != nil || review < 0 || summary <= review || domain <= summary || confirm <= domain || !strings.Contains(got, tc.want) {
 					t.Fatalf("expected complete plan before confirmation, err=%v\n%s", err, got)
 				}
 				basic := strings.Index(got, "Panel Basic Auth: gate (use supplied password)")
 				if basic < 0 || basic >= confirm || strings.Contains(got, "private-gate-password") {
 					t.Fatalf("expected Basic Auth choice with no password before approval:\n%s", got)
+				}
+				if !strings.Contains(got, "Edition: CLI + web panel") || !strings.Contains(got, "site isolation, nftables firewall, and Fail2ban") {
+					t.Fatalf("installation summary was incomplete:\n%s", got)
 				}
 				if strings.Contains(got, "Nginx release track") || strings.Contains(got, "Additional PHP version") {
 					t.Fatalf("guided setup displayed advanced questions:\n%s", got)

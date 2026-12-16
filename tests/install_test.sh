@@ -79,7 +79,7 @@ contains() { printf '%s' "$OUT" | grep -q "$1"; }
 # Simulate a minimal host without exposing any real package manager.
 minimal="$T/minimal"
 mkdir "$minimal"
-for tool in awk curl gzip mktemp mkdir rm cut install mv ln; do
+for tool in awk curl gzip mktemp mkdir rm cut install mv ln tail; do
   ln -s "$(command -v "$tool")" "$minimal/$tool"
 done
 for tool in uname systemctl dpkg-query ss; do ln -s "$T/stub/$tool" "$minimal/$tool"; done
@@ -88,11 +88,11 @@ ln -s "$(command -v "$checksum")" "$minimal/$checksum"
 cat >"$minimal/apt-get" <<'STUB'
 #!/bin/sh
 echo "apt-get $*"
-[ "$1" = update ] || ln -s "$REAL_TAR" "$PATH/tar"
+[ "$2" = update ] || ln -s "$REAL_TAR" "$PATH/tar"
 STUB
 chmod +x "$minimal/apt-get"
 run PATH="$minimal" REAL_TAR="$(command -v tar)" "$(command -v "$SH")" "$ROOT/install.sh"
-check "missing tar is installed before download" '[ $RC = 0 ] && contains "apt-get update" && contains "apt-get install -y --no-install-recommends tar$" && has meow'
+check "missing tar is installed before download" '[ $RC = 0 ] && contains "Installing required packages" && ! contains apt-get && has meow'
 run PATH="$minimal" "$(command -v "$SH")" "$ROOT/install.sh"
 check "existing tools skip package installation" '[ $RC = 0 ] && ! contains apt-get'
 rm "$minimal/tar" "$minimal/apt-get"

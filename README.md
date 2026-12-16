@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh | sudo 
 
 The bootstrap checks the OS and inspects installed packages, services, HTTP and HTTPS listeners, site content, and Meow state before making changes. It stops if it finds an existing web stack or setup state. On an eligible host, it verifies the release archive against its published SHA-256 checksum, installs the binaries into `/usr/local/bin`, and starts Meow.
 
-Choose **Web server**, **Web server + control panel**, or **Custom setup**. The guided profiles use stable nginx, MariaDB, and the recommended supported PHP version for the host. Custom setup lets you choose the database engine, install multiple PHP versions, and add optional apps. Package upgrades before installation are opt-in. Review the plan before applying it, or preview it with `sudo meow install --dry-run`.
+Choose **CLI + web panel** (the interactive default) or **CLI only**, then choose **Simple** or **Advanced**. Simple uses stable nginx, MariaDB, and the recommended supported PHP version for the host. Advanced lets you choose the nginx track and database engine, install multiple PHP versions, and add optional apps. Installing legacy PHP requires an explicit `y` confirmation. Package upgrades before installation are opt-in. The installer shows the selected edition, stack, system changes, and optional apps before setup starts. Choose **Install now** to confirm, or preview the plan with `sudo meow install --dry-run`.
 
 For a panel installation, point your domain at the server and make ports 80 and 443 reachable for HTTPS. If setup leaves HTTPS pending, fix DNS and run `sudo meow ssl <domain>`. If setup stops with a checkpoint, run `sudo meow install --resume`. You can add optional apps later with `sudo meow install --extras-only`.
 
@@ -39,7 +39,7 @@ curl -fsSL https://raw.githubusercontent.com/wuyscc/lemp/main/install.sh |
 
 Run `meow install --help` for the full list of flags and matching environment variables. Common options include `--db mariadb|mysql|none`, `--php VERSION`, `--panel-domain DOMAIN`, and `MEOW_EXTRAS=pma,composer,wp,laravel,certbot,panel`. Use `--upgrade-packages` to opt in to a package upgrade. Explicit flags take precedence over their matching environment variables.
 
-The bootstrap defaults to the CLI edition on a fresh host and selects the full edition if it detects an existing panel binary on an eligible host. Set `MEOW_EDITION=cli` or `MEOW_EDITION=full` on the root shell to select an edition. Use `MEOW_REF` to select a release tag or `MEOW_BASE_URL` to point to a mirror.
+The unattended bootstrap defaults to the CLI edition and selects the full edition if it detects an existing panel binary on an eligible host. Set `MEOW_EDITION=cli` or `MEOW_EDITION=full` on the root shell to select an edition. Use `MEOW_REF` to select a release tag or `MEOW_BASE_URL` to point to a mirror.
 
 For manual installation, download the matching archive and its `.sha256` file from [GitHub Releases](https://github.com/wuyscc/lemp/releases). This example installs the CLI on x86-64:
 

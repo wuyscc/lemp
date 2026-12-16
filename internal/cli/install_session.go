@@ -12,7 +12,6 @@ import (
 	"strings"
 	"syscall"
 
-	"meow/internal/core/stack/certbot"
 	"meow/internal/core/ui"
 )
 
@@ -82,7 +81,7 @@ func (r *installReview) run(ctx context.Context) (preparedInstallPlan, error) {
 			case "cancel":
 				return preparedInstallPlan{}, ui.ErrPromptCancelled
 			case "dns":
-				plan = r.dns.refreshReview(plan)
+				plan = r.dns.refreshReview(ctx, plan)
 				continue
 			case installSectionPHP:
 				edits.php = true
@@ -152,15 +151,15 @@ func (r *installReview) prepareWithAnswers(ctx context.Context, edits installSec
 		return slices.Clone(answer), nil
 	}, edits)
 	if err == nil {
-		r.dns.applyReview(&plan)
+		plan = r.dns.applyReview(plan)
 	}
 	return plan, confirmed, err
 }
 
 func (r *installReview) reviewQuestion(plan preparedInstallPlan, answers map[installQuestionKey]installAnswer) ui.Question {
-	action := "Install now"
+	action, choice := "Install now", "cancel"
 	if r.dry {
-		action = "Preview changes"
+		action, choice = "Preview changes", "apply"
 	}
 	options := []ui.Option{{Value: "apply", Label: action}, {Value: "cancel", Label: "Cancel"}}
 	for _, option := range []ui.Option{
@@ -169,6 +168,9 @@ func (r *installReview) reviewQuestion(plan preparedInstallPlan, answers map[ins
 		{Value: installSectionSystem, Label: "Edit stack settings"},
 		{Value: installSectionExtras, Label: "Edit optional apps"},
 	} {
+		if plan.mode == "simple" && option.Value != installSectionPanel {
+			continue
+		}
 		available := plan.editable && (option.Value != installSectionPanel || plan.extras.hasPanel())
 		for _, answer := range answers {
 			if answer.section == option.Value {
@@ -183,91 +185,7 @@ func (r *installReview) reviewQuestion(plan preparedInstallPlan, answers map[ins
 	if r.dns.canRefresh(plan) {
 		options = append(options, ui.Option{Value: "dns", Label: "Recheck DNS"})
 	}
-	return ui.Question{Text: installApprovalQuestion, Default: "apply", Options: options}
-}
-
-// installPanelDNS holds read-only observations for one installer session, so
-// replaying the planner cannot skip answers when DNS changes halfway through.
-// A deliberate review refresh supplies the display observation separately.
-type installPanelDNS struct {
-	lookup   panelDNSLookup
-	observed map[string][]certbot.DNSPreflight
-	reviewed map[string]certbot.DNSPreflight
-	refresh  func(preparedPanel) preparedPanel
-}
-
-func (d *installPanelDNS) lookupAttempt() panelDNSReview {
-	visits := map[string]int{}
-	lookup := func(ctx context.Context, domain string) certbot.DNSPreflight {
-		i := visits[domain]
-		visits[domain]++
-		if i < len(d.observed[domain]) {
-			result := d.observed[domain][i]
-			return result
-		}
-		result := d.lookup(ctx, domain)
-		if ctx.Err() == nil && i == len(d.observed[domain]) {
-			if d.observed == nil {
-				d.observed = make(map[string][]certbot.DNSPreflight)
-			}
-			d.observed[domain] = append(d.observed[domain], result)
-		}
-		return result
-	}
-	return panelDNSReview{
-		lookup: lookup,
-		recheck: func(ctx context.Context, domain string) {
-			if ctx.Err() != nil {
-				return
-			}
-			if observations := d.observed[domain]; visits[domain] < len(observations) {
-				d.observed[domain] = observations[:visits[domain]]
-			}
-			delete(d.reviewed, domain)
-		},
-	}
-}
-
-func (d *installPanelDNS) recordReview(p preparedPanel) {
-	if p.dns == nil {
-		return
-	}
-	if d.reviewed == nil {
-		d.reviewed = make(map[string]certbot.DNSPreflight)
-	}
-	d.reviewed[p.Domain] = *p.dns
-}
-
-func (d *installPanelDNS) applyReview(plan *preparedInstallPlan) {
-	for i, extra := range plan.extras {
-		if dns, ok := d.reviewed[extra.domain()]; ok && extra.panel != nil && extra.panel.access.NeedsCertificate() {
-			preview := *extra.panel
-			preview.dns = &dns
-			plan.extras[i].panel = &preview
-		}
-	}
-}
-
-func (d *installPanelDNS) canRefresh(plan preparedInstallPlan) bool {
-	return d.refresh != nil && slices.ContainsFunc(plan.extras, func(extra preparedInstallExtra) bool {
-		return extra.panel != nil && extra.panel.access.NeedsCertificate()
-	})
-}
-
-func (d *installPanelDNS) refreshReview(plan preparedInstallPlan) preparedInstallPlan {
-	plan.extras = slices.Clone(plan.extras)
-	for i, extra := range plan.extras {
-		if extra.panel != nil && extra.panel.access.NeedsCertificate() {
-			preview := d.refresh(*extra.panel)
-			d.recordReview(preview)
-			plan.extras[i].panel = &preview
-		}
-	}
-	return plan
-}
-
-func (d *installPanelDNS) reset() {
-	d.observed, d.reviewed = nil, nil
+	return ui.Question{Text: installApprovalQuestion, Default: choice, Options: options}
 }
 
 func (e *cliEnv) reviewInstallPlan(upgrade bool) (preparedInstallPlan, error) {
@@ -316,7 +234,7 @@ func (e *cliEnv) installPlain(title string, upgrade bool) (preparedInstallPlan, 
 	e.prompter.Interruptible = true
 	review := installReview{
 		dry: e.dry,
-		dns: installPanelDNS{lookup: env.stack.Certbot().CheckDNS, refresh: env.panelPreview},
+		dns: installPanelDNS{lookup: env.stack.Certbot().CheckDNS},
 		ask: func(q ui.Question) ([]string, error) {
 			return askInstallQuestion(e.prompter, q)
 		},
@@ -325,7 +243,7 @@ func (e *cliEnv) installPlain(title string, upgrade bool) (preparedInstallPlan, 
 			plan.review(ui.New(ui.Options{Out: &transcript, Err: &transcript}))
 			fmt.Fprintln(e.ui.Stdout(), strings.TrimRight(transcript.String(), "\n"))
 			if !e.dry {
-				fmt.Fprintln(e.ui.Stdout(), "\nNothing on this server has changed yet.")
+				fmt.Fprintln(e.ui.Stdout(), "\nServer setup starts after you choose Install now.")
 			}
 		},
 		prepare: func(present func(ui.Question) ([]string, error), edits installSections) (preparedInstallPlan, error) {

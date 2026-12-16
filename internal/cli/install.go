@@ -194,18 +194,36 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections) (preparedInstallPlan, error) {
 	var err error
 	profile := "custom"
-	if interactive || e.getenv("MEOW_INSTALL_PROFILE") != "" {
-		preferred := "web"
-		if e.getenv("MEOW_EDITION") == "full" {
-			preferred = "panel"
+	var edition, mode string
+	if preset := e.getenv("MEOW_INSTALL_PROFILE"); preset != "" {
+		profile = preset
+	} else if interactive {
+		edition = e.getenv("MEOW_EDITION")
+		if edition == "" {
+			edition, err = e.prompter.Choose("INSTALL_EDITION", "Which edition would you like to install?", "full", []ui.Option{
+				{Value: "full", Label: "CLI + web panel"},
+				{Value: "cli", Label: "CLI only"},
+			})
+			if err != nil {
+				return preparedInstallPlan{}, err
+			}
 		}
-		profile, err = e.prompter.Choose("INSTALL_PROFILE", "What would you like to set up?", preferred, []ui.Option{
-			{Value: "web", Label: "Web server (recommended settings)"},
-			{Value: "panel", Label: "Web server + control panel"},
-			{Value: "custom", Label: "Custom setup (versions, tuning, and apps)"},
+		if edition != "cli" && edition != "full" {
+			return preparedInstallPlan{}, fmt.Errorf("invalid install edition %q (choose cli or full)", edition)
+		}
+		mode, err = e.prompter.Choose("INSTALL_MODE", "How would you like to set up this server?", "simple", []ui.Option{
+			{Value: "simple", Label: "Simple (recommended stack)"},
+			{Value: "advanced", Label: "Advanced (choose stack and apps)"},
 		})
 		if err != nil {
 			return preparedInstallPlan{}, err
+		}
+		switch mode {
+		case "simple":
+			profile = "web"
+		case "advanced":
+		default:
+			return preparedInstallPlan{}, fmt.Errorf("invalid install mode %q (choose simple or advanced)", mode)
 		}
 	}
 	choices := e.prompter
@@ -315,6 +333,7 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections
 
 	selected, err := e.selectInstallExtras(installExtrasSelection{
 		profile: profile,
+		edition: edition,
 		choose:  interactive && (profile == "custom" || edits.extras),
 		hasDB:   dbEngine != "none",
 	})
@@ -331,13 +350,14 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections
 			PHPVersions: phpSelection.versions, AllowEOLPHPVersions: phpSelection.allowEOL, TuneRole: tuneRole,
 		},
 		extras:   extras,
-		editable: interactive, phpNotice: phpSelection.notice,
+		editable: interactive, mode: mode, phpNotice: phpSelection.notice,
 	}
 	return plan, nil
 }
 
 type installExtrasSelection struct {
 	profile    string
+	edition    string
 	choose     bool
 	hasDB      bool
 	extrasOnly bool
@@ -367,7 +387,7 @@ func (e *cliEnv) selectInstallExtras(opts installExtrasSelection) ([]string, err
 		if add == "choose" {
 			var options []ui.Option
 			for _, name := range stack.AllExtras {
-				if e.getenv("MEOW_EXTRA_"+strings.ToUpper(name)) != "" || !opts.hasDB && name == "wp" {
+				if (name == "panel" && opts.edition != "") || e.getenv("MEOW_EXTRA_"+strings.ToUpper(name)) != "" || !opts.hasDB && name == "wp" {
 					continue
 				}
 				options = append(options, ui.Option{Value: name, Label: stack.ExtraLabel(name)})
@@ -391,6 +411,9 @@ func (e *cliEnv) selectInstallExtras(opts installExtrasSelection) ([]string, err
 		key := "EXTRA_" + strings.ToUpper(name)
 		envSet := e.getenv("MEOW_"+key) != ""
 		enabled := slices.Contains(selected, name) || !chosenApps && name == "panel" && (opts.profile == "panel" || fullPanel)
+		if name == "panel" && opts.edition != "" {
+			enabled = opts.edition == "full"
+		}
 		if opts.extrasOnly {
 			if !opts.hasDB && name == "wp" && !envSet {
 				continue
@@ -425,6 +448,7 @@ func dbEngineScope(hasDB bool) string {
 
 type preparedInstallPlan struct {
 	editable  bool
+	mode      string
 	phpNotice string
 	core      stack.InstallPlan
 	extras    preparedInstallExtras
@@ -439,9 +463,20 @@ func (p preparedInstallPlan) databaseLabel() string {
 
 func (p preparedInstallPlan) review(u *ui.UI) {
 	u.Title("Review installation")
-	p.extras.review(u)
+	edition := "CLI only"
+	if p.extras.hasPanel() {
+		edition = "CLI + web panel"
+	}
+	u.Info("Edition: %s", edition)
+	switch p.mode {
+	case "simple":
+		u.Info("Setup mode: Simple")
+	case "advanced":
+		u.Info("Setup mode: Advanced")
+	}
+
 	u.Title("Stack and system changes")
-	u.Info("nginx: %s", p.core.NginxTrack)
+	u.Info("nginx: %s track", p.core.NginxTrack)
 	database := p.databaseLabel()
 	if database == "" {
 		database = "None"
@@ -454,6 +489,8 @@ func (p preparedInstallPlan) review(u *ui.UI) {
 	if p.phpNotice != "" {
 		u.Info("%s", p.phpNotice)
 	}
+	u.Info("Base packages: install required dependencies")
+	u.Info("Security: configure site isolation, nftables firewall, and Fail2ban")
 	role := map[string]string{"web": "Mostly websites", "shared": "Websites and database together", "db": "Database-heavy"}[p.core.TuneRole]
 	if role == "" {
 		role = p.core.TuneRole
@@ -464,6 +501,7 @@ func (p preparedInstallPlan) review(u *ui.UI) {
 	} else {
 		u.Info("OS package upgrades: skip")
 	}
+	p.extras.review(u)
 }
 
 // installExtrasOnly installs the selected optional apps on an existing stack.
@@ -774,13 +812,21 @@ func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter,
 			}
 		}
 		if len(selectedLegacy) != 0 {
-			ack, err := scopedInstallPrompt(choices, strings.Join(selected, ",")).Choose("PHP_EOL_CONFIRM",
-				"Selected legacy PHP has reached end of upstream support. Install it anyway?", "cancel",
-				[]ui.Option{{Value: "cancel", Label: "Cancel"}, {Value: "install", Label: "Install legacy PHP"}})
+			ack, err := scopedInstallPrompt(choices, strings.Join(selected, ",")).AskQuestion(ui.Question{
+				Name: "PHP_EOL_CONFIRM", Text: "Selected legacy PHP has reached end of upstream support. Install it anyway? (y/n)",
+				Default: "n", Validate: func(value string) error {
+					switch strings.ToLower(value) {
+					case "y", "n", "yes", "no", "install", "cancel":
+						return nil
+					default:
+						return errors.New("enter y or n")
+					}
+				},
+			})
 			if err != nil {
 				return installPHPSelection{}, err
 			}
-			if ack != "install" {
+			if ack != "install" && !strings.EqualFold(ack, "y") && !strings.EqualFold(ack, "yes") {
 				return installPHPSelection{}, ui.ErrPromptCancelled
 			}
 		}

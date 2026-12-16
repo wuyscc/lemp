@@ -59,7 +59,7 @@ func TestInstallReviewPreparesPanelPasswordWithoutShowingIt(t *testing.T) {
 			host := testHost(root, map[string]string{"MEOW_DB_ENGINE": "none", "MEOW_PANEL_ADMIN_PASS": tc.preset}, true, runner)
 			var output bytes.Buffer
 			cmd := NewRootWith(&output, &output, host)
-			cmd.SetIn(strings.NewReader("2\npanel.example.com\n2\noperator\n" + tc.input + "1\n"))
+			cmd.SetIn(strings.NewReader("\n\npanel.example.com\n2\noperator\n" + tc.input + "1\n"))
 			env, err := newCLIEnvWithHost(cmd, host)
 			if err != nil {
 				t.Fatal(err)
@@ -169,7 +169,7 @@ func TestInstallReviewCancelsBeforeAnotherQuestionOrReview(t *testing.T) {
 	}
 }
 
-func TestInstallReviewRechecksDNSWithoutRestartingPlanner(t *testing.T) {
+func TestInstallReviewKeepsRefreshedDNSAcrossPlanEdits(t *testing.T) {
 	const domain = "panel.example.com"
 	public := panel.InstallOptions{Domain: "http.example.com", HTTP: true}
 	manager := panel.Manager{Layout: nginx.At(t.TempDir())}
@@ -177,9 +177,9 @@ func TestInstallReviewRechecksDNSWithoutRestartingPlanner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := preparedInstallPlan{extras: preparedInstallExtras{
+	original := preparedInstallPlan{editable: true, extras: preparedInstallExtras{
 		{name: "panel", panel: &preparedPanel{
-			InstallOptions: panel.InstallOptions{Domain: domain, AdminPass: "private-password"},
+			InstallOptions: panel.InstallOptions{Domain: domain, AdminPass: "private-password", DeferHTTPS: true},
 		}},
 		{name: "panel", panel: &preparedPanel{
 			InstallOptions: public, access: publicAccess,
@@ -196,28 +196,35 @@ func TestInstallReviewRechecksDNSWithoutRestartingPlanner(t *testing.T) {
 			if !dns {
 				t.Fatal("review has no DNS action for panel needing a certificate")
 			}
-			if reviews == 1 {
+			switch reviews {
+			case 1:
 				return []string{"dns"}, nil
+			case 2:
+				if plans != 1 {
+					t.Fatal("DNS refresh restarted the planner")
+				}
+				return []string{"php"}, nil
+			default:
+				return []string{"apply"}, nil
 			}
-			return []string{"apply"}, nil
 		},
 		show: func(preparedInstallPlan) { reviews++ },
-		dns: installPanelDNS{refresh: func(p preparedPanel) preparedPanel {
+		dns: installPanelDNS{lookup: func(_ context.Context, name string) certbot.DNSPreflight {
 			checks++
-			if p.Domain != domain {
-				t.Fatalf("unexpected DNS check for %s", p.Domain)
+			if name != domain {
+				t.Fatalf("unexpected DNS check for %s", name)
 			}
-			p.dns = &certbot.DNSPreflight{Problems: []string{"A record differs"}}
-			return p
+			return certbot.DNSPreflight{Problems: []string{"A record differs"}}
 		}},
 	}
 	plan, err := r.run(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plans != 1 || checks != 1 || reviews != 2 || plan.extras[0].panel.dns == nil ||
-		original.extras[0].panel.dns != nil || plan.extras[0].panel.AdminPass != "private-password" {
-		t.Fatal("DNS refresh did not preserve the prepared plan")
+	if plans != 2 || checks != 1 || reviews != 3 || plan.extras[0].panel.dns == nil ||
+		original.extras[0].panel.dns != nil || plan.extras[0].panel.AdminPass != "private-password" ||
+		!plan.extras[0].panel.DeferHTTPS {
+		t.Fatal("DNS refresh did not survive the edit or changed the prepared settings")
 	}
 }
 
@@ -248,7 +255,7 @@ func TestInstallReviewShowsProgressBeforeBlockingRepositoryCheck(t *testing.T) {
 	host := testHost(root, nil, true, runner)
 	var output bytes.Buffer
 	cmd := NewRootWith(&output, &output, host)
-	cmd.SetIn(strings.NewReader("2\n"))
+	cmd.SetIn(strings.NewReader("\n\n"))
 	env, err := newCLIEnvWithHost(cmd, host)
 	if err != nil {
 		t.Fatal(err)

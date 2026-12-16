@@ -3,8 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
-	"slices"
 	"strings"
 
 	"meow/internal/core/paneladmin"
@@ -63,9 +61,12 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 	if err != nil {
 		return preparedPanel{}, err
 	}
+	if dnsReview.lookup == nil {
+		dnsReview.lookup = e.stack.Certbot().CheckDNS
+	}
 	preview := preparedPanel{InstallOptions: opts, access: access, continueDNS: e.getenv("MEOW_SSL_CONTINUE")}
-	if access.NeedsCertificate() && interactive && e.hasInstallTerminal() && dnsReview.lookup != nil && preview.continueDNS == "" {
-		preview, err = reviewPanelDNS(e.ctx, p, preview, dnsReview, planAccess)
+	if interactive && e.hasInstallTerminal() && validateDomain != nil {
+		preview, err = dnsReview.review(e.ctx, p, preview, planAccess)
 		if err != nil {
 			return preparedPanel{}, err
 		}
@@ -149,8 +150,8 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 		}
 	}
 	preview.InstallOptions = opts
-	if validateDomain == nil || preview.continueDNS != "" {
-		preview = e.panelPreview(preview)
+	if e.hasInstallTerminal() && e.getenv("MEOW_YES") != "1" {
+		preview = dnsReview.observe(e.ctx, preview, validateDomain == nil)
 	}
 	return preview, nil
 }
@@ -206,106 +207,6 @@ type preparedPanel struct {
 	access      panel.AccessPlan
 	dns         *certbot.DNSPreflight
 	continueDNS string
-}
-
-type panelDNSLookup func(context.Context, string) certbot.DNSPreflight
-
-type panelDNSReview struct {
-	lookup  panelDNSLookup
-	recheck func(context.Context, string)
-}
-
-// reviewPanelDNS keeps address checks ahead of ACME and credential questions.
-// The access plan is rebuilt on a domain edit, including any existing TLS.
-func reviewPanelDNS(ctx context.Context, p *ui.Prompter, preview preparedPanel, review panelDNSReview, planAccess func(string) (panel.AccessPlan, error)) (preparedPanel, error) {
-	for preview.access.NeedsCertificate() {
-		dns := review.lookup(ctx, preview.Domain)
-		if err := ctx.Err(); err != nil {
-			return preparedPanel{}, err
-		}
-		preview.dns = &dns
-		status, details := panelDNSStatus(dns)
-		if len(details) == 0 {
-			return preview, nil
-		}
-		domain := preview.Domain
-		domainPrompt := scopedInstallPrompt(p, domain)
-		if review.recheck != nil && domainPrompt.Present != nil {
-			present := domainPrompt.Present
-			domainPrompt.Present = func(q ui.Question) ([]string, error) {
-				q.OnSubmit = func(answer []string) {
-					if slices.Equal(answer, []string{"recheck"}) {
-						review.recheck(ctx, domain)
-					}
-				}
-				return present(q)
-			}
-		}
-		question := strings.Join(append([]string{status + " for " + preview.Domain}, details...), "\n")
-		action, err := domainPrompt.Choose("PANEL_DNS_ACTION", question, "recheck", []ui.Option{
-			{Value: "edit", Label: "Edit domain"},
-			{Value: "recheck", Label: "Recheck DNS"},
-			{Value: "defer", Label: "Continue with HTTPS pending"},
-		})
-		if err != nil {
-			return preparedPanel{}, err
-		}
-		switch action {
-		case "recheck":
-			continue
-		case "edit":
-			domain, access, err := editPanelDNSDomain(scopedInstallPrompt(p, domain), domain, planAccess)
-			if err != nil {
-				return preparedPanel{}, err
-			}
-			preview.Domain, preview.access, preview.dns = domain, access, nil
-		case "defer":
-			preview.DeferHTTPS = true
-			return preview, nil
-		default:
-			return preparedPanel{}, fmt.Errorf("invalid panel DNS action %q", action)
-		}
-	}
-	return preview, nil
-}
-
-func editPanelDNSDomain(p *ui.Prompter, current string, planAccess func(string) (panel.AccessPlan, error)) (string, panel.AccessPlan, error) {
-	normalize := func(raw string) string { return strings.ToLower(strings.TrimSpace(raw)) }
-	validate := func(raw string) error {
-		_, err := planAccess(normalize(raw))
-		return err
-	}
-	for {
-		raw, err := p.AskValidated("PANEL_DNS_DOMAIN", "Control panel domain", current, validate)
-		if err != nil {
-			return "", panel.AccessPlan{}, err
-		}
-		domain := normalize(raw)
-		access, err := planAccess(domain)
-		if err == nil || p.Present != nil || p.Getenv("MEOW_PANEL_DNS_DOMAIN") != "" {
-			return domain, access, err
-		}
-		p.UI.Warn("%v", err)
-	}
-}
-
-func panelDNSStatus(dns certbot.DNSPreflight) (string, []string) {
-	if len(dns.Problems) > 0 {
-		details := append([]string{}, dns.Problems...)
-		return "Panel DNS needs changes", append(details, dns.Unverified...)
-	}
-	if len(dns.Unverified) > 0 {
-		return "Could not verify panel DNS", dns.Unverified
-	}
-	return "Panel DNS matches the server's public addresses", nil
-}
-
-func (e *cliEnv) panelPreview(preview preparedPanel) preparedPanel {
-	if preview.access.NeedsCertificate() && e.hasInstallTerminal() && e.getenv("MEOW_YES") != "1" {
-		report := e.stack.Certbot().CheckDNS(e.ctx, preview.Domain)
-		preview.dns = &report
-	}
-	return preview
 }
 
 // install applies only the settings reviewed by the operator. Certbot may

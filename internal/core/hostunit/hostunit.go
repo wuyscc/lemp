@@ -206,15 +206,21 @@ func (r Runner) ScheduleTimer(ctx context.Context, spec TimerSpec) (sys.Result, 
 		args = append(args, "--unit="+unit)
 	}
 	if spec.OnActive > 0 {
-		args = append(args, "--on-active="+systemdDuration(spec.OnActive), "--timer-property=RemainAfterElapsed=no")
+		args = append(args, "--on-active="+systemdDuration(spec.OnActive), "--timer-property=RemainAfterElapse=no")
 	}
 	args = append(args, "--")
 	args = append(args, spec.Command...)
-	return r.sysRunner().Run(ctx, sys.Cmd{
+	res, err := r.sysRunner().Run(ctx, sys.Cmd{
 		Name: "systemd-run",
 		Args: args,
 		Env:  r.Env,
 	})
+	if err != nil {
+		if detail := CompactDiagnostic(string(res.Stderr)); detail != "" {
+			return res, fmt.Errorf("%w: %s", err, detail)
+		}
+	}
+	return res, err
 }
 
 // systemdDuration formats a positive duration as a single-unit systemd.time(7)

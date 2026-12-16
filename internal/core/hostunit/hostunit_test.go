@@ -319,7 +319,7 @@ func TestScheduleTimer(t *testing.T) {
 	if got := rec.cmds[0].String(); got != "systemctl stop meow-nginx-tz-restart-*.timer" {
 		t.Fatalf("cmd[0] = %q", got)
 	}
-	wantRun := "systemd-run --quiet --collect --unit=meow-nginx-tz-restart-abc --on-active=3s --timer-property=RemainAfterElapsed=no -- /bin/sh -c systemctl try-restart nginx"
+	wantRun := "systemd-run --quiet --collect --unit=meow-nginx-tz-restart-abc --on-active=3s --timer-property=RemainAfterElapse=no -- /bin/sh -c systemctl try-restart nginx"
 	if got := rec.cmds[1].String(); got != wantRun {
 		t.Fatalf("cmd[1] = %q, want %q", got, wantRun)
 	}
@@ -334,7 +334,7 @@ func TestScheduleTimer(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ScheduleTimer no-coalesce: %v", err)
 	}
-	wantFiveMin := "systemd-run --quiet --collect --unit=meow-nginx-tz-restart-def --on-active=300s --timer-property=RemainAfterElapsed=no -- /bin/true"
+	wantFiveMin := "systemd-run --quiet --collect --unit=meow-nginx-tz-restart-def --on-active=300s --timer-property=RemainAfterElapse=no -- /bin/true"
 	if len(rec.cmds) != 1 || rec.cmds[0].String() != wantFiveMin {
 		t.Fatalf("cmds = %v, want %q", rec.cmds, wantFiveMin)
 	}

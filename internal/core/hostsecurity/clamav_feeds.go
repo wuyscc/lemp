@@ -62,19 +62,19 @@ func showFeed(id string, enabled, signed bool, state clamFeedState, now time.Tim
 	return f
 }
 
-func (m Manager) feedState(id string) clamFeedState {
+func (c clamManager) feedState(id string) clamFeedState {
 	var s clamFeedState
-	b, err := os.ReadFile(m.path(clamStateDir + "/feeds/" + id + "/status.json"))
+	b, err := os.ReadFile(c.path(clamStateDir + "/feeds/" + id + "/status.json"))
 	if err == nil {
 		_ = json.Unmarshal(b, &s)
 	}
 	return s
 }
 
-func (m Manager) talosPublished() *time.Time {
+func (c clamManager) talosPublished() *time.Time {
 	var latest *time.Time
 	for _, name := range []string{"daily.cld", "daily.cvd"} {
-		info, err := os.Stat(m.path("/var/lib/clamav/" + name))
+		info, err := os.Stat(c.path("/var/lib/clamav/" + name))
 		if err != nil {
 			continue
 		}
@@ -86,15 +86,15 @@ func (m Manager) talosPublished() *time.Time {
 	return latest
 }
 
-func (m Manager) clamFeeds(cfg ClamAVConfig, now time.Time) []ClamAVFeed {
-	talos := m.feedState("talos")
-	if stamp := m.talosPublished(); stamp != nil && (talos.Published == nil || stamp.After(*talos.Published)) {
+func (c clamManager) clamFeeds(cfg ClamAVConfig, now time.Time) []ClamAVFeed {
+	talos := c.feedState("talos")
+	if stamp := c.talosPublished(); stamp != nil && (talos.Published == nil || stamp.After(*talos.Published)) {
 		talos.Published = stamp
 	}
 	return []ClamAVFeed{
 		showFeed("talos", true, true, talos, now),
-		showFeed("interserver", cfg.InterServer, false, m.feedState("interserver"), now),
-		showFeed("lmd", cfg.LMD, false, m.feedState("lmd"), now),
+		showFeed("interserver", cfg.InterServer, false, c.feedState("interserver"), now),
+		showFeed("lmd", cfg.LMD, false, c.feedState("lmd"), now),
 	}
 }
 
@@ -102,22 +102,26 @@ func (m Manager) clamFeeds(cfg ClamAVConfig, now time.Time) []ClamAVFeed {
 // owns official updates when active. A signal requests a check without opening
 // a second downloader against the same database directory.
 func (m Manager) UpdateClamAV(ctx context.Context) error {
-	ctx, release, err := m.clamLock(ctx)
+	return m.clam().updateWithLock(ctx)
+}
+
+func (c clamManager) updateWithLock(ctx context.Context) error {
+	ctx, release, err := c.clamLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return m.updateClamAV(ctx)
+	return c.updateClamAV(ctx)
 }
 
-func (m Manager) updateClamAV(ctx context.Context) error {
-	cfg, err := m.clamConfig()
+func (c clamManager) updateClamAV(ctx context.Context) error {
+	cfg, err := c.clamConfig()
 	if err != nil {
 		return err
 	}
 	var failures []error
 	record := func(id string, update func() (*time.Time, error)) {
-		state := m.feedState(id)
+		state := c.feedState(id)
 		state.Checked = time.Now().UTC()
 		clamProgress(ctx, "Refreshing signature source: "+id)
 		stamp, err := update()
@@ -128,9 +132,9 @@ func (m Manager) updateClamAV(ctx context.Context) error {
 			}
 			var available bool
 			if id == "talos" {
-				available = m.talosPublished() != nil
+				available = c.talosPublished() != nil
 			} else {
-				info, statErr := os.Stat(m.path(clamStateDir + "/feeds/" + id + "/current"))
+				info, statErr := os.Stat(c.path(clamStateDir + "/feeds/" + id + "/current"))
 				available = statErr == nil && info.IsDir()
 			}
 			state.Error = feedErr.stage + ". No prior signatures are available."
@@ -151,21 +155,21 @@ func (m Manager) updateClamAV(ctx context.Context) error {
 			failures = append(failures, marshalErr)
 			return
 		}
-		if err := m.write(clamStateDir+"/feeds/"+id+"/status.json", data, 0644); err != nil {
+		if err := c.write(clamStateDir+"/feeds/"+id+"/status.json", data, 0644); err != nil {
 			failures = append(failures, err)
 		}
 	}
 	record("talos", func() (*time.Time, error) {
 		for _, unit := range clamUpdaterUnits {
-			if m.active(ctx, unit) {
-				_, err := m.run(ctx, "systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR1", unit)
+			if c.active(ctx, unit) {
+				_, err := c.run(ctx, "systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR1", unit)
 				if err == nil {
 					clamProgress(ctx, "Asked the FreshClam service to check for updates")
 				}
 				return nil, err
 			}
 		}
-		_, err := m.run(ctx, "freshclam")
+		_, err := c.run(ctx, "freshclam")
 		if err == nil {
 			clamProgress(ctx, "FreshClam update check completed")
 		}
@@ -183,7 +187,7 @@ func (m Manager) updateClamAV(ctx context.Context) error {
 			}
 			// Keep allowlists, cleanup definitions, and executable bytecode
 			// out of the scanner's supplemental database directory.
-			return modified, m.activateClamFeed(ctx, "interserver", map[string][]byte{
+			return modified, c.activateClamFeed(ctx, "interserver", map[string][]byte{
 				"interserver256.hdb": hashes, "shell.ldb": logical,
 			})
 		})
@@ -201,7 +205,7 @@ func (m Manager) updateClamAV(ctx context.Context) error {
 			if revision != nil {
 				modified = revision
 			}
-			return modified, m.activateClamFeed(ctx, "lmd", files)
+			return modified, c.activateClamFeed(ctx, "lmd", files)
 		})
 	}
 	return errors.Join(failures...)
@@ -303,7 +307,7 @@ func readLMDSignatures(raw []byte) (map[string][]byte, *time.Time, error) {
 	return nil, nil, errors.New("LMD archive contains too many entries")
 }
 
-func (m Manager) activateClamFeed(ctx context.Context, name string, files map[string][]byte) (err error) {
+func (c clamManager) activateClamFeed(ctx context.Context, name string, files map[string][]byte) (err error) {
 	if name != "interserver" && name != "lmd" {
 		return errors.New("unknown supplemental ClamAV feed")
 	}
@@ -313,10 +317,10 @@ func (m Manager) activateClamFeed(ctx context.Context, name string, files map[st
 			err = &clamFeedError{stage, err}
 		}
 	}()
-	if err := m.ensureClamStateDir(); err != nil {
+	if err := c.ensureClamStateDir(); err != nil {
 		return err
 	}
-	root := m.path(clamStateDir + "/feeds/" + name)
+	root := c.path(clamStateDir + "/feeds/" + name)
 	if err := os.MkdirAll(root, 0755); err != nil {
 		return err
 	}
@@ -346,7 +350,7 @@ func (m Manager) activateClamFeed(ctx context.Context, name string, files map[st
 	// Let the installed engine validate downloads as an unprivileged,
 	// networkless worker. The current generation is untouched on failure.
 	stage = "Could not validate the staged signature database"
-	res, err := m.Runner.Run(ctx, sys.Cmd{Name: "systemd-run", Args: []string{
+	res, err := c.Runner.Run(ctx, sys.Cmd{Name: "systemd-run", Args: []string{
 		"--quiet", "--pipe", "--wait", "--collect", "--uid=nobody", "--property=Type=exec",
 		"--property=RuntimeMaxSec=2min", "--property=PrivateNetwork=yes", "--property=PrivateTmp=yes",
 		"--property=ProtectSystem=strict", "--property=ProtectHome=yes", "--property=NoNewPrivileges=yes", "--property=MemoryMax=2G",

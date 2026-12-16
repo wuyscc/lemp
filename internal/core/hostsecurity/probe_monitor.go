@@ -84,15 +84,23 @@ type probeMonitorState struct {
 	Hits        map[string][]probeHit
 }
 
-func (m Manager) probeLock(ctx context.Context) (context.Context, func(), error) {
-	return hostlock.Acquire(ctx, hostlock.Spec{Path: hostlock.Path(m.Root, "probe-monitor"), Label: "probe monitoring", Rank: hostlock.Config(m.Root).Rank - 1}, hostlock.Options{Wait: 3 * time.Second})
+type probeManager struct {
+	hostOps
 }
 
-func (m Manager) loadProbeMonitor() (probeMonitorState, error) {
+func (m Manager) probes() probeManager {
+	return probeManager{m.ops()}
+}
+
+func (p probeManager) probeLock(ctx context.Context) (context.Context, func(), error) {
+	return hostlock.Acquire(ctx, hostlock.Spec{Path: hostlock.Path(p.Root, "probe-monitor"), Label: "probe monitoring", Rank: hostlock.Config(p.Root).Rank - 1}, hostlock.Options{Wait: 3 * time.Second})
+}
+
+func (p probeManager) loadProbeMonitor() (probeMonitorState, error) {
 	s := probeMonitorState{ProbeMonitorStatus: ProbeMonitorStatus{
 		Config: ProbeMonitorConfig{Mode: "off", Allow: []string{}}, Findings: []ProbeFinding{}, Blocks: []ProbeBlock{}, Uncovered: []string{}, Feeds: []ProbeFeedStatus{},
 	}, Hits: map[string][]probeHit{}}
-	b, err := os.ReadFile(m.path(probeStatePath))
+	b, err := os.ReadFile(p.path(probeStatePath))
 	if err == nil {
 		err = json.Unmarshal(b, &s)
 	} else if errors.Is(err, os.ErrNotExist) {
@@ -101,24 +109,28 @@ func (m Manager) loadProbeMonitor() (probeMonitorState, error) {
 	if s.Hits == nil {
 		s.Hits = map[string][]probeHit{}
 	}
-	p, policyErr := m.Probes()
-	s.Proxy = p.Mode == "proxy"
+	pol, policyErr := p.policy()
+	s.Proxy = pol.Mode == "proxy"
 	return s, errors.Join(err, policyErr)
 }
 
-func (m Manager) saveProbeMonitor(s probeMonitorState) error {
+func (p probeManager) saveProbeMonitor(s probeMonitorState) error {
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	return m.write(probeStatePath, b, 0600)
+	return p.write(probeStatePath, b, 0600)
 }
 
 func (m Manager) ProbeMonitor(_ context.Context, query ProbeMonitorQuery) (ProbeMonitorStatus, error) {
+	return m.probes().status(query)
+}
+
+func (p probeManager) status(query ProbeMonitorQuery) (ProbeMonitorStatus, error) {
 	if query.Offset < 0 || query.Offset > maxProbeFindings {
 		return ProbeMonitorStatus{}, validationError("invalid findings offset")
 	}
-	s, err := m.loadProbeMonitor()
+	s, err := p.loadProbeMonitor()
 	if err != nil {
 		return ProbeMonitorStatus{}, err
 	}

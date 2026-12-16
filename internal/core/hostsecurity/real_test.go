@@ -73,7 +73,7 @@ func TestRealSecurityTrials(t *testing.T) {
 		t.Fatalf("stage native firewall: %v", err)
 	}
 	checkSSH(ssh.Port)
-	if live, err := m.nftRules(ctx); err != nil || !live.own {
+	if live, err := m.trials().nftRules(ctx); err != nil || !live.own {
 		t.Fatalf("expected native firewall in kernel: %+v, %v", live, err)
 	}
 	if err := m.Finish(ctx, trial.ID, true, false); err != nil {

@@ -24,35 +24,35 @@ const probePage = `<!doctype html>
 <main><h1>Access blocked</h1><p>This site has temporarily restricted requests from your connection. If you think this is a mistake, contact the site administrator.</p></main></html>
 `
 
-type probeTxnDistro struct{ m Manager }
+type probeTxnDistro struct{ p probeManager }
 
 func (d probeTxnDistro) NginxFixLabels(ctx context.Context) error {
-	if _, err := os.Stat(d.m.path("/run/nginx.pid")); err != nil {
+	if _, err := os.Stat(d.p.path("/run/nginx.pid")); err != nil {
 		return nil
 	}
-	_, err := d.m.run(ctx, "restorecon", "-F", "/run/nginx.pid")
+	_, err := d.p.run(ctx, "restorecon", "-F", "/run/nginx.pid")
 	return err
 }
 func (d probeTxnDistro) Reload(ctx context.Context, unit string) error {
-	_, err := d.m.run(ctx, "systemctl", "reload", unit)
+	_, err := d.p.run(ctx, "systemctl", "reload", unit)
 	return err
 }
 
 func (d probeTxnDistro) Restart(ctx context.Context, unit string) error {
-	_, err := d.m.run(ctx, "systemctl", "restart", unit)
+	_, err := d.p.run(ctx, "systemctl", "restart", unit)
 	return err
 }
 
 func (probeTxnDistro) PHPFPMBin(string) string     { return "" }
 func (probeTxnDistro) PHPFPMService(string) string { return "" }
 
-func (m Manager) applyProbeNginx(ctx context.Context, s *probeMonitorState) error {
-	ctx, unlock, err := m.lock(ctx)
+func (p probeManager) applyProbeNginx(ctx context.Context, s *probeMonitorState) error {
+	ctx, unlock, err := p.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	layout := nginx.At(m.Root)
+	layout := nginx.At(p.Root)
 	if s.Config.Mode == "off" {
 		if _, err := os.Stat(filepath.Join(layout.VhostDir(), probeSnippet)); errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -83,21 +83,21 @@ func (m Manager) applyProbeNginx(ctx context.Context, s *probeMonitorState) erro
 		return nil
 	}
 	if s.Config.Mode != "off" {
-		logDir := filepath.Dir(m.path(probeLog))
+		logDir := filepath.Dir(p.path(probeLog))
 		if err := os.MkdirAll(logDir, 0755); err != nil {
 			return err
 		}
-		fd, err := os.OpenFile(m.path(probeLog), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		fd, err := os.OpenFile(p.path(probeLog), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err == nil {
 			_ = fd.Close()
 		} else if !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		if info, err := os.Lstat(m.path(probeLog)); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		if info, err := os.Lstat(p.path(probeLog)); err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 			return errors.New("probe access log must be private and regular")
 		}
-		if m.Family == "rhel" {
-			if _, err := m.run(ctx, "restorecon", "-RF", logDir); err != nil {
+		if p.Family == "rhel" {
+			if _, err := p.run(ctx, "restorecon", "-RF", logDir); err != nil {
 				return err
 			}
 		}
@@ -135,7 +135,7 @@ log_format meow_probe escape=json '{"time":"$time_iso8601","site":"$server_name"
 	}
 
 	s.Uncovered = []string{}
-	entries, err := isolation.RegistryAt(m.Root).List()
+	entries, err := isolation.RegistryAt(p.Root).List()
 	if err != nil {
 		return err
 	}
@@ -143,7 +143,7 @@ log_format meow_probe escape=json '{"time":"$time_iso8601","site":"$server_name"
 		if e.State != isolation.StateActive {
 			continue
 		}
-		p, err := isolation.PathsFor(m.Root, e.Domain)
+		paths, err := isolation.PathsFor(p.Root, e.Domain)
 		if err != nil {
 			return err
 		}
@@ -155,10 +155,10 @@ log_format meow_probe escape=json '{"time":"$time_iso8601","site":"$server_name"
 			return err
 		}
 		v := site.Parse(string(vhost))
-		if v.UserEdited || !v.Meow || !slices.Contains([]string{"php", "static", "wordpress", "laravel"}, v.Type) || len(v.Names) == 0 || v.Names[0] != e.Domain || !nginx.HasInclude(string(vhost), filepath.Join(p.NginxConf, "*.conf")) {
+		if v.UserEdited || !v.Meow || !slices.Contains([]string{"php", "static", "wordpress", "laravel"}, v.Type) || len(v.Names) == 0 || v.Names[0] != e.Domain || !nginx.HasInclude(string(vhost), filepath.Join(paths.NginxConf, "*.conf")) {
 			s.Uncovered = append(s.Uncovered, e.Domain)
-			if _, err := os.Lstat(filepath.Join(p.NginxConf, probeSnippet)); err == nil {
-				steps = append(steps, txn.RootRemoveIf(p.NginxConf, probeSnippet, func(data []byte) bool {
+			if _, err := os.Lstat(filepath.Join(paths.NginxConf, probeSnippet)); err == nil {
+				steps = append(steps, txn.RootRemoveIf(paths.NginxConf, probeSnippet, func(data []byte) bool {
 					return strings.HasPrefix(string(data), managed)
 				}))
 			}
@@ -177,12 +177,12 @@ location = %s {
     add_header Cache-Control "no-store" always;
     return 403 %s;
 }
-`, m.path(probeLog), probeURI, probeURI, "'"+strings.ReplaceAll(probePage, "\n", " ")+"'")
-		if err := add(p.NginxConf, probeSnippet, body); err != nil {
+`, p.path(probeLog), probeURI, probeURI, "'"+strings.ReplaceAll(probePage, "\n", " ")+"'")
+		if err := add(paths.NginxConf, probeSnippet, body); err != nil {
 			return err
 		}
 	}
-	tx := txn.New(m.Runner, nil, probeTxnDistro{m}, probeTxnDistro{m}).WithLock(m.Root)
+	tx := txn.New(p.Runner, nil, probeTxnDistro{p}, probeTxnDistro{p}).WithLock(p.Root)
 	return tx.Transact(ctx, false, steps, "nginx")
 }
 

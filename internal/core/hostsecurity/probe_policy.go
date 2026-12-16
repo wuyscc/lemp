@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"os"
 	"strings"
-	"time"
 )
 
 type Probes struct {
@@ -18,9 +17,13 @@ type Probes struct {
 }
 
 func (m Manager) Probes() (Probes, error) {
-	body, err := m.owned(probeFile)
+	return m.probes().policy()
+}
+
+func (p probeManager) policy() (Probes, error) {
+	body, err := p.owned(probeFile)
 	extended := strings.Contains(body, extendedProbeMarker)
-	_, statErr := os.Stat(m.path(ExtendedProbeFilter))
+	_, statErr := os.Stat(p.path(ExtendedProbeFilter))
 	avail := statErr == nil
 	out := Probes{Mode: "direct", Trusted: []string{}, Extended: &extended, ExtendedAvailable: &avail}
 	for line := range strings.SplitSeq(body, "\n") {
@@ -33,6 +36,10 @@ func (m Manager) Probes() (Probes, error) {
 }
 
 func (m Manager) SetProbes(ctx context.Context, cfg Probes) error {
+	return m.probes().setPolicy(ctx, cfg)
+}
+
+func (p probeManager) setPolicy(ctx context.Context, cfg Probes) error {
 	if len(cfg.Trusted) > 128 || (cfg.Mode != "direct" && cfg.Mode != "proxy") || (cfg.Mode == "direct" && len(cfg.Trusted) > 0) {
 		return validationSentinelError("mode", ErrInvalidProbePolicy)
 	}
@@ -48,23 +55,23 @@ func (m Manager) SetProbes(ctx context.Context, cfg Probes) error {
 			return validationSentinelError("trusted_proxies", ErrInvalidTrustedProxy)
 		}
 	}
-	ctx, releaseProbe, err := m.probeLock(ctx)
+	ctx, releaseProbe, err := p.probeLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer releaseProbe()
-	ctx, unlock, err := m.lock(ctx)
+	ctx, unlock, err := p.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	before, err := m.owned(probeFile)
+	before, err := p.owned(probeFile)
 	if err != nil {
 		return err
 	}
-	var previous probeMonitorState
+	var downgrade probeProxyDowngrade
 	if cfg.Mode == "proxy" {
-		previous, err = m.loadProbeMonitor()
+		downgrade, err = p.prepareProxyDowngrade()
 		if err != nil {
 			return err
 		}
@@ -74,14 +81,14 @@ func (m Manager) SetProbes(ctx context.Context, cfg Probes) error {
 		extended = *cfg.Extended
 	}
 	if extended && cfg.Mode == "direct" {
-		if _, err := os.Stat(m.path(ExtendedProbeFilter)); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(p.path(ExtendedProbeFilter)); errors.Is(err, os.ErrNotExist) {
 			return validationSentinelError("extended_signatures", ErrExtendedProbeFilterMissing)
 		} else if err != nil {
 			return err
 		}
 	}
 	if cfg.Mode == "direct" && !extended {
-		err = m.remove(probeFile)
+		err = p.remove(probeFile)
 	} else {
 		body := managed
 		if extended {
@@ -96,30 +103,25 @@ func (m Manager) SetProbes(ctx context.Context, cfg Probes) error {
 		} else {
 			body += "[" + ExtendedProbeJail + "]\nenabled = true\n"
 		}
-		err = m.write(probeFile, []byte(body), 0644)
+		err = p.write(probeFile, []byte(body), 0644)
 	}
 	if err != nil {
 		return err
 	}
-	if err := m.reloadJails(ctx); err != nil {
-		return errors.Join(err, m.restoreProbePolicy(context.WithoutCancel(ctx), before))
+	if err := p.reloadJails(ctx); err != nil {
+		return errors.Join(err, p.restoreProbePolicy(context.WithoutCancel(ctx), before))
 	}
-	if cfg.Mode == "proxy" && previous.Config.Mode == "active" {
-		next := previous
-		next.Proxy = true
-		cfg := previous.Config
-		cfg.Mode = "report"
-		next.setConfig(cfg, time.Now().UTC())
-		if err := m.commitProbeMonitor(ctx, &previous, &next); err != nil {
-			return errors.Join(err, m.restoreProbePolicy(context.WithoutCancel(ctx), before))
+	if cfg.Mode == "proxy" {
+		if err := downgrade.commit(ctx); err != nil {
+			return errors.Join(err, p.restoreProbePolicy(context.WithoutCancel(ctx), before))
 		}
 	}
 	return nil
 }
 
-func (m Manager) restoreProbePolicy(ctx context.Context, before string) error {
+func (p probeManager) restoreProbePolicy(ctx context.Context, before string) error {
 	if before == "" {
-		return errors.Join(m.remove(probeFile), m.reloadJails(ctx))
+		return errors.Join(p.remove(probeFile), p.reloadJails(ctx))
 	}
-	return errors.Join(m.write(probeFile, []byte(before), 0644), m.reloadJails(ctx))
+	return errors.Join(p.write(probeFile, []byte(before), 0644), p.reloadJails(ctx))
 }

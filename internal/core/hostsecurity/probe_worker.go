@@ -11,15 +11,19 @@ import (
 )
 
 func (m Manager) ConfigureProbeMonitor(ctx context.Context, cfg ProbeMonitorConfig) (ProbeMonitorStatus, error) {
+	return m.probes().configure(ctx, cfg)
+}
+
+func (p probeManager) configure(ctx context.Context, cfg ProbeMonitorConfig) (ProbeMonitorStatus, error) {
 	if err := normalizeProbeConfig(&cfg); err != nil {
 		return ProbeMonitorStatus{}, err
 	}
-	ctx, release, err := m.probeLock(ctx)
+	ctx, release, err := p.probeLock(ctx)
 	if err != nil {
 		return ProbeMonitorStatus{}, err
 	}
 	defer release()
-	s, err := m.loadProbeMonitor()
+	s, err := p.loadProbeMonitor()
 	if err != nil {
 		return ProbeMonitorStatus{}, err
 	}
@@ -29,85 +33,110 @@ func (m Manager) ConfigureProbeMonitor(ctx context.Context, cfg ProbeMonitorConf
 	previous := s
 	s.Blocks = slices.Clone(s.Blocks)
 	s.setConfig(cfg, time.Now().UTC())
-	if err := m.configureProbeRuntime(ctx, &previous, &s); err != nil {
+	if err := p.configureProbeRuntime(ctx, &previous, &s); err != nil {
 		return ProbeMonitorStatus{}, err
 	}
 	return s.page(0), nil
 }
 
-func (m Manager) configureProbeRuntime(ctx context.Context, previous, next *probeMonitorState) error {
+type probeProxyDowngrade struct {
+	pm       probeManager
+	previous probeMonitorState
+}
+
+func (p probeManager) prepareProxyDowngrade() (probeProxyDowngrade, error) {
+	previous, err := p.loadProbeMonitor()
+	if err != nil {
+		return probeProxyDowngrade{}, err
+	}
+	return probeProxyDowngrade{pm: p, previous: previous}, nil
+}
+
+func (d probeProxyDowngrade) commit(ctx context.Context) error {
+	if d.previous.Config.Mode != "active" {
+		return nil
+	}
+	next := d.previous
+	next.Proxy = true
+	cfg := d.previous.Config
+	cfg.Mode = "report"
+	next.setConfig(cfg, time.Now().UTC())
+	return d.pm.commitProbeMonitor(ctx, &d.previous, &next)
+}
+
+func (p probeManager) configureProbeRuntime(ctx context.Context, previous, next *probeMonitorState) error {
 	wasEnabled, enabled := previous.Config.Mode != "off", next.Config.Mode != "off"
 	if enabled {
-		if err := m.prepareProbeTimer(ctx); err != nil {
+		if err := p.prepareProbeTimer(ctx); err != nil {
 			return err
 		}
 	} else if wasEnabled {
-		if _, err := m.owned("/etc/systemd/system/" + probeTimer); err != nil {
+		if _, err := p.owned("/etc/systemd/system/" + probeTimer); err != nil {
 			return err
 		}
 	}
 	if enabled || wasEnabled {
-		if err := m.setProbeTimer(ctx, enabled); err != nil {
+		if err := p.setProbeTimer(ctx, enabled); err != nil {
 			if wasEnabled != enabled {
-				err = errors.Join(err, m.setProbeTimer(context.WithoutCancel(ctx), wasEnabled))
+				err = errors.Join(err, p.setProbeTimer(context.WithoutCancel(ctx), wasEnabled))
 			}
 			return err
 		}
 	}
-	err := m.commitProbeMonitor(ctx, previous, next)
+	err := p.commitProbeMonitor(ctx, previous, next)
 	if err != nil && wasEnabled != enabled {
-		err = errors.Join(err, m.setProbeTimer(context.WithoutCancel(ctx), wasEnabled))
+		err = errors.Join(err, p.setProbeTimer(context.WithoutCancel(ctx), wasEnabled))
 	}
 	return err
 }
 
-func (m Manager) setProbeTimer(ctx context.Context, enabled bool) error {
+func (p probeManager) setProbeTimer(ctx context.Context, enabled bool) error {
 	action := "disable"
 	if enabled {
 		action = "enable"
 	}
-	_, err := m.run(ctx, "systemctl", action, "--now", probeTimer)
+	_, err := p.run(ctx, "systemctl", action, "--now", probeTimer)
 	return err
 }
 
 // Settings changes take effect only when Nginx and the saved settings agree.
 // The caller holds the probe lock. Keep the config lock across undo as well.
-func (m Manager) commitProbeMonitor(ctx context.Context, previous, next *probeMonitorState) error {
-	ctx, unlock, err := m.lock(ctx)
+func (p probeManager) commitProbeMonitor(ctx context.Context, previous, next *probeMonitorState) error {
+	ctx, unlock, err := p.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if err := m.applyProbeNginx(ctx, next); err != nil {
+	if err := p.applyProbeNginx(ctx, next); err != nil {
 		return err
 	}
 	next.Error = ""
-	if err := m.saveProbeMonitor(*next); err != nil {
-		return errors.Join(err, m.applyProbeNginx(context.WithoutCancel(ctx), previous))
+	if err := p.saveProbeMonitor(*next); err != nil {
+		return errors.Join(err, p.applyProbeNginx(context.WithoutCancel(ctx), previous))
 	}
 	return nil
 }
 
 // Save actions and observations before applying Nginx so a later pass can
 // resume from the saved cursor and retry the same desired blocks.
-func (m Manager) reconcileProbeMonitor(ctx context.Context, s *probeMonitorState, observationError string) error {
+func (p probeManager) reconcileProbeMonitor(ctx context.Context, s *probeMonitorState, observationError string) error {
 	s.Error = observationError
-	if err := m.saveProbeMonitor(*s); err != nil {
+	if err := p.saveProbeMonitor(*s); err != nil {
 		return err
 	}
 	coveredBefore := s.Uncovered
-	applyErr := m.applyProbeNginx(ctx, s)
+	applyErr := p.applyProbeNginx(ctx, s)
 	if applyErr != nil {
 		s.Error = "Nginx did not apply the updated probe configuration. Meow will retry."
 	}
 	if s.Error != observationError || !slices.Equal(coveredBefore, s.Uncovered) {
-		return errors.Join(applyErr, m.saveProbeMonitor(*s))
+		return errors.Join(applyErr, p.saveProbeMonitor(*s))
 	}
 	return applyErr
 }
 
-func (m Manager) prepareProbeTimer(ctx context.Context) error {
-	bin, err := m.clamBinary()
+func (p probeManager) prepareProbeTimer(ctx context.Context) error {
+	bin, err := p.meowBinary("probe monitoring requires Meow at its system install path")
 	if err != nil {
 		return err
 	}
@@ -144,10 +173,10 @@ WantedBy=timers.target
 `
 	for _, unit := range []struct{ name, data string }{{probeService, service}, {probeTimer, timer}} {
 		path := "/etc/systemd/system/" + unit.name
-		if _, err := m.owned(path); err != nil {
+		if _, err := p.owned(path); err != nil {
 			return err
 		}
-		if err := m.write(path, []byte(unit.data), 0644); err != nil {
+		if err := p.write(path, []byte(unit.data), 0644); err != nil {
 			return err
 		}
 	}
@@ -165,25 +194,29 @@ WantedBy=timers.target
     endscript
 }
 `
-	if _, err := m.owned("/etc/logrotate.d/meow-probes"); err != nil {
+	if _, err := p.owned("/etc/logrotate.d/meow-probes"); err != nil {
 		return err
 	}
-	if err := m.write("/etc/logrotate.d/meow-probes", []byte(rotation), 0644); err != nil {
+	if err := p.write("/etc/logrotate.d/meow-probes", []byte(rotation), 0644); err != nil {
 		return err
 	}
-	if _, err := m.run(ctx, "systemctl", "daemon-reload"); err != nil {
+	if _, err := p.run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
 	}
 	return nil
 }
 
 func (m Manager) HandleProbeFinding(ctx context.Context, args ProbeFindingAction) (ProbeMonitorStatus, error) {
-	ctx, release, err := m.probeLock(ctx)
+	return m.probes().handleFinding(ctx, args)
+}
+
+func (p probeManager) handleFinding(ctx context.Context, args ProbeFindingAction) (ProbeMonitorStatus, error) {
+	ctx, release, err := p.probeLock(ctx)
 	if err != nil {
 		return ProbeMonitorStatus{}, err
 	}
 	defer release()
-	s, err := m.loadProbeMonitor()
+	s, err := p.loadProbeMonitor()
 	if err != nil {
 		return ProbeMonitorStatus{}, err
 	}
@@ -217,17 +250,21 @@ func (m Manager) HandleProbeFinding(ctx context.Context, args ProbeFindingAction
 		return ProbeMonitorStatus{}, validationError("invalid finding action")
 	}
 	if args.Action == "dismiss" {
-		if err := m.saveProbeMonitor(s); err != nil {
+		if err := p.saveProbeMonitor(s); err != nil {
 			return ProbeMonitorStatus{}, err
 		}
-	} else if err := m.reconcileProbeMonitor(ctx, &s, ""); err != nil {
+	} else if err := p.reconcileProbeMonitor(ctx, &s, ""); err != nil {
 		return s.page(0), err
 	}
 	return s.page(0), nil
 }
 
 func (m Manager) RunProbeMonitor(ctx context.Context) error {
-	s, err := m.loadProbeMonitor()
+	return m.probes().runMonitor(ctx)
+}
+
+func (p probeManager) runMonitor(ctx context.Context) error {
+	s, err := p.loadProbeMonitor()
 	if err != nil {
 		return err
 	}
@@ -238,14 +275,14 @@ func (m Manager) RunProbeMonitor(ctx context.Context) error {
 	var feeds []probeFeed
 	var feedErr error
 	if s.Config.Reputation {
-		feeds, feedErr = m.refreshProbeFeeds(ctx, now)
+		feeds, feedErr = p.refreshProbeFeeds(ctx, now)
 	}
-	ctx, release, err := m.probeLock(ctx)
+	ctx, release, err := p.probeLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	s, err = m.loadProbeMonitor()
+	s, err = p.loadProbeMonitor()
 	if err != nil {
 		return err
 	}
@@ -266,7 +303,7 @@ func (m Manager) RunProbeMonitor(ctx context.Context) error {
 		s.Feeds = append(s.Feeds, f.ProbeFeedStatus)
 	}
 	s.prune(now)
-	cursor, readErr := readProbeLog(m.path(probeLog), s.Cursor, func(e probeEvent) { s.observe(e, now, feeds) })
+	cursor, readErr := readProbeLog(p.path(probeLog), s.Cursor, func(e probeEvent) { s.observe(e, now, feeds) })
 	s.Cursor = cursor
 	s.LastRun = &now
 	var observationError string
@@ -276,5 +313,5 @@ func (m Manager) RunProbeMonitor(ctx context.Context) error {
 	case feedErr != nil:
 		observationError = "The reputation cache could not be loaded."
 	}
-	return errors.Join(readErr, feedErr, m.reconcileProbeMonitor(ctx, &s, observationError))
+	return errors.Join(readErr, feedErr, p.reconcileProbeMonitor(ctx, &s, observationError))
 }

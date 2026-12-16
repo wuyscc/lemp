@@ -27,8 +27,16 @@ const (
 
 const maxClamDailyTimes = 12
 
-func (m Manager) ensureClamStateDir() error {
-	dir := m.path(clamStateDir)
+type clamManager struct {
+	hostOps
+}
+
+func (m Manager) clam() clamManager {
+	return clamManager{m.ops()}
+}
+
+func (c clamManager) ensureClamStateDir() error {
+	dir := c.path(clamStateDir)
 	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
 		return err
 	}
@@ -133,9 +141,9 @@ func normalizeClamTimes(cfg ClamAVConfig) ([]ClamAVScanTime, error) {
 	return out, nil
 }
 
-func (m Manager) clamConfig() (ClamAVConfig, error) {
+func (c clamManager) clamConfig() (ClamAVConfig, error) {
 	cfg := ClamAVConfig{Hour: 3, Times: []ClamAVScanTime{{Hour: 3, Minute: 0}}}
-	data, err := os.ReadFile(m.path(clamConfigPath))
+	data, err := os.ReadFile(c.path(clamConfigPath))
 	if errors.Is(err, os.ErrNotExist) {
 		return cfg, nil
 	}
@@ -153,29 +161,33 @@ func (m Manager) clamConfig() (ClamAVConfig, error) {
 	return cfg, nil
 }
 
-func (m Manager) clamLock(ctx context.Context) (context.Context, func(), error) {
+func (c clamManager) clamLock(ctx context.Context) (context.Context, func(), error) {
 	// Each worker acquires at most one site lifecycle lock at a time.
-	spec := hostlock.Spec{Path: hostlock.Path(m.Root, "clamav"), Label: "ClamAV scanning and updates", Rank: hostlock.RankSite - 1}
+	spec := hostlock.Spec{Path: hostlock.Path(c.Root, "clamav"), Label: "ClamAV scanning and updates", Rank: hostlock.RankSite - 1}
 	return hostlock.Acquire(ctx, spec, hostlock.Options{Wait: 3 * time.Second})
 }
 
 func (m Manager) ClamAV(ctx context.Context) (ClamAVStatus, error) {
-	jobs, err := m.clamJobs(ctx)
+	return m.clam().status(ctx)
+}
+
+func (c clamManager) status(ctx context.Context) (ClamAVStatus, error) {
+	jobs, err := c.clamJobs(ctx)
 	if err != nil {
 		return ClamAVStatus{}, err
 	}
-	cfg, err := m.clamConfig()
+	cfg, err := c.clamConfig()
 	if err != nil {
 		return ClamAVStatus{}, err
 	}
-	version, versionErr := m.run(ctx, "clamscan", "--version")
-	reports, err := m.clamReportSummaries("")
+	version, versionErr := c.run(ctx, "clamscan", "--version")
+	reports, err := c.clamReportSummaries("")
 	if err != nil {
 		return ClamAVStatus{}, err
 	}
 	st := ClamAVStatus{
 		Installed: versionErr == nil, Version: strings.TrimSpace(version), Config: cfg,
-		Reports: reports, Feeds: m.clamFeeds(cfg, time.Now().UTC()), Jobs: jobs,
+		Reports: reports, Feeds: c.clamFeeds(cfg, time.Now().UTC()), Jobs: jobs,
 	}
 	for _, job := range jobs {
 		if job.State != clamJobRunning {
@@ -194,30 +206,34 @@ func (m Manager) ClamAV(ctx context.Context) (ClamAVStatus, error) {
 }
 
 func (m Manager) ConfigureClamAV(ctx context.Context, cfg ClamAVConfig) error {
+	return m.clam().configure(ctx, cfg)
+}
+
+func (c clamManager) configure(ctx context.Context, cfg ClamAVConfig) error {
 	times, err := normalizeClamTimes(cfg)
 	if err != nil {
 		return err
 	}
 	cfg.Times = times
 	cfg.Hour, cfg.Minute = times[0].Hour, times[0].Minute
-	bin, err := m.clamBinary()
+	bin, err := c.meowBinary("ClamAV jobs require Meow at its system install path")
 	if err != nil {
 		return err
 	}
-	ctx, unlock, err := m.clamLock(ctx)
+	ctx, unlock, err := c.clamLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	oldTimer, err := m.owned(clamTimerFile)
+	oldTimer, err := c.owned(clamTimerFile)
 	if err != nil {
 		return fmt.Errorf("read ClamAV timer: %w", err)
 	}
-	oldUnit, err := m.owned(clamDailyFile)
+	oldUnit, err := c.owned(clamDailyFile)
 	if err != nil {
 		return fmt.Errorf("read ClamAV service: %w", err)
 	}
-	previousCfg, err := m.clamConfig()
+	previousCfg, err := c.clamConfig()
 	if err != nil {
 		return err
 	}
@@ -238,58 +254,49 @@ func (m Manager) ConfigureClamAV(ctx context.Context, cfg ClamAVConfig) error {
 	apply := func(timer, unit string, active bool) error {
 		if !active {
 			if oldTimer != "" {
-				if _, err := m.run(ctx, "systemctl", "disable", "--now", clamDailyTimer); err != nil {
+				if _, err := c.run(ctx, "systemctl", "disable", "--now", clamDailyTimer); err != nil {
 					return fmt.Errorf("disable ClamAV timer: %w", err)
 				}
 			}
-			return errors.Join(m.remove(clamTimerFile), m.remove(clamDailyFile))
+			return errors.Join(c.remove(clamTimerFile), c.remove(clamDailyFile))
 		}
-		if err := m.write(clamDailyFile, []byte(unit), 0644); err != nil {
+		if err := c.write(clamDailyFile, []byte(unit), 0644); err != nil {
 			return fmt.Errorf("write ClamAV service: %w", err)
 		}
-		if err := m.write(clamTimerFile, []byte(timer), 0644); err != nil {
+		if err := c.write(clamTimerFile, []byte(timer), 0644); err != nil {
 			return fmt.Errorf("write ClamAV timer: %w", err)
 		}
-		if _, err := m.run(ctx, "systemctl", "daemon-reload"); err != nil {
+		if _, err := c.run(ctx, "systemctl", "daemon-reload"); err != nil {
 			return fmt.Errorf("reload systemd units: %w", err)
 		}
-		if _, err := m.run(ctx, "systemctl", "enable", clamDailyTimer); err != nil {
+		if _, err := c.run(ctx, "systemctl", "enable", clamDailyTimer); err != nil {
 			return fmt.Errorf("enable ClamAV timer: %w", err)
 		}
-		if _, err := m.run(ctx, "systemctl", "restart", clamDailyTimer); err != nil {
+		if _, err := c.run(ctx, "systemctl", "restart", clamDailyTimer); err != nil {
 			return fmt.Errorf("restart ClamAV timer: %w", err)
 		}
 		return nil
 	}
 	if err := apply(timer, unit, cfg.Daily); err != nil {
 		if !previousCfg.Daily && cfg.Daily {
-			_, _ = m.run(ctx, "systemctl", "disable", "--now", clamDailyTimer)
+			_, _ = c.run(ctx, "systemctl", "disable", "--now", clamDailyTimer)
 		}
 		return errors.Join(err, apply(oldTimer, oldUnit, previousCfg.Daily && oldTimer != "" && oldUnit != ""))
 	}
-	if err := m.write(clamConfigPath, data, 0600); err != nil {
+	if err := c.write(clamConfigPath, data, 0600); err != nil {
 		if !previousCfg.Daily && cfg.Daily {
-			_, _ = m.run(ctx, "systemctl", "disable", "--now", clamDailyTimer)
+			_, _ = c.run(ctx, "systemctl", "disable", "--now", clamDailyTimer)
 		}
 		return errors.Join(fmt.Errorf("write ClamAV settings: %w", err), apply(oldTimer, oldUnit, previousCfg.Daily && oldTimer != "" && oldUnit != ""))
 	}
 	return nil
 }
 
-func (m Manager) clamBinary() (string, error) {
-	switch bin := m.bin(); bin {
-	case "/usr/bin/meow", "/usr/local/bin/meow":
-		return bin, nil
-	default:
-		return "", conflictError("ClamAV jobs require Meow at its system install path")
-	}
-}
-
-func (m Manager) clamSite(domain string) (isolation.Entry, error) {
-	if _, err := isolation.PathsFor(m.Root, domain); err != nil {
+func (c clamManager) clamSite(domain string) (isolation.Entry, error) {
+	if _, err := isolation.PathsFor(c.Root, domain); err != nil {
 		return isolation.Entry{}, err
 	}
-	entry, found, err := isolation.RegistryAt(m.Root).Get(domain)
+	entry, found, err := isolation.RegistryAt(c.Root).Get(domain)
 	if err != nil {
 		return entry, err
 	}
@@ -301,37 +308,37 @@ func (m Manager) clamSite(domain string) (isolation.Entry, error) {
 
 // ScanClamAV scans one active managed site or all active managed sites.
 func (m Manager) ScanClamAV(ctx context.Context, domain string) error {
-	return m.scanClamWithLock(ctx, domain, "", "")
+	return m.clam().scanClamWithLock(ctx, domain, "", "")
 }
 
-func (m Manager) scanClamWithLock(ctx context.Context, domain, parent, job string) error {
-	ctx, release, err := m.clamLock(ctx)
+func (c clamManager) scanClamWithLock(ctx context.Context, domain, parent, job string) error {
+	ctx, release, err := c.clamLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return m.scanClamAV(ctx, domain, parent, job)
+	return c.scanClamAV(ctx, domain, parent, job)
 }
 
-func (m Manager) scanClamAV(ctx context.Context, domain, parent, job string) error {
-	cfg, err := m.clamConfig()
+func (c clamManager) scanClamAV(ctx context.Context, domain, parent, job string) error {
+	cfg, err := c.clamConfig()
 	if err != nil {
 		return err
 	}
 	if cfg.InterServer || cfg.LMD {
-		if err := m.ensureClamStateDir(); err != nil {
+		if err := c.ensureClamStateDir(); err != nil {
 			return fmt.Errorf("prepare supplemental signature directory: %w", err)
 		}
 	}
 	var sites []isolation.Entry
 	if domain != "" {
-		site, err := m.clamSite(domain)
+		site, err := c.clamSite(domain)
 		if err != nil {
 			return err
 		}
 		sites = []isolation.Entry{site}
 	} else {
-		sites, err = isolation.RegistryAt(m.Root).List()
+		sites, err = isolation.RegistryAt(c.Root).List()
 		if err != nil {
 			return err
 		}
@@ -346,9 +353,9 @@ func (m Manager) scanClamAV(ctx context.Context, domain, parent, job string) err
 			return err
 		}
 		clamProgress(ctx, "Scanning "+site.Domain)
-		report := m.scanClamSite(ctx, site, cfg, parent)
+		report := c.scanClamSite(ctx, site, cfg, parent)
 		report.Job = job
-		if err := m.saveClamReport(report); err != nil {
+		if err := c.saveClamReport(report); err != nil {
 			return err
 		}
 		clamProgress(ctx, site.Domain+": "+report.Status)
@@ -365,22 +372,22 @@ func (m Manager) scanClamAV(ctx context.Context, domain, parent, job string) err
 	return nil
 }
 
-func (m Manager) scanClamSite(ctx context.Context, site isolation.Entry, cfg ClamAVConfig, parent string) ClamAVReport {
+func (c clamManager) scanClamSite(ctx context.Context, site isolation.Entry, cfg ClamAVConfig, parent string) ClamAVReport {
 	report := ClamAVReport{Domain: site.Domain, At: time.Now().UTC(), Status: "error", Findings: []string{}}
-	path, err := isolation.PathsFor(m.Root, site.Domain)
+	path, err := isolation.PathsFor(c.Root, site.Domain)
 	if err != nil || site.UID < 1 || site.GID < 1 {
 		report.Error = "The site has no valid isolation identity."
 		return report
 	}
 	// Serialize with site deletion or account replacement, then verify the
 	// UID and code tree again before running the scanner as that user.
-	ctx, release, err := isolation.LockLifecycleWithin(ctx, m.Root, site.Domain, time.Second)
+	ctx, release, err := isolation.LockLifecycleWithin(ctx, c.Root, site.Domain, time.Second)
 	if err != nil {
 		report.Error = "The site is changing or its lifecycle lock is unavailable."
 		return report
 	}
 	defer release()
-	revalidated, found, err := isolation.RegistryAt(m.Root).Get(site.Domain)
+	revalidated, found, err := isolation.RegistryAt(c.Root).Get(site.Domain)
 	if err != nil || !found || revalidated.ID != site.ID || revalidated.UID != site.UID ||
 		revalidated.GID != site.GID || revalidated.State != isolation.StateActive {
 		report.Error = "The site's isolation identity changed."
@@ -393,7 +400,7 @@ func (m Manager) scanClamSite(ctx context.Context, site isolation.Entry, cfg Cla
 	}
 
 	failed, limited, detected, stale := false, false, false, false
-	for _, provider := range m.clamFeeds(cfg, report.At) {
+	for _, provider := range c.clamFeeds(cfg, report.At) {
 		if ctx.Err() != nil {
 			failed = true
 			break
@@ -403,14 +410,14 @@ func (m Manager) scanClamSite(ctx context.Context, site isolation.Entry, cfg Cla
 		}
 		var extra string
 		if provider.ID != "talos" {
-			extra = m.path(clamStateDir + "/feeds/" + provider.ID + "/current")
+			extra = c.path(clamStateDir + "/feeds/" + provider.ID + "/current")
 			if st, err := os.Stat(extra); err != nil || !st.IsDir() {
 				failed = true
 				continue
 			}
 		}
 		stale = stale || provider.Status == "stale"
-		result := m.runClamScan(ctx, site, path.Code, provider.ID, extra, parent)
+		result := c.runClamScan(ctx, site, path.Code, provider.ID, extra, parent)
 		failed = failed || result.failed
 		limited = limited || result.limited
 		detected = detected || result.detected

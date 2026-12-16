@@ -1,11 +1,14 @@
 package rpc
 
-import "meow/internal/core/fail2ban"
+import (
+	"meow/internal/core/fail2ban"
+	"meow/internal/core/hostsecurity"
+)
 
 const (
 	MaxJails        = fail2ban.MaxJails
 	MaxBannedIPs    = fail2ban.MaxBannedIPs
-	MaxFirewallList = 100
+	MaxFirewallList = hostsecurity.MaxFirewallList
 )
 
 type Jail = fail2ban.Jail
@@ -19,16 +22,6 @@ type Fail2banChangeArgs struct {
 
 // FirewallBackend is one firewall implementation. Ports and Services are
 // rule summaries ("22/tcp", "ssh"), capped at MaxFirewallList.
-type FirewallBackend struct {
-	Name      string   `json:"name"` // ufw | firewalld | nftables
-	Installed bool     `json:"installed"`
-	Active    bool     `json:"active"`
-	Ports     []string `json:"ports"`
-	Services  []string `json:"services"`
-	Rules     int      `json:"rules"` // nftables: number of rule lines
-	Truncated bool     `json:"truncated"`
-}
+type FirewallBackend = hostsecurity.FirewallBackend
 
-type FirewallResult struct {
-	Backends []FirewallBackend `json:"backends"`
-}
+type FirewallResult = hostsecurity.FirewallStatus

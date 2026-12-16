@@ -147,7 +147,7 @@ func TestClamAVAdmissionChecksAllUnitsAndReleasesWorkLockBeforeLaunch(t *testing
 			if !slices.Equal(cmd.Args, want) {
 				t.Fatalf("unexpected worker: %s", cmd.String())
 			}
-			_, release, err := m.clamLock(ctx)
+			_, release, err := m.clam().clamLock(ctx)
 			if err != nil {
 				t.Fatalf("worker could not acquire independent lock: %v", err)
 			}
@@ -187,10 +187,10 @@ func TestClamAVStatusObservesActiveAndCollectedJobs(t *testing.T) {
 	if err := m.RunClamAVJob(ctx, clamInstall, "", func() error { return errors.New("failed install") }); err == nil {
 		t.Fatal("failed worker returned success")
 	}
-	if err := m.writeClamJob(ClamAVJob{Kind: clamUpdate, State: "completed", ID: "0123456789abcdef"}); err != nil {
+	if err := m.clam().writeClamJob(ClamAVJob{Kind: clamUpdate, State: "completed", ID: "0123456789abcdef"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.saveClamJob(clamScan, clamJobRunning); err != nil {
+	if err := m.clam().saveClamJob(clamScan, clamJobRunning); err != nil {
 		t.Fatal(err)
 	}
 	status, err := m.ClamAV(ctx)
@@ -232,7 +232,7 @@ func TestClamAVConsoleReadsLiveOutputAndKeepsSeparateRetries(t *testing.T) {
 			t.Fatalf("job list contains %+v, want %s %s (running flag %t)", job, id, state, status.InstallRunning)
 		}
 	}
-	id, err := m.prepareClamRun(clamInstall, "")
+	id, err := m.clam().prepareClamRun(clamInstall, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestClamAVConsoleReadsLiveOutputAndKeepsSeparateRetries(t *testing.T) {
 	checkSummary(id, "failed")
 	active = ""
 	checkSummary(id, "failed")
-	retry, err := m.prepareClamRun(clamInstall, "")
+	retry, err := m.clam().prepareClamRun(clamInstall, "")
 	if err != nil || id == retry {
 		t.Fatalf("retry job %q, %v", retry, err)
 	}
@@ -270,7 +270,7 @@ func TestClamAVConsoleReadsLiveOutputAndKeepsSeparateRetries(t *testing.T) {
 	checkSummary(retry, status.State)
 	// Simulate a worker that published its latest-job reference and then
 	// exited without writing its terminal outcome.
-	if err := m.writeClamJob(ClamAVJob{Kind: clamInstall, ID: retry}); err != nil {
+	if err := m.clam().writeClamJob(ClamAVJob{Kind: clamInstall, ID: retry}); err != nil {
 		t.Fatal(err)
 	}
 	active = ""
@@ -283,7 +283,7 @@ func TestClamAVConsoleReadsLiveOutputAndKeepsSeparateRetries(t *testing.T) {
 
 func TestClamAVConsoleRetainsLatestJobOfEachKind(t *testing.T) {
 	m := Manager{Root: t.TempDir()}
-	id, err := m.prepareClamRun(clamInstall, "")
+	id, err := m.clam().prepareClamRun(clamInstall, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,11 +294,11 @@ func TestClamAVConsoleRetainsLatestJobOfEachKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(m.path(clamRunFile(id)), old, old); err != nil {
+	if err := os.Chtimes(m.ops().path(clamRunFile(id)), old, old); err != nil {
 		t.Fatal(err)
 	}
 	for range clamRunLimit + 1 {
-		if _, err := m.prepareClamRun(clamUpdate, ""); err != nil {
+		if _, err := m.clam().prepareClamRun(clamUpdate, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -306,7 +306,7 @@ func TestClamAVConsoleRetainsLatestJobOfEachKind(t *testing.T) {
 	if err != nil || job.State != "completed" || !strings.Contains(job.Output, "installation transcript") {
 		t.Fatalf("last installation: %+v, %v", job, err)
 	}
-	entries, err := os.ReadDir(m.path(clamRunsDir))
+	entries, err := os.ReadDir(m.ops().path(clamRunsDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestClamAVConsoleRetainsLatestJobOfEachKind(t *testing.T) {
 
 func TestClamAVConsoleBoundsOutput(t *testing.T) {
 	m := Manager{Root: t.TempDir()}
-	id, err := m.prepareClamRun(clamInstall, "")
+	id, err := m.clam().prepareClamRun(clamInstall, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,18 +380,18 @@ func TestClamAVDailyScansAfterUpdateFailure(t *testing.T) {
 	if err := m.ConfigureClamAV(ctx, ClamAVConfig{Daily: true, Hour: 3}); err != nil {
 		t.Fatal(err)
 	}
-	unit, err := m.owned(clamDailyFile)
+	unit, err := m.ops().owned(clamDailyFile)
 	if err != nil || !strings.Contains(unit, "Type=exec\nRuntimeMaxSec=1h\nExecStart=/usr/local/bin/meow security clam-job daily\n") {
 		t.Fatalf("unexpected daily unit: %s (%v)", unit, err)
 	}
 	if err := m.RunClamAVJob(ctx, clamDaily, "", nil); !errors.Is(err, updateErr) || !scanned {
 		t.Fatalf("daily worker should record update failure and scan anyway: scanned %t, error %v", scanned, err)
 	}
-	reports, err := m.clamReports(time.Now())
+	reports, err := m.clam().clamReports(time.Now())
 	if err != nil || len(reports) != 1 || reports[0].Status != "clean" {
 		t.Fatalf("daily scan reports: %+v, %v", reports, err)
 	}
-	job, err := m.readClamJob(clamDaily)
+	job, err := m.clam().readClamJob(clamDaily)
 	if err != nil || job.State != "failed" {
 		t.Fatalf("daily job: %+v, %v", job, err)
 	}
@@ -561,7 +561,7 @@ func TestActivateClamFeedKeepsLastKnownGood(t *testing.T) {
 			!slices.Contains(cmd.Args, "--bytecode-unsigned=no") {
 			t.Fatalf("unexpected validation invocation: %s", cmd.String())
 		}
-		info, err := os.Stat(m.path(clamStateDir))
+		info, err := os.Stat(m.ops().path(clamStateDir))
 		if err != nil || info.Mode().Perm() != 0711 {
 			return sys.Result{}, fmt.Errorf("ClamAV state must be traversable by the validator: %v, %v", info, err)
 		}
@@ -570,17 +570,17 @@ func TestActivateClamFeedKeepsLastKnownGood(t *testing.T) {
 		}
 		return sys.Result{}, nil
 	})
-	if _, err := m.prepareClamRun(clamUpdate, ""); err != nil {
+	if _, err := m.clam().prepareClamRun(clamUpdate, ""); err != nil {
 		t.Fatal(err)
 	}
-	state, err := os.Stat(m.path(clamStateDir))
+	state, err := os.Stat(m.ops().path(clamStateDir))
 	if err != nil || state.Mode().Perm() != 0711 {
 		t.Errorf("initial ClamAV state mode: %v, %v", state, err)
 	}
-	if err := os.Chmod(m.path(clamStateDir), 0700); err != nil {
+	if err := os.Chmod(m.ops().path(clamStateDir), 0700); err != nil {
 		t.Fatal(err)
 	}
-	current := m.path(clamStateDir + "/feeds/interserver/current/interserver256.hdb")
+	current := m.ops().path(clamStateDir + "/feeds/interserver/current/interserver256.hdb")
 	for _, step := range []struct {
 		name   string
 		data   string
@@ -593,7 +593,7 @@ func TestActivateClamFeedKeepsLastKnownGood(t *testing.T) {
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			reject = step.reject
-			err := m.activateClamFeed(context.Background(), "interserver", map[string][]byte{"interserver256.hdb": []byte(step.data)})
+			err := m.clam().activateClamFeed(context.Background(), "interserver", map[string][]byte{"interserver256.hdb": []byte(step.data)})
 			if (err != nil) != step.reject {
 				t.Fatalf("activate: %v", err)
 			}
@@ -612,7 +612,7 @@ func TestActivateClamFeedKeepsLastKnownGood(t *testing.T) {
 			}
 		})
 	}
-	runs, err := os.Stat(m.path(clamRunsDir))
+	runs, err := os.Stat(m.ops().path(clamRunsDir))
 	if err != nil || runs.Mode().Perm() != 0700 {
 		t.Fatalf("ClamAV console is private: %v, %v", runs, err)
 	}
@@ -633,25 +633,25 @@ func TestClamAVScanRepairsLegacyFeedDirectory(t *testing.T) {
 	if err := os.MkdirAll(paths.Code, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.write(clamConfigPath, []byte(`{"interserver":true,"lmd":true}`), 0600); err != nil {
+	if err := m.ops().write(clamConfigPath, []byte(`{"interserver":true,"lmd":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var databases []string
 	for _, provider := range []string{"interserver", "lmd"} {
-		current := m.path(clamStateDir + "/feeds/" + provider + "/current")
+		current := m.ops().path(clamStateDir + "/feeds/" + provider + "/current")
 		if err := os.MkdirAll(current, 0755); err != nil {
 			t.Fatal(err)
 		}
 		databases = append(databases, "--database="+current)
 	}
-	if err := os.Chmod(m.path(clamStateDir), 0700); err != nil {
+	if err := os.Chmod(m.ops().path(clamStateDir), 0700); err != nil {
 		t.Fatal(err)
 	}
 	var scanned []string
 	m.Runner = clamTestRunner(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
 		for _, database := range databases {
 			if slices.Contains(cmd.Args, database) {
-				state, err := os.Stat(m.path(clamStateDir))
+				state, err := os.Stat(m.ops().path(clamStateDir))
 				if err != nil || state.Mode().Perm() != 0711 || !slices.Contains(cmd.Args, "--property=User=1051") {
 					t.Fatalf("supplemental scanner cannot traverse its state: %v, %v, %s", state, err, cmd.String())
 				}
@@ -673,13 +673,13 @@ func TestClamAVSourceStalenessAndReportRetention(t *testing.T) {
 		t.Fatalf("a fresh download made stale definitions appear fresh: %+v", f)
 	}
 	root := Manager{Root: t.TempDir()}
-	if err := root.saveClamReport(ClamAVReport{Domain: "old.example.org", At: now.Add(-31 * 24 * time.Hour)}); err != nil {
+	if err := root.clam().saveClamReport(ClamAVReport{Domain: "old.example.org", At: now.Add(-31 * 24 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := root.saveClamReport(ClamAVReport{Domain: "new.example.org", At: now}); err != nil {
+	if err := root.clam().saveClamReport(ClamAVReport{Domain: "new.example.org", At: now}); err != nil {
 		t.Fatal(err)
 	}
-	reports, err := root.clamReports(now)
+	reports, err := root.clam().clamReports(now)
 	if err != nil || len(reports) != 1 || reports[0].Domain != "new.example.org" {
 		t.Fatalf("expected expired reports to be pruned, got %v, %v", reports, err)
 	}
@@ -705,14 +705,14 @@ func TestClamAVReportHistoryAndFindingPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m.write(clamReportFile, data, 0600); err != nil {
+	if err := m.ops().write(clamReportFile, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	history, err := m.clamReportSummaries("")
+	history, err := m.clam().clamReportSummaries("")
 	if err != nil || len(history) != clamReportLimit || history[0].Job != "" || history[0].FindingCount != len(findings) {
 		t.Fatalf("history has %d entries, want %d including the legacy report, error %v", len(history), clamReportLimit, err)
 	}
-	byJob, err := m.clamReportSummaries(job)
+	byJob, err := m.clam().clamReportSummaries(job)
 	if err != nil || len(byJob) != clamReportLimit-1 || byJob[0] != history[1] {
 		t.Fatalf("job has %d entries, want %d from its retained reports, error %v", len(byJob), clamReportLimit-1, err)
 	}
@@ -721,7 +721,7 @@ func TestClamAVReportHistoryAndFindingPages(t *testing.T) {
 		t.Fatalf("unexpected summary payload size %d, error %v", len(summaryJSON), err)
 	}
 	id := history[0].ID
-	if err := m.saveClamReport(ClamAVReport{Domain: "new.example.org", At: now.Add(time.Second)}); err != nil {
+	if err := m.clam().saveClamReport(ClamAVReport{Domain: "new.example.org", At: now.Add(time.Second)}); err != nil {
 		t.Fatal(err)
 	}
 	var collected []string
@@ -771,7 +771,7 @@ func TestClamAVMultipleDailyTimes(t *testing.T) {
 	if err := m.ConfigureClamAV(ctx, cfg); err != nil {
 		t.Fatalf("ConfigureClamAV: %v", err)
 	}
-	timer, err := m.owned(clamTimerFile)
+	timer, err := m.ops().owned(clamTimerFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,7 +779,7 @@ func TestClamAVMultipleDailyTimes(t *testing.T) {
 	if !strings.Contains(timer, wantTimer) {
 		t.Fatalf("timer = %q, want %q", timer, wantTimer)
 	}
-	loaded, err := m.clamConfig()
+	loaded, err := m.clam().clamConfig()
 	if err != nil {
 		t.Fatal(err)
 	}

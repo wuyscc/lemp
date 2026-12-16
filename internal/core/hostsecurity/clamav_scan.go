@@ -60,12 +60,12 @@ func clamScannerSpec(site isolation.Entry, path, extra, parent string) hostunit.
 	}
 }
 
-func (m Manager) runClamScan(ctx context.Context, site isolation.Entry, path, provider, extra, parent string) clamScanResult {
+func (c clamManager) runClamScan(ctx context.Context, site isolation.Entry, path, provider, extra, parent string) clamScanResult {
 	var output holdClamOutput
 	spec := clamScannerSpec(site, path, extra, parent)
 	spec.Stdout = &output
 	spec.Stderr = io.Discard
-	result, err := (hostunit.Runner{Sys: m.Runner}).RunSync(ctx, spec)
+	result, err := (hostunit.Runner{Sys: c.Runner}).RunSync(ctx, spec)
 	if output.b.Len() == 0 {
 		_, _ = output.Write(result.Stdout)
 	}

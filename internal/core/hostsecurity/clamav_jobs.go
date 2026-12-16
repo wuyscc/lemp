@@ -52,23 +52,27 @@ func clamWorkerCommand(bin, kind, domain string) []string {
 }
 
 func (m Manager) StartClamAVInstall(ctx context.Context) (string, error) {
-	return m.startClamJob(ctx, clamInstall, "", 10*time.Minute)
+	return m.clam().startClamJob(ctx, clamInstall, "", 10*time.Minute)
 }
 
 func (m Manager) StartClamAVScan(ctx context.Context, domain string) (string, error) {
+	return m.clam().startScan(ctx, domain)
+}
+
+func (c clamManager) startScan(ctx context.Context, domain string) (string, error) {
 	if domain != "" {
 		if len(domain) > 253 || !site.ValidDomain(domain) {
 			return "", validationError("invalid domain")
 		}
-		if _, err := m.clamSite(domain); err != nil {
+		if _, err := c.clamSite(domain); err != nil {
 			return "", err
 		}
 	}
-	return m.startClamJob(ctx, clamScan, domain, time.Hour)
+	return c.startClamJob(ctx, clamScan, domain, time.Hour)
 }
 
 func (m Manager) StartClamAVUpdate(ctx context.Context) (string, error) {
-	return m.startClamJob(ctx, clamUpdate, "", time.Hour)
+	return m.clam().startClamJob(ctx, clamUpdate, "", time.Hour)
 }
 
 func clamUnit(kind, id string) string {
@@ -95,20 +99,20 @@ func activeClamJob(active []string, kind string) (id string, running bool) {
 	return "", false
 }
 
-func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime time.Duration) (string, error) {
-	bin, err := m.clamBinary()
+func (c clamManager) startClamJob(ctx context.Context, kind, domain string, runtime time.Duration) (string, error) {
+	bin, err := c.meowBinary("ClamAV jobs require Meow at its system install path")
 	if err != nil {
 		return "", err
 	}
 	// Serialize admissions until systemd has started the unit. The worker
 	// acquires its own execution lock, including when started by the timer.
-	launch := hostlock.Spec{Path: hostlock.Path(m.Root, "clamav-launch"), Label: "ClamAV job admission", Rank: hostlock.RankSite - 2}
+	launch := hostlock.Spec{Path: hostlock.Path(c.Root, "clamav-launch"), Label: "ClamAV job admission", Rank: hostlock.RankSite - 2}
 	ctx, releaseLaunch, err := hostlock.Acquire(ctx, launch, hostlock.Options{Wait: 3 * time.Second})
 	if err != nil {
 		return "", err
 	}
 	defer releaseLaunch()
-	units := hostunit.Runner{Sys: m.Runner}
+	units := hostunit.Runner{Sys: c.Runner}
 	active, err := units.ActiveUnits(ctx, clamUnitPrefix+"*.service")
 	if err != nil {
 		return "", fmt.Errorf("list ClamAV jobs: %w", err)
@@ -119,17 +123,17 @@ func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime 
 		}
 	}
 	// Check work initiated directly through the CLI as well as service units.
-	_, releaseWork, err := m.clamLock(ctx)
+	_, releaseWork, err := c.clamLock(ctx)
 	if err != nil {
 		return "", err
 	}
 	releaseWork()
 	if kind != clamInstall {
-		if _, err := m.run(ctx, "clamscan", "--version"); err != nil {
+		if _, err := c.run(ctx, "clamscan", "--version"); err != nil {
 			return "", fmt.Errorf("check ClamAV installation: %w", err)
 		}
 	}
-	id, err := m.prepareClamRun(kind, domain)
+	id, err := c.prepareClamRun(kind, domain)
 	if err != nil {
 		return "", fmt.Errorf("prepare ClamAV job: %w", err)
 	}
@@ -147,16 +151,16 @@ func (m Manager) startClamJob(ctx context.Context, kind, domain string, runtime 
 	return id, nil
 }
 
-func (m Manager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {
+func (c clamManager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {
 	pattern := clamUnitPrefix + "*.service"
-	units := hostunit.Runner{Sys: m.Runner}
+	units := hostunit.Runner{Sys: c.Runner}
 	active, err := units.ActiveUnits(ctx, pattern)
 	if err != nil {
 		return nil, err
 	}
 	jobs := make([]ClamAVJob, 0, len(clamJobKinds))
 	for _, kind := range clamJobKinds {
-		job, err := m.readClamJob(kind)
+		job, err := c.readClamJob(kind)
 		if err != nil {
 			return nil, err
 		}
@@ -167,13 +171,13 @@ func (m Manager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {
 			if err != nil {
 				return nil, err
 			}
-			job, err = m.readClamJob(kind)
+			job, err = c.readClamJob(kind)
 			if err != nil {
 				return nil, err
 			}
 			id, running = activeClamJob(active, kind)
 		}
-		job, err = m.observeClamJob(ctx, job, id, running)
+		job, err = c.observeClamJob(ctx, job, id, running)
 		if err != nil {
 			return nil, err
 		}
@@ -184,7 +188,7 @@ func (m Manager) clamJobs(ctx context.Context) ([]ClamAVJob, error) {
 	return jobs, nil
 }
 
-func (m Manager) observeClamJob(ctx context.Context, job ClamAVJob, activeID string, running bool) (ClamAVJob, error) {
+func (c clamManager) observeClamJob(ctx context.Context, job ClamAVJob, activeID string, running bool) (ClamAVJob, error) {
 	if running && activeID == "" {
 		if job.State == clamJobRunning && job.ID == "" {
 			return job, nil
@@ -196,7 +200,7 @@ func (m Manager) observeClamJob(ctx context.Context, job ClamAVJob, activeID str
 		id = activeID
 	}
 	if id != "" {
-		run, err := m.observeClamRun(ctx, id)
+		run, err := c.observeClamRun(ctx, id)
 		switch {
 		case err == nil:
 			if run.Kind != job.Kind {
@@ -223,9 +227,9 @@ func (m Manager) observeClamJob(ctx context.Context, job ClamAVJob, activeID str
 	return job, nil
 }
 
-func (m Manager) readClamJob(kind string) (ClamAVJob, error) {
+func (c clamManager) readClamJob(kind string) (ClamAVJob, error) {
 	job := ClamAVJob{Kind: kind}
-	data, err := os.ReadFile(m.path(clamStateDir + "/jobs/" + kind + ".json"))
+	data, err := os.ReadFile(c.path(clamStateDir + "/jobs/" + kind + ".json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return job, nil
 	}
@@ -238,55 +242,59 @@ func (m Manager) readClamJob(kind string) (ClamAVJob, error) {
 	return job, nil
 }
 
-func (m Manager) writeClamJob(job ClamAVJob) error {
+func (c clamManager) writeClamJob(job ClamAVJob) error {
 	data, err := json.Marshal(job)
 	if err != nil {
 		return err
 	}
-	return m.write(clamStateDir+"/jobs/"+job.Kind+".json", data, 0600)
+	return c.write(clamStateDir+"/jobs/"+job.Kind+".json", data, 0600)
 }
 
-func (m Manager) saveClamJob(kind, status string) error {
+func (c clamManager) saveClamJob(kind, status string) error {
 	now := time.Now().UTC()
-	return m.writeClamJob(ClamAVJob{Kind: kind, State: status, At: &now})
+	return c.writeClamJob(ClamAVJob{Kind: kind, State: status, At: &now})
 }
 
 // RunClamAVJob runs the systemd worker and records its outcome before the
 // unit is collected. The install callback supplies the CLI's distro and UI.
 func (m Manager) RunClamAVJob(ctx context.Context, kind, domain string, install func() error) error {
+	return m.clam().runJob(ctx, kind, domain, install)
+}
+
+func (c clamManager) runJob(ctx context.Context, kind, domain string, install func() error) error {
 	if !slices.Contains(clamJobKinds, kind) || (domain != "" && kind != clamScan) || (kind == clamInstall && install == nil) {
 		return errors.New("invalid ClamAV worker arguments")
 	}
-	if err := m.saveClamJob(kind, clamJobRunning); err != nil {
+	if err := c.saveClamJob(kind, clamJobRunning); err != nil {
 		return err
 	}
-	err := m.runClamWork(ctx, kind, domain, "", install)
-	return errors.Join(err, ctx.Err(), m.saveClamJob(kind, clamRunState(ctx, err)))
+	err := c.runClamWork(ctx, kind, domain, "", install)
+	return errors.Join(err, ctx.Err(), c.saveClamJob(kind, clamRunState(ctx, err)))
 }
 
-func (m Manager) runClamWork(ctx context.Context, kind, domain, id string, install func() error) error {
+func (c clamManager) runClamWork(ctx context.Context, kind, domain, id string, install func() error) error {
 	switch kind {
 	case clamInstall:
 		return install()
 	case clamUpdate:
-		return m.UpdateClamAV(ctx)
+		return c.updateWithLock(ctx)
 	case clamScan:
-		return m.scanClamWithLock(ctx, domain, clamUnit(clamScan, id), id)
+		return c.scanClamWithLock(ctx, domain, clamUnit(clamScan, id), id)
 	case clamDaily:
-		return m.runClamDaily(ctx)
+		return c.runClamDaily(ctx)
 	}
 	return errors.New("invalid ClamAV worker kind")
 }
 
-func (m Manager) runClamDaily(ctx context.Context) error {
-	ctx, release, err := m.clamLock(ctx)
+func (c clamManager) runClamDaily(ctx context.Context) error {
+	ctx, release, err := c.clamLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
 	// Continue to scan with the available signatures if an update fails.
-	updateErr := m.updateClamAV(ctx)
-	return errors.Join(updateErr, m.scanClamAV(ctx, "", clamDailyUnit+".service", ""))
+	updateErr := c.updateClamAV(ctx)
+	return errors.Join(updateErr, c.scanClamAV(ctx, "", clamDailyUnit+".service", ""))
 }
 
 type clamPackageInstaller interface {
@@ -294,6 +302,10 @@ type clamPackageInstaller interface {
 }
 
 func (m Manager) InstallClamAV(ctx context.Context, pkg clamPackageInstaller, dryRun bool) error {
+	return m.clam().install(ctx, pkg, dryRun)
+}
+
+func (c clamManager) install(ctx context.Context, pkg clamPackageInstaller, dryRun bool) error {
 	install := func(ctx context.Context) error {
 		clamProgress(ctx, "Installing ClamAV and FreshClam packages")
 		return pkg.PkgInstall(ctx, "Installing ClamAV and FreshClam", "clamav", "clamav-freshclam")
@@ -301,12 +313,12 @@ func (m Manager) InstallClamAV(ctx context.Context, pkg clamPackageInstaller, dr
 	if dryRun {
 		return install(ctx)
 	}
-	ctx, releaseInstall, err := (state.Store{Root: m.Root}).LockInstall(ctx)
+	ctx, releaseInstall, err := (state.Store{Root: c.Root}).LockInstall(ctx)
 	if err != nil {
 		return err
 	}
 	defer releaseInstall()
-	ctx, releaseClam, err := m.clamLock(ctx)
+	ctx, releaseClam, err := c.clamLock(ctx)
 	if err != nil {
 		return err
 	}
@@ -321,15 +333,15 @@ func (m Manager) InstallClamAV(ctx context.Context, pkg clamPackageInstaller, dr
 	clamProgress(ctx, "ClamAV packages installed")
 	// FreshClam keeps official definitions current between Meow jobs.
 	for _, unit := range clamUpdaterUnits {
-		out, err := m.run(ctx, "systemctl", "show", "-p", "LoadState", "--value", unit)
+		out, err := c.run(ctx, "systemctl", "show", "-p", "LoadState", "--value", unit)
 		if err != nil || strings.TrimSpace(out) != "loaded" {
 			continue
 		}
 		clamProgress(ctx, "Enabling the FreshClam service")
-		if _, err := m.run(ctx, "systemctl", "enable", "--now", unit); err != nil {
+		if _, err := c.run(ctx, "systemctl", "enable", "--now", unit); err != nil {
 			return err
 		}
 		break
 	}
-	return m.updateClamAV(ctx)
+	return c.updateClamAV(ctx)
 }

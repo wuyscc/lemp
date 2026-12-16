@@ -49,14 +49,14 @@ type fail2banRuntime struct {
 	Disabled bool
 }
 
-func (m Manager) snapshotFail2ban(ctx context.Context, st *staged) error {
+func (t trialManager) snapshotFail2ban(ctx context.Context, st *staged) error {
 	snapshot := *st
 	snapshot.Previous = maps.Clone(st.Previous)
 	for name := range st.Final {
 		if !isNFTFail2banFile(name) {
 			continue
 		}
-		body, err := m.owned(name)
+		body, err := t.owned(name)
 		if err != nil {
 			return err
 		}
@@ -64,20 +64,20 @@ func (m Manager) snapshotFail2ban(ctx context.Context, st *staged) error {
 	}
 	if st.Final[Fail2banJailFile] != "" {
 		var err error
-		snapshot.Fail2ban, err = m.fail2banRuntime(ctx)
+		snapshot.Fail2ban, err = t.fail2banRuntime(ctx)
 		if err != nil {
 			return err
 		}
 	}
-	if err := m.writePending(&snapshot); err != nil {
+	if err := t.writePending(&snapshot); err != nil {
 		return err
 	}
 	*st = snapshot
 	return nil
 }
 
-func (m Manager) fail2banRuntime(ctx context.Context) (*fail2banRuntime, error) {
-	out, err := m.run(ctx, "systemctl", "show", "-p", "ActiveState", "-p", "UnitFileState", fail2banUnit)
+func (t trialManager) fail2banRuntime(ctx context.Context) (*fail2banRuntime, error) {
+	out, err := t.run(ctx, "systemctl", "show", "-p", "ActiveState", "-p", "UnitFileState", fail2banUnit)
 	if err != nil {
 		return nil, err
 	}
@@ -107,37 +107,37 @@ func (m Manager) fail2banRuntime(ctx context.Context) (*fail2banRuntime, error) 
 	}, nil
 }
 
-func (m Manager) applyFail2ban(ctx context.Context, previous *fail2banRuntime) error {
-	if _, err := m.run(ctx, "fail2ban-client", "-t"); err != nil {
+func (t trialManager) applyFail2ban(ctx context.Context, previous *fail2banRuntime) error {
+	if _, err := t.run(ctx, "fail2ban-client", "-t"); err != nil {
 		return err
 	}
-	return m.activateFail2ban(ctx, previous)
+	return t.activateFail2ban(ctx, previous)
 }
 
-func (m Manager) activateFail2ban(ctx context.Context, previous *fail2banRuntime) error {
-	if _, err := m.run(ctx, "systemctl", "restart", fail2banUnit); err != nil {
+func (t trialManager) activateFail2ban(ctx context.Context, previous *fail2banRuntime) error {
+	if _, err := t.run(ctx, "systemctl", "restart", fail2banUnit); err != nil {
 		return err
 	}
 	if previous.Disabled {
-		_, err := m.run(ctx, "systemctl", "enable", fail2banUnit)
+		_, err := t.run(ctx, "systemctl", "enable", fail2banUnit)
 		return err
 	}
 	return nil
 }
 
-func (m Manager) applyManagedFail2banTransaction(
+func (t trialManager) applyManagedFail2banTransaction(
 	ctx context.Context,
 	prepare func(context.Context) error,
 	buildFiles func(context.Context) map[string]string,
 	beforeFail2ban func(ctx context.Context, final, previous map[string]string) error,
 	rollbackBefore func(rctx context.Context, previous map[string]string) error,
 ) error {
-	ctx, unlock, err := m.lock(ctx)
+	ctx, unlock, err := t.lock(ctx)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if pending, err := m.Pending(); err != nil {
+	if pending, err := t.pending(); err != nil {
 		return err
 	} else if pending != nil {
 		return conflictError(fmt.Sprintf("finish the pending %s change first", pending.Kind))
@@ -150,41 +150,41 @@ func (m Manager) applyManagedFail2banTransaction(
 	final := buildFiles(ctx)
 	previous := make(map[string]string, len(final))
 	for _, name := range slices.Sorted(maps.Keys(final)) {
-		before, err := m.owned(name)
+		before, err := t.owned(name)
 		if err != nil {
 			return err
 		}
 		previous[name] = before
 	}
-	prevFail2ban, err := m.fail2banRuntime(ctx)
+	prevFail2ban, err := t.fail2banRuntime(ctx)
 	if err != nil {
 		return err
 	}
-	if err := m.files(final); err != nil {
-		return errors.Join(err, m.files(previous))
+	if err := t.files(final); err != nil {
+		return errors.Join(err, t.files(previous))
 	}
 	if beforeFail2ban != nil {
 		if err := beforeFail2ban(ctx, final, previous); err != nil {
-			return errors.Join(err, m.files(previous))
+			return errors.Join(err, t.files(previous))
 		}
 	}
-	if _, err := m.run(ctx, "fail2ban-client", "-t"); err != nil {
+	if _, err := t.run(ctx, "fail2ban-client", "-t"); err != nil {
 		var rerr error
 		if rollbackBefore != nil {
 			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 			defer cancel()
 			rerr = rollbackBefore(rctx, previous)
 		}
-		return errors.Join(err, m.files(previous), rerr)
+		return errors.Join(err, t.files(previous), rerr)
 	}
-	if err := m.activateFail2ban(ctx, prevFail2ban); err != nil {
+	if err := t.activateFail2ban(ctx, prevFail2ban); err != nil {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		var rerr error
 		if rollbackBefore != nil {
 			rerr = rollbackBefore(rctx, previous)
 		}
-		return errors.Join(err, m.files(previous), m.restoreFail2ban(rctx, prevFail2ban, false), rerr)
+		return errors.Join(err, t.files(previous), t.restoreFail2ban(rctx, prevFail2ban, false), rerr)
 	}
 	return nil
 }
@@ -192,7 +192,7 @@ func (m Manager) applyManagedFail2banTransaction(
 // ApplyBaseFail2ban writes the managed base Fail2ban jails and filters,
 // validates them with fail2ban-client -t, and restarts/enables fail2ban.service.
 func (m Manager) ApplyBaseFail2ban(ctx context.Context, banaction, backend string, sshPort int) error {
-	return m.applyManagedFail2banTransaction(
+	return m.trials().applyManagedFail2banTransaction(
 		ctx,
 		nil,
 		func(context.Context) map[string]string {
@@ -203,13 +203,13 @@ func (m Manager) ApplyBaseFail2ban(ctx context.Context, banaction, backend strin
 	)
 }
 
-func (m Manager) restoreFail2ban(ctx context.Context, previous *fail2banRuntime, boot bool) error {
+func (t trialManager) restoreFail2ban(ctx context.Context, previous *fail2banRuntime, boot bool) error {
 	var err error
 	if previous.Disabled {
-		_, err = m.run(ctx, "systemctl", "disable", fail2banUnit)
+		_, err = t.run(ctx, "systemctl", "disable", fail2banUnit)
 		if boot {
 			// Cancel a start already queued from a partially committed enable.
-			_, stopErr := m.run(ctx, "systemctl", "--no-block", "stop", fail2banUnit)
+			_, stopErr := t.run(ctx, "systemctl", "--no-block", "stop", fail2banUnit)
 			return errors.Join(err, stopErr)
 		}
 	}
@@ -220,7 +220,7 @@ func (m Manager) restoreFail2ban(ctx context.Context, previous *fail2banRuntime,
 	if previous.Active {
 		action = "restart"
 	}
-	_, runErr := m.run(ctx, "systemctl", action, fail2banUnit)
+	_, runErr := t.run(ctx, "systemctl", action, fail2banUnit)
 	return errors.Join(err, runErr)
 }
 

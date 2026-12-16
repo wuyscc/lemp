@@ -57,9 +57,9 @@ func reportID(report ClamAVReport) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func (m Manager) clamReportSummaries(job string) ([]ClamAVReportSummary, error) {
+func (c clamManager) clamReportSummaries(job string) ([]ClamAVReportSummary, error) {
 	items := []ClamAVReportSummary{}
-	err := m.visitClamReports(time.Now().UTC(), func(report ClamAVReport) bool {
+	err := c.visitClamReports(time.Now().UTC(), func(report ClamAVReport) bool {
 		if job == "" || report.Job == job {
 			items = append(items, ClamAVReportSummary{
 				ID: reportID(report), Job: report.Job, Domain: report.Domain, At: report.At,
@@ -77,12 +77,16 @@ func (m Manager) clamReportSummaries(job string) ([]ClamAVReportSummary, error) 
 // ClamAVReportFindings reads one page from a still-retained report. Existing
 // bookmarks continue to address the report when newer observations arrive.
 func (m Manager) ClamAVReportFindings(id string, offset int) (ClamAVFindingPage, error) {
+	return m.clam().reportFindings(id, offset)
+}
+
+func (c clamManager) reportFindings(id string, offset int) (ClamAVFindingPage, error) {
 	if !ValidClamAVReportID(id) || offset < 0 {
 		return ClamAVFindingPage{}, validationError("invalid report or offset")
 	}
 	var findings []string
 	found := false
-	err := m.visitClamReports(time.Now().UTC(), func(report ClamAVReport) bool {
+	err := c.visitClamReports(time.Now().UTC(), func(report ClamAVReport) bool {
 		if reportID(report) != id {
 			return true
 		}
@@ -122,8 +126,8 @@ func (m Manager) ClamAVReportFindings(id string, offset int) (ClamAVFindingPage,
 // visitClamReports streams the existing newest-first report file. The visitor
 // may stop after finding its report. Summary reads release each report's
 // findings as soon as they have been counted.
-func (m Manager) visitClamReports(now time.Time, visit func(ClamAVReport) bool) error {
-	f, err := os.Open(m.path(clamReportFile))
+func (c clamManager) visitClamReports(now time.Time, visit func(ClamAVReport) bool) error {
+	f, err := os.Open(c.path(clamReportFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -161,17 +165,17 @@ func (m Manager) visitClamReports(now time.Time, visit func(ClamAVReport) bool) 
 	return nil
 }
 
-func (m Manager) clamReports(now time.Time) ([]ClamAVReport, error) {
+func (c clamManager) clamReports(now time.Time) ([]ClamAVReport, error) {
 	reports := []ClamAVReport{}
-	err := m.visitClamReports(now, func(report ClamAVReport) bool {
+	err := c.visitClamReports(now, func(report ClamAVReport) bool {
 		reports = append(reports, report)
 		return true
 	})
 	return reports, err
 }
 
-func (m Manager) saveClamReport(report ClamAVReport) error {
-	reports, err := m.clamReports(report.At)
+func (c clamManager) saveClamReport(report ClamAVReport) error {
+	reports, err := c.clamReports(report.At)
 	if err != nil {
 		return err
 	}
@@ -180,5 +184,5 @@ func (m Manager) saveClamReport(report ClamAVReport) error {
 	if err != nil {
 		return err
 	}
-	return m.write(clamReportFile, b, 0600)
+	return c.write(clamReportFile, b, 0600)
 }

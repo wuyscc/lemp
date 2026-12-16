@@ -43,7 +43,7 @@ func newHostFixture(t *testing.T) *hostFixture {
 	t.Helper()
 	f := &hostFixture{sshMode: "ssh.service"}
 	f.manager = Manager{Root: t.TempDir(), Runner: f}
-	if err := f.manager.write("/etc/ssh/sshd_config", []byte("Include /etc/ssh/sshd_config.d/*.conf\n"), 0600); err != nil {
+	if err := f.manager.ops().write("/etc/ssh/sshd_config", []byte("Include /etc/ssh/sshd_config.d/*.conf\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -62,7 +62,7 @@ func (f *hostFixture) Run(ctx context.Context, cmd sys.Cmd) (sys.Result, error) 
 	}
 	switch {
 	case key == "sshd -T":
-		settings, _ := f.manager.owned(sshFile)
+		settings, _ := f.manager.ops().owned(sshFile)
 		ports := sshPortLine.FindAllStringSubmatch(settings, -1)
 		base := "passwordauthentication yes\nkbdinteractiveauthentication no\npermitrootlogin without-password\npubkeyauthentication yes\nmaxauthtries 6\nlogingracetime 120\n"
 		if settings != "" {
@@ -157,7 +157,7 @@ func (f *hostFixture) Run(ctx context.Context, cmd sys.Cmd) (sys.Result, error) 
 	case strings.HasPrefix(key, "ss -H -lntp sport"):
 		candidate := cmd.Args[len(cmd.Args)-1]
 		f.portChecks = append(f.portChecks, candidate)
-		body, _ := f.manager.owned(sshFile)
+		body, _ := f.manager.ops().owned(sshFile)
 		matches := sshPortLine.FindAllStringSubmatch(body, -1)
 		present := len(matches) == 0 && candidate == ":22"
 		for _, match := range matches {
@@ -212,18 +212,18 @@ func TestSSHTwoPortsDuringTrialAndOneOnConfirmation(t *testing.T) {
 	if !slices.Equal(pending.Ports, []int{22, 2222}) || pending.Deadline.Before(time.Now().Add(4*time.Minute)) {
 		t.Fatalf("unexpected trial %+v", pending)
 	}
-	stage, _ := f.manager.owned(sshSocketFile)
+	stage, _ := f.manager.ops().owned(sshSocketFile)
 	if !strings.Contains(stage, "ListenStream=22\nListenStream=2222\n") || !slices.Equal(f.portChecks, []string{":22", ":2222"}) {
 		t.Fatalf("socket trial %q %v", stage, f.portChecks)
 	}
-	jail, _ := f.manager.owned(sshJailFile)
+	jail, _ := f.manager.ops().owned(sshJailFile)
 	if !strings.Contains(jail, "port = 22,2222") {
 		t.Fatalf("jail trial %q", jail)
 	}
 	if err := f.manager.Finish(ctx, pending.ID, true, false); err != nil {
 		t.Fatal(err)
 	}
-	stage, _ = f.manager.owned(sshSocketFile)
+	stage, _ = f.manager.ops().owned(sshSocketFile)
 	if strings.Contains(stage, "ListenStream=22\n") || !strings.Contains(stage, "ListenStream=2222\n") {
 		t.Fatalf("socket not finalized: %q", stage)
 	}
@@ -235,10 +235,10 @@ func TestSSHTwoPortsDuringTrialAndOneOnConfirmation(t *testing.T) {
 func TestSSHBootRecoveryRestoresFilesWithoutReloadingServices(t *testing.T) {
 	f := newHostFixture(t)
 	ctx := context.Background()
-	if err := f.manager.write(sshFile, []byte(sshConfig(SSHSettings{Port: 22, Password: true, RootLogin: "prohibit-password", MaxTries: 6, Grace: 120}, nil)), 0644); err != nil {
+	if err := f.manager.ops().write(sshFile, []byte(sshConfig(SSHSettings{Port: 22, Password: true, RootLogin: "prohibit-password", MaxTries: 6, Grace: 120}, nil)), 0644); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := f.manager.owned(sshFile)
+	before, _ := f.manager.ops().owned(sshFile)
 	_, err := f.manager.StageSSH(ctx, SSHSettings{Port: 22, RootLogin: "no", MaxTries: 3, Grace: 60})
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +247,7 @@ func TestSSHBootRecoveryRestoresFilesWithoutReloadingServices(t *testing.T) {
 	if err := f.manager.Finish(ctx, "", false, true); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := f.manager.owned(sshFile)
+	after, _ := f.manager.ops().owned(sshFile)
 	if after != before || len(f.calls) != 0 {
 		t.Fatalf("recovery file %q calls %v", after, f.calls)
 	}
@@ -262,14 +262,14 @@ func TestSSHRejectsCustomMatchAndSocketOverridesBeforeStage(t *testing.T) {
 			f := newHostFixture(t)
 			f.sshMode = "ssh.socket"
 			f.dropInPaths = test.socket
-			if err := f.manager.write("/etc/ssh/sshd_config.d/50-admin.conf", []byte(test.config), 0644); err != nil {
+			if err := f.manager.ops().write("/etc/ssh/sshd_config.d/50-admin.conf", []byte(test.config), 0644); err != nil {
 				t.Fatal(err)
 			}
 			_, err := f.manager.StageSSH(context.Background(), SSHSettings{Port: 2222, RootLogin: "no", MaxTries: 3, Grace: 60})
 			if err == nil {
 				t.Fatal("custom SSH config staged")
 			}
-			if _, err := os.Stat(f.manager.path(Dir + "/pending.json")); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(f.manager.ops().path(Dir + "/pending.json")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("unexpected pending operation: %v", err)
 			}
 		})
@@ -317,7 +317,7 @@ func TestNativeFirewallTrialConfirmAndRevert(t *testing.T) {
 	if err := f.manager.Finish(ctx, second.ID, true, false); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := f.manager.owned(nftFile)
+	body, _ := f.manager.ops().owned(nftFile)
 	if !strings.Contains(body, "tcp dport { 22, 80, 443, 8443 } accept") || strings.Contains(body, "flush ruleset") {
 		t.Fatalf("unexpected rule: %s", body)
 	}
@@ -327,7 +327,7 @@ func TestNativeFirewallTrialConfirmAndRevert(t *testing.T) {
 	if err := f.manager.Finish(ctx, "", false, true); err != nil {
 		t.Fatal(err)
 	}
-	restored, _ := f.manager.owned(nftFile)
+	restored, _ := f.manager.ops().owned(nftFile)
 	if restored != body {
 		t.Fatalf("boot did not restore confirmed configuration: %q", restored)
 	}
@@ -337,7 +337,7 @@ func TestNativeFirewallDefersManagedFail2banUntilConfirmation(t *testing.T) {
 	f := newHostFixture(t)
 	ctx := t.Context()
 	const original = fail2banManaged + "[DEFAULT]\nbanaction = ufw\n"
-	if err := f.manager.write(Fail2banJailFile, []byte(original), 0644); err != nil {
+	if err := f.manager.ops().write(Fail2banJailFile, []byte(original), 0644); err != nil {
 		t.Fatal(err)
 	}
 	preparations := 0
@@ -370,7 +370,7 @@ func TestNativeFirewallDefersManagedFail2banUntilConfirmation(t *testing.T) {
 		if err := recover(ctx, change.ID); err != nil {
 			t.Fatal(err)
 		}
-		body, err := f.manager.owned(Fail2banJailFile)
+		body, err := f.manager.ops().owned(Fail2banJailFile)
 		if err != nil || body != original {
 			t.Fatalf("unconfirmed trial changed the original jail: %q, %v", body, err)
 		}
@@ -387,7 +387,7 @@ func TestNativeFirewallDefersManagedFail2banUntilConfirmation(t *testing.T) {
 	if err := f.manager.Finish(ctx, change.ID, true, false); err != nil {
 		t.Fatal(err)
 	}
-	body, err := f.manager.owned(Fail2banJailFile)
+	body, err := f.manager.ops().owned(Fail2banJailFile)
 	if err != nil || !strings.Contains(body, "banaction = nftables-multiport") {
 		t.Fatalf("confirmed trial did not install the jail: %q, %v", body, err)
 	}
@@ -401,7 +401,7 @@ func TestFailedFirewallConfirmationRestoresFail2ban(t *testing.T) {
 	f.fail2banInactive, f.fail2banDisabled, f.failFail2banEnable = true, true, true
 	ctx := t.Context()
 	const original = fail2banManaged + "[DEFAULT]\nbanaction = ufw\n"
-	if err := f.manager.write(Fail2banJailFile, []byte(original), 0644); err != nil {
+	if err := f.manager.ops().write(Fail2banJailFile, []byte(original), 0644); err != nil {
 		t.Fatal(err)
 	}
 	change, err := f.manager.StageNFTWithPackages(ctx, []int{8443}, func(context.Context) (string, error) {
@@ -413,12 +413,12 @@ func TestFailedFirewallConfirmationRestoresFail2ban(t *testing.T) {
 	if err := f.manager.Finish(ctx, change.ID, true, false); err == nil || !strings.Contains(err.Error(), "Fail2ban enable failed") {
 		t.Fatalf("confirmation error = %v", err)
 	}
-	body, err := f.manager.owned(Fail2banJailFile)
+	body, err := f.manager.ops().owned(Fail2banJailFile)
 	if err != nil || body != original || !f.fail2banInactive || !f.fail2banDisabled || f.ownedTable {
 		t.Fatalf("confirmation rollback left the jail %q, inactive=%v, disabled=%v, firewall=%v, err=%v",
 			body, f.fail2banInactive, f.fail2banDisabled, f.ownedTable, err)
 	}
-	if _, err := os.Stat(f.manager.path(Fail2banBadReqFilter)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(f.manager.ops().path(Fail2banBadReqFilter)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("confirmation rollback left a newly written filter: %v", err)
 	}
 	if pending, err := f.manager.Pending(); err != nil || pending != nil {
@@ -488,7 +488,7 @@ func TestProxyPolicyExemptsUpstreamsAndUsesEdgeEnforcement(t *testing.T) {
 	if err := f.manager.SetProbes(ctx, input); err != nil {
 		t.Fatal(err)
 	}
-	body, _ := f.manager.owned(probeFile)
+	body, _ := f.manager.ops().owned(probeFile)
 	for _, jail := range []string{"meow-nginx-probe", "meow-nginx-bad-request", "nginx-http-auth", "nginx-botsearch", ExtendedProbeJail} {
 		if !strings.Contains(body, fmt.Sprintf("[%s]\nenabled = false\n", jail)) {
 			t.Fatalf("jail %s not disabled: %s", jail, body)
@@ -501,7 +501,7 @@ func TestProxyPolicyExemptsUpstreamsAndUsesEdgeEnforcement(t *testing.T) {
 	if err := f.manager.SetProbes(ctx, Probes{Mode: "direct"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.manager.owned(probeFile); got != "" {
+	if got, _ := f.manager.ops().owned(probeFile); got != "" {
 		t.Fatalf("proxy override remained: %s", got)
 	}
 }
@@ -523,7 +523,7 @@ func TestAdditionalProbeSignaturesRequireOptInAndDirectTraffic(t *testing.T) {
 	if err := m.SetProbes(ctx, Probes{Mode: "proxy", Trusted: []string{"not-an-ip"}}); !errors.Is(err, ErrInvalidTrustedProxy) {
 		t.Fatalf("expected ErrInvalidTrustedProxy, got %v", err)
 	}
-	if err := m.write(ExtendedProbeFilter, []byte("# fixture\n"), 0644); err != nil {
+	if err := m.ops().write(ExtendedProbeFilter, []byte("# fixture\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := m.Probes(); err != nil || got.ExtendedAvailable == nil || !*got.ExtendedAvailable {
@@ -538,7 +538,7 @@ func TestAdditionalProbeSignaturesRequireOptInAndDirectTraffic(t *testing.T) {
 		if err != nil || *got.Extended != preference || got.Mode != cfg.Mode {
 			t.Fatalf("probe policy: %+v, %v", got, err)
 		}
-		body, err := m.owned(probeFile)
+		body, err := m.ops().owned(probeFile)
 		if err != nil || (state == "" && body != "") ||
 			(state != "" && !strings.Contains(body, "["+ExtendedProbeJail+"]\nenabled = "+state+"\n")) {
 			t.Fatalf("probe override: %q, %v", body, err)
@@ -553,14 +553,14 @@ func TestAdditionalProbeSignaturesRequireOptInAndDirectTraffic(t *testing.T) {
 func TestApplyBaseFail2banRejectsAdminOwnedFile(t *testing.T) {
 	f := newHostFixture(t)
 	const adminFile = "# Custom administrator jail\n[sshd]\nenabled = false\n"
-	if err := f.manager.write(Fail2banJailFile, []byte(adminFile), 0644); err != nil {
+	if err := f.manager.ops().write(Fail2banJailFile, []byte(adminFile), 0644); err != nil {
 		t.Fatal(err)
 	}
 	err := f.manager.ApplyBaseFail2ban(t.Context(), "nftables-multiport", "systemd", 22)
 	if err == nil || !strings.Contains(err.Error(), "managed outside Meow") {
 		t.Fatalf("expected ownership error, got %v", err)
 	}
-	got, readErr := os.ReadFile(f.manager.path(Fail2banJailFile))
+	got, readErr := os.ReadFile(f.manager.ops().path(Fail2banJailFile))
 	if readErr != nil || string(got) != adminFile {
 		t.Fatalf("admin file was modified: %q, %v", got, readErr)
 	}
@@ -599,18 +599,18 @@ func TestApplyBaseFail2banRollsBackOnConfigTestFailure(t *testing.T) {
 	f := newHostFixture(t)
 	f.failFail2banTest = true
 	const original = fail2banManaged + "[DEFAULT]\nbanaction = ufw\n"
-	if err := f.manager.write(Fail2banJailFile, []byte(original), 0644); err != nil {
+	if err := f.manager.ops().write(Fail2banJailFile, []byte(original), 0644); err != nil {
 		t.Fatal(err)
 	}
 	err := f.manager.ApplyBaseFail2ban(t.Context(), "nftables-multiport", "systemd", 2222)
 	if err == nil || !strings.Contains(err.Error(), "fail2ban-client") {
 		t.Fatalf("expected fail2ban-client -t error, got %v", err)
 	}
-	got, err := f.manager.owned(Fail2banJailFile)
+	got, err := f.manager.ops().owned(Fail2banJailFile)
 	if err != nil || got != original {
 		t.Fatalf("jail file not restored: %q, %v", got, err)
 	}
-	if _, err := os.Stat(f.manager.path(Fail2banBadReqFilter)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(f.manager.ops().path(Fail2banBadReqFilter)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("newly written filter was not removed: %v", err)
 	}
 	for _, call := range f.calls {
@@ -624,25 +624,25 @@ func TestApplyBaseFail2banRestoresServiceOnEnableFailure(t *testing.T) {
 	f := newHostFixture(t)
 	f.fail2banInactive, f.fail2banDisabled, f.failFail2banEnable = true, true, true
 	const original = fail2banManaged + "[DEFAULT]\nbanaction = ufw\n"
-	if err := f.manager.write(Fail2banJailFile, []byte(original), 0644); err != nil {
+	if err := f.manager.ops().write(Fail2banJailFile, []byte(original), 0644); err != nil {
 		t.Fatal(err)
 	}
 	err := f.manager.ApplyBaseFail2ban(t.Context(), "nftables-multiport", "systemd", 22)
 	if err == nil || !strings.Contains(err.Error(), "Fail2ban enable failed") {
 		t.Fatalf("expected enable failure, got %v", err)
 	}
-	got, err := f.manager.owned(Fail2banJailFile)
+	got, err := f.manager.ops().owned(Fail2banJailFile)
 	if err != nil || got != original || !f.fail2banInactive || !f.fail2banDisabled {
 		t.Fatalf("rollback left jail=%q inactive=%v disabled=%v err=%v", got, f.fail2banInactive, f.fail2banDisabled, err)
 	}
-	if _, err := os.Stat(f.manager.path(Fail2banBadReqFilter)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(f.manager.ops().path(Fail2banBadReqFilter)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("newly written filter was not removed: %v", err)
 	}
 }
 
 func TestDetectSSHPort(t *testing.T) {
 	f := newHostFixture(t)
-	if err := f.manager.write(sshFile, []byte(sshConfig(SSHSettings{Port: 2222, RootLogin: "no", MaxTries: 3, Grace: 60}, []int{2222})), 0644); err != nil {
+	if err := f.manager.ops().write(sshFile, []byte(sshConfig(SSHSettings{Port: 2222, RootLogin: "no", MaxTries: 3, Grace: 60}, []int{2222})), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.manager.DetectSSHPort(t.Context()); got != 2222 {
@@ -650,7 +650,7 @@ func TestDetectSSHPort(t *testing.T) {
 	}
 	// Fallback to sshd_config when Runner is nil.
 	m := Manager{Root: t.TempDir()}
-	if err := m.write("/etc/ssh/sshd_config", []byte("# Port 9999\nPort 2202 # custom\n"), 0644); err != nil {
+	if err := m.ops().write("/etc/ssh/sshd_config", []byte("# Port 9999\nPort 2202 # custom\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got := m.DetectSSHPort(t.Context()); got != 2202 {
@@ -748,7 +748,7 @@ func TestApplyFreshNFT(t *testing.T) {
 		if err != nil || !status.Managed || status.Blocked {
 			t.Fatalf("NFT status = %+v, err = %v", status, err)
 		}
-		if body, err := f.manager.owned(nftJailFile); err != nil || !strings.Contains(body, "banaction = nftables-multiport") {
+		if body, err := f.manager.ops().owned(nftJailFile); err != nil || !strings.Contains(body, "banaction = nftables-multiport") {
 			t.Fatalf("nftJailFile = %q, err = %v", body, err)
 		}
 		if !slices.Contains(f.calls, "systemctl enable meow-nftables.service") {
@@ -768,7 +768,7 @@ func TestApplyFreshNFT(t *testing.T) {
 		if !slices.Contains(f.calls, "systemctl disable --now firewalld.service") {
 			t.Fatalf("expected firewalld disable --now, calls=%v", f.calls)
 		}
-		body, err := f.manager.owned(nftFile)
+		body, err := f.manager.ops().owned(nftFile)
 		if err != nil || !strings.Contains(body, "2222") {
 			t.Fatalf("expected SSH port 2222 in nftFile, got %q (%v)", body, err)
 		}
@@ -810,7 +810,7 @@ func TestApplyFreshNFT(t *testing.T) {
 			t.Fatalf("expected fail2ban-client error, got %v", err)
 		}
 		for _, p := range []string{nftFile, nftUnit, nftJailFile, Fail2banJailFile, Fail2banBadReqFilter} {
-			if _, statErr := os.Stat(f.manager.path(p)); !errors.Is(statErr, os.ErrNotExist) {
+			if _, statErr := os.Stat(f.manager.ops().path(p)); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("expected %s to be rolled back, statErr=%v", p, statErr)
 			}
 		}

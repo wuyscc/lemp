@@ -12,10 +12,10 @@ import (
 )
 
 type ProbeFeedStatus struct {
-	Name    string    `json:"name"`
-	Checked time.Time `json:"checked"`
-	Updated time.Time `json:"updated"`
-	Error   string    `json:"error,omitempty"`
+	Name    string     `json:"name"`
+	Checked time.Time  `json:"checked"`
+	Updated *time.Time `json:"updated,omitempty"`
+	Error   string     `json:"error,omitempty"`
 }
 
 type probeFeed struct {
@@ -48,9 +48,9 @@ var probePublishers = []struct {
 
 const probeFeedsPath = "/var/lib/lemp/probe-monitor/feeds.json"
 
-func (m Manager) refreshProbeFeeds(ctx context.Context, now time.Time) ([]probeFeed, error) {
+func (p probeManager) refreshProbeFeeds(ctx context.Context, now time.Time) ([]probeFeed, error) {
 	feeds := make([]probeFeed, len(probePublishers))
-	if data, err := os.ReadFile(m.path(probeFeedsPath)); err == nil {
+	if data, err := os.ReadFile(p.path(probeFeedsPath)); err == nil {
 		if err := restoreProbeFeedCache(data, feeds); err != nil {
 			return nil, errors.New("invalid reputation cache")
 		}
@@ -80,7 +80,7 @@ func (m Manager) refreshProbeFeeds(ctx context.Context, now time.Time) ([]probeF
 		}
 		f.Error = ""
 		f.Prefixes = prefixes
-		f.Updated = updated
+		f.Updated = &updated
 		f.Attribution = publisher.name
 		if publisher.format == probeDropIPv4 || publisher.format == probeDropIPv6 {
 			_, metadata, _ := strings.Cut(strings.TrimSpace(string(data)), "\n")
@@ -98,7 +98,7 @@ func (m Manager) refreshProbeFeeds(ctx context.Context, now time.Time) ([]probeF
 		if err != nil {
 			return nil, err
 		}
-		if err := m.write(probeFeedsPath, data, 0600); err != nil {
+		if err := p.write(probeFeedsPath, data, 0600); err != nil {
 			return nil, err
 		}
 	}
@@ -217,7 +217,7 @@ func compareProbeAddress(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr
 func probeSources(ip netip.Addr, feeds []probeFeed, now time.Time) []string {
 	var out []string
 	for i, f := range feeds {
-		if i >= len(probePublishers) || now.Sub(f.Updated) >= probePublishers[i].maxAge {
+		if i >= len(probePublishers) || f.Updated == nil || now.Sub(*f.Updated) >= probePublishers[i].maxAge {
 			continue
 		}
 		var match bool

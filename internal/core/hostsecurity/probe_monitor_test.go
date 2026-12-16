@@ -34,7 +34,7 @@ func TestProbeMonitorEvidence(t *testing.T) {
 			s := probeMonitorState{ProbeMonitorStatus: ProbeMonitorStatus{Config: ProbeMonitorConfig{Mode: c.mode}, Proxy: c.proxy}, Hits: map[string][]probeHit{}}
 			var feeds []probeFeed
 			if c.corroborated {
-				feeds = []probeFeed{{ProbeFeedStatus: ProbeFeedStatus{Name: "Test reputation", Updated: now}, Prefixes: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}}
+				feeds = []probeFeed{{ProbeFeedStatus: ProbeFeedStatus{Name: "Test reputation", Updated: &now}, Prefixes: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}}}
 			}
 			e := probeEvent{At: now, Site: "example.com", Address: "198.51.100.7", Method: "GET", Path: "/.env", Status: c.status}
 			s.observe(e, now, feeds)
@@ -70,20 +70,20 @@ func TestProbeProxyTransitionRestoresLiveRulesWhenStateWriteFails(t *testing.T) 
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	s, err := m.loadProbeMonitor()
+	s, err := m.probes().loadProbeMonitor()
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.setConfig(ProbeMonitorConfig{Mode: "active"}, now)
 	s.block(netip.MustParseAddr("198.51.100.17"), now)
-	if err := m.saveProbeMonitor(s); err != nil {
+	if err := m.probes().saveProbeMonitor(s); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.RunProbeMonitor(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	state := m.path(probeStatePath)
+	state := m.ops().path(probeStatePath)
 	var reloads int
 	m.Runner = sys.RunnerFunc(func(ctx context.Context, cmd sys.Cmd) (sys.Result, error) {
 		if cmd.String() == "systemctl reload nginx" {
@@ -141,13 +141,13 @@ func TestProbeManualBlockSurvivesFailedApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	s, err := m.loadProbeMonitor()
+	s, err := m.probes().loadProbeMonitor()
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.setConfig(ProbeMonitorConfig{Mode: "active"}, now)
 	s.Findings = []ProbeFinding{{ID: "fixture", Address: "198.51.100.17", LastSeen: now}}
-	if err := m.saveProbeMonitor(s); err != nil {
+	if err := m.probes().saveProbeMonitor(s); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.RunProbeMonitor(t.Context()); err != nil {
@@ -282,7 +282,7 @@ func TestProbeAdditionalReputationFeeds(t *testing.T) {
 		if feed.format == probeFireHOL && (len(prefixes) != 1 || !updated.Equal(now.Add(-3*time.Hour))) {
 			t.Fatalf("FireHOL parsed %v, updated %v", prefixes, updated)
 		}
-		feeds[i] = probeFeed{ProbeFeedStatus: ProbeFeedStatus{Name: feed.name, Updated: updated}, Prefixes: prefixes}
+		feeds[i] = probeFeed{ProbeFeedStatus: ProbeFeedStatus{Name: feed.name, Updated: &updated}, Prefixes: prefixes}
 	}
 	ipv4 := netip.MustParseAddr("198.51.100.17")
 	if got := strings.Join(probeSources(ipv4, feeds, now), ", "); got != "Spamhaus DROP IPv4, FireHOL Level 1, blocklist.de" {

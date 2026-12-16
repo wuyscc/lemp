@@ -76,10 +76,10 @@ func TestProbeMonitorRealNginx(t *testing.T) {
 	s := probeMonitorState{ProbeMonitorStatus: ProbeMonitorStatus{
 		Config: ProbeMonitorConfig{Mode: "active"}, Blocks: []ProbeBlock{{Address: "127.0.0.1", Until: time.Now().Add(time.Hour)}, {Address: "::1", Until: time.Now().Add(time.Hour)}},
 	}}
-	if err := m.applyProbeNginx(t.Context(), &s); err != nil {
+	if err := m.probes().applyProbeNginx(t.Context(), &s); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.applyProbeNginx(t.Context(), &s); err != nil {
+	if err := m.probes().applyProbeNginx(t.Context(), &s); err != nil {
 		t.Fatal(err)
 	}
 	if configChecks != 1 {

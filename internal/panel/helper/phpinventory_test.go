@@ -221,7 +221,7 @@ func TestPHPInventoryAddedAfterStartup(t *testing.T) {
 	// 3. writePoolStep / EnsureOPcache works for the newly added PHP version.
 	ctx := context.Background()
 	wantCode(t, do(f.s, rpc.ActionSiteCreate, rpc.SiteCreateArgs{Domain: "example.com"}), "")
-	p, step, err := f.s.writePoolStep(ctx, inv, rpc.PoolArgs{
+	p, step, err := f.s.serving().writePoolStep(ctx, inv, rpc.PoolArgs{
 		Domain: "example.com", PHP: "8.4", PM: "dynamic", MaxChildren: 5,
 	})
 	if err != nil {

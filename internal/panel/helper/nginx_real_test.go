@@ -314,7 +314,7 @@ func TestRealNginxCustomSitePorts(t *testing.T) {
 	}
 
 	args := rpc.VhostArgs{Domain: host, HTTPPort: 18080, HTTPSPort: 18443, SSL: true}
-	if err := s.checkSiteListeners(t.Context(), args); err != nil {
+	if err := s.serving().checkSiteListeners(t.Context(), args); err != nil {
 		t.Fatal(err)
 	}
 	conf, err := site.Serving{
@@ -327,8 +327,7 @@ func TestRealNginxCustomSitePorts(t *testing.T) {
 	// The production log format is defined by the installer, outside this template.
 	conf = strings.ReplaceAll(conf, "access_log /var/log/nginx/access.log meow_json buffer=32k flush=5s;", "access_log off;")
 	name := host + ".conf"
-	adapter := helperTxn{s: s, afterNginxReload: s.verifySitePorts(args)}
-	if err := adapter.transact(t.Context(), []txn.Step{s.put(s.cfg.NginxDir, name, conf, 0o644, -1)}, "nginx"); err != nil {
+	if err := (helperTxn{s: s}).transactAfterReload(t.Context(), []txn.Step{s.put(s.cfg.NginxDir, name, conf, 0o644, -1)}, s.serving().verifySitePorts(args), "nginx"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -376,10 +375,10 @@ func TestRealNginxCustomSitePorts(t *testing.T) {
 	check("https://127.0.0.1:18443/", 200, 2, "", "custom TLS listener")
 
 	// Another site can share the HTTP listener but cannot use it for TLS.
-	if err := s.checkSiteListeners(t.Context(), rpc.VhostArgs{Domain: "other.example.com", HTTPPort: 18080}); err != nil {
+	if err := s.serving().checkSiteListeners(t.Context(), rpc.VhostArgs{Domain: "other.example.com", HTTPPort: 18080}); err != nil {
 		t.Errorf("same protocol should share the port: %v", err)
 	}
-	if err := s.checkSiteListeners(t.Context(), rpc.VhostArgs{Domain: "other.example.com", HTTPSPort: 18080, SSL: true}); err == nil {
+	if err := s.serving().checkSiteListeners(t.Context(), rpc.VhostArgs{Domain: "other.example.com", HTTPSPort: 18080, SSL: true}); err == nil {
 		t.Error("mixed protocols on the same port were accepted")
 	}
 }

@@ -15,9 +15,8 @@ import (
 )
 
 type helperTxn struct {
-	s                *Server
-	php              phpInventory
-	afterNginxReload func(context.Context) error
+	s   *Server
+	php phpInventory
 }
 
 func (h helperTxn) Run(ctx context.Context, c sys.Cmd) (sys.Result, error) {
@@ -41,13 +40,8 @@ func (h helperTxn) PHPFPMService(ver string) string {
 	return h.php.service(ver)
 }
 
-func (h *helperTxn) Reload(ctx context.Context, svc string) error {
+func (h helperTxn) Reload(ctx context.Context, svc string) error {
 	_, err := h.s.run(ctx, rpc.CodeExecFailed, "systemctl", "reload", "--", svc)
-	if err == nil && svc == "nginx" && h.afterNginxReload != nil {
-		verify := h.afterNginxReload
-		h.afterNginxReload = nil // A rollback reload restores the previous listeners.
-		return verify(ctx)
-	}
 	return err
 }
 
@@ -56,10 +50,38 @@ func (h helperTxn) Restart(ctx context.Context, svc string) error {
 	return err
 }
 
+type postReloadServices struct {
+	txn.Services
+	afterNginxReload func(context.Context) error
+	ran              bool
+}
+
+func (p *postReloadServices) Reload(ctx context.Context, svc string) error {
+	if err := p.Services.Reload(ctx, svc); err != nil {
+		return err
+	}
+	if svc == "nginx" && !p.ran && p.afterNginxReload != nil {
+		p.ran = true // A rollback reload restores the previous listeners.
+		return p.afterNginxReload(ctx)
+	}
+	return nil
+}
+
+func (a helperTxn) servicesWithPostReload(afterNginxReload func(context.Context) error) txn.Services {
+	if afterNginxReload == nil {
+		return a
+	}
+	return &postReloadServices{Services: a, afterNginxReload: afterNginxReload}
+}
+
 // newTxn returns a transaction that holds the configuration lock with the
 // panel request wait.
 func (a helperTxn) newTxn() *txn.Txn {
-	return txn.New(a, nil, a, &a).WithLock(a.s.cfg.Root).WithLockWait(func(ctx context.Context) time.Duration {
+	return a.newTxnWithServices(a)
+}
+
+func (a helperTxn) newTxnWithServices(svcs txn.Services) *txn.Txn {
+	return txn.New(a, nil, a, svcs).WithLock(a.s.cfg.Root).WithLockWait(func(ctx context.Context) time.Duration {
 		return a.s.lockWait(ctx, configLock)
 	})
 }
@@ -71,11 +93,19 @@ func (s *Server) transact(ctx context.Context, steps []txn.Step, targets ...stri
 }
 
 func (a helperTxn) transact(ctx context.Context, steps []txn.Step, targets ...string) error {
-	return transactionError(ctx, a.newTxn().Transact(ctx, false, steps, targets...))
+	return a.transactAfterReload(ctx, steps, nil, targets...)
+}
+
+func (a helperTxn) transactAfterReload(ctx context.Context, steps []txn.Step, afterNginxReload func(context.Context) error, targets ...string) error {
+	return transactionError(ctx, a.newTxnWithServices(a.servicesWithPostReload(afterNginxReload)).Transact(ctx, false, steps, targets...))
 }
 
 func (a helperTxn) transactServing(ctx context.Context, change site.ServingChange) error {
-	return transactionError(ctx, change.Apply(ctx, a.newTxn()))
+	return a.transactServingAfterReload(ctx, change, nil)
+}
+
+func (a helperTxn) transactServingAfterReload(ctx context.Context, change site.ServingChange, afterNginxReload func(context.Context) error) error {
+	return transactionError(ctx, change.Apply(ctx, a.newTxnWithServices(a.servicesWithPostReload(afterNginxReload))))
 }
 
 func transactionError(ctx context.Context, err error) error {

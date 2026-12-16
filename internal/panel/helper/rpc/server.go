@@ -13,12 +13,6 @@ type UnitInfo struct {
 	Kind string `json:"kind"` // nginx | php-fpm | database
 }
 
-// ObservedService is an installed service or timer with read-only status.
-type ObservedService struct {
-	UnitInfo
-	Status string `json:"status"`
-}
-
 // Service is a managed or observed entry in the Services inventory.
 type Service struct {
 	UnitInfo
@@ -39,21 +33,37 @@ func NormalizeServiceState(raw string) string {
 	}
 }
 
-// Services returns the managed systemd units with display metadata for the
-// given live PHP versions and database configuration.
-func Services(phps []PHPVersionInfo, db state.DB) []UnitInfo {
-	out := []UnitInfo{{Unit: "nginx", Name: "nginx", Kind: "nginx"}}
-	for _, p := range phps {
-		if p.FPMService != "" {
-			out = append(out, UnitInfo{Unit: p.FPMService, Name: "PHP " + p.Version + " FPM", Kind: "php-fpm"})
-		}
-	}
-	if db.Service != "" {
+// ManagedUnit returns the display metadata for a managed systemd unit
+// (nginx, a PHP-FPM service with its version, or the configured database).
+func ManagedUnit(unit, phpVer string, db state.DB) (UnitInfo, bool) {
+	switch {
+	case unit == "nginx":
+		return UnitInfo{Unit: "nginx", Name: "nginx", Kind: "nginx"}, true
+	case unit != "" && unit == db.Service:
 		name := db.Engine
 		if name == "" {
 			name = db.Service
 		}
-		out = append(out, UnitInfo{Unit: db.Service, Name: name, Kind: "database"})
+		return UnitInfo{Unit: db.Service, Name: name, Kind: "database"}, true
+	case unit != "" && phpVer != "":
+		return UnitInfo{Unit: unit, Name: "PHP " + phpVer + " FPM", Kind: "php-fpm"}, true
+	default:
+		return UnitInfo{}, false
+	}
+}
+
+// Services returns the managed systemd units with display metadata for the
+// given live PHP versions and database configuration.
+func Services(phps []PHPVersionInfo, db state.DB) []UnitInfo {
+	nginx, _ := ManagedUnit("nginx", "", db)
+	out := []UnitInfo{nginx}
+	for _, p := range phps {
+		if u, ok := ManagedUnit(p.FPMService, p.Version, state.DB{}); ok {
+			out = append(out, u)
+		}
+	}
+	if u, ok := ManagedUnit(db.Service, "", db); ok {
+		out = append(out, u)
 	}
 	return out
 }

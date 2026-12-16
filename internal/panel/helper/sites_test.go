@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -314,23 +315,23 @@ func TestSiteServingSwitchRestoresPoolAndVhostOnLateReloadFailure(t *testing.T) 
 
 func TestDeleteVhost(t *testing.T) {
 	f := newSiteFix(t)
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com"}), "")
 	if len(f.fx.calls) != 0 {
 		t.Fatalf("nothing to delete but ran %v", f.fx.calls)
 	}
 	conf := filepath.Join(f.nginx, "example.com.conf")
 	os.WriteFile(conf, []byte(managedConf), 0o644)
 	f.fx.fail["nginx -t"] = errors.New("exit status 1")
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeNginxTestFailed)
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com"}), rpc.CodeNginxTestFailed)
 	assertFile(t, conf, managedConf, 0o644)
 
 	delete(f.fx.fail, "nginx -t")
 	f.fx.calls = nil
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com"}), "")
 	if _, err := os.Stat(conf); err == nil || !reflect.DeepEqual(f.fx.calls, nginxOK) {
 		t.Fatalf("not deleted / calls %v", f.fx.calls)
 	}
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "../nginx"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "../nginx"}), rpc.CodeInvalidArgs)
 }
 
 const (
@@ -347,7 +348,7 @@ func TestVhostOwnership(t *testing.T) {
 		os.WriteFile(conf, []byte(body), 0o644)
 		f.fx.calls = nil
 		wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), rpc.CodeConflict)
-		wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), rpc.CodeConflict)
+		wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com"}), rpc.CodeConflict)
 		assertFile(t, conf, body, 0o644)
 		if len(f.fx.calls) != 0 {
 			t.Fatalf("%s: exec %v", name, f.fx.calls)
@@ -356,7 +357,7 @@ func TestVhostOwnership(t *testing.T) {
 	// adopt does not override a foreign file
 	os.WriteFile(conf, []byte("server {}\n"), 0o644)
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", Adopt: true}), rpc.CodeConflict)
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DeleteVhostArgs{Domain: "example.com", Adopt: true}), rpc.CodeConflict)
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com", Adopt: true}), rpc.CodeConflict)
 
 	// adopting an installer vhost re-renders it in the shared format
 	os.WriteFile(conf, []byte(meowConf), 0o644)
@@ -371,14 +372,14 @@ func TestVhostOwnership(t *testing.T) {
 	}
 	// now it is the panel's: later writes need no adopt, and a removal works
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com", PHP: "8.3", Root: "public"}), "")
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), "")
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com"}), "")
 	if _, err := os.Stat(conf); err == nil {
 		t.Fatal("not deleted")
 	}
 
 	// adopt deletes an installer vhost
 	os.WriteFile(conf, []byte(meowConf), 0o644)
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DeleteVhostArgs{Domain: "example.com", Adopt: true}), "")
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com", Adopt: true}), "")
 	if _, err := os.Stat(conf); err == nil {
 		t.Fatal("adopted vhost not deleted")
 	}
@@ -465,10 +466,17 @@ func TestSiteScan(t *testing.T) {
 
 func TestWritePoolAndRollback(t *testing.T) {
 	f := newSiteFix(t)
-	args := rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "ondemand", MaxChildren: 5, Ini: map[string]int{"memory_limit": 128}}
-	wantCode(t, do(f.s, rpc.ActionPHPWritePool, args), "")
-	if !reflect.DeepEqual(f.fx.calls, fpmOK) {
-		t.Fatalf("calls %v", f.fx.calls)
+	vhost := &rpc.VhostArgs{Domain: "example.com", PHP: "8.3"}
+	pool := &rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "ondemand", MaxChildren: 5, Ini: map[string]int{"memory_limit": 128}}
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com", Vhost: vhost, Pool: pool}), "")
+	wantCalls := []call{
+		{"/usr/sbin/php-fpm8.3", "-t"},
+		{"nginx", "-t"},
+		{"systemctl", "reload", "--", "php8.3-fpm"},
+		{"systemctl", "reload", "--", "nginx"},
+	}
+	if !reflect.DeepEqual(f.fx.calls, wantCalls) {
+		t.Fatalf("calls %v, want %v", f.fx.calls, wantCalls)
 	}
 	p := filepath.Join(f.pool, "meow-example.com.conf")
 	exPaths, _ := isolation.PathsFor(f.base, "example.com")
@@ -482,17 +490,17 @@ func TestWritePoolAndRollback(t *testing.T) {
 	}
 
 	f.fx.fail["/usr/sbin/php-fpm8.3 -t"] = errors.New("exit status 78")
-	args.MaxChildren = 50
-	wantCode(t, do(f.s, rpc.ActionPHPWritePool, args), rpc.CodePHPTestFailed)
+	pool.MaxChildren = 50
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com", Vhost: vhost, Pool: pool}), rpc.CodePHPTestFailed)
 	if readOr(p, "") != conf {
 		t.Fatal("pool not restored after failed php-fpm -t")
 	}
-	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: "example.com", PHP: "8.3"}), rpc.CodePHPTestFailed)
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com", PreviousPHP: "8.3"}), rpc.CodePHPTestFailed)
 	if readOr(p, "") != conf {
 		t.Fatal("pool not restored after failed delete")
 	}
 	delete(f.fx.fail, "/usr/sbin/php-fpm8.3 -t")
-	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: "example.com", PHP: "8.3"}), "")
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com", PreviousPHP: "8.3"}), "")
 	if _, err := os.Stat(p); err == nil {
 		t.Fatal("pool not deleted")
 	}
@@ -591,7 +599,11 @@ func TestPoolAndIniRejectHostileInput(t *testing.T) {
 		mod(func(a *rpc.PoolArgs) { a.Ini = map[string]int{"memory_limit": 1 << 30} }),
 		mod(func(a *rpc.PoolArgs) { a.Ini = map[string]int{"memory_limit\nuser": 128} }),
 	} {
-		wantCode(t, do(f.s, rpc.ActionPHPWritePool, a), rpc.CodeInvalidArgs)
+		wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{
+			Domain: a.Domain,
+			Vhost:  &rpc.VhostArgs{Domain: a.Domain, PHP: a.PHP},
+			Pool:   &a,
+		}), rpc.CodeInvalidArgs)
 	}
 	for _, a := range []rpc.IniArgs{
 		{PHP: "8.4", Ini: map[string]int{"memory_limit": 128}},
@@ -600,12 +612,12 @@ func TestPoolAndIniRejectHostileInput(t *testing.T) {
 	} {
 		wantCode(t, do(f.s, rpc.ActionPHPWriteIni, a), rpc.CodeInvalidArgs)
 	}
-	wantCode(t, do(f.s, rpc.ActionPHPDeletePool, rpc.DeletePoolArgs{Domain: "../x", PHP: "8.3"}), rpc.CodeInvalidArgs)
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "../x", PreviousPHP: "8.3"}), rpc.CodeInvalidArgs)
 	if ents, _ := os.ReadDir(f.sessions); len(ents) != 0 {
 		t.Fatalf("session dirs created for invalid args: %v", ents)
 	}
-	wantCode(t, f.s.Handle(t.Context(), rpc.Request{Action: rpc.ActionPHPWritePool,
-		Args: []byte(`{"domain":"example.com","php":"8.3","pm":"static","max_children":2,"listen":"0.0.0.0:9000"}`)}), rpc.CodeInvalidArgs)
+	wantCode(t, f.s.Handle(t.Context(), rpc.Request{Action: rpc.ActionSiteServing,
+		Args: []byte(`{"domain":"example.com","vhost":{"domain":"example.com","php":"8.3"},"pool":{"domain":"example.com","php":"8.3","pm":"static","max_children":2,"listen":"0.0.0.0:9000"}}`)}), rpc.CodeInvalidArgs)
 	if len(f.fx.calls) != 0 {
 		t.Fatalf("exec after invalid args: %v", f.fx.calls)
 	}
@@ -640,8 +652,12 @@ func TestManagedFileSymlinkRefused(t *testing.T) {
 	os.Symlink(victim, filepath.Join(f.nginx, "example.com.conf"))
 	os.Symlink(victim, filepath.Join(f.pool, "meow-example.com.conf"))
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{Domain: "example.com"}), rpc.CodePathEscape)
-	wantCode(t, do(f.s, rpc.ActionNginxDeleteVhost, rpc.DomainArgs{Domain: "example.com"}), rpc.CodePathEscape)
-	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 2}), rpc.CodePathEscape)
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{Domain: "example.com"}), rpc.CodePathEscape)
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{
+		Domain: "example.com",
+		Vhost:  &rpc.VhostArgs{Domain: "example.com", PHP: "8.3"},
+		Pool:   &rpc.PoolArgs{Domain: "example.com", PHP: "8.3", PM: "static", MaxChildren: 2},
+	}), rpc.CodePathEscape)
 	assertFile(t, victim, "orig", 0o644)
 }
 
@@ -752,5 +768,97 @@ func TestVhostWWWAlias(t *testing.T) {
 		if got := vhostNames(t, f, "example.com"); !reflect.DeepEqual(got, step.want) {
 			t.Fatalf("www=%v: %v, want %v", step.www, got, step.want)
 		}
+	}
+}
+
+type fakePortProbe struct {
+	bindCalls []string
+	waitCalls []int
+	bindErr   error
+	waitErr   error
+}
+
+func (p *fakePortProbe) checkBind(network, address string) error {
+	p.bindCalls = append(p.bindCalls, network+" "+address)
+	return p.bindErr
+}
+
+func (p *fakePortProbe) waitOpen(_ context.Context, field string, port int) error {
+	p.waitCalls = append(p.waitCalls, port)
+	if p.waitErr != nil {
+		return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: field, Message: p.waitErr.Error()}
+	}
+	return nil
+}
+
+func TestSiteServingPortProbeAdapter(t *testing.T) {
+	if _, ok := defaultPortProbe("/tmp/root").(noopPortProbe); !ok {
+		t.Fatalf("defaultPortProbe(non-empty) = %T, want noopPortProbe", defaultPortProbe("/tmp/root"))
+	}
+	if _, ok := defaultPortProbe("").(netPortProbe); !ok {
+		t.Fatalf("defaultPortProbe(\"\") = %T, want netPortProbe", defaultPortProbe(""))
+	}
+
+	f := newSiteFix(t)
+	if _, ok := f.s.serving().ports.(noopPortProbe); !ok {
+		t.Fatalf("f.s.serving().ports = %T, want noopPortProbe", f.s.serving().ports)
+	}
+
+	// 1. checkBind failure blocks before writing or reloading.
+	probe := &fakePortProbe{bindErr: errors.New("address already in use")}
+	srv := siteServing{s: f.s, ports: probe}
+	err := srv.writeVhost(t.Context(), rpc.VhostArgs{Domain: "example.com", HTTPPort: 8080})
+	var he *rpc.Error
+	if !errors.As(err, &he) || he.Code != rpc.CodeInvalidArgs || he.Field != "http_port" {
+		t.Fatalf("err = %v, want invalid_args/http_port", err)
+	}
+	if len(probe.bindCalls) == 0 || probe.bindCalls[0] != "tcp4 0.0.0.0:8080" {
+		t.Fatalf("bindCalls = %v", probe.bindCalls)
+	}
+	if len(probe.waitCalls) != 0 {
+		t.Fatalf("waitCalls = %v, want none on checkBind failure", probe.waitCalls)
+	}
+	if _, statErr := os.Stat(filepath.Join(f.nginx, "example.com.conf")); !os.IsNotExist(statErr) {
+		t.Fatalf("vhost written despite checkBind failure: %v", statErr)
+	}
+
+	// 2. waitOpen failure rolls back the vhost and does not re-run waitOpen on rollback reload.
+	f.fx.calls = nil
+	probe = &fakePortProbe{waitErr: errors.New("listener did not open")}
+	srv = siteServing{s: f.s, ports: probe}
+	err = srv.apply(t.Context(), rpc.SiteServingArgs{
+		Domain: "example.com",
+		Vhost:  &rpc.VhostArgs{Domain: "example.com", HTTPPort: 8080},
+	})
+	if !errors.As(err, &he) || he.Code != rpc.CodeInvalidArgs || he.Field != "http_port" {
+		t.Fatalf("err = %v, want invalid_args/http_port", err)
+	}
+	if !reflect.DeepEqual(probe.waitCalls, []int{8080}) {
+		t.Fatalf("waitCalls = %v, want [8080] (once, not on rollback)", probe.waitCalls)
+	}
+	if _, statErr := os.Stat(filepath.Join(f.nginx, "example.com.conf")); !os.IsNotExist(statErr) {
+		t.Fatalf("vhost not rolled back after waitOpen failure: %v", statErr)
+	}
+	wantReloads := 0
+	for _, c := range f.fx.calls {
+		if len(c) == 4 && c[0] == "systemctl" && c[1] == "reload" && c[3] == "nginx" {
+			wantReloads++
+		}
+	}
+	if wantReloads != 2 {
+		t.Fatalf("nginx reloads = %d (calls: %v), want 2 (apply + rollback)", wantReloads, f.fx.calls)
+	}
+
+	// 3. Successful waitOpen commits the vhost.
+	probe = &fakePortProbe{}
+	srv = siteServing{s: f.s, ports: probe}
+	if err := srv.writeVhost(t.Context(), rpc.VhostArgs{Domain: "example.com", HTTPPort: 8080}); err != nil {
+		t.Fatalf("writeVhost: %v", err)
+	}
+	if !reflect.DeepEqual(probe.waitCalls, []int{8080}) {
+		t.Fatalf("waitCalls = %v, want [8080]", probe.waitCalls)
+	}
+	if _, statErr := os.Stat(filepath.Join(f.nginx, "example.com.conf")); statErr != nil {
+		t.Fatalf("vhost missing after success: %v", statErr)
 	}
 }

@@ -18,15 +18,13 @@ import (
 
 const (
 	ActionSvcControl      = "svc.control"
-	ActionSvcObserve      = "svc.observe"
 	ActionSvcList         = "svc.list"
 	ActionSvcTest         = "svc.test"
 	ActionNginxTestReload = "nginx.test_reload"
 	ActionFSWriteAtomic   = "fs.write_atomic"
 
-	ActionNginxWriteVhost  = "nginx.write_vhost"
-	ActionNginxDeleteVhost = "nginx.delete_vhost"
-	ActionNginxFileList    = "nginx.file.list"
+	ActionNginxWriteVhost = "nginx.write_vhost"
+	ActionNginxFileList   = "nginx.file.list"
 	ActionNginxFileRead    = "nginx.file.read"
 	ActionNginxFileTest    = "nginx.file.test"
 	ActionNginxFileSave    = "nginx.file.save"
@@ -61,9 +59,7 @@ const (
 	ActionSiteWWW             = "site.www"
 	ActionSiteRemove          = "site.remove"
 	ActionSiteServing         = "site.serving"
-	ActionSiteScan            = "site.scan"
-	ActionPHPWritePool        = "php.write_pool"
-	ActionPHPDeletePool       = "php.delete_pool"
+	ActionSiteScan = "site.scan"
 	ActionPHPWriteIni         = "php.write_ini"
 	ActionPHPPackages         = "php.packages"
 	ActionPackageStatus       = "packages.status"
@@ -571,12 +567,6 @@ type NginxFileTestResult struct {
 	Output string `json:"output"`
 }
 
-// DeleteVhostArgs: Adopt as in VhostArgs (deleting an imported installer vhost).
-type DeleteVhostArgs struct {
-	Domain string `json:"domain"`
-	Adopt  bool   `json:"adopt,omitempty"`
-}
-
 // ScannedSite is an installer-made vhost in conf.d that the panel does not
 // manage (site.scan, read-only). Root is the doc root relative to
 // <sites_root>/<domain>. Importable false says why in Reason.
@@ -677,11 +667,6 @@ type PoolArgs struct {
 	PM          string         `json:"pm"`
 	MaxChildren int            `json:"max_children"`
 	Ini         map[string]int `json:"ini,omitempty"`
-}
-
-type DeletePoolArgs struct {
-	Domain string `json:"domain"`
-	PHP    string `json:"php"`
 }
 
 // SiteServingArgs describes a site’s desired serving configuration. A nil

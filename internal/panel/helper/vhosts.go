@@ -35,27 +35,6 @@ func (s *Server) existing(domain string) (site.Vhost, bool, error) {
 	return site.Parse(conf), true, nil
 }
 
-func mapOwnershipErr(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, site.ErrUserEdited):
-		return errf(rpc.CodeVhostUserEdited, err.Error())
-	case errors.Is(err, site.ErrConflict):
-		return errf(rpc.CodeConflict, err.Error())
-	default:
-		return err
-	}
-}
-
-func mayReplace(v site.Vhost, exists, adopt, reset bool) error {
-	return mapOwnershipErr(site.MayReplace(v, exists, adopt, reset))
-}
-
-func mayDelete(v site.Vhost, exists, adopt bool) error {
-	return mapOwnershipErr(site.MayDelete(v, exists, adopt))
-}
-
 // siteScan lists installer vhosts in conf.d that the panel does not manage.
 func (s *Server) siteScan(ctx context.Context, raw json.RawMessage) (any, error) {
 	a, err := decodeArgs[rpc.SiteScanArgs](raw)

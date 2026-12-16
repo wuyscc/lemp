@@ -97,20 +97,16 @@ func (s *Server) serviceStatus(ctx context.Context, unit string) string {
 }
 
 func (s *Server) managedService(unit string, p *state.PHP) (rpc.Service, bool) {
-	info := rpc.UnitInfo{Unit: unit}
-	switch {
-	case unit == "nginx":
-		info.Name, info.Kind = "nginx", "nginx"
-	case unit == s.cfg.DB.Service && unit != "":
-		info.Name, info.Kind = s.cfg.DB.Engine, "database"
-		if info.Name == "" {
-			info.Name = unit
-		}
-		p = nil
-	case p != nil:
-		info.Name, info.Kind = "PHP "+p.Ver+" FPM", "php-fpm"
-	default:
+	phpVer := ""
+	if p != nil {
+		phpVer = p.Ver
+	}
+	info, ok := rpc.ManagedUnit(unit, phpVer, s.cfg.DB)
+	if !ok {
 		return rpc.Service{}, false
+	}
+	if info.Kind != "php-fpm" {
+		p = nil
 	}
 	return rpc.Service{UnitInfo: info, TestConfig: configTestBin(unit, p) != ""}, true
 }
@@ -149,20 +145,13 @@ func (s *Server) svcList(ctx context.Context, raw json.RawMessage) (any, error) 
 	}
 	for _, unit := range s.observeServices(ctx) {
 		if !seen[unit.Unit] && !seen[strings.TrimSuffix(unit.Unit, ".service")] {
-			rows = append(rows, rpc.Service{UnitInfo: unit.UnitInfo, Status: unit.Status, ReadOnly: true})
+			rows = append(rows, unit)
 		}
 	}
 	return rows, nil
 }
 
-func (s *Server) svcObserve(ctx context.Context, raw json.RawMessage) (any, error) {
-	if _, err := decodeArgs[struct{}](raw); err != nil {
-		return nil, err
-	}
-	return s.observeServices(ctx), nil
-}
-
-func (s *Server) observeServices(ctx context.Context) []rpc.ObservedService {
+func (s *Server) observeServices(ctx context.Context) []rpc.Service {
 	groups := []struct {
 		name, kind string
 		units      []string
@@ -179,7 +168,7 @@ func (s *Server) observeServices(ctx context.Context) []rpc.ObservedService {
 		{"Meow state database socket", "panel", []string{"meow-db.socket"}},
 	}
 	seen := map[string]bool{}
-	out := []rpc.ObservedService{}
+	out := []rpc.Service{}
 	hasClamUnit := false
 	for _, group := range groups {
 		for _, candidate := range group.units {
@@ -203,13 +192,13 @@ func (s *Server) observeServices(ctx context.Context) []rpc.ObservedService {
 				continue
 			}
 			seen[id] = true
-			out = append(out, rpc.ObservedService{UnitInfo: rpc.UnitInfo{Unit: id, Name: group.name, Kind: group.kind}, Status: normalizeServiceStatus(active)})
+			out = append(out, rpc.Service{UnitInfo: rpc.UnitInfo{Unit: id, Name: group.name, Kind: group.kind}, Status: normalizeServiceStatus(active), ReadOnly: true})
 			hasClamUnit = hasClamUnit || group.kind == "clamav"
 		}
 	}
 	if !hasClamUnit {
 		if data, err := s.run(ctx, rpc.CodeExecFailed, "clamscan", "--version"); err == nil && strings.HasPrefix(string(data), "ClamAV ") {
-			out = append(out, rpc.ObservedService{UnitInfo: rpc.UnitInfo{Unit: "clamav", Name: "ClamAV scanner", Kind: "clamav"}, Status: "on_demand"})
+			out = append(out, rpc.Service{UnitInfo: rpc.UnitInfo{Unit: "clamav", Name: "ClamAV scanner", Kind: "clamav"}, Status: "on_demand", ReadOnly: true})
 		}
 	}
 	return out

@@ -91,7 +91,6 @@ func TestActionPolicyTable(t *testing.T) {
 	want := map[string]policy{
 		// ClamAV has its own lock and must answer status while a job runs.
 		rpc.ActionClamAV:          {false, networkOnly, def},
-		rpc.ActionSvcObserve:      {false, networkOnly, def},
 		rpc.ActionSvcList:         {false, networkOnly, def},
 		rpc.ActionClamAVConfigure: {false, networkOnly, def},
 		rpc.ActionClamAVInstall:   {false, networkOnly, def},
@@ -101,14 +100,11 @@ func TestActionPolicyTable(t *testing.T) {
 		rpc.ActionClamAVReport:    {false, networkOnly, def},
 
 		// Site-locked: Handle takes the site lifecycle lock, then s.mu.
-		rpc.ActionNginxWriteVhost:     {true, holdsMutex, def},
-		rpc.ActionNginxDeleteVhost:    {true, holdsMutex, def},
-		rpc.ActionNginxSnippetApply:   {true, holdsMutex, def},
-		rpc.ActionNginxSnippetRemove:  {true, holdsMutex, def},
-		rpc.ActionSiteServing:         {true, holdsMutex, def},
-		rpc.ActionPHPWritePool:        {true, holdsMutex, def},
-		rpc.ActionPHPDeletePool:       {true, holdsMutex, def},
-		rpc.ActionCertIssue:           {true, holdsMutex, acme},
+		rpc.ActionNginxWriteVhost:    {true, holdsMutex, def},
+		rpc.ActionNginxSnippetApply:  {true, holdsMutex, def},
+		rpc.ActionNginxSnippetRemove: {true, holdsMutex, def},
+		rpc.ActionSiteServing:        {true, holdsMutex, def},
+		rpc.ActionCertIssue:          {true, holdsMutex, acme},
 		rpc.ActionCertRenew:           {true, holdsMutex, acme},
 		rpc.ActionCertUpload:          {true, holdsMutex, def},
 		rpc.ActionCertRemove:          {true, holdsMutex, def},

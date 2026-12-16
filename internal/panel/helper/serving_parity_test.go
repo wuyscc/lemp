@@ -73,7 +73,11 @@ func TestCLIAndPanelRenderTheSameServingConfiguration(t *testing.T) {
 				return
 			}
 			// The CLI defaults are the panel's ondemand pool with 5 children.
-			wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{Domain: domain, PHP: "8.3", PM: "ondemand", MaxChildren: 5}), "")
+			wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{
+				Domain: domain,
+				Vhost:  &c.panel,
+				Pool:   &rpc.PoolArgs{Domain: domain, PHP: "8.3", PM: "ondemand", MaxChildren: 5},
+			}), "")
 			panelPool := readOptional(t, pool)
 			cliHead, cliBody, _ := strings.Cut(cliPool, "\n")
 			panelHead, panelBody, _ := strings.Cut(panelPool, "\n")

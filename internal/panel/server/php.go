@@ -49,11 +49,6 @@ func (p *phpRuntime) catalog(ctx context.Context) ([]rpc.PHPVersionInfo, []strin
 func (p *phpRuntime) readVersions(ctx context.Context, scope rpc.PHPListArgs) ([]rpc.PHPVersionInfo, []string) {
 	if p.h != nil {
 		res, err := p.h.PHPListScoped(ctx, scope)
-		var he *rpc.Error
-		// An older helper can still answer the full query during a rolling update.
-		if scope != (rpc.PHPListArgs{}) && errors.As(err, &he) && he.Code == rpc.CodeInvalidArgs {
-			res, err = p.h.PHPList(ctx)
-		}
 		if err == nil && (res.Versions != nil || res.Available != nil) {
 			return res.Versions, res.Available
 		}
@@ -80,9 +75,13 @@ func (p *phpRuntime) versions(ctx context.Context) []string {
 
 // hasVersion reports whether ver is currently installed without querying php_settings.
 func (p *phpRuntime) hasVersion(ver string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
+	return p.hasVersionCtx(context.Background(), ver)
+}
+
+func (p *phpRuntime) hasVersionCtx(ctx context.Context, ver string) bool {
+	hctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	vers, _ := p.readVersions(ctx, rpc.PHPListArgs{InventoryOnly: true})
+	vers, _ := p.readVersions(hctx, rpc.PHPListArgs{InventoryOnly: true})
 	for _, v := range vers {
 		if v.Version == ver {
 			return true
@@ -92,7 +91,11 @@ func (p *phpRuntime) hasVersion(ver string) bool {
 }
 
 func (p *phpRuntime) requireVersion(ver string) error {
-	if !p.hasVersion(ver) {
+	return p.requireVersionCtx(context.Background(), ver)
+}
+
+func (p *phpRuntime) requireVersionCtx(ctx context.Context, ver string) error {
+	if !p.hasVersionCtx(ctx, ver) {
 		return api.Err(fiber.StatusNotFound, "not_found", "php version not installed")
 	}
 	return nil
@@ -119,7 +122,7 @@ func (p *phpRuntime) phpBin(ver string) string {
 // info is GET /php: installed versions with their overrides, plus the
 // bounds the UI needs for ini keys and per-site pool tuning.
 func (p *phpRuntime) info(c fiber.Ctx) error {
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
+	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
 	list, avail := p.catalog(ctx)
 	vers := make([]phpVersion, 0, len(list))
@@ -153,10 +156,10 @@ func (p *phpRuntime) versionWith(ver, fpmService string, active, def bool) (*php
 	return v, nil
 }
 
-func (p *phpRuntime) version(ver string) (*phpVersion, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
+func (p *phpRuntime) version(ctx context.Context, ver string) (*phpVersion, error) {
+	hctx, cancel := context.WithTimeout(ctx, helperTimeout)
 	defer cancel()
-	list, _ := p.readVersions(ctx, rpc.PHPListArgs{Version: ver})
+	list, _ := p.readVersions(hctx, rpc.PHPListArgs{Version: ver})
 	for _, item := range list {
 		if item.Version == ver {
 			v, err := p.versionWith(item.Version, item.FPMService, item.Active, item.Default)
@@ -173,7 +176,7 @@ func (p *phpRuntime) version(ver string) (*phpVersion, error) {
 // putIni replaces the per-version php.ini overrides (empty map removes them).
 func (p *phpRuntime) putIni(c fiber.Ctx) error {
 	ver := c.Params("version")
-	if err := p.requireVersion(ver); err != nil {
+	if err := p.requireVersionCtx(c.Context(), ver); err != nil {
 		return err
 	}
 	in, err := api.Bind[iniReq](c)
@@ -199,7 +202,7 @@ func (p *phpRuntime) putIni(c fiber.Ctx) error {
 		ON CONFLICT(version) DO UPDATE SET ini = excluded.ini, updated_at = excluded.updated_at`, ver, string(b), time.Now().Unix()); err != nil {
 		return err
 	}
-	v, err := p.version(ver)
+	v, err := p.version(c.Context(), ver)
 	if err != nil {
 		return err
 	}
@@ -212,7 +215,7 @@ type extReq struct {
 
 func (p *phpRuntime) listExt(c fiber.Ctx) error {
 	ver := c.Params("version")
-	if err := p.requireVersion(ver); err != nil {
+	if err := p.requireVersionCtx(c.Context(), ver); err != nil {
 		return err
 	}
 	res, err := callHelper(helperTimeout, nil, func(ctx context.Context) (rpc.PHPExtListResult, error) {
@@ -226,7 +229,7 @@ func (p *phpRuntime) listExt(c fiber.Ctx) error {
 
 func (p *phpRuntime) addExt(c fiber.Ctx) error {
 	ver := c.Params("version")
-	if err := p.requireVersion(ver); err != nil {
+	if err := p.requireVersionCtx(c.Context(), ver); err != nil {
 		return err
 	}
 	in, err := api.Bind[extReq](c)
@@ -244,7 +247,7 @@ func (p *phpRuntime) addExt(c fiber.Ctx) error {
 
 func (p *phpRuntime) deleteExt(c fiber.Ctx) error {
 	ver := c.Params("version")
-	if err := p.requireVersion(ver); err != nil {
+	if err := p.requireVersionCtx(c.Context(), ver); err != nil {
 		return err
 	}
 	ext := c.Params("ext")
@@ -300,7 +303,7 @@ func (p *phpRuntime) install(c fiber.Ctx) error {
 
 func (p *phpRuntime) remove(c fiber.Ctx) error {
 	ver := c.Params("version")
-	if err := p.requireVersion(ver); err != nil {
+	if err := p.requireVersionCtx(c.Context(), ver); err != nil {
 		return err
 	}
 	force := c.Query("force") == "true" || c.Query("force") == "1"
@@ -316,7 +319,7 @@ func (p *phpRuntime) remove(c fiber.Ctx) error {
 
 func (p *phpRuntime) setDefault(c fiber.Ctx) error {
 	ver := c.Params("version")
-	if err := p.requireVersion(ver); err != nil {
+	if err := p.requireVersionCtx(c.Context(), ver); err != nil {
 		return err
 	}
 	if err := callHelperVoid(helperTimeout, nil, func(ctx context.Context) error {

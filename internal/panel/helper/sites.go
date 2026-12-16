@@ -12,7 +12,6 @@ import (
 	"path"
 	"strings"
 	"text/template"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -21,7 +20,6 @@ import (
 	"meow/internal/core/stack/site"
 	"meow/internal/core/state"
 	"meow/internal/core/txn"
-	"meow/internal/core/wwwalias"
 	"meow/internal/panel/helper/rpc"
 )
 
@@ -87,188 +85,6 @@ func (s *Server) renderPool(a rpc.PoolArgs, p *state.PHP, e isolation.Entry, pat
 		return "", errf(rpc.CodeIO, err.Error())
 	}
 	return body, nil
-}
-
-func (s *Server) writeVhost(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[rpc.VhostArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	change, err := s.writeVhostSteps(ctx, a)
-	if err != nil {
-		return nil, err
-	}
-	adapter := helperTxn{s: s, afterNginxReload: s.verifySitePorts(a)}
-	return struct{}{}, adapter.transactServing(ctx, site.ServingChange{Nginx: change.steps})
-}
-
-func (s *Server) writeVhostSteps(ctx context.Context, a rpc.VhostArgs) (vhostChange, error) {
-	if err := checkVhost(a); err != nil {
-		return vhostChange{}, err
-	}
-	var php *state.PHP
-	var err error
-	if a.PHP != "" {
-		php, err = s.phpInfo(a.PHP)
-		if err != nil {
-			return vhostChange{}, err
-		}
-		if php == nil {
-			return vhostChange{}, errf(rpc.CodeInvalidArgs, "php version not installed")
-		}
-	}
-	prev, exists, err := s.existing(a.Domain)
-	if err != nil {
-		return vhostChange{}, err
-	}
-	if err := mayReplace(prev, exists, a.Adopt, a.ResetEdited); err != nil {
-		return vhostChange{}, err
-	}
-	if err := s.checkSiteListeners(ctx, a); err != nil {
-		return vhostChange{}, err
-	}
-	e, paths, err := s.registeredSite(a.Domain)
-	if err != nil {
-		return vhostChange{}, err
-	}
-	www := wwwalias.Facts{Phase: wwwalias.Edit, Domain: a.Domain, Explicit: a.WWW, VhostNames: prev.Names, DNS: s.resolver()}
-	if !exists {
-		www.Phase = wwwalias.NewSite
-		if a.WWWKeepUnknown {
-			www.Phase = wwwalias.ReEnable
-		}
-	}
-	certDir := ""
-	var info rpc.CertInfo
-	if a.SSL {
-		if s.cfg.CertDir == "" {
-			return vhostChange{}, errf(rpc.CodeInvalidArgs, "certificates not configured")
-		}
-		var dir string
-		var ok bool
-		info, dir, ok, err = s.lookupCert(a.Domain)
-		if err != nil {
-			return vhostChange{}, err
-		}
-		if !ok {
-			return vhostChange{}, errf(rpc.CodeNoCert, "ssl needs an installed certificate")
-		}
-		certDir = dir
-		www.Cert, www.CertNames = true, info.Names
-	}
-	decision := wwwalias.Decide(ctx, www)
-	if decision.Refuse {
-		return vhostChange{}, errf(rpc.CodeCertUnusable, "The certificate does not cover "+wwwalias.Name(a.Domain)+", so serving it needs a new certificate. Turn HTTPS off, turn www on, then set up HTTPS again.")
-	}
-	if a.SSL && a.CheckCertificate {
-		if problem := siteCertificate(a.Domain, strings.Fields(decision.ServerName), info).CheckActivation(time.Now()); problem != nil {
-			return vhostChange{}, problem
-		}
-	}
-	conf, err := s.renderVhost(a, decision.ServerName, prev, certDir, php, e, paths)
-	if err != nil {
-		return vhostChange{}, err
-	}
-	auth := s.remove(s.cfg.HtpasswdDir, a.Domain)
-	if a.BasicAuth != nil {
-		line := a.BasicAuth.User + ":" + a.BasicAuth.Hash + "\n"
-		// nginx workers (web user) read the file at request time.
-		auth = s.put(s.cfg.HtpasswdDir, a.Domain, line, 0o640, s.cfg.WebGID)
-	}
-	vhost := s.put(s.cfg.NginxDir, a.Domain+".conf", conf, 0o644, -1)
-	steps := []txn.Step{s.prepareDocRoot(paths.Code, a.Root, e.UID), auth, vhost}
-	if app := s.siteURLStep(ctx, a, prev, e, paths); app != nil {
-		steps = append(steps, app)
-	}
-	return vhostChange{steps: steps, previousPHP: prev.PHP}, nil
-}
-
-func (s *Server) deleteVhost(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[rpc.DeleteVhostArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	change, err := s.deleteVhostSteps(a)
-	if err != nil {
-		return nil, err
-	}
-	return struct{}{}, (helperTxn{s: s}).transactServing(ctx, site.ServingChange{Nginx: change.steps})
-}
-
-func (s *Server) deleteVhostSteps(a rpc.DeleteVhostArgs) (vhostChange, error) {
-	if !rpc.ValidDomain(a.Domain) {
-		return vhostChange{}, errf(rpc.CodeInvalidArgs, "invalid domain")
-	}
-	prev, exists, err := s.existing(a.Domain)
-	if err != nil {
-		return vhostChange{}, err
-	}
-	if err := mayDelete(prev, exists, a.Adopt); err != nil {
-		return vhostChange{}, err
-	}
-	return vhostChange{steps: []txn.Step{
-		s.remove(s.cfg.NginxDir, a.Domain+".conf"),
-		s.remove(s.cfg.HtpasswdDir, a.Domain),
-	}, previousPHP: prev.PHP}, nil
-}
-
-func (s *Server) writePool(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[rpc.PoolArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	inv, err := s.loadPHPInventory()
-	if err != nil {
-		return nil, err
-	}
-	p, step, err := s.writePoolStep(ctx, inv, a)
-	if err != nil {
-		return nil, err
-	}
-	change := site.ServingChange{Pool: site.ServingPoolChange{Version: p.Ver, Edit: step}}
-	return struct{}{}, (helperTxn{s: s, php: inv}).transactServing(ctx, change)
-}
-
-func (s *Server) writePoolStep(ctx context.Context, inv phpInventory, a rpc.PoolArgs) (*state.PHP, txn.Step, error) {
-	if err := checkPool(a); err != nil {
-		return nil, nil, err
-	}
-	p := inv.info(a.PHP)
-	if p == nil {
-		return nil, nil, errf(rpc.CodeInvalidArgs, "php version not installed")
-	}
-	e, paths, err := s.registeredSite(a.Domain)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := s.isolationHost(inv).EnsureOPcache(ctx, p.Ver); err != nil {
-		if he, ok := busyError(err); ok {
-			return nil, nil, he
-		}
-		return nil, nil, errf(rpc.CodeExecFailed, err.Error())
-	}
-	conf, err := s.renderPool(a, p, e, paths)
-	if err != nil {
-		return nil, nil, err
-	}
-	return p, s.put(p.PoolDir, site.PoolName(a.Domain), conf, 0o644, -1), nil
-}
-
-func (s *Server) deletePool(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[rpc.DeletePoolArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	inv, err := s.loadPHPInventory()
-	if err != nil {
-		return nil, err
-	}
-	p := inv.info(a.PHP)
-	if !rpc.ValidDomain(a.Domain) || p == nil {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid domain or php version")
-	}
-	change := site.ServingChange{RetiredPool: site.ServingPoolChange{Version: p.Ver, Edit: s.remove(p.PoolDir, site.PoolName(a.Domain))}}
-	return struct{}{}, (helperTxn{s: s, php: inv}).transactServing(ctx, change)
 }
 
 func (s *Server) writeIni(ctx context.Context, raw json.RawMessage) (any, error) {

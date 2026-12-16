@@ -117,16 +117,20 @@ func (h *scriptedMonHelper) Call(_ context.Context, action string, args any, out
 		return err
 	}
 	switch action {
-	case rpc.ActionSvcControl:
-		st := h.svc[args.(rpc.SvcControlArgs).Unit]
-		if st == "" {
-			st = "active"
+	case rpc.ActionSvcList:
+		units := rpc.Services(h.phps, state.DB{})
+		svcs := make([]rpc.Service, 0, len(units)+1)
+		for _, u := range units {
+			st := h.svc[u.Unit]
+			if st == "" {
+				st = "active"
+			}
+			svcs = append(svcs, rpc.Service{UnitInfo: u, Status: st})
 		}
-		return decodeOut(rpc.SvcControlResult{State: st}, out)
+		svcs = append(svcs, rpc.Service{UnitInfo: rpc.UnitInfo{Unit: "ssh.service", Name: "OpenSSH", Kind: "ssh"}, Status: "failed", ReadOnly: true})
+		return decodeOut(svcs, out)
 	case rpc.ActionCertList:
 		return decodeOut(rpc.CertListResult{Certs: h.certs}, out)
-	case rpc.ActionPHPList:
-		return decodeOut(rpc.PHPListResult{Versions: h.phps}, out)
 	case rpc.ActionSecurityNFT:
 		return decodeOut(h.nft, out)
 	case rpc.ActionClamAV:
@@ -335,7 +339,7 @@ func TestMonitorHelperUnreachable(t *testing.T) {
 
 func TestMonitorHelperErrorIsNotUnreachable(t *testing.T) {
 	e := newMonTestEnv(t, true)
-	e.h.fail = map[string]error{rpc.ActionSvcControl: &rpc.Error{Code: "exec_failed", Message: "secret path /etc/x"}}
+	e.h.fail = map[string]error{rpc.ActionSvcList: &rpc.Error{Code: "exec_failed", Message: "secret path /etc/x"}}
 	e.pass(t)
 	e.pass(t)
 	if s, _ := e.state(t, "helper"); s != "ok" {

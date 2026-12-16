@@ -92,9 +92,7 @@ type result struct {
 // HelperClient queries certificate and service state from the privileged helper.
 type HelperClient interface {
 	CertList(ctx context.Context) (rpc.CertListResult, error)
-	PHPList(ctx context.Context) (rpc.PHPListResult, error)
-	PHPListScoped(ctx context.Context, args rpc.PHPListArgs) (rpc.PHPListResult, error)
-	SvcControl(ctx context.Context, args rpc.SvcControlArgs) (rpc.SvcControlResult, error)
+	SvcList(ctx context.Context) ([]rpc.Service, error)
 	SecurityNFT(ctx context.Context) (hostsecurity.NFTStatus, error)
 	ClamAV(ctx context.Context) (hostsecurity.ClamAVStatus, error)
 }
@@ -236,32 +234,43 @@ func (m *Monitor) RunOnce(ctx context.Context) {
 	m.apply(ctx, s, results, scopes)
 }
 
-// managedServices resolves the managed service catalogue from live helper PHP
-// inventory, falling back to env.json when the helper is unreachable or errors.
-func (m *Monitor) managedServices(ctx context.Context, unreachable bool) ([]rpc.UnitInfo, bool) {
+// serviceResults queries managed service states via SvcList, falling back to
+// env.json with unknown status when the helper is unreachable or errors.
+func (m *Monitor) serviceResults(ctx context.Context, unreachable bool) ([]result, bool) {
 	if !unreachable && m.h != nil {
-		pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		res, err := m.h.PHPListScoped(pctx, rpc.PHPListArgs{InventoryOnly: true})
+		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		svcs, err := m.h.SvcList(sctx)
 		cancel()
-		var he *rpc.Error
-		// An older helper can still answer the full query during a rolling update.
-		if errors.As(err, &he) && he.Code == rpc.CodeInvalidArgs {
-			pctx, cancel = context.WithTimeout(ctx, 15*time.Second)
-			res, err = m.h.PHPList(pctx)
-			cancel()
-		}
 		switch {
 		case err != nil && isTransport(err):
 			unreachable = true
-		case err == nil && (res.Versions != nil || res.Available != nil):
-			var db state.DB
-			if m.env != nil {
-				db = m.env.DB
+		case err == nil:
+			var out []result
+			for _, v := range svcs {
+				if v.ReadOnly {
+					continue
+				}
+				r := result{key: kindService + ":" + v.Unit, kind: kindService, name: v.Name}
+				switch v.Status {
+				case "active":
+					r.ok = true
+				case "failed":
+					r.err = "failed"
+				case "inactive":
+					r.err = "inactive"
+				default:
+					r.unknown = true
+				}
+				out = append(out, r)
 			}
-			return rpc.Services(res.Versions, db), unreachable
+			return out, unreachable
 		}
 	}
-	return rpc.ServicesFromEnv(m.env), unreachable
+	var out []result
+	for _, v := range rpc.ServicesFromEnv(m.env) {
+		out = append(out, result{key: kindService + ":" + v.Unit, kind: kindService, name: v.Name, unknown: true})
+	}
+	return out, unreachable
 }
 
 // collect runs the checks. scopes lists the kinds whose result set is complete,
@@ -295,34 +304,8 @@ func (m *Monitor) collect(ctx context.Context, s Settings) ([]result, []string) 
 		unreachable = true
 	}
 
-	services, unreachable := m.managedServices(ctx, unreachable)
-	for _, v := range services {
-		r := result{key: kindService + ":" + v.Unit, kind: kindService, name: v.Name}
-		if unreachable {
-			r.unknown = true
-			out = append(out, r)
-			continue
-		}
-		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		res, err := m.h.SvcControl(sctx, rpc.SvcControlArgs{Unit: v.Unit, Op: "status"})
-		cancel()
-		switch {
-		case err != nil && isTransport(err):
-			unreachable, r.unknown = true, true
-		case err != nil:
-			r.unknown = true
-		default:
-			switch rpc.NormalizeServiceState(res.State) {
-			case "active":
-				r.ok = true
-			case "failed":
-				r.err = "failed"
-			default:
-				r.err = "inactive"
-			}
-		}
-		out = append(out, r)
-	}
+	svcResults, unreachable := m.serviceResults(ctx, unreachable)
+	out = append(out, svcResults...)
 	if !unreachable {
 		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		nft, err := m.h.SecurityNFT(sctx)

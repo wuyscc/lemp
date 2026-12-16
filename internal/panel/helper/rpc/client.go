@@ -82,6 +82,10 @@ func callResult[T any](ctx context.Context, c *Client, action string, args any) 
 	return out, err
 }
 
+func (c *Client) SvcList(ctx context.Context) ([]Service, error) {
+	return callResult[[]Service](ctx, c, ActionSvcList, struct{}{})
+}
+
 func (c *Client) SvcControl(ctx context.Context, args SvcControlArgs) (SvcControlResult, error) {
 	return callResult[SvcControlResult](ctx, c, ActionSvcControl, args)
 }
@@ -162,18 +166,6 @@ func (c *Client) WriteVhost(ctx context.Context, args VhostArgs) error {
 	return c.Call(ctx, ActionNginxWriteVhost, args, nil)
 }
 
-func (c *Client) DeleteVhost(ctx context.Context, args DeleteVhostArgs) error {
-	return c.Call(ctx, ActionNginxDeleteVhost, args, nil)
-}
-
-func (c *Client) WritePool(ctx context.Context, args PoolArgs) error {
-	return c.Call(ctx, ActionPHPWritePool, args, nil)
-}
-
-func (c *Client) DeletePool(ctx context.Context, args DeletePoolArgs) error {
-	return c.Call(ctx, ActionPHPDeletePool, args, nil)
-}
-
 func (c *Client) ApplySiteServing(ctx context.Context, args SiteServingArgs) error {
 	return c.Call(ctx, ActionSiteServing, args, nil)
 }
@@ -199,7 +191,13 @@ func (c *Client) PHPList(ctx context.Context) (PHPListResult, error) {
 }
 
 func (c *Client) PHPListScoped(ctx context.Context, args PHPListArgs) (PHPListResult, error) {
-	return callResult[PHPListResult](ctx, c, ActionPHPList, args)
+	res, err := callResult[PHPListResult](ctx, c, ActionPHPList, args)
+	var he *Error
+	// An older helper can still answer the full query during a rolling update.
+	if args != (PHPListArgs{}) && errors.As(err, &he) && he.Code == CodeInvalidArgs {
+		return callResult[PHPListResult](ctx, c, ActionPHPList, PHPListArgs{})
+	}
+	return res, err
 }
 
 func (c *Client) PHPLegacy(ctx context.Context) (PHPLegacyResult, error) {

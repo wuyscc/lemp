@@ -169,8 +169,10 @@ func TestSiteCreateRefusesExistingFilesAndSucceedsAfterEmptying(t *testing.T) {
 
 func TestWritePoolAndVhostRequireRegisteredSite(t *testing.T) {
 	f := newIsoFixture(t, true)
-	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{
-		Domain: "missing.example.com", PHP: "8.3", PM: "ondemand", MaxChildren: 5,
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{
+		Domain: "missing.example.com",
+		Vhost:  &rpc.VhostArgs{Domain: "missing.example.com", PHP: "8.3"},
+		Pool:   &rpc.PoolArgs{Domain: "missing.example.com", PHP: "8.3", PM: "ondemand", MaxChildren: 5},
 	}), rpc.CodeNotFound)
 	wantCode(t, do(f.s, rpc.ActionNginxWriteVhost, rpc.VhostArgs{
 		Domain: "missing.example.com", PHP: "8.3",
@@ -186,12 +188,16 @@ func TestWritePoolIsolatedConfigAndIniOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantCode(t, do(f.s, rpc.ActionPHPWritePool, rpc.PoolArgs{
-		Domain:      "a.example.com",
-		PHP:         "8.3",
-		PM:          "dynamic",
-		MaxChildren: 12,
-		Ini:         map[string]int{"memory_limit": 256},
+	wantCode(t, do(f.s, rpc.ActionSiteServing, rpc.SiteServingArgs{
+		Domain: "a.example.com",
+		Vhost:  &rpc.VhostArgs{Domain: "a.example.com", PHP: "8.3", Root: "public"},
+		Pool: &rpc.PoolArgs{
+			Domain:      "a.example.com",
+			PHP:         "8.3",
+			PM:          "dynamic",
+			MaxChildren: 12,
+			Ini:         map[string]int{"memory_limit": 256},
+		},
 	}), "")
 
 	poolPath := site.IsolatedPoolFile(f.poolDir, "a.example.com")

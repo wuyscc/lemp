@@ -101,16 +101,14 @@ const DBRestartTimeout = 150 * time.Second
 // declare returns the helper's actions, keyed by wire name.
 func (s *Server) declare() map[string]actionDecl {
 	return map[string]actionDecl{
-		rpc.ActionSvcObserve:      {run: s.svcObserve, site: readOnly, mutex: networkOnly},
 		rpc.ActionSvcList:         {run: s.svcList, site: readOnly, mutex: networkOnly},
 		rpc.ActionSvcControl:      {run: s.svcControl, site: "takes the config lock for reload/restart of a config unit"},
 		rpc.ActionSvcTest:         {run: s.svcTest, site: "takes the config lock"},
 		rpc.ActionNginxTestReload: {run: s.nginxTestReload, site: "takes the config lock"},
 		rpc.ActionFSWriteAtomic:   {run: s.writeAtomic, site: hostWide},
 
-		rpc.ActionNginxWriteVhost:  {run: s.writeVhost, site: takesSiteLock},
-		rpc.ActionNginxDeleteVhost: {run: s.deleteVhost, site: takesSiteLock},
-		rpc.ActionNginxFileList:    {run: s.nginxFileList, site: readOnly},
+		rpc.ActionNginxWriteVhost: {run: s.writeVhost, site: takesSiteLock},
+		rpc.ActionNginxFileList:   {run: s.nginxFileList, site: readOnly},
 		rpc.ActionNginxFileRead:    {run: s.nginxFileRead, site: readOnly},
 		rpc.ActionNginxFileTest:    {run: s.nginxFileTest, site: "tests a candidate file without saving it"},
 		rpc.ActionNginxFileSave:    {run: s.nginxFileSave, site: "edits one nginx file in a transaction; no site lock (ADR 0001 follow-up d)"},
@@ -136,8 +134,6 @@ func (s *Server) declare() map[string]actionDecl {
 		rpc.ActionSiteRemove:         {run: s.siteRemove, site: takesSiteLock},
 		rpc.ActionSiteServing:        {run: s.applySiteServing, site: takesSiteLock},
 		rpc.ActionSiteScan:           {run: s.siteScan, site: readOnly},
-		rpc.ActionPHPWritePool:       {run: s.writePool, site: takesSiteLock},
-		rpc.ActionPHPDeletePool:      {run: s.deletePool, site: takesSiteLock},
 		rpc.ActionPHPWriteIni:        {run: s.writeIni, site: hostWide},
 		rpc.ActionPHPExtList:         {run: s.phpExtList, site: readOnly},
 		rpc.ActionPHPPackages:        {run: s.phpPackages, site: readOnly, mutex: networkOnly},

@@ -7,60 +7,32 @@ import (
 	"strconv"
 	"time"
 
-	"meow/internal/core/stack/nginx"
-	"meow/internal/core/stack/site"
 	"meow/internal/panel/helper/rpc"
 )
 
-func (s *Server) checkSiteListeners(ctx context.Context, a rpc.VhostArgs) error {
-	http, https := site.Ports(a.HTTPPort, a.HTTPSPort)
-	if http == site.DefaultHTTPPort && (!a.SSL || https == site.DefaultHTTPSPort) {
-		return nil
-	}
-	res, err := s.run(ctx, rpc.CodeNginxTestFailed, "nginx", "-T")
-	s.fixNginxLabels(ctx)
-	if err != nil {
-		return err
-	}
-	listeners := site.Listeners(string(res))
-	if http != site.DefaultHTTPPort {
-		if err := s.checkSitePort(listeners, "http_port", http, false); err != nil {
-			return err
-		}
-	}
-	if a.SSL && https != site.DefaultHTTPSPort {
-		return s.checkSitePort(listeners, "https_port", https, true)
-	}
-	return nil
+// portProbe abstracts host TCP bind and listener readiness checks for custom
+// site ports so tests can inject fake probes or use a no-op probe under Root.
+type portProbe interface {
+	checkBind(network, address string) error
+	waitOpen(ctx context.Context, field string, port int) error
 }
 
-func (s *Server) checkSitePort(listeners []site.Listener, field string, port int, tls bool) error {
-	inNginx := false
-	for _, listener := range listeners {
-		if listener.Port != port {
-			continue
-		}
-		if listener.TLS != tls {
-			return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: field, Message: fmt.Sprintf("port %d already uses the other protocol in Nginx", port)}
-		}
-		inNginx = true
+func defaultPortProbe(root string) portProbe {
+	if root != "" {
+		return noopPortProbe{}
 	}
-	if inNginx || s.cfg.Root != "" {
-		return nil
-	}
-	p := strconv.Itoa(port)
-	if err := checkTCPBind("tcp4", net.JoinHostPort("0.0.0.0", p)); err != nil {
-		return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: field, Message: fmt.Sprintf("Nginx cannot bind TCP port %d. Check for another service using it", port)}
-	}
-	if nginx.HasIPv6() {
-		if err := checkTCPBind("tcp6", net.JoinHostPort("::", p)); err != nil {
-			return &rpc.Error{Code: rpc.CodeInvalidArgs, Field: field, Message: fmt.Sprintf("Nginx cannot bind IPv6 TCP port %d. Check for another service using it", port)}
-		}
-	}
-	return nil
+	return netPortProbe{}
 }
 
-func checkTCPBind(network, address string) error {
+type noopPortProbe struct{}
+
+func (noopPortProbe) checkBind(string, string) error { return nil }
+
+func (noopPortProbe) waitOpen(context.Context, string, int) error { return nil }
+
+type netPortProbe struct{}
+
+func (netPortProbe) checkBind(network, address string) error {
 	l, err := net.Listen(network, address)
 	if err != nil {
 		return err
@@ -68,27 +40,7 @@ func checkTCPBind(network, address string) error {
 	return l.Close()
 }
 
-// systemctl reload reports that nginx accepted the signal. Check that the
-// master actually opened the custom sockets before committing the change.
-func (s *Server) verifySitePorts(a rpc.VhostArgs) func(context.Context) error {
-	http, https := site.Ports(a.HTTPPort, a.HTTPSPort)
-	if s.cfg.Root != "" || http == site.DefaultHTTPPort && (!a.SSL || https == site.DefaultHTTPSPort) {
-		return nil
-	}
-	return func(ctx context.Context) error {
-		if http != site.DefaultHTTPPort {
-			if err := waitForSitePort(ctx, "http_port", http); err != nil {
-				return err
-			}
-		}
-		if a.SSL && https != site.DefaultHTTPSPort {
-			return waitForSitePort(ctx, "https_port", https)
-		}
-		return nil
-	}
-}
-
-func waitForSitePort(ctx context.Context, field string, port int) error {
+func (netPortProbe) waitOpen(ctx context.Context, field string, port int) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	dialer := net.Dialer{Timeout: 250 * time.Millisecond}

@@ -44,11 +44,11 @@ func TestAddSiteWithCustomRootCanRetryAfterFailedNginxCheck(t *testing.T) {
 	}
 }
 
-func TestSiteCreationRecoversAccountBeforeRecordOrServing(t *testing.T) {
+func TestSiteCreationRecoversAfterLosingTheHostReply(t *testing.T) {
 	se := newSiteEnv(t)
 	const domain = "recover.example.com"
 	se.h.after = func(action string) error {
-		if action == rpc.ActionSiteCreate {
+		if action == rpc.ActionSitePrepareCreation {
 			return errors.New("test lost prepare reply")
 		}
 		return nil
@@ -67,18 +67,25 @@ func TestSiteCreationRecoversAccountBeforeRecordOrServing(t *testing.T) {
 	if err != nil || !found || before.State != isolation.StateActive || before.User != "recover_site" {
 		t.Fatalf("prepared registry entry: %+v, %t, %v", before, found, err)
 	}
-	if _, err := os.Stat(filepath.Join(se.nginx, domain+".conf")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("vhost before retry: %v", err)
+	if _, err := os.Stat(filepath.Join(se.nginx, domain+".conf")); err != nil {
+		t.Fatalf("server did not finish host preparation before losing the reply: %v", err)
 	}
 
-	se.h.fail[rpc.ActionSiteServing] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "test rejected serving"}
-	if code, out := se.req(t, "POST", "/api/v1/sites", site(domain)); code != 422 {
+	se.acme.Inner = func(name string, args []string) ([]byte, error) {
+		if name == "nginx" && slices.Contains(args, "-t") {
+			return nil, errors.New("test rejected serving")
+		}
+		return nil, nil
+	}
+	retry := site(domain)
+	retry["root"] = "retry-root"
+	if code, out := se.req(t, "POST", "/api/v1/sites", retry); code != 422 {
 		t.Fatalf("resume with rejected serving: %d %v", code, out)
 	}
 	if slices.Contains(se.h.calls, rpc.ActionSiteRemove) {
 		t.Fatalf("attempted cleanup of recovered account: %v", se.h.calls)
 	}
-	delete(se.h.fail, rpc.ActionSiteServing)
+	se.acme.Inner = nil
 
 	// Retry with only the persisted creation key and the host registry entry.
 	if code, out := se.req(t, "POST", "/api/v1/sites", site(domain)); code != 201 {

@@ -107,6 +107,23 @@ func TestAddIsolatedReloadsFail2ban(t *testing.T) {
 	}
 }
 
+func TestFailedApplicationDropsDatabaseForItsCreation(t *testing.T) {
+	te := newTestEnv(t, false)
+	enableIsolation(t, te)
+	database := &fakeDB{}
+	te.mgr.Env.DB.Engine = "mariadb"
+	te.mgr.DB = database
+	const key = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	hookErr := errors.New("application setup failed")
+	_, err := te.mgr.Add(t.Context(), AddOptions{
+		Domain: isoDomain, Type: "wordpress", DB: true, PanelCreationKey: key,
+		AppHook: func(context.Context, Site) error { return hookErr },
+	})
+	if !errors.Is(err, hookErr) || !slices.Equal(database.dropped, []string{isoDomain + "/" + key}) {
+		t.Fatalf("database cleanup = %v, error = %v", database.dropped, err)
+	}
+}
+
 // A logrotate file naming a deleted user is an error on every run.
 func TestAddIsolatedFailureLeavesNoLogrotate(t *testing.T) {
 	te := newTestEnv(t, false)

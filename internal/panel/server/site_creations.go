@@ -70,50 +70,26 @@ func (r siteCreations) createDirect(u *auth.User, st *Site, in siteReq) (*Site, 
 	})
 }
 
-// prepareDirect compensates for later failures only when this call prepared
-// a fresh account. A lost prepare reply or a recovered account keeps the
-// keyed attempt available to the next request.
+// prepareDirect leaves the reservation available after a lost helper reply.
 func (r siteCreations) prepareDirect(ctx context.Context, st *Site, key string, in siteReq) error {
-	h := r.sites.h
-	var reused bool
-	plan := newStepPlan(ctx, helperErr)
-	plan.call("create site account "+st.Domain, func(ctx context.Context) error {
-		info, err := h.CreateSite(ctx, rpc.SiteCreateArgs{Domain: st.Domain, User: st.User, CreationKey: key})
-		if err != nil {
-			return err
-		}
-		st.User, st.Dir, st.hostID = info.User, info.Dir, info.HostID
-		reused = info.Reused
-		return nil
-	}, func(ctx context.Context) error {
-		if reused {
-			return nil
-		}
-		_, err := h.RemoveSite(ctx, rpc.SiteRemoveArgs{Domain: st.Domain, CreationKey: key})
-		return err
-	})
+	args := rpc.SitePrepareCreationArgs{SiteCreateArgs: rpc.SiteCreateArgs{Domain: st.Domain, User: st.User, CreationKey: key}}
 	if in.DB {
-		plan.call("create site database", func(ctx context.Context) error {
-			result, err := h.CreateSiteDatabase(ctx, rpc.SiteDatabaseArgs{Domain: st.Domain, CreationKey: key, DBName: in.DBName, DBUser: in.DBUser})
-			if err != nil {
-				return err
-			}
-			st.Database = &result
-			return nil
-		}, nil)
+		args.Database = &rpc.SiteCreationDatabase{Name: in.DBName, User: in.DBUser}
 	}
-	plan.call("apply serving configuration for "+st.Domain, func(ctx context.Context) error {
-		if args, ok := servingTransition(nil, st); ok {
-			return h.ApplySiteServing(ctx, args)
+	if serving, ok := servingTransition(nil, st); ok {
+		args.Serving = &serving
+	}
+	prepared, err := r.sites.h.PrepareSiteCreation(ctx, args)
+	if err != nil {
+		failure := helperErr(err)
+		if he, ok := errors.AsType[*rpc.Error](err); ok && he.CleanupIncomplete {
+			return unfinishedNote(failure, " Site creation cleanup did not finish. Check the host before retrying.")
 		}
-		if reused {
-			// A prior attempt may have applied serving before losing its panel
-			// record. The helper discovers and removes the existing artifacts.
-			return h.ApplySiteServing(ctx, rpc.SiteServingArgs{Domain: st.Domain})
-		}
-		return nil
-	}, nil)
-	return plan.run()
+		return failure
+	}
+	st.User, st.Dir, st.hostID = prepared.User, prepared.Dir, prepared.HostID
+	st.Database = prepared.Database
+	return nil
 }
 
 func (r siteCreations) reserve(ctx context.Context, attempt siteCreation) (siteCreation, error) {

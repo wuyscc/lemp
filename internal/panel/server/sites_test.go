@@ -245,7 +245,7 @@ func TestSiteCreateShowUpdateDelete(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("create %d %v", code, out)
 	}
-	if want := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionSiteServing}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionSitePrepareCreation}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
 	}
 	d := out["data"].(map[string]any)
@@ -394,15 +394,22 @@ func TestSiteValidation(t *testing.T) {
 
 func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 	se := newSiteEnv(t)
-	se.h.fail[rpc.ActionSiteServing] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "nginx: [emerg] secret /etc/path detail"}
+	se.acme.Inner = func(name string, args []string) ([]byte, error) {
+		if name == "nginx" && slices.Contains(args, "-t") {
+			return []byte("nginx: [emerg] secret /etc/path detail"), errors.New("test configuration failure")
+		}
+		return nil, nil
+	}
 	code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
 	c, msg, _ := errOf(out)
 	if code != 422 || c != "nginx_test_failed" || strings.Contains(msg, "emerg") || strings.Contains(msg, "/etc") {
 		t.Fatalf("%d %v", code, out)
 	}
-	// The failed serving change is followed by account cleanup.
-	if want := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionSiteServing, rpc.ActionSiteRemove}; !reflect.DeepEqual(se.h.calls, want) {
+	if want := []string{rpc.ActionPHPList, rpc.ActionSitePrepareCreation}; !reflect.DeepEqual(se.h.calls, want) {
 		t.Fatalf("calls %v", se.h.calls)
+	}
+	if _, exists, err := isolation.RegistryAt(filepath.Dir(se.dbPath)).Get("example.com"); err != nil || exists {
+		t.Fatalf("site still registered after failed serving: %t (%v)", exists, err)
 	}
 	if _, err := os.Stat(filepath.Join(se.pool83, "meow-example.com.conf")); err == nil {
 		t.Fatal("pool left after failed create")
@@ -417,7 +424,7 @@ func TestSiteHelperFailureRollsBackAndHidesDetail(t *testing.T) {
 		&rpc.Error{Code: rpc.CodeIO, Message: "/etc/x: denied"}:  {502, "helper_failed"},
 		errors.New("dial unix /run/lemp/rpc.sock: no such file"): {502, "helper_unavailable"},
 	} {
-		se.h.fail = map[string]error{rpc.ActionSiteServing: err}
+		se.h.fail = map[string]error{rpc.ActionSitePrepareCreation: err}
 		code, out := se.req(t, "POST", "/api/v1/sites", site("example.com"))
 		c, msg, _ := errOf(out)
 		if code != want[0] || c != want[1] || strings.Contains(msg, "/") {
@@ -731,6 +738,13 @@ func TestPHPRemovedAtRuntime(t *testing.T) {
 	}
 
 	// Services catalogue must not include removed php8.2-fpm.
+	liveState := state.Store{Root: filepath.Dir(se.www)}
+	if err := liveState.WriteEnv(state.EnvInput{
+		Family: "debian", OSID: "ubuntu", OSVersion: "24.04",
+		NginxDir: "/etc/nginx", WebUser: "www-data", PHP: se.env.PHP[:1],
+	}); err != nil {
+		t.Fatal(err)
+	}
 	code, out = se.req(t, "GET", "/api/v1/services", nil)
 	if code != 200 {
 		t.Fatalf("services: %d %v", code, out)
@@ -751,16 +765,17 @@ func TestPHPRemovedAtRuntime(t *testing.T) {
 	}
 }
 
-func TestSiteCreateOrderAndRollbackCallsSiteRemove(t *testing.T) {
+func TestSiteCreateSendsOneKeyedPreparation(t *testing.T) {
 	se := newSiteEnv(t)
 	se.h.srv = nil
+	var request rpc.SitePrepareCreationArgs
 	se.h.on = func(action string, args any) (any, bool) {
 		switch action {
 		case rpc.ActionPHPList:
 			return rpc.PHPListResult{Versions: []rpc.PHPVersionInfo{{Version: "8.3"}}}, true
-		case rpc.ActionSiteCreate:
-			a := args.(rpc.SiteCreateArgs)
-			return rpc.SiteInfo{Domain: a.Domain, User: "s_shop_test", Dir: "/meow/" + a.Domain}, true
+		case rpc.ActionSitePrepareCreation:
+			request = args.(rpc.SitePrepareCreationArgs)
+			return rpc.SitePrepareCreationResult{SiteInfo: rpc.SiteInfo{Domain: request.Domain, User: "s_shop_test", Dir: "/meow/" + request.Domain}}, true
 		}
 		return nil, false
 	}
@@ -769,24 +784,16 @@ func TestSiteCreateOrderAndRollbackCallsSiteRemove(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("create %d %v", code, body)
 	}
-	wantPrefix := []string{rpc.ActionPHPList, rpc.ActionSiteCreate, rpc.ActionSiteServing}
-	if len(se.h.calls) < len(wantPrefix) || !reflect.DeepEqual(se.h.calls[:len(wantPrefix)], wantPrefix) {
-		t.Fatalf("calls = %v, want prefix %v", se.h.calls, wantPrefix)
+	if want := []string{rpc.ActionPHPList, rpc.ActionSitePrepareCreation}; !reflect.DeepEqual(se.h.calls, want) {
+		t.Fatalf("calls = %v, want %v", se.h.calls, want)
+	}
+	if request.Serving == nil || request.Serving.Vhost.Domain != "shop.test" ||
+		request.Serving.Pool.PHP != "8.3" || !isolation.ValidCreationKey(request.CreationKey) {
+		t.Fatalf("invalid host preparation: %+v", request)
 	}
 	data := body["data"].(map[string]any)
 	if data["user"] != "s_shop_test" || data["dir"] != "/meow/shop.test" {
 		t.Fatalf("site data = %v", data)
-	}
-
-	// A failing vhost write calls site.remove.
-	se.h.calls = nil
-	se.h.fail[rpc.ActionSiteServing] = &rpc.Error{Code: rpc.CodeNginxTestFailed, Message: "bad"}
-	code, _ = se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "fail.test", "php_version": "8.3"})
-	if code != 422 {
-		t.Fatalf("expected 422, got %d", code)
-	}
-	if !slices.Contains(se.h.calls, rpc.ActionSiteRemove) {
-		t.Fatalf("expected site.remove on vhost failure, calls = %v", se.h.calls)
 	}
 }
 
@@ -797,9 +804,9 @@ func TestSiteDeleteCallsSiteRemoveForDisabledAndImported(t *testing.T) {
 		switch action {
 		case rpc.ActionPHPList:
 			return rpc.PHPListResult{Versions: []rpc.PHPVersionInfo{{Version: "8.3"}}}, true
-		case rpc.ActionSiteCreate:
-			a := args.(rpc.SiteCreateArgs)
-			return rpc.SiteInfo{Domain: a.Domain, User: "s_dis_test", Dir: "/meow/" + a.Domain}, true
+		case rpc.ActionSitePrepareCreation:
+			a := args.(rpc.SitePrepareCreationArgs)
+			return rpc.SitePrepareCreationResult{SiteInfo: rpc.SiteInfo{Domain: a.Domain, User: "s_dis_test", Dir: "/meow/" + a.Domain}}, true
 		}
 		return nil, false
 	}
@@ -845,7 +852,7 @@ func TestSiteCreateHelperFieldErrors(t *testing.T) {
 		return nil, false
 	}
 
-	se.h.fail[rpc.ActionSiteCreate] = &rpc.Error{Code: rpc.CodeSiteFilesExist, Field: "domain", Message: "not empty"}
+	se.h.fail[rpc.ActionSitePrepareCreation] = &rpc.Error{Code: rpc.CodeSiteFilesExist, Field: "domain", Message: "not empty"}
 	code, body := se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "files.test"})
 	if code != 422 {
 		t.Fatalf("expected 422, got %d %v", code, body)
@@ -855,7 +862,7 @@ func TestSiteCreateHelperFieldErrors(t *testing.T) {
 		t.Fatalf("expected domain field error, got %v", fields)
 	}
 
-	se.h.fail[rpc.ActionSiteCreate] = &rpc.Error{Code: rpc.CodeUserTaken, Field: "user", Message: "taken"}
+	se.h.fail[rpc.ActionSitePrepareCreation] = &rpc.Error{Code: rpc.CodeUserTaken, Field: "user", Message: "taken"}
 	code, body = se.req(t, "POST", "/api/v1/sites", map[string]any{"domain": "taken.test", "user": "shop"})
 	if code != 422 {
 		t.Fatalf("expected 422, got %d %v", code, body)
@@ -995,14 +1002,17 @@ func TestSiteRetirementRejectsRecreatedSite(t *testing.T) {
 
 func TestSiteCreateWithDatabase(t *testing.T) {
 	se := newSiteEnv(t)
-	var request rpc.SiteDatabaseArgs
+	var request rpc.SitePrepareCreationArgs
 	se.h.on = func(action string, args any) (any, bool) {
 		switch action {
 		case rpc.ActionSiteLinkedDatabase:
-			return &rpc.SiteDatabaseRef{Name: request.DBName, User: request.DBUser}, true
-		case rpc.ActionSiteDatabase:
-			request = args.(rpc.SiteDatabaseArgs)
-			return db.Provisioned{Name: request.DBName, User: request.DBUser, Pass: "my-fake-password"}, true
+			return &rpc.SiteDatabaseRef{Name: request.Database.Name, User: request.Database.User}, true
+		case rpc.ActionSitePrepareCreation:
+			request = args.(rpc.SitePrepareCreationArgs)
+			return rpc.SitePrepareCreationResult{
+				SiteInfo: rpc.SiteInfo{Domain: request.Domain, User: "s_test", Dir: "/meow/" + request.Domain},
+				Database: &db.Provisioned{Name: request.Database.Name, User: request.Database.User, Pass: "my-fake-password"},
+			}, true
 		}
 		return nil, false
 	}

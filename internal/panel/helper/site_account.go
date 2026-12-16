@@ -123,35 +123,39 @@ func (s *Server) siteCreate(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	return s.prepareSiteAccount(ctx, a)
+}
+
+func (s *Server) prepareSiteAccount(ctx context.Context, a rpc.SiteCreateArgs) (rpc.SiteInfo, error) {
 	if !rpc.ValidDomain(a.Domain) {
-		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "domain", Message: "invalid domain"}
+		return rpc.SiteInfo{}, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "domain", Message: "invalid domain"}
 	}
 	if a.User != "" && !isolation.ValidUser(a.User) {
-		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "user", Message: "invalid system user name"}
+		return rpc.SiteInfo{}, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: "user", Message: "invalid system user name"}
 	}
 	if a.CreationKey != "" && !isolation.ValidCreationKey(a.CreationKey) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid site creation key")
+		return rpc.SiteInfo{}, errf(rpc.CodeInvalidArgs, "invalid site creation key")
 	}
 	inv, err := s.loadPHPInventory()
 	if err != nil {
-		return nil, err
+		return rpc.SiteInfo{}, err
 	}
 	if !s.isolationHost(inv).Enabled() {
-		return nil, errf(rpc.CodeIsolationOff, "run 'sudo meow install' first")
+		return rpc.SiteInfo{}, errf(rpc.CodeIsolationOff, "run 'sudo meow install' first")
 	}
 	e, paths, reused, err := s.siteManager(inv).PrepareForCreation(ctx, a.Domain, a.User, a.CreationKey)
 	if err != nil {
 		if he, ok := busyError(err); ok {
-			return nil, he
+			return rpc.SiteInfo{}, he
 		}
 		msg := err.Error()
 		switch {
 		case errors.Is(err, isolation.ErrSiteFilesExist):
-			return nil, &rpc.Error{Code: rpc.CodeSiteFilesExist, Field: "domain", Message: msg}
+			return rpc.SiteInfo{}, &rpc.Error{Code: rpc.CodeSiteFilesExist, Field: "domain", Message: msg}
 		case errors.Is(err, isolation.ErrUserTaken), errors.Is(err, isolation.ErrUserMismatch):
-			return nil, &rpc.Error{Code: rpc.CodeUserTaken, Field: "user", Message: msg}
+			return rpc.SiteInfo{}, &rpc.Error{Code: rpc.CodeUserTaken, Field: "user", Message: msg}
 		default:
-			return nil, errf(rpc.CodeExecFailed, msg)
+			return rpc.SiteInfo{}, errf(rpc.CodeExecFailed, msg)
 		}
 	}
 	return rpc.SiteInfo{HostID: e.ID, Domain: e.Domain, User: e.User, Dir: paths.Base, Reused: reused}, nil
@@ -162,18 +166,22 @@ func (s *Server) siteDatabase(ctx context.Context, raw json.RawMessage) (any, er
 	if err != nil {
 		return nil, err
 	}
+	return s.provisionSiteDatabase(ctx, args)
+}
+
+func (s *Server) provisionSiteDatabase(ctx context.Context, args rpc.SiteDatabaseArgs) (db.Provisioned, error) {
 	if !rpc.ValidDomain(args.Domain) || !isolation.ValidCreationKey(args.CreationKey) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid site creation identity")
+		return db.Provisioned{}, errf(rpc.CodeInvalidArgs, "invalid site creation identity")
 	}
 	entry, _, err := s.registeredSite(args.Domain)
 	if err != nil {
-		return nil, err
+		return db.Provisioned{}, err
 	}
 	if isolation.CheckCreation(entry, args.CreationKey) != nil {
-		return nil, errf(rpc.CodeInvalidArgs, "site creation identity does not match")
+		return db.Provisioned{}, errf(rpc.CodeInvalidArgs, "site creation identity does not match")
 	}
 	if err := s.needDB(); err != nil {
-		return nil, err
+		return db.Provisioned{}, err
 	}
 	server := s.dbServer()
 	server.Creds = s.cfg.CredsStore
@@ -183,7 +191,7 @@ func (s *Server) siteDatabase(ctx context.Context, raw json.RawMessage) (any, er
 		// than letting Provision wait its CLI default past the deadline.
 		lockCtx, unlock, he := s.lock(ctx, siteDBLock, server.Creds.Path)
 		if he != nil {
-			return nil, he
+			return db.Provisioned{}, he
 		}
 		defer unlock()
 		ctx = lockCtx
@@ -191,10 +199,10 @@ func (s *Server) siteDatabase(ctx context.Context, raw json.RawMessage) (any, er
 	result, err := server.Provision(ctx, args.Domain, db.SiteOptions{Name: args.DBName, User: args.DBUser, Creation: args.CreationKey})
 	var fieldErr *db.SiteFieldFailure
 	if errors.As(err, &fieldErr) && errors.Is(err, db.ErrExists) {
-		return nil, &rpc.Error{Code: rpc.CodeDBExists, Field: fieldErr.Field, Message: "name is already in use on the database server"}
+		return db.Provisioned{}, &rpc.Error{Code: rpc.CodeDBExists, Field: fieldErr.Field, Message: "name is already in use on the database server"}
 	}
 	if errors.As(err, &fieldErr) && db.KindOf(err) == db.KindInvalid {
-		return nil, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: fieldErr.Field, Message: fieldErr.Err.Error()}
+		return db.Provisioned{}, &rpc.Error{Code: rpc.CodeInvalidArgs, Field: fieldErr.Field, Message: fieldErr.Err.Error()}
 	}
 	return result, dbErr(ctx, err)
 }
@@ -222,8 +230,12 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	return s.retireSite(ctx, a)
+}
+
+func (s *Server) retireSite(ctx context.Context, a rpc.SiteRemoveArgs) (rpc.SiteRemoveResult, error) {
 	if !rpc.ValidDomain(a.Domain) {
-		return nil, errf(rpc.CodeInvalidArgs, "invalid domain")
+		return rpc.SiteRemoveResult{}, errf(rpc.CodeInvalidArgs, "invalid domain")
 	}
 	opts := site.Retirement{
 		HostID: a.HostID, User: a.User, CreationKey: a.CreationKey,
@@ -232,7 +244,7 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 	}
 	inventory, err := s.loadPHPInventory()
 	if err != nil {
-		return nil, err
+		return rpc.SiteRemoveResult{}, err
 	}
 	manager := s.siteManager(inventory)
 	if a.DeleteDatabase && s.needDB() == nil && s.cfg.CredsStore != nil {
@@ -252,13 +264,13 @@ func (s *Server) siteRemove(ctx context.Context, raw json.RawMessage) (any, erro
 		}
 		return siteRemoveResult(ctx, retired), nil
 	case errors.As(err, new(*site.InvalidRetirementError)):
-		return nil, errf(rpc.CodeInvalidArgs, err.Error())
+		return rpc.SiteRemoveResult{}, errf(rpc.CodeInvalidArgs, err.Error())
 	case errors.Is(err, site.ErrSiteIdentityChanged):
-		return nil, errf(rpc.CodeSiteIdentityChanged, err.Error())
+		return rpc.SiteRemoveResult{}, errf(rpc.CodeSiteIdentityChanged, err.Error())
 	case errors.Is(err, site.ErrConflict):
-		return nil, mapOwnershipErr(err)
+		return rpc.SiteRemoveResult{}, mapOwnershipErr(err)
 	default:
-		return nil, transactionError(ctx, err)
+		return rpc.SiteRemoveResult{}, transactionError(ctx, err)
 	}
 }
 

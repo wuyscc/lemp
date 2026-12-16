@@ -9,7 +9,8 @@ import (
 // DropSite drops the database and account that Provision made for a site's
 // creation (see ReadSiteCredentials), then forgets their saved credentials.
 // ok is false when that creation has no completed database; nothing changes
-// then. Both objects must be in the ownership ledger, or neither is dropped.
+// then. Both objects must be in the ownership ledger when cleanup starts.
+// A checkpoint lets a retry finish the remaining owned objects safely.
 // Privileges that other managed accounts hold on the database are revoked
 // first, so they do not carry over to a later database of the same name.
 //
@@ -28,31 +29,53 @@ func (s Server) DropSite(ctx context.Context, domain, creation string) (Provisio
 		defer unlock()
 		ctx = lockCtx
 	}
-	p, ok, err := ReadSiteCredentials(s.Creds, domain, creation)
-	p.Pass = ""
+	key := SiteCredentialKey(domain, creation)
+	record, ok, err := readSiteDBRecord(s.Creds, key)
 	if err != nil || !ok {
 		return Provisioned{}, false, err
 	}
-	if err := checkGrant(p.Name, p.User, "localhost"); err != nil {
-		return p, true, err
-	}
-	if err := s.owns(p.Name, p.User, "localhost"); err != nil {
-		return p, true, err
+	p := Provisioned{Name: record.Name, User: record.User}
+	dropDB, dropUser := true, true
+	switch record.Phase {
+	case "":
+		if err := s.owns(p.Name, p.User, "localhost"); err != nil {
+			return p, true, err
+		}
+	case droppingSiteDB:
+		state, err := s.inspectSiteDB(ctx, &record)
+		if err != nil {
+			return p, true, err
+		}
+		if (state.schema && !state.schemaRecorded) || (state.user && !state.userRecorded) {
+			return p, true, ErrNotManaged
+		}
+		dropDB, dropUser = state.schemaRecorded, state.userRecorded
+	default:
+		return p, true, errors.New("invalid site database cleanup record")
 	}
 	if s.dry() {
 		s.UI.DrySkip("drop database " + p.Name + " and user " + Account(p.User, "localhost"))
 		return p, true, nil
 	}
-	if err := s.revokeOthers(ctx, p.Name, p.User); err != nil {
-		return p, true, err
+	if record.Phase == "" {
+		if err := s.checkpointSiteDB(key, &record, droppingSiteDB); err != nil {
+			return p, true, err
+		}
 	}
-	if err := s.DropDB(ctx, p.Name); err != nil {
-		return p, true, err
+	if dropDB {
+		if err := s.revokeOthers(ctx, p.Name, p.User); err != nil {
+			return p, true, err
+		}
+		if err := s.DropDB(ctx, p.Name); err != nil {
+			return p, true, err
+		}
 	}
-	if err := s.DropUser(ctx, p.User, "localhost"); err != nil {
-		return p, true, err
+	if dropUser {
+		if err := s.DropUser(ctx, p.User, "localhost"); err != nil {
+			return p, true, err
+		}
 	}
-	return p, true, s.Creds.Delete(SiteCredentialKey(domain, creation))
+	return p, true, s.Creds.Delete(key)
 }
 
 // revokeOthers removes the privileges every managed account except the

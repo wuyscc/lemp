@@ -73,6 +73,7 @@ const (
 	// dbRestartTimeout bounds a database server restart and, when the
 	// server does not take the change, the rollback restart.
 	dbRestartTimeout
+	siteCreationTimeout
 )
 
 // timeout bounds one request by its action's declaration; an unknown action
@@ -87,6 +88,8 @@ func (s *Server) timeout(action string) time.Duration {
 		return 4 * time.Minute
 	case dbRestartTimeout:
 		return DBRestartTimeout
+	case siteCreationTimeout:
+		return min(3*s.cfg.Timeout, 165*time.Second)
 	default:
 		return s.cfg.Timeout
 	}
@@ -117,6 +120,7 @@ func (s *Server) declare() map[string]actionDecl {
 		rpc.ActionSiteCreate:          {run: s.siteCreate, site: takesSiteLock},
 		rpc.ActionSiteDatabase:        {run: s.siteDatabase, site: takesSiteLock},
 		rpc.ActionSiteIdentity:        {run: s.siteIdentity, site: readOnly},
+		rpc.ActionSitePrepareCreation: {run: s.sitePrepareCreation, site: takesSiteLock, timeout: siteCreationTimeout},
 		// The vhost a site.www read parses is replaced atomically.
 		rpc.ActionSiteWWW: {run: s.siteWWW, site: readOnly, mutex: networkOnly},
 		// site.linked_database reads the site registry, the credentials store

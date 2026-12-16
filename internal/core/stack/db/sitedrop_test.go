@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,8 +118,45 @@ func TestDropSiteKeepsCredentialsWhenADropFails(t *testing.T) {
 	if !ok || !errors.As(err, &ce) {
 		t.Fatalf("DropSite = %v, %v", ok, err)
 	}
-	if _, found, _ := ReadSiteCredentials(s.Creds, "shop.example.com", "c1"); !found {
-		t.Error("credentials forgotten after a failed drop")
+	if r, found, err := readSiteDBRecord(s.Creds, SiteCredentialKey("shop.example.com", "c1")); err != nil || !found || r.Phase != droppingSiteDB {
+		t.Error("cleanup checkpoint missing after a failed drop")
+	}
+}
+
+func TestDropSiteResumesAfterSchemaDrop(t *testing.T) {
+	x := newFix(t, false)
+	s, _ := mgmt(t, x, "mariadb")
+	const domain, creation = "shop.example.com", "c1"
+	saveSiteCredentials(t, s, domain, creation, Provisioned{Name: "shop_db", User: "app", Pass: testPass})
+	var databaseDrops, accountDrops int
+	s.Runner = sys.RunnerFunc(func(_ context.Context, c sys.Cmd) (sys.Result, error) {
+		data, err := io.ReadAll(c.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch sql := string(data); {
+		case strings.HasPrefix(sql, "DROP DATABASE"):
+			databaseDrops++
+		case strings.HasPrefix(sql, "DROP USER"):
+			accountDrops++
+			if accountDrops == 1 {
+				return sys.Result{}, errors.New("database connection lost")
+			}
+		case strings.Contains(sql, "COUNT(*) FROM information_schema.SCHEMATA"):
+			return sys.Result{Stdout: []byte("0")}, nil
+		case strings.Contains(sql, "COUNT(*) FROM mysql.user"):
+			return sys.Result{Stdout: []byte("1")}, nil
+		}
+		return sys.Result{}, nil
+	})
+	if _, _, err := s.DropSite(t.Context(), domain, creation); err == nil {
+		t.Fatal("expected interrupted cleanup")
+	}
+	if _, _, err := s.DropSite(t.Context(), domain, creation); err != nil {
+		t.Fatal(err)
+	}
+	if databaseDrops != 1 || accountDrops != 2 {
+		t.Fatalf("schema drops = %d, account drops = %d", databaseDrops, accountDrops)
 	}
 }
 

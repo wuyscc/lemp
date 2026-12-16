@@ -22,6 +22,18 @@ const dropKey = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 // shop_db/shop_user. owned lists what the ledger holds.
 func newDropFixture(t *testing.T, owned db.Owned) (*isoFixture, *secrets.Store, string) {
 	t.Helper()
+	f, store := newSiteDBFixture(t, owned)
+	r := do(f.s, rpc.ActionSiteCreate, rpc.SiteCreateArgs{Domain: "a.example.com", CreationKey: dropKey})
+	info := decode[rpc.SiteInfo](t, r)
+	raw, _ := json.Marshal(db.Provisioned{Name: "shop_db", User: "shop_user", Pass: "S3cret-Pa55word!"})
+	if err := store.SetPrivate(db.SiteCredentialKey("a.example.com", dropKey), string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	return f, store, info.HostID
+}
+
+func newSiteDBFixture(t *testing.T, owned db.Owned) (*isoFixture, *secrets.Store) {
+	t.Helper()
 	f := newIsoFixture(t, true)
 	base := t.TempDir()
 	store := &secrets.Store{Path: filepath.Join(base, "credentials.enc"), Sealer: &secrets.Sealer{Path: filepath.Join(base, "credentials.key")}}
@@ -36,13 +48,7 @@ func newDropFixture(t *testing.T, owned db.Owned) (*isoFixture, *secrets.Store, 
 	f.s.cfg.DB = state.DB{Engine: "mariadb", Socket: "/run/mysqld/mysqld.sock", Client: "mariadb"}
 	f.s.cfg.CredsStore = store
 	f.s.ledger = ledger
-	r := do(f.s, rpc.ActionSiteCreate, rpc.SiteCreateArgs{Domain: "a.example.com", CreationKey: dropKey})
-	info := decode[rpc.SiteInfo](t, r)
-	raw, _ := json.Marshal(db.Provisioned{Name: "shop_db", User: "shop_user", Pass: "S3cret-Pa55word!"})
-	if err := store.SetPrivate(db.SiteCredentialKey("a.example.com", dropKey), string(raw)); err != nil {
-		t.Fatal(err)
-	}
-	return f, store, info.HostID
+	return f, store
 }
 
 func (f *isoFixture) dbScripts() []string {
@@ -131,8 +137,8 @@ func TestSiteRemoveReportsAFailedDropAsAWarning(t *testing.T) {
 	if _, ok, _ := isolation.RegistryAt(f.root).Get("a.example.com"); ok {
 		t.Error("a failed drop undid the site removal")
 	}
-	if _, ok, _ := db.ReadSiteCredentials(store, "a.example.com", dropKey); !ok {
-		t.Error("credentials forgotten after a failed drop")
+	if _, ok, err := store.Get(db.SiteCredentialKey("a.example.com", dropKey)); !ok || err != nil {
+		t.Error("cleanup record forgotten after a failed drop")
 	}
 }
 
@@ -155,5 +161,61 @@ func TestSiteLinkedDatabaseIsNullWithoutOne(t *testing.T) {
 	g, _, _ := newDropFixture(t, db.Owned{DBs: []string{"shop_db"}})
 	if r := do(g.s, rpc.ActionSiteLinkedDatabase, rpc.DomainArgs{Domain: "unknown.example.com"}); string(r.Data) != "null" {
 		t.Errorf("unknown site: %s %+v", r.Data, r.Error)
+	}
+}
+
+func TestSitePrepareCreationDatabaseCompensation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		recovered bool
+		dropFails bool
+	}{
+		{name: "fresh"},
+		{name: "recovered", recovered: true},
+		{name: "drop rejected", dropFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const domain = "a.example.com"
+			f, store := newSiteDBFixture(t, db.Owned{})
+			args := rpc.SitePrepareCreationArgs{
+				SiteCreateArgs: rpc.SiteCreateArgs{Domain: domain, CreationKey: dropKey},
+				Database:       &rpc.SiteCreationDatabase{Name: "shop_db", User: "shop_user"},
+			}
+			if tc.recovered {
+				decode[rpc.SitePrepareCreationResult](t, do(f.s, rpc.ActionSitePrepareCreation, args))
+			}
+			args.Serving = &rpc.SiteServingArgs{
+				Domain: domain,
+				Vhost:  &rpc.VhostArgs{Domain: domain},
+			}
+			f.runner.on = func(c call) ([]byte, error, bool) {
+				if slices.Equal(c, call{"nginx", "-t"}) {
+					return nil, errors.New("nginx rejected the test vhost"), true
+				}
+				if tc.dropFails && c[0] == "mariadb" && strings.HasPrefix(f.runner.stdin[len(f.runner.stdin)-1], "DROP DATABASE") {
+					return []byte("ERROR 1045 (28000): denied"), errors.New("exit status 1"), true
+				}
+				return nil, nil, false
+			}
+			resp := do(f.s, rpc.ActionSitePrepareCreation, args)
+			wantCode(t, resp, rpc.CodeNginxTestFailed)
+			if resp.Error.CleanupIncomplete != tc.dropFails {
+				t.Fatalf("unexpected cleanup result: %+v", resp.Error)
+			}
+			if _, exists, err := isolation.RegistryAt(f.root).Get(domain); err != nil || exists != tc.recovered {
+				t.Fatalf("site exists=%t, err=%v", exists, err)
+			}
+			if _, exists, err := db.ReadSiteCredentials(store, domain, dropKey); err != nil || exists != tc.recovered {
+				t.Fatalf("credentials exist=%t, err=%v", exists, err)
+			}
+			if _, exists, err := store.Get(db.SiteCredentialKey(domain, dropKey)); err != nil || exists != (tc.recovered || tc.dropFails) {
+				t.Fatalf("cleanup record exists=%t, err=%v", exists, err)
+			}
+			scripts := f.dbScripts()
+			if slices.Contains(scripts, "DROP DATABASE IF EXISTS `shop_db`;\n") != !tc.recovered ||
+				slices.Contains(scripts, "DROP USER IF EXISTS 'shop_user'@'localhost';\n") != (!tc.recovered && !tc.dropFails) {
+				t.Fatal("database cleanup did not follow ownership of the fresh attempt")
+			}
+		})
 	}
 }

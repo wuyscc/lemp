@@ -5,7 +5,7 @@ The panel records three kinds of site work so it can finish them after a lost he
 ## What is already shared
 
 - **Reservation and registration** (`siteCreations.reserve` and `complete`, `internal/panel/server/site_creations.go`) serve both creation kinds. `reserve` checks the domain against `sites`, pending application creations and, for an application install, direct reservations, all in one transaction. `complete` inserts the site and, when HTTPS was asked for, queues its HTTPS setup request in the same transaction. That transaction is the only hand-off between creation and HTTPS.
-- **Rollback** (`stepPlan` in `steps.go`) is a general tool for panel-to-host mutations (databases, snippets, lifecycle). Among the site jobs only direct creation uses it, to remove an account that this call prepared.
+- **Direct host preparation** (`site.prepare_creation`) holds one Site lifecycle lock across account preparation, optional database provisioning and Serving configuration. The helper compensates for confirmed failure when this call prepared a fresh account. Retirement verifies serving cleanup before dropping the database created by that attempt. Recovery keeps the existing attempt and host identity if the reply is lost.
 
 ## Why the rest stays apart
 
@@ -15,7 +15,7 @@ The panel records three kinds of site work so it can finish them after a lost he
 |---|---|---|---|
 | Who resumes it | the operator, by sending the same request again | the background worker, every 2s | the background worker, every 2s |
 | Durable state | `domain → creation_key`, nothing else | job id, key, tool, start time, `pending/ready/failed` | phase, email, generation, www-skipped flag |
-| Evidence used to recover | helper `CreateSite` with the stored key reports `Reused`, then serving is applied again | helper job list (`ToolsList`, fetched once per pass), then the vhost scan `ScanAppSite(domain, key)`, then 35-minute expiry | phase plus the site's SSL flag (`activating` with SSL on means done), then `CertGet` |
+| Evidence used to recover | keyed host preparation reuses the account and any completed database, then reconciles Serving configuration | helper job list (`ToolsList`, fetched once per pass), then the vhost scan `ScanAppSite(domain, key)`, then 35-minute expiry | phase plus the site's SSL flag (`activating` with SSL on means done), then `CertGet` |
 | Lock | panel site mutex across the whole request | panel site mutex per job | no lock while issuing; panel site mutex only for activation |
 | Guard against stale work | the reservation row | `state = 'pending'` in `complete` and `failApp` | `id = ? AND generation = ?` on every write (`errHTTPSJobGone`) |
 | Ends with | `complete` deletes the reservation | `complete` marks `ready` | `setPhase` to `ready` or `failed` |

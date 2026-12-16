@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"meow/internal/core/isolation"
 	"meow/internal/core/secrets"
@@ -305,7 +306,22 @@ func (m *Manager) add(ctx context.Context, opts AddOptions, domain, siteType, ph
 		// A killed run may have left a logrotate file, which the rollback put
 		// back and which must not outlive the user it names.
 		err = errors.Join(err, removeIfExists(creation.logrotate), isolation.EmptyDir(paths.Code))
-		return AddResult{}, creation.abort(undo, err)
+		abortErr := creation.abort(undo, nil)
+		if abortErr == nil && s.DBCredentialKey != "" {
+			// Keep the database if serving rollback left the site reachable.
+			_, vhostErr := os.Lstat(conf)
+			_, poolErr := os.Lstat(m.isolatedPoolFile(phpv, domain))
+			if errors.Is(vhostErr, fs.ErrNotExist) && errors.Is(poolErr, fs.ErrNotExist) {
+				cleanup, cancel := context.WithTimeout(undo, 30*time.Second)
+				defer cancel()
+				if kept := m.dropDatabase(cleanup, creation.entry).DatabaseKept; kept != nil {
+					abortErr = kept
+				}
+			} else {
+				abortErr = errors.New("database kept because serving cleanup could not be verified")
+			}
+		}
+		return AddResult{}, errors.Join(err, abortErr)
 	}
 	m.summary(s, siteType, false)
 	return AddResult{Site: s, Vhost: conf}, nil
@@ -524,7 +540,7 @@ func (r Retirement) Validate() error {
 		return &InvalidRetirementError{"invalid site identity"}
 	}
 	if r.CreationKey != "" && (!isolation.ValidCreationKey(r.CreationKey) ||
-		r.HostID != "" || r.User != "" || r.DeleteFiles || r.DeleteDatabase || r.Adopted) {
+		(r.HostID != "") != r.DeleteDatabase || r.User != "" || r.DeleteFiles || r.Adopted) {
 		return &InvalidRetirementError{"invalid creation cleanup"}
 	}
 	if r.Panel && r.HostID == "" {

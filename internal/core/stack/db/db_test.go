@@ -90,7 +90,8 @@ func TestProvision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Name != siteDBName(domain, 0) || p.User != p.Name || len(p.Pass) != 24 {
+	if p.Name != siteDBName(domain, 0) || p.User != p.Name ||
+		len(p.Pass) != 28 || !strings.HasSuffix(p.Pass, "aZ1!") || !ValidPassword(p.Pass) {
 		t.Fatalf("unexpected provisioning result for %s/%s", p.Name, p.User)
 	}
 	sql := x.f.Stdins()
@@ -159,6 +160,39 @@ func TestProvisionFailureLeavesPendingRecord(t *testing.T) {
 	}
 	if _, ok, err := ReadSiteCredentials(x.creds, "a.com", ""); err != nil || ok {
 		t.Fatal("an interrupted creation published credentials")
+	}
+}
+
+func TestProvisionPasswordPolicyRejectionAllowsRetry(t *testing.T) {
+	x := newFix(t, false)
+	server := x.server("mysql")
+	domain := "wp.example.com"
+	opts := SiteOptions{Name: "wp_db", User: "wp_user", Creation: "creation"}
+	var statements []string
+	server.Runner = sys.RunnerFunc(func(_ context.Context, cmd sys.Cmd) (sys.Result, error) {
+		raw, err := io.ReadAll(cmd.Stdin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statements = append(statements, string(raw))
+		if len(statements) == 2 {
+			return sys.Result{Stderr: []byte("ERROR 1819 (HY000): policy detail")}, errors.New("exit status 1")
+		}
+		return sys.Result{}, nil
+	})
+	if _, err := server.Provision(t.Context(), domain, opts); err == nil ||
+		!strings.Contains(err.Error(), "password policy") || strings.Contains(err.Error(), "policy detail") {
+		t.Fatalf("expected a safe password policy error: %v", err)
+	}
+	if len(statements) != 3 || statements[2] != "DROP DATABASE `wp_db`" {
+		t.Fatal("expected cleanup of only the newly created database")
+	}
+	if _, ok, err := readSiteDBRecord(x.creds, pendingSiteDBKey(domain)); err != nil || ok {
+		t.Fatalf("password rejection left a pending record: %t, %v", ok, err)
+	}
+	p, err := server.Provision(t.Context(), domain, opts)
+	if err != nil || p.Name != opts.Name || p.User != opts.User || len(statements) != 6 {
+		t.Fatalf("retry did not provision the requested database and user: %v", err)
 	}
 }
 

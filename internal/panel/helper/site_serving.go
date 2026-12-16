@@ -25,14 +25,19 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 	if err != nil {
 		return nil, err
 	}
+	return struct{}{}, s.applyServing(ctx, a)
+}
+
+func (s *Server) applyServing(ctx context.Context, a rpc.SiteServingArgs) error {
 	if err := checkDomain(a.Domain); err != nil {
-		return nil, err
+		return err
 	}
 	var vhost vhostChange
 	var nextPHP string
+	var err error
 	if a.Vhost != nil {
 		if a.Vhost.Domain != a.Domain {
-			return nil, errf(rpc.CodeInvalidArgs, "vhost domain does not match the site")
+			return errf(rpc.CodeInvalidArgs, "vhost domain does not match the site")
 		}
 		nextPHP = a.Vhost.PHP
 		a.Vhost.Adopt = a.Adopt
@@ -41,14 +46,14 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 		vhost, err = s.deleteVhostSteps(rpc.DeleteVhostArgs{Domain: a.Domain, Adopt: a.Adopt})
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if (a.Pool == nil) != (nextPHP == "") || a.Pool != nil && (a.Pool.Domain != a.Domain || a.Pool.PHP != nextPHP) {
-		return nil, errf(rpc.CodeInvalidArgs, "pool does not match the site and vhost PHP version")
+		return errf(rpc.CodeInvalidArgs, "pool does not match the site and vhost PHP version")
 	}
 	inv, err := s.loadPHPInventory()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	adapter := helperTxn{s: s, php: inv}
 	if a.Vhost != nil {
@@ -58,7 +63,7 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 	if a.Pool != nil {
 		p, step, err := s.writePoolStep(ctx, inv, *a.Pool)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		change.Pool = site.ServingPoolChange{Version: p.Ver, Edit: step}
 	}
@@ -72,9 +77,9 @@ func (s *Server) applySiteServing(ctx context.Context, raw json.RawMessage) (any
 			if _, err := os.Lstat(filepath.Join(p.PoolDir, name)); err == nil {
 				change.RetiredPool = site.ServingPoolChange{Version: p.Ver, Edit: s.remove(p.PoolDir, name)}
 			} else if !errors.Is(err, fs.ErrNotExist) {
-				return nil, errf(rpc.CodeIO, err.Error())
+				return errf(rpc.CodeIO, err.Error())
 			}
 		}
 	}
-	return struct{}{}, adapter.transactServing(ctx, change)
+	return adapter.transactServing(ctx, change)
 }

@@ -74,6 +74,7 @@ const (
 	grantingSiteDB   siteDBPhase = "granting"
 	recordingSiteDB  siteDBPhase = "recording"
 	cleaningSiteDB   siteDBPhase = "cleaning_database"
+	droppingSiteDB   siteDBPhase = "dropping_site_database"
 )
 
 type siteDBRecord struct {
@@ -95,7 +96,7 @@ func readSiteDBRecord(store *secrets.Store, key string) (siteDBRecord, bool, err
 		return siteDBRecord{}, false, errors.New("invalid saved site database credentials")
 	}
 	switch record.Phase {
-	case "", creatingSiteDB, creatingSiteUser, grantingSiteDB, recordingSiteDB, cleaningSiteDB:
+	case "", creatingSiteDB, creatingSiteUser, grantingSiteDB, recordingSiteDB, cleaningSiteDB, droppingSiteDB:
 		return record, true, nil
 	default:
 		return siteDBRecord{}, false, errors.New("invalid site database provisioning phase")
@@ -162,14 +163,24 @@ func (s Server) Provision(ctx context.Context, domain string, options ...SiteOpt
 			return Provisioned{}, err
 		}
 
-		if p, complete, err := ReadSiteCredentials(s.Creds, domain, opts.Creation); err != nil || complete {
-			if err != nil {
-				return Provisioned{}, err
+		completed, found, err := readSiteDBRecord(s.Creds, completedKey)
+		if err != nil {
+			return Provisioned{}, err
+		}
+		if found {
+			switch completed.Phase {
+			case "":
+				if err := opts.matches(completed.Provisioned); err != nil {
+					return Provisioned{}, err
+				}
+				return completed.Provisioned, nil
+			case droppingSiteDB:
+				if _, _, err := s.DropSite(ctx, domain, opts.Creation); err != nil {
+					return Provisioned{}, fmt.Errorf("previous site database cleanup is incomplete: %w", err)
+				}
+			default:
+				return Provisioned{}, errors.New("invalid completed site database record")
 			}
-			if err := opts.matches(p); err != nil {
-				return Provisioned{}, err
-			}
-			return p, nil
 		}
 		record, resumed, err = readSiteDBRecord(s.Creds, pendingKey)
 		if err != nil {
@@ -201,7 +212,7 @@ func (s Server) Provision(ctx context.Context, domain string, options ...SiteOpt
 	for candidate := record.Candidate; candidate < siteDBCandidates; candidate++ {
 		if !resumed {
 			generated := siteDBName(domain, candidate)
-			password, err := secrets.RandPass(24)
+			password, err := siteDBPassword()
 			if err != nil {
 				return Provisioned{}, err
 			}
@@ -227,6 +238,16 @@ func (s Server) Provision(ctx context.Context, domain string, options ...SiteOpt
 		return Provisioned{}, err
 	}
 	return Provisioned{}, fmt.Errorf("could not allocate database names for %s", domain)
+}
+
+func siteDBPassword() (string, error) {
+	random, err := secrets.RandPass(24)
+	if err != nil {
+		return "", err
+	}
+	// Match the MySQL root password's default-policy requirements. The
+	// suffix is also safe in the site's PHP and dotenv configuration.
+	return random + "aZ1!", nil
 }
 
 // siteCredentialsWait is how long LockSiteCredentials waits for another holder.
@@ -273,7 +294,7 @@ func (s Server) RotatePassword(ctx context.Context, user, host string, store *se
 		return "", err
 	}
 	defer unlock()
-	pw, err := secrets.RandPass(24)
+	pw, err := siteDBPassword()
 	if err != nil {
 		return "", err
 	}
@@ -328,6 +349,13 @@ func (s Server) advanceSiteDB(ctx context.Context, key, completedKey string, r *
 			}
 			resumed = false
 		}
+		// No account creation was confirmed on these paths. Regenerate the
+		// password in case the checkpoint predates policy-aware generation.
+		password, err := siteDBPassword()
+		if err != nil {
+			return err
+		}
+		r.Pass = password
 	}
 
 	if err := s.exec(ctx, "Creating database "+r.Name,
@@ -353,14 +381,25 @@ func (s Server) advanceSiteDB(ctx context.Context, key, completedKey string, r *
 		if err := s.checkpointSiteDB(key, r, cleaningSiteDB); err != nil {
 			return err
 		}
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if err := s.exec(cleanup, "Removing unused database "+r.Name, "DROP DATABASE `"+r.Name+"`", "", ""); err != nil {
+		if err := s.dropUnusedSiteSchema(ctx, r.Name); err != nil {
 			return fmt.Errorf("cleaning up database after a login collision: %w", err)
 		}
 		return s.finishSiteDBCollision(key, "db_user")
 	}
 	if err != nil {
+		var client *ClientError
+		if errors.As(err, &client) && client.Num == "1819" {
+			policy := &SiteFieldFailure{Field: "db_user", Err: invalid("the database server's password policy rejected the generated password")}
+			// This invocation created the schema and the server explicitly
+			// declined the account. Leave the pending record if cleanup fails.
+			if err := s.dropUnusedSiteSchema(ctx, r.Name); err != nil {
+				return errors.Join(policy, fmt.Errorf("cleaning up database after password policy rejection: %w", err))
+			}
+			if err := s.Creds.Delete(key); err != nil {
+				return errors.Join(policy, fmt.Errorf("clearing pending database credentials: %w", err))
+			}
+			return policy
+		}
 		return &SiteFieldFailure{Field: "db_user", Err: err}
 	}
 	if err := s.checkpointSiteDB(key, r, grantingSiteDB); err != nil {
@@ -388,6 +427,14 @@ func (s Server) advanceSiteDB(ctx context.Context, key, completedKey string, r *
 		}
 	}
 	return s.saveSiteDBCredentials(key, completedKey, r.Provisioned)
+}
+
+// Call only after CREATE DATABASE succeeded in this invocation and the server
+// definitively refused CREATE USER.
+func (s Server) dropUnusedSiteSchema(ctx context.Context, name string) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return s.exec(cleanup, "Removing unused database "+name, "DROP DATABASE `"+name+"`", "", "")
 }
 
 func (s Server) saveSiteDBCredentials(pendingKey, completedKey string, p Provisioned) error {

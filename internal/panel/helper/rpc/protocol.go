@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"meow/internal/core/resolver"
+	"meow/internal/core/stack/db"
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/core/stack/siteschedule"
 )
@@ -51,19 +52,20 @@ const (
 	// ActionSiteLinkedDatabase reads the database created with a site.
 	ActionSiteLinkedDatabase = "site.linked_database"
 
-	ActionSiteCreate    = "site.create"
-	ActionSiteDatabase  = "site.database"
-	ActionSiteIdentity  = "site.identity"
-	ActionSiteWWW       = "site.www"
-	ActionSiteRemove    = "site.remove"
-	ActionSiteServing   = "site.serving"
-	ActionSiteScan      = "site.scan"
-	ActionPHPWritePool  = "php.write_pool"
-	ActionPHPDeletePool = "php.delete_pool"
-	ActionPHPWriteIni   = "php.write_ini"
-	ActionPHPPackages   = "php.packages"
-	ActionPackageStatus = "packages.status"
-	ActionPackageCheck  = "packages.check"
+	ActionSiteCreate          = "site.create"
+	ActionSitePrepareCreation = "site.prepare_creation"
+	ActionSiteDatabase        = "site.database"
+	ActionSiteIdentity        = "site.identity"
+	ActionSiteWWW             = "site.www"
+	ActionSiteRemove          = "site.remove"
+	ActionSiteServing         = "site.serving"
+	ActionSiteScan            = "site.scan"
+	ActionPHPWritePool        = "php.write_pool"
+	ActionPHPDeletePool       = "php.delete_pool"
+	ActionPHPWriteIni         = "php.write_ini"
+	ActionPHPPackages         = "php.packages"
+	ActionPackageStatus       = "packages.status"
+	ActionPackageCheck        = "packages.check"
 	// ActionPackageSystem reads the cached list of every upgradable system
 	// package; ActionPackageSystemCheck refreshes it first.
 	ActionPackageSystem      = "packages.system"
@@ -209,9 +211,10 @@ type Response struct {
 }
 
 type Error struct {
-	Code    string `json:"code"`
-	Field   string `json:"field,omitempty"`
-	Message string `json:"message"`
+	Code              string `json:"code"`
+	Field             string `json:"field,omitempty"`
+	Message           string `json:"message"`
+	CleanupIncomplete bool   `json:"cleanup_incomplete,omitempty"`
 }
 
 func (e *Error) Error() string {
@@ -273,6 +276,23 @@ type SiteInfo struct {
 	User   string `json:"user"`
 	Dir    string `json:"dir"`
 	Reused bool   `json:"reused,omitempty"`
+}
+
+// SitePrepareCreationArgs describes the host work of a reserved Creation attempt.
+type SitePrepareCreationArgs struct {
+	SiteCreateArgs
+	Database *SiteCreationDatabase `json:"database,omitempty"`
+	Serving  *SiteServingArgs      `json:"serving,omitempty"`
+}
+
+type SiteCreationDatabase struct {
+	Name string `json:"name,omitempty"`
+	User string `json:"user,omitempty"`
+}
+
+type SitePrepareCreationResult struct {
+	SiteInfo
+	Database *db.Provisioned `json:"database,omitempty"`
 }
 
 type SiteDatabaseArgs struct {
@@ -1101,7 +1121,7 @@ type ToolRunArgs struct {
 	DB          bool              `json:"db,omitempty"` // laravel_new
 	Admin       *WPAdmin          `json:"admin,omitempty" validate:"omitempty"`
 	Settings    map[string]string `json:"settings,omitempty" validate:"max=32,dive,keys,max=64,endkeys,max=256"` // php_set
-	CreationKey string            `json:"creation_key,omitempty"`                                                   // panel application installs only
+	CreationKey string            `json:"creation_key,omitempty"`                                                // panel application installs only
 }
 
 // WPAdmin is the optional `wp core install` account. User is required when

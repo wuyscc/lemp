@@ -51,7 +51,7 @@ func TestInstallReviewPreparesPanelPasswordWithoutShowingIt(t *testing.T) {
 		confirm                                   bool
 	}{
 		{name: "generate", input: "\n", review: "generate and show after setup"},
-		{name: "custom", input: "short\n" + password + "\nmismatched-confirmation\n" + password + "\n",
+		{name: "custom", input: "short\ntypo-first-password\nmismatched-confirmation\n" + password + "\n" + password + "\n",
 			wantPassword: password, review: "use supplied password", confirm: true},
 		{name: "preset", preset: password, wantPassword: password, review: "use supplied password"},
 	} {

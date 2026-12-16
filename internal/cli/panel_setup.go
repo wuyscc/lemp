@@ -113,27 +113,55 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 		return preparedPanel{}, err
 	}
 	if opts.AdminPass == "" && interactive {
-		password, err := p.AskValidatedSecret("PANEL_ADMIN_PASS", "Panel admin password (press Enter to generate and show it after setup)", func(value string) error {
-			if value == "" {
-				return nil
-			}
-			return paneladmin.ValidatePassword(value)
-		})
-		if err != nil {
-			return preparedPanel{}, err
-		}
-		if password != "" {
-			_, err = p.AskValidatedSecret("PANEL_ADMIN_PASS_CONFIRM", "Confirm panel admin password", func(repeated string) error {
-				if repeated != password {
-					return errors.New("passwords do not match. Re-enter the confirmation")
+		for {
+			password, err := p.AskValidatedSecret("PANEL_ADMIN_PASS", "Panel admin password (press Enter to generate and show it after setup)", func(value string) error {
+				if value == "" {
+					return nil
 				}
-				return nil
+				return paneladmin.ValidatePassword(value)
 			})
 			if err != nil {
 				return preparedPanel{}, err
 			}
+			if password == "" {
+				opts.AdminPass = ""
+				break
+			}
+			var (
+				asked    bool
+				repeated string
+			)
+			if p.Present != nil {
+				ans, err := p.Present(ui.Question{
+					Name:   "PANEL_ADMIN_PASS_CONFIRM",
+					Text:   "Confirm panel admin password",
+					Secret: true,
+					OnSubmit: func([]string) {
+						asked = true
+					},
+				})
+				if err != nil {
+					return preparedPanel{}, err
+				}
+				repeated = ans[0]
+			} else {
+				asked = true
+				repeated, err = p.AskSecret("PANEL_ADMIN_PASS_CONFIRM", "Confirm panel admin password")
+				if err != nil {
+					return preparedPanel{}, err
+				}
+			}
+			if repeated == password {
+				opts.AdminPass = password
+				break
+			}
+			if p.Getenv("MEOW_PANEL_ADMIN_PASS_CONFIRM") != "" || p.Getenv("MEOW_YES") == "1" {
+				return preparedPanel{}, errors.New("passwords do not match")
+			}
+			if asked {
+				e.ui.Warn("passwords do not match; please enter the password again")
+			}
 		}
-		opts.AdminPass = password
 	}
 	if opts.AdminPass != "" {
 		if err := paneladmin.ValidatePassword(opts.AdminPass); err != nil {

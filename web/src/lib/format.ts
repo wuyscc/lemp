@@ -11,7 +11,8 @@ export const STATUS_LABEL: Record<ServiceStatus, string> = {
 	active: 'Active',
 	inactive: 'Inactive',
 	failed: 'Failed',
-	unknown: 'Unknown'
+	unknown: 'Unknown',
+	on_demand: 'On demand'
 };
 
 // Mirrors helper.MaxTailLines; the API clamps anything larger.

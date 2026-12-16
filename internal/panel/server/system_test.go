@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,18 +49,15 @@ func TestMetrics(t *testing.T) {
 	}
 }
 
-func stateFake(se *siteEnv, states map[string]string) {
-	se.h.on = func(action string, args any) (any, bool) {
-		if a, ok := args.(rpc.SvcControlArgs); ok && action == rpc.ActionSvcControl && a.Op == "status" {
-			return rpc.SvcControlResult{State: states[a.Unit]}, true
-		}
-		return nil, false
-	}
-}
-
 func TestServicesList(t *testing.T) {
 	se := newSiteEnv(t)
-	stateFake(se, map[string]string{"nginx": "active", "php8.3-fpm": "failed", "php8.2-fpm": "inactive", "mariadb": "reloading"})
+	rows := []rpc.Service{
+		{UnitInfo: rpc.UnitInfo{Unit: "nginx", Kind: "nginx"}, Status: "active", TestConfig: true},
+		{UnitInfo: rpc.UnitInfo{Unit: "php8.3-fpm", Kind: "php-fpm"}, Status: "failed", TestConfig: true},
+		{UnitInfo: rpc.UnitInfo{Unit: "php8.2-fpm", Kind: "php-fpm"}, Status: "inactive", TestConfig: true},
+		{UnitInfo: rpc.UnitInfo{Unit: "mariadb", Kind: "database"}, Status: "active"},
+	}
+	se.h.on = func(action string, _ any) (any, bool) { return rows, action == rpc.ActionSvcList }
 	code, out := se.req(t, "GET", "/api/v1/services", nil)
 	if code != 200 {
 		t.Fatalf("%d %v", code, out)
@@ -69,28 +67,51 @@ func TestServicesList(t *testing.T) {
 		got[r["unit"].(string)] = r["status"].(string) + "/" + r["kind"].(string)
 	}
 	want := map[string]string{"nginx": "active/nginx", "php8.3-fpm": "failed/php-fpm", "php8.2-fpm": "inactive/php-fpm", "mariadb": "active/database"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("%v", got)
+	if !reflect.DeepEqual(got, want) || rowsOf(out)[0]["test_config"] != true {
+		t.Fatalf("%v", out)
 	}
-	// A failing status call degrades that row only.
-	se.h.on = func(string, any) (any, bool) { return nil, false }
-	se.h.fail[rpc.ActionSvcControl] = errors.New("down")
+	if !slices.Equal(se.h.calls, []string{rpc.ActionSvcList}) {
+		t.Fatalf("helper calls: %v", se.h.calls)
+	}
+	rows[0].Status = "unknown"
 	code, out = se.req(t, "GET", "/api/v1/services", nil)
 	if code != 200 || rowsOf(out)[0]["status"] != "unknown" {
 		t.Fatalf("%d %v", code, out)
 	}
 }
 
+func TestServicesShowsReadOnlyInventoryWithoutGrantingControl(t *testing.T) {
+	se := newSiteEnv(t)
+	se.h.on = func(action string, _ any) (any, bool) {
+		if action == rpc.ActionSvcList {
+			return []rpc.Service{
+				{UnitInfo: rpc.UnitInfo{Unit: "clamav-freshclam.service", Name: "ClamAV signature updates", Kind: "clamav"}, Status: "active", ReadOnly: true},
+			}, true
+		}
+		return nil, false
+	}
+	code, body := se.req(t, "GET", "/api/v1/services", nil)
+	if code != 200 || !slices.ContainsFunc(rowsOf(body), func(row map[string]any) bool {
+		return row["unit"] == "clamav-freshclam.service" && row["read_only"] == true
+	}) {
+		t.Fatalf("missing observed service: %d %v", code, body)
+	}
+	code, _ = se.req(t, "POST", "/api/v1/services/clamav-freshclam.service/restart", nil)
+	if code != 404 {
+		t.Fatalf("observed service exposed mutation: %d", code)
+	}
+}
+
 func TestServiceActions(t *testing.T) {
 	se := newSiteEnv(t)
-	stateFake(se, map[string]string{"nginx": "active"})
 	var ops []string
-	prev := se.h.on
 	se.h.on = func(action string, args any) (any, bool) {
-		if a, ok := args.(rpc.SvcControlArgs); ok && a.Op != "status" {
+		if a, ok := args.(rpc.SvcControlArgs); ok && a.Unit == "nginx" && a.WithStatus &&
+			slices.Contains([]string{"start", "stop", "restart", "reload"}, a.Op) {
 			ops = append(ops, a.Op+" "+a.Unit)
+			return rpc.SvcControlResult{Service: &rpc.Service{UnitInfo: rpc.UnitInfo{Unit: "nginx", Kind: "nginx"}, Status: "active"}}, true
 		}
-		return prev(action, args)
+		return nil, false
 	}
 	for _, a := range []string{"start", "stop", "restart", "reload"} {
 		code, out := se.req(t, "POST", "/api/v1/services/nginx/"+a, nil)
@@ -124,17 +145,17 @@ func TestServiceActions(t *testing.T) {
 
 func TestServiceTestConfig(t *testing.T) {
 	se := newSiteEnv(t)
-	stateFake(se, map[string]string{"nginx": "active"})
-	prev := se.h.on
 	se.h.on = func(action string, args any) (any, bool) {
 		if action == rpc.ActionSvcTest {
 			a := args.(rpc.SvcTestArgs)
 			if a.Unit == "nginx" {
 				return rpc.SvcTestResult{OK: true, Output: "nginx: test is successful"}, true
 			}
-			return rpc.SvcTestResult{OK: false, Output: "ERROR: syntax error"}, true
+			if a.Unit == "php8.3-fpm" {
+				return rpc.SvcTestResult{OK: false, Output: "ERROR: syntax error"}, true
+			}
 		}
-		return prev(action, args)
+		return nil, false
 	}
 
 	code, out := se.req(t, "POST", "/api/v1/services/nginx/test", nil)

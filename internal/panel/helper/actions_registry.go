@@ -101,6 +101,8 @@ const DBRestartTimeout = 150 * time.Second
 // declare returns the helper's actions, keyed by wire name.
 func (s *Server) declare() map[string]actionDecl {
 	return map[string]actionDecl{
+		rpc.ActionSvcObserve:      {run: s.svcObserve, site: readOnly, mutex: networkOnly},
+		rpc.ActionSvcList:         {run: s.svcList, site: readOnly, mutex: networkOnly},
 		rpc.ActionSvcControl:      {run: s.svcControl, site: "takes the config lock for reload/restart of a config unit"},
 		rpc.ActionSvcTest:         {run: s.svcTest, site: "takes the config lock"},
 		rpc.ActionNginxTestReload: {run: s.nginxTestReload, site: "takes the config lock"},

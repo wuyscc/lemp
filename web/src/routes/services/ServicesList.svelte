@@ -9,6 +9,7 @@
 	import HelperUnavailable from '#lib/components/HelperUnavailable.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import PageHeader from '#lib/components/PageHeader.svelte';
+	import { can } from '#lib/access.js';
 	import Chip from '#lib/components/Chip.svelte';
 	import ServiceBadge from '#lib/components/ServiceBadge.svelte';
 	import { runAction } from '#lib/run-action.js';
@@ -25,7 +26,14 @@
 	let refreshing = $state(false);
 	let testResult = $state<{ service: Service; ok: boolean; output: string } | null>(null);
 
-	const KIND = { nginx: 'Web server', 'php-fpm': 'PHP-FPM', database: 'Database' } as const;
+	const KIND = {
+		nginx: 'Web server', 'php-fpm': 'PHP-FPM', database: 'Database', ssh: 'SSH',
+		firewall: 'Firewall', fail2ban: 'Fail2ban', clamav: 'Antivirus', certbot: 'Certificates', panel: 'Panel'
+	} as const;
+	const settings = {
+		ssh: '/settings?tab=ssh', firewall: '/security?tab=firewall', fail2ban: '/security?tab=fail2ban',
+		clamav: '/security?tab=clamav', certbot: '/settings'
+	} as Partial<Record<Service['kind'], string>>;
 
 	async function run(s: Service, action: ServiceAction) {
 		error = '';
@@ -72,7 +80,7 @@
 	const isBusy = (s: Service) => busy?.startsWith(`${s.unit} `) ?? false;
 </script>
 
-<PageHeader title="Services" subtitle="nginx, PHP-FPM and the database server">
+<PageHeader title="Services" subtitle="Stack services, security tools, and scheduled tasks">
 	<Button variant="outline" onclick={refresh} disabled={refreshing} class="h-9 {btn}"><RefreshCw />Refresh</Button>
 </PageHeader>
 
@@ -111,8 +119,13 @@
 		<ServiceBadge status={s.status} />
 	{/snippet}
 	{#snippet serviceActionsCell(s: Service)}
+		{#if s.read_only}
+			{#if settings[s.kind] && (s.kind !== 'clamav' || can(data.user, 'admin'))}
+				<a class="text-xs text-primary underline-offset-4 hover:underline focus-visible:underline" href={settings[s.kind]}>Open settings</a>
+			{/if}
+		{:else}
 		<span class="inline-flex flex-wrap gap-1 max-md:mt-1">
-			{#if s.kind === 'nginx' || s.kind === 'php-fpm'}
+			{#if s.test_config}
 				<Button variant="outline" size="sm" disabled={isBusy(s)} onclick={() => testConfig(s)} class={btn}>
 					<FileCheck2 />{busy === `${s.unit} test` ? 'Testing…' : 'Test config'}
 				</Button>
@@ -122,6 +135,7 @@
 			<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => run(s, 'reload')} class={btn}><RefreshCw />Reload</Button>
 			<Button variant="outline" size="sm" disabled={isBusy(s) || s.status !== 'active'} onclick={() => { error = ''; toStop = s; }} class={btn}><Square />Stop</Button>
 		</span>
+		{/if}
 	{/snippet}
 	{@const columns: ColumnDef<Service, unknown>[] = [
 		{ id: 'service', header: 'Service', meta: { cellClass: 'font-medium' }, cell: ({ row }) => renderSnippet(serviceNameCell, row.original) },

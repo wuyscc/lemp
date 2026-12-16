@@ -64,6 +64,10 @@ func TestPHPInventoryUsesPersistedChanges(t *testing.T) {
 	control("new-fpm", "")
 	control("php8.3-fpm", rpc.CodeInvalidArgs)
 	control("mariadb", "")
+	services := decode[[]rpc.Service](t, do(s, rpc.ActionSvcList, struct{}{}))
+	if len(services) != 2 || services[0].Kind != "nginx" || services[1].Unit != "new-fpm" || !services[1].TestConfig {
+		t.Fatalf("live Services inventory: %+v", services)
+	}
 	resp = do(s, rpc.ActionSvcTest, rpc.SvcTestArgs{Unit: "new-fpm"})
 	wantCode(t, resp, "")
 	var test rpc.SvcTestResult

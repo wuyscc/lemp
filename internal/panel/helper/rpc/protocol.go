@@ -18,6 +18,8 @@ import (
 
 const (
 	ActionSvcControl      = "svc.control"
+	ActionSvcObserve      = "svc.observe"
+	ActionSvcList         = "svc.list"
 	ActionSvcTest         = "svc.test"
 	ActionNginxTestReload = "nginx.test_reload"
 	ActionFSWriteAtomic   = "fs.write_atomic"
@@ -233,7 +235,10 @@ type SvcControlArgs struct {
 
 // SvcControlResult.State is the systemd ActiveState, set only for Op status.
 type SvcControlResult struct {
-	State string `json:"state,omitempty"`
+	// WithStatus requests the managed inventory row after a successful action.
+	WithStatus bool `json:"with_status,omitempty"`
+	State   string   `json:"state,omitempty"`
+	Service *Service `json:"service,omitempty"`
 }
 
 // SvcTestArgs: Unit must be an allowlisted nginx or php-fpm unit.

@@ -94,6 +94,10 @@ func (c *Client) CreateSite(ctx context.Context, a SiteCreateArgs) (SiteInfo, er
 	return callResult[SiteInfo](ctx, c, ActionSiteCreate, a)
 }
 
+func (c *Client) PrepareSiteCreation(ctx context.Context, a SitePrepareCreationArgs) (SitePrepareCreationResult, error) {
+	return callResult[SitePrepareCreationResult](ctx, c, ActionSitePrepareCreation, a)
+}
+
 func (c *Client) CreateSiteDatabase(ctx context.Context, args SiteDatabaseArgs) (db.Provisioned, error) {
 	return callResult[db.Provisioned](ctx, c, ActionSiteDatabase, args)
 }

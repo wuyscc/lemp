@@ -91,6 +91,8 @@ func TestActionPolicyTable(t *testing.T) {
 	want := map[string]policy{
 		// ClamAV has its own lock and must answer status while a job runs.
 		rpc.ActionClamAV:          {false, networkOnly, def},
+		rpc.ActionSvcObserve:      {false, networkOnly, def},
+		rpc.ActionSvcList:         {false, networkOnly, def},
 		rpc.ActionClamAVConfigure: {false, networkOnly, def},
 		rpc.ActionClamAVInstall:   {false, networkOnly, def},
 		rpc.ActionClamAVScan:      {false, networkOnly, def},

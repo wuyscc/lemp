@@ -118,6 +118,48 @@ func TestUnknownAction(t *testing.T) {
 	}
 }
 
+func TestSvcObserveDeduplicatesAliasesAndRejectsControl(t *testing.T) {
+	s, fx := newTestServer(t)
+	const show = "systemctl show --property=Id,LoadState,ActiveState -- "
+	for _, alias := range []string{"clamav-freshclam.service", "freshclam.service"} {
+		fx.out[show+alias] = []byte("Id=clamav-freshclam.service\nLoadState=loaded\nActiveState=active\n")
+	}
+	fx.out[show+"fail2ban.service"] = []byte("Id=fail2ban.service\nLoadState=not-found\nActiveState=inactive\n")
+	units := decode[[]rpc.ObservedService](t, do(s, rpc.ActionSvcObserve, struct{}{}))
+	if len(units) != 1 || units[0].Unit != "clamav-freshclam.service" || units[0].Status != "active" {
+		t.Fatalf("observed services = %+v", units)
+	}
+	wantCode(t, do(s, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: units[0].Unit, Op: "restart"}), rpc.CodeInvalidArgs)
+}
+
+func TestSvcListReportsManagedAndObservedCapabilities(t *testing.T) {
+	s, fx := newTestServer(t)
+	s.cfg.DB = state.DB{Service: "mariadb", Engine: "mariadb"}
+	const managedShow = "systemctl show --property=ActiveState --value -- "
+	const observedShow = "systemctl show --property=Id,LoadState,ActiveState -- "
+	fx.out[managedShow+"nginx"] = []byte("reloading\n")
+	fx.fail[managedShow+"mariadb"] = errors.New("cannot read database unit")
+	for _, alias := range []string{"sshd.service", "ssh.service"} {
+		fx.out[observedShow+alias] = []byte("Id=ssh.service\nLoadState=loaded\n")
+	}
+	fx.out["clamscan --version"] = []byte("ClamAV 1.4\n")
+	got := decode[[]rpc.Service](t, do(s, rpc.ActionSvcList, struct{}{}))
+	want := []rpc.Service{
+		{UnitInfo: rpc.UnitInfo{Unit: "nginx", Name: "nginx", Kind: "nginx"}, Status: "active", TestConfig: true},
+		{UnitInfo: rpc.UnitInfo{Unit: "mariadb", Name: "mariadb", Kind: "database"}, Status: "unknown"},
+		{UnitInfo: rpc.UnitInfo{Unit: "ssh.service", Name: "OpenSSH", Kind: "ssh"}, Status: "unknown", ReadOnly: true},
+		{UnitInfo: rpc.UnitInfo{Unit: "clamav", Name: "ClamAV scanner", Kind: "clamav"}, Status: "on_demand", ReadOnly: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("inventory = %+v", got)
+	}
+	res := decode[rpc.SvcControlResult](t, do(s, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: "nginx", Op: "restart", WithStatus: true}))
+	if res.Service == nil || *res.Service != want[0] {
+		t.Fatalf("action reported %+v", res.Service)
+	}
+	wantCode(t, do(s, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: "ssh.service", Op: "restart", WithStatus: true}), rpc.CodeInvalidArgs)
+}
+
 func TestSvcControl(t *testing.T) {
 	s, fx := newTestServer(t)
 	wantCode(t, do(s, rpc.ActionSvcControl, rpc.SvcControlArgs{Unit: "php8.3-fpm", Op: "restart"}), "")

@@ -7,7 +7,8 @@ export const SERVICE_STATUS_DOT: Record<ServiceStatus, string> = {
 	active: 'bg-ok',
 	inactive: 'bg-muted-foreground',
 	failed: 'bg-destructive',
-	unknown: 'bg-muted-foreground'
+	unknown: 'bg-muted-foreground',
+	on_demand: 'bg-muted-foreground'
 };
 
 export const CERT_STATUS_DOT: Record<CertStatus, string> = {

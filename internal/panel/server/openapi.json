@@ -7151,7 +7151,7 @@
       "name": "unit",
       "in": "path",
       "required": true,
-      "description": "Unit name from GET /services",
+      "description": "Controllable unit name from GET /services",
       "schema": {
        "type": "string"
       }
@@ -13247,7 +13247,8 @@
        "active",
        "inactive",
        "failed",
-       "unknown"
+       "unknown",
+       "on_demand"
       ]
      }
     }
@@ -13268,7 +13269,13 @@
        "nginx",
        "sites",
        "php-fpm",
-       "database"
+       "database",
+       "ssh",
+       "firewall",
+       "fail2ban",
+       "clamav",
+       "certbot",
+       "panel"
       ]
      }
     }
@@ -13606,6 +13613,13 @@
     }
    },
    "TargetSecrets": {
+     },
+     "read_only": {
+      "type": "boolean"
+     },
+     "test_config": {
+      "type": "boolean",
+      "description": "Whether the helper can test this unit’s configuration"
     "type": "object",
     "properties": {
      "secret_key": {

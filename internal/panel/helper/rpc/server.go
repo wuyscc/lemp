@@ -13,6 +13,20 @@ type UnitInfo struct {
 	Kind string `json:"kind"` // nginx | php-fpm | database
 }
 
+// ObservedService is an installed service or timer with read-only status.
+type ObservedService struct {
+	UnitInfo
+	Status string `json:"status"`
+}
+
+// Service is a managed or observed entry in the Services inventory.
+type Service struct {
+	UnitInfo
+	Status     string `json:"status"`
+	ReadOnly   bool   `json:"read_only,omitempty"`
+	TestConfig bool   `json:"test_config,omitempty"`
+}
+
 // NormalizeServiceState maps raw systemd unit states to "active", "failed", or "inactive".
 func NormalizeServiceState(raw string) string {
 	switch strings.TrimSpace(raw) {

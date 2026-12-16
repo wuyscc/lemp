@@ -10,12 +10,9 @@ import (
 	"strings"
 	"syscall"
 
-	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/panel/helper/rpc"
 )
-
-var svcOps = map[string]bool{"start": true, "stop": true, "restart": true, "reload": true, "status": true}
 
 func (s *Server) cmd(name string, args ...string) sys.Cmd {
 	return sys.Cmd{Name: name, Args: args, Env: helperEnv}
@@ -32,81 +29,6 @@ func (s *Server) run(ctx context.Context, failCode string, name string, args ...
 		return out, errf(failCode, strings.TrimSpace(name+": "+err.Error()+"\n"+string(out)))
 	}
 	return res.Stdout, nil
-}
-
-func (s *Server) svcControl(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[rpc.SvcControlArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	p, err := s.servicePHP(a.Unit)
-	if err != nil {
-		return nil, err
-	}
-	if !svcOps[a.Op] {
-		return nil, errf(rpc.CodeInvalidArgs, "op must be start|stop|restart|reload|status")
-	}
-	if (a.Op == "reload" || a.Op == "restart") && configUnit(a.Unit, p) {
-		// Never load a change another process is still writing.
-		lockCtx, unlock, he := s.lock(ctx, configLock, "")
-		if he != nil {
-			return nil, he
-		}
-		defer unlock()
-		ctx = lockCtx
-	}
-	if a.Op == "status" {
-		out, err := s.run(ctx, rpc.CodeExecFailed, "systemctl", "show", "--property=ActiveState", "--value", "--", a.Unit)
-		if err != nil {
-			return nil, err
-		}
-		return rpc.SvcControlResult{State: strings.TrimSpace(string(out))}, nil
-	}
-	if _, err := s.run(ctx, rpc.CodeExecFailed, "systemctl", a.Op, "--", a.Unit); err != nil {
-		return nil, err
-	}
-	return rpc.SvcControlResult{}, nil
-}
-
-// configUnit reports whether unit reads the nginx/PHP configuration that
-// transactions change: nginx or a PHP-FPM service (p is its inventory entry).
-func configUnit(unit string, p *state.PHP) bool {
-	return unit == "nginx" || p != nil || (strings.Contains(unit, "php") && strings.Contains(unit, "fpm"))
-}
-
-func (s *Server) svcTest(ctx context.Context, raw json.RawMessage) (any, error) {
-	a, err := decodeArgs[rpc.SvcTestArgs](raw)
-	if err != nil {
-		return nil, err
-	}
-	p, err := s.servicePHP(a.Unit)
-	if err != nil {
-		return nil, err
-	}
-	var bin string
-	switch {
-	case a.Unit == "nginx":
-		bin = "nginx"
-	case p != nil:
-		bin = p.FPMBin
-	}
-	if bin == "" {
-		return nil, errf(rpc.CodeInvalidArgs, "config test is only supported for nginx and php-fpm")
-	}
-	lockCtx, unlock, he := s.lock(ctx, configLock, "")
-	if he != nil {
-		return nil, he
-	}
-	defer unlock()
-	ctx = lockCtx
-	res, err := s.cfg.Runner.Run(ctx, s.cmd(bin, "-t"))
-	if err != nil && ctx.Err() != nil {
-		return nil, errf(rpc.CodeTimeout, bin+": "+ctx.Err().Error())
-	}
-	return rpc.SvcTestResult{
-		OK:     err == nil,
-		Output: strings.TrimSpace(string(combinedOutput(res))),
-	}, nil
 }
 
 func (s *Server) nginxTestReload(ctx context.Context, raw json.RawMessage) (any, error) {

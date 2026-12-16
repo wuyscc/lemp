@@ -13,15 +13,17 @@ export type Metrics = {
 	uptime_seconds: number | null;
 };
 
-export type ServiceStatus = 'active' | 'inactive' | 'failed' | 'unknown';
+export type ServiceStatus = 'active' | 'inactive' | 'failed' | 'unknown' | 'on_demand';
 export type ServiceAction = 'start' | 'stop' | 'restart' | 'reload';
 export type ServiceTestResult = { ok: boolean; output: string };
 
 export type Service = {
 	unit: string;
 	name: string;
-	kind: 'nginx' | 'php-fpm' | 'database';
+	kind: 'nginx' | 'php-fpm' | 'database' | 'ssh' | 'firewall' | 'fail2ban' | 'clamav' | 'certbot' | 'panel';
 	status: ServiceStatus;
+	read_only?: boolean;
+	test_config?: boolean;
 };
 
 export type LogFile = { id: string; label: string; group: 'nginx' | 'sites' | 'php-fpm' | 'database' };

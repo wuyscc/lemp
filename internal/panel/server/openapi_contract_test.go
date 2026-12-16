@@ -159,9 +159,9 @@ var apiContracts = map[string]contract{
 	"POST /security/tokens":             {createTokenReq{}, createdToken{}},
 	"DELETE /security/tokens/{id}":      {nil, untyped("empty fiber.Map")},
 
-	"GET /services":                  {nil, []Service{}},
+	"GET /services":                  {nil, []rpc.Service{}},
 	"POST /services/{unit}/test":     {nil, rpc.SvcTestResult{}},
-	"POST /services/{unit}/{action}": {nil, Service{}},
+	"POST /services/{unit}/{action}": {nil, rpc.Service{}},
 
 	"GET /sites":                               {nil, []Site{}},
 	"POST /sites":                              {siteReq{}, Site{}},

@@ -2,97 +2,67 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log"
-	"slices"
 
 	"github.com/gofiber/fiber/v3"
 
-	"meow/internal/core/state"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
 )
 
-// Service is one allowlisted systemd unit with its current state.
-type Service struct {
-	Unit   string `json:"unit"`
-	Name   string `json:"name"`
-	Kind   string `json:"kind"`   // nginx | php-fpm | database
-	Status string `json:"status"` // active | inactive | failed | unknown
-}
-
-var serviceActions = []string{"start", "stop", "restart", "reload"}
-
 type services struct {
-	env *state.Env
-	h   *rpc.Client
-	php *phpRuntime
-}
-
-// catalogue builds the managed service list from live PHP inventory and DB config.
-func (s *services) catalogue(ctx context.Context) []Service {
-	phps, _ := s.php.readVersions(ctx, rpc.PHPListArgs{InventoryOnly: true})
-	units := rpc.Services(phps, s.env.DB)
-	out := make([]Service, 0, len(units))
-	for _, u := range units {
-		out = append(out, Service{Unit: u.Unit, Name: u.Name, Kind: u.Kind})
-	}
-	return out
-}
-
-func (s *services) status(ctx context.Context, unit string) string {
-	res, err := s.h.SvcControl(ctx, rpc.SvcControlArgs{Unit: unit, Op: "status"})
-	if err != nil {
-		log.Printf("services: status %s: %v", unit, err)
-		return "unknown"
-	}
-	return rpc.NormalizeServiceState(res.State)
+	h *rpc.Client
 }
 
 func (s *services) list(c fiber.Ctx) error {
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
-	list := s.catalogue(ctx)
-	for i := range list {
-		list[i].Status = s.status(ctx, list[i].Unit)
+	var rows []rpc.Service
+	if err := s.h.Call(ctx, rpc.ActionSvcList, struct{}{}, &rows); err != nil {
+		return helperErr(err)
 	}
-	return api.OK(c, list)
+	return api.OK(c, rows)
 }
 
 func (s *services) act(c fiber.Ctx) error {
 	unit, action := c.Params("unit"), c.Params("action")
 	ctx, cancel := context.WithTimeout(context.Background(), helperTimeout)
 	defer cancel()
-	cat := s.catalogue(ctx)
-	i := slices.IndexFunc(cat, func(v Service) bool { return v.Unit == unit })
-	if i < 0 {
-		return api.Err(fiber.StatusNotFound, "not_found", "service not found")
-	}
-	if !slices.Contains(serviceActions, action) {
-		return api.Err(fiber.StatusUnprocessableEntity, "invalid_action", "action must be start, stop, restart or reload")
-	}
-	svc := cat[i]
-	if _, err := s.h.SvcControl(ctx, rpc.SvcControlArgs{Unit: unit, Op: action}); err != nil {
+	res, err := s.h.SvcControl(ctx, rpc.SvcControlArgs{Unit: unit, Op: action, WithStatus: true})
+	if err != nil {
+		var he *rpc.Error
+		if errors.As(err, &he) && he.Code == rpc.CodeInvalidArgs {
+			switch he.Field {
+			case "unit":
+				return api.Err(fiber.StatusNotFound, "not_found", "service not found")
+			case "op":
+				return api.Err(fiber.StatusUnprocessableEntity, "invalid_action", "action must be start, stop, restart or reload")
+			}
+		}
 		log.Printf("services: %s %s: %v", action, unit, err)
 		return api.Err(fiber.StatusBadGateway, "service_failed", "the service did not "+action)
 	}
-	svc.Status = s.status(ctx, unit)
-	return api.OK(c, svc)
+	if res.Service == nil {
+		return api.Err(fiber.StatusBadGateway, "service_failed", "the helper did not return service status")
+	}
+	return api.OK(c, res.Service)
 }
 
 func (s *services) testConfig(c fiber.Ctx) error {
-	unit := c.Params("unit")
 	ctx, cancel := context.WithTimeout(c.Context(), helperTimeout)
 	defer cancel()
-	cat := s.catalogue(ctx)
-	i := slices.IndexFunc(cat, func(v Service) bool { return v.Unit == unit })
-	if i < 0 {
-		return api.Err(fiber.StatusNotFound, "not_found", "service not found")
-	}
-	if cat[i].Kind != "nginx" && cat[i].Kind != "php-fpm" {
-		return api.Err(fiber.StatusUnprocessableEntity, "unsupported_service", "config test is only supported for nginx and php-fpm")
-	}
-	res, err := s.h.SvcTest(ctx, unit)
+	res, err := s.h.SvcTest(ctx, c.Params("unit"))
 	if err != nil {
+		var he *rpc.Error
+		if errors.As(err, &he) && he.Code == rpc.CodeInvalidArgs {
+			switch he.Field {
+			case "unit":
+				return api.Err(fiber.StatusNotFound, "not_found", "service not found")
+			case "config":
+				return api.Err(fiber.StatusUnprocessableEntity, "unsupported_service", "config test is only supported for nginx and php-fpm")
+			}
+		}
 		return helperErr(err)
 	}
 	return api.OK(c, res)

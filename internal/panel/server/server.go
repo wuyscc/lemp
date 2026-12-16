@@ -263,7 +263,7 @@ func New(a *auth.Service, e *state.Env, db *sql.DB, h *rpc.Client, opts ...Optio
 	rt.delete("/certificates/:domain", ce.remove)
 	rt.get("/search", search(db, records))
 	rt.get("/system/metrics", metrics(sysinfo.New(isolation.Home(""))))
-	sv := &services{env: e, h: h, php: phpRT}
+	sv := &services{h: h}
 	rt.get("/services", sv.list)
 	rt.post("/services/:unit/test", sv.testConfig)
 	rt.post("/services/:unit/:action", sv.act)

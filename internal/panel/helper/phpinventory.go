@@ -93,24 +93,3 @@ func (s *Server) requirePHP(ver string) error {
 	}
 	return err
 }
-
-// servicePHP authorizes a systemd unit and returns its PHP metadata when it
-// belongs to the live inventory. Startup units unrelated to PHP remain usable
-// even if the PHP inventory cannot be read.
-func (s *Server) servicePHP(unit string) (*state.PHP, error) {
-	if s.staticUnits[unit] {
-		return nil, nil
-	}
-	inventory, err := s.loadPHPInventory()
-	if err != nil {
-		return nil, err
-	}
-	if !inventory.fallback || s.units[unit] {
-		for _, p := range inventory.versions {
-			if p.FPMService != "" && p.FPMService == unit {
-				return &p, nil
-			}
-		}
-	}
-	return nil, errf(rpc.CodeInvalidArgs, "unit not allowed")
-}

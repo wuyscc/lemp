@@ -5,7 +5,7 @@
 </script>
 
 <svelte:head><title>Services · meow</title></svelte:head>
-<PageRequest request={data.request} title="Services" subtitle="nginx, PHP-FPM and the database server" label="Loading services" kind="table">
+<PageRequest request={data.request} title="Services" subtitle="Stack services, security tools, and scheduled tasks" label="Loading services" kind="table">
 	{#snippet children(result)}
 		<ServicesList data={{ ...data, ...result }} />
 	{/snippet}

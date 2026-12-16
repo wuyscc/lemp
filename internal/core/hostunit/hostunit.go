@@ -67,7 +67,7 @@ func (s UnitSpec) systemdRunArgs(sync bool) []string {
 		args = append(args, fmt.Sprintf("--property=RuntimeMaxSec=%dus", max(1, s.RuntimeMax.Microseconds())))
 	}
 	if s.TimeoutStop > 0 {
-		args = append(args, fmt.Sprintf("--property=TimeoutStopSec=%s", s.TimeoutStop))
+		args = append(args, fmt.Sprintf("--property=TimeoutStopSec=%s", systemdDuration(s.TimeoutStop)))
 	}
 	for _, property := range s.Properties {
 		args = append(args, "--property="+property)
@@ -206,7 +206,7 @@ func (r Runner) ScheduleTimer(ctx context.Context, spec TimerSpec) (sys.Result, 
 		args = append(args, "--unit="+unit)
 	}
 	if spec.OnActive > 0 {
-		args = append(args, "--on-active="+spec.OnActive.String(), "--timer-property=RemainAfterElapsed=no")
+		args = append(args, "--on-active="+systemdDuration(spec.OnActive), "--timer-property=RemainAfterElapsed=no")
 	}
 	args = append(args, "--")
 	args = append(args, spec.Command...)
@@ -215,6 +215,16 @@ func (r Runner) ScheduleTimer(ctx context.Context, spec TimerSpec) (sys.Result, 
 		Args: args,
 		Env:  r.Env,
 	})
+}
+
+// systemdDuration formats a positive duration as a single-unit systemd.time(7)
+// timespan (seconds when whole, otherwise microseconds). Go's Duration.String()
+// emits compound forms like "5m0s" that systemd's parse_sec rejects.
+func systemdDuration(d time.Duration) string {
+	if d%time.Second == 0 {
+		return fmt.Sprintf("%ds", d/time.Second)
+	}
+	return fmt.Sprintf("%dus", max(1, d.Microseconds()))
 }
 
 // urlAuthPattern matches userinfo in URLs such as APT repository or proxy URLs.

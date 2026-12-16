@@ -328,14 +328,27 @@ func TestScheduleTimer(t *testing.T) {
 	if _, err := (Runner{Sys: rec}).ScheduleTimer(context.Background(), TimerSpec{
 		UnitPrefix: "meow-nginx-tz-restart-",
 		UnitID:     "def",
-		OnActive:   5 * time.Second,
+		OnActive:   5 * time.Minute,
 		Coalesce:   false,
 		Command:    []string{"/bin/true"},
 	}); err != nil {
 		t.Fatalf("ScheduleTimer no-coalesce: %v", err)
 	}
-	if len(rec.cmds) != 1 || rec.cmds[0].Name != "systemd-run" {
-		t.Fatalf("cmds = %v, want only systemd-run", rec.cmds)
+	wantFiveMin := "systemd-run --quiet --collect --unit=meow-nginx-tz-restart-def --on-active=300s --timer-property=RemainAfterElapsed=no -- /bin/true"
+	if len(rec.cmds) != 1 || rec.cmds[0].String() != wantFiveMin {
+		t.Fatalf("cmds = %v, want %q", rec.cmds, wantFiveMin)
+	}
+}
+
+func TestSystemdDuration(t *testing.T) {
+	if got := systemdDuration(5 * time.Minute); got != "300s" {
+		t.Fatalf("5m = %q, want 300s", got)
+	}
+	if got := systemdDuration(3 * time.Second); got != "3s" {
+		t.Fatalf("3s = %q, want 3s", got)
+	}
+	if got := systemdDuration(500 * time.Millisecond); got != "500000us" {
+		t.Fatalf("500ms = %q, want 500000us", got)
 	}
 }
 

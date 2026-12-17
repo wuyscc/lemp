@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"meow/internal/core/advisories"
+	"meow/internal/core/packages"
 	"meow/internal/core/sys"
 )
 
@@ -316,4 +319,175 @@ func TestDoctorSecurityRHELFirewall(t *testing.T) {
 	if got["firewall"].Status != "warn" || !strings.Contains(got["firewall"].Message, "nftables firewall is not active") {
 		t.Errorf("expected warn nftables, got %+v", got["firewall"])
 	}
+}
+
+func writeDoctorPackageCache(t *testing.T, root string, adv *advisories.Report) {
+	t.Helper()
+	st := packages.Status{
+		CheckedAt:  time.Now().UTC(),
+		Updates:    []packages.Update{},
+		Advisories: adv,
+	}
+	b, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cachePath := filepath.Join(root, "var/cache/meow-lemp/packages.json")
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDoctorAdvisories(t *testing.T) {
+	withFakeStatfs(t, func(string) (uint64, error) { return 10 * 1024 * 1024 * 1024, nil })
+
+	newHost := func(t *testing.T) (string, Host, *fakeRunner) {
+		t.Helper()
+		root := t.TempDir()
+		setupInstalledRoot(t, root)
+		r := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+			switch c.Name {
+			case "uname":
+				return sys.Result{Stdout: []byte("x86_64\n")}, nil
+			case "nft":
+				return sys.Result{Stdout: []byte("table inet meow_host {\n}\n")}, nil
+			}
+			return sys.Result{}, nil
+		}}
+		return root, testHost(root, nil, false, r), r
+	}
+
+	assertNoPackageCmds := func(t *testing.T, r *fakeRunner) {
+		t.Helper()
+		for _, c := range r.calls {
+			if c.Name == "apt" || c.Name == "apt-get" || c.Name == "dpkg-query" || c.Name == "dnf" || c.Name == "rpm" {
+				t.Fatalf("doctor unexpectedly ran package command %s %v", c.Name, c.Args)
+			}
+		}
+	}
+
+	t.Run("no_cached_report_yet", func(t *testing.T) {
+		_, h, r := newHost(t)
+
+		code, out, errb := runWith(h, "doctor")
+		if code != 0 || errb != "" {
+			t.Fatalf("text doctor: code=%d out=%q err=%q", code, out, errb)
+		}
+		if !strings.Contains(out, "No advisory check cached yet; run 'meow packages list'") {
+			t.Errorf("missing uncached advisory message in text output:\n%s", out)
+		}
+
+		code, out, errb = runWith(h, "doctor", "--json")
+		if code != 0 || errb != "" {
+			t.Fatalf("json doctor: code=%d out=%q err=%q", code, out, errb)
+		}
+		var doc doctorJSON
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if !doc.OK {
+			t.Fatalf("expected doc.OK=true, got false")
+		}
+		var found *doctorCheckJSON
+		for i := range doc.Checks {
+			if doc.Checks[i].Name == "advisories" {
+				found = &doc.Checks[i]
+				break
+			}
+		}
+		if found == nil || found.Status != "ok" || !strings.Contains(found.Message, "No advisory check cached yet") {
+			t.Fatalf("unexpected advisories check: %+v", found)
+		}
+		assertNoPackageCmds(t, r)
+	})
+
+	t.Run("warns_on_critical_high_kev_eol", func(t *testing.T) {
+		root, h, r := newHost(t)
+		writeDoctorPackageCache(t, root, &advisories.Report{
+			CheckedAt: time.Now().UTC(),
+			Summary: advisories.Summary{
+				Critical: 1,
+				High:     2,
+				KEV:      1,
+				EOL:      1,
+			},
+		})
+
+		code, out, errb := runWith(h, "doctor")
+		if code != 0 {
+			t.Fatalf("text doctor: code=%d out=%q err=%q", code, out, errb)
+		}
+		for _, want := range []string{"1 critical", "2 high", "1 KEV", "1 EOL", "meow packages list"} {
+			if !strings.Contains(errb, want) {
+				t.Errorf("missing %q in stderr warning:\n%s", want, errb)
+			}
+		}
+
+		code, out, errb = runWith(h, "doctor", "--json")
+		if code != 0 || errb != "" {
+			t.Fatalf("json doctor: code=%d out=%q err=%q", code, out, errb)
+		}
+		var doc doctorJSON
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if !doc.OK {
+			t.Fatalf("expected doc.OK=true for advisory warnings, got false")
+		}
+		var found *doctorCheckJSON
+		for i := range doc.Checks {
+			if doc.Checks[i].Name == "advisories" {
+				found = &doc.Checks[i]
+				break
+			}
+		}
+		if found == nil || found.Status != "warn" {
+			t.Fatalf("expected warn advisories check, got %+v", found)
+		}
+		for _, want := range []string{"1 critical", "2 high", "1 KEV", "1 EOL", "meow packages list"} {
+			if !strings.Contains(found.Message, want) {
+				t.Errorf("missing %q in json message: %q", want, found.Message)
+			}
+		}
+		assertNoPackageCmds(t, r)
+	})
+
+	t.Run("ok_when_no_severe_cves_or_eol", func(t *testing.T) {
+		root, h, r := newHost(t)
+		writeDoctorPackageCache(t, root, &advisories.Report{
+			CheckedAt: time.Now().UTC(),
+			Summary:   advisories.Summary{Medium: 1},
+		})
+
+		code, out, errb := runWith(h, "doctor")
+		if code != 0 || errb != "" {
+			t.Fatalf("text doctor: code=%d out=%q err=%q", code, out, errb)
+		}
+		if !strings.Contains(out, "No known CVEs in LEMP core components") {
+			t.Errorf("missing ok advisory message in text output:\n%s", out)
+		}
+
+		code, out, errb = runWith(h, "doctor", "--json")
+		if code != 0 || errb != "" {
+			t.Fatalf("json doctor: code=%d out=%q err=%q", code, out, errb)
+		}
+		var doc doctorJSON
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		var found *doctorCheckJSON
+		for i := range doc.Checks {
+			if doc.Checks[i].Name == "advisories" {
+				found = &doc.Checks[i]
+				break
+			}
+		}
+		if found == nil || found.Status != "ok" || found.Message != "No known CVEs in LEMP core components" {
+			t.Fatalf("unexpected advisories check: %+v", found)
+		}
+		assertNoPackageCmds(t, r)
+	})
 }

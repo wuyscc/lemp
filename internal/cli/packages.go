@@ -1,17 +1,21 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"meow/internal/core/advisories"
 	"meow/internal/core/packages"
 	"meow/internal/core/stack"
 )
@@ -60,6 +64,11 @@ the last check is older than a day. Run it with sudo.`,
 					fmt.Fprintf(w, "%s\t%s\t%s\n", row.Name, row.Installed, row.Candidate)
 				}
 				if err := w.Flush(); err != nil {
+					return err
+				}
+			}
+			if report.Advisories != nil {
+				if err := printAdvisories(e.out, report.Advisories); err != nil {
 					return err
 				}
 			}
@@ -125,6 +134,65 @@ status 75. Run it with sudo.`,
 
 	root.AddCommand(list, upgrade)
 	return root
+}
+
+func printAdvisories(out io.Writer, adv *advisories.Report) error {
+	if len(adv.Findings) > 0 {
+		fmt.Fprintln(out, "\nSecurity advisories:")
+		w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "COMPONENT\tCVE\tSEVERITY\tSTATUS\tFIXED")
+		for _, f := range adv.Findings {
+			sev := cmp.Or(f.Severity, "UNKNOWN")
+			if f.KEV {
+				sev += " (KEV)"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
+				cmp.Or(f.Component, f.Package),
+				f.ID,
+				sev,
+				formatAdvisoryStatus(f.Status),
+				cmp.Or(f.Fixed, "-"),
+			)
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+	}
+	for _, eol := range adv.EOL {
+		fmt.Fprintf(out, "Warning: %s %s reached end-of-life on %s\n", componentLabel(eol.Component), eol.Branch, eol.EOLDate)
+	}
+	if adv.Error != "" {
+		fmt.Fprintf(out, "Advisory feed check failed: %s\n", adv.Error)
+	}
+	return nil
+}
+
+func formatAdvisoryStatus(s advisories.Status) string {
+	switch s {
+	case advisories.StatusFixAvailable:
+		return "fix available"
+	case advisories.StatusNoFixYet:
+		return "no fix yet"
+	case advisories.StatusEOLBranch:
+		return "EOL branch"
+	default:
+		return string(s)
+	}
+}
+
+func componentLabel(comp string) string {
+	switch strings.ToLower(comp) {
+	case "php":
+		return "PHP"
+	case "mariadb":
+		return "MariaDB"
+	case "mysql":
+		return "MySQL"
+	case "openssl":
+		return "OpenSSL"
+	default:
+		return comp
+	}
 }
 
 func packagesScope(system bool) packages.Scope {

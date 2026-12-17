@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"meow/internal/core/isolation"
+	"meow/internal/core/packages"
 	"meow/internal/core/stack"
 	"meow/internal/core/stack/nginx"
 	"meow/internal/core/sys"
@@ -159,6 +160,7 @@ func (e *cliEnv) runDoctor(jsonOut bool) error {
 				}
 			}
 			e.checkSecurity(rep)
+			e.checkAdvisories(rep)
 		}
 	}
 
@@ -248,6 +250,41 @@ func (e *cliEnv) checkSecurity(rep *doctorReporter) {
 		return
 	}
 	rep.warn("firewall", "%s; run 'meow security harden' to enable it", detail)
+}
+
+func (e *cliEnv) checkAdvisories(rep *doctorReporter) {
+	st, err := (packages.Manager{Root: e.root}).Status()
+	if err != nil {
+		if os.IsPermission(err) {
+			rep.warn("advisories", "Could not read cached advisory status (run with sudo): %v", err)
+			return
+		}
+		rep.warn("advisories", "Could not read cached advisory status: %v", err)
+		return
+	}
+	if st.Advisories == nil {
+		rep.ok("advisories", "No advisory check cached yet; run 'meow packages list'")
+		return
+	}
+	s := st.Advisories.Summary
+	if s.Critical > 0 || s.KEV > 0 || s.High > 0 || s.EOL > 0 {
+		var counts []string
+		if s.Critical > 0 {
+			counts = append(counts, fmt.Sprintf("%d critical", s.Critical))
+		}
+		if s.High > 0 {
+			counts = append(counts, fmt.Sprintf("%d high", s.High))
+		}
+		if s.KEV > 0 {
+			counts = append(counts, fmt.Sprintf("%d KEV", s.KEV))
+		}
+		if s.EOL > 0 {
+			counts = append(counts, fmt.Sprintf("%d EOL", s.EOL))
+		}
+		rep.warn("advisories", "Security advisories found (%s); run 'meow packages list'", strings.Join(counts, ", "))
+		return
+	}
+	rep.ok("advisories", "No known CVEs in LEMP core components")
 }
 
 func portListening(ssOut string, port int) bool {

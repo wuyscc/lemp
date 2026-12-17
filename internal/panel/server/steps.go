@@ -64,24 +64,3 @@ func mutate(mu sync.Locker, fn func(context.Context) error) error {
 func mutateResult[T any](mu sync.Locker, fn func(context.Context) (T, error)) (T, error) {
 	return txplan.MutateResult(mu, helperTimeout, fn)
 }
-
-// stepPlan builds and runs a sequence of forward/undo steps for one mutation.
-type stepPlan struct {
-	*txplan.Plan
-}
-
-func newStepPlan(ctx context.Context, mapErr func(error) error) *stepPlan {
-	return &stepPlan{Plan: txplan.NewPlan(ctx, mapErr, unfinishedNote)}
-}
-
-func (p *stepPlan) do(name string, do func() error, undo func(context.Context) error) {
-	p.Do(name, do, undo)
-}
-
-func (p *stepPlan) call(name string, do func(context.Context) error, undo func(context.Context) error) {
-	p.Call(name, do, undo)
-}
-
-func (p *stepPlan) run() error {
-	return p.Run()
-}

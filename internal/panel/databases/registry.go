@@ -16,6 +16,7 @@ import (
 	"meow/internal/core/stack/db"
 	"meow/internal/core/state"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/txplan"
 )
 
 // Registry coordinates SQLite records with live changes made by the helper.
@@ -282,8 +283,8 @@ func (r *Registry) CreateDatabase(in CreateDBRequest) (*Database, error) {
 			return nil, exists("name", "already exists")
 		}
 		var id int64
-		plan := newStepPlan(ctx, helperFailure)
-		plan.callWithErr("create database "+in.Name,
+		plan := txplan.NewPlan(ctx, helperFailure, unfinishedNote)
+		plan.CallWithErr("create database "+in.Name,
 			func(err error) error { return helperConflict(err, "name") },
 			func(ctx context.Context) error {
 				return r.h.DBCreate(ctx, rpc.DBCreateArgs{Name: in.Name, Charset: in.Charset, Collation: in.Collation})
@@ -291,7 +292,7 @@ func (r *Registry) CreateDatabase(in CreateDBRequest) (*Database, error) {
 			func(ctx context.Context) error {
 				return r.h.DBDrop(ctx, rpc.DBNameArgs{Name: in.Name})
 			})
-		plan.do("insert database row", func() error {
+		plan.Do("insert database row", func() error {
 			res, err := r.db.Exec(`INSERT INTO databases (name, charset, collation, created_at) VALUES (?, ?, ?, ?)`,
 				in.Name, in.Charset, in.Collation, time.Now().Unix())
 			if err == nil {
@@ -299,7 +300,7 @@ func (r *Registry) CreateDatabase(in CreateDBRequest) (*Database, error) {
 			}
 			return err
 		}, nil)
-		if err := plan.run(); err != nil {
+		if err := plan.Run(); err != nil {
 			return nil, err
 		}
 		return r.GetDB(strconv.FormatInt(id, 10))
@@ -488,8 +489,8 @@ func (r *Registry) CreateDBUser(in CreateUserRequest) (*DBUser, error) {
 			return nil, exists("name", "already exists")
 		}
 		// Dropping the user also drops whatever grants were applied.
-		plan := newStepPlan(ctx, helperFailure)
-		plan.callWithErr("create user "+in.Name+"@"+in.Host,
+		plan := txplan.NewPlan(ctx, helperFailure, unfinishedNote)
+		plan.CallWithErr("create user "+in.Name+"@"+in.Host,
 			func(err error) error { return helperConflict(err, "name") },
 			func(ctx context.Context) error {
 				return r.h.DBUserCreate(ctx, rpc.DBUserArgs{User: in.Name, Host: in.Host, Password: pw})
@@ -500,15 +501,15 @@ func (r *Registry) CreateDBUser(in CreateUserRequest) (*DBUser, error) {
 		for _, g := range in.Grants {
 			g := g
 			dbName := names[g.DatabaseID]
-			plan.call("grant "+dbName+" to "+in.Name+"@"+in.Host,
+			plan.Call("grant "+dbName+" to "+in.Name+"@"+in.Host,
 				func(ctx context.Context) error {
 					return r.h.DBGrantSet(ctx, rpc.DBGrantArgs{DB: dbName, User: in.Name, Host: in.Host, Privileges: g.Privileges})
 				},
 				nil)
 		}
 		var id int64
-		plan.do("insert user row", func() (err error) { id, err = r.insertUser(in); return err }, nil)
-		if err := plan.run(); err != nil {
+		plan.Do("insert user row", func() (err error) { id, err = r.insertUser(in); return err }, nil)
+		if err := plan.Run(); err != nil {
 			return nil, err
 		}
 		user, err := r.GetUser(strconv.FormatInt(id, 10))
@@ -611,14 +612,14 @@ func (r *Registry) SetDBUserGrants(id string, grants []GrantRequest) (*DBUser, e
 				return r.h.DBGrantRevoke(ctx, rpc.DBGrantRef{DB: name, User: u.Name, Host: u.Host})
 			}
 		}
-		plan := newStepPlan(ctx, helperFailure)
+		plan := txplan.NewPlan(ctx, helperFailure, unfinishedNote)
 		for _, g := range grants {
 			if old[g.DatabaseID].Privileges == g.Privileges {
 				continue
 			}
 			g := g
 			name := names[g.DatabaseID]
-			plan.callReversible("set grant on "+name+" for "+u.Name+"@"+u.Host,
+			plan.CallReversible("set grant on "+name+" for "+u.Name+"@"+u.Host,
 				func(ctx context.Context) error {
 					return r.h.DBGrantSet(ctx, rpc.DBGrantArgs{DB: name, User: u.Name, Host: u.Host, Privileges: g.Privileges})
 				},
@@ -629,14 +630,14 @@ func (r *Registry) SetDBUserGrants(id string, grants []GrantRequest) (*DBUser, e
 				continue
 			}
 			g := g
-			plan.callReversible("revoke grant on "+g.Database+" for "+u.Name+"@"+u.Host,
+			plan.CallReversible("revoke grant on "+g.Database+" for "+u.Name+"@"+u.Host,
 				func(ctx context.Context) error {
 					return r.h.DBGrantRevoke(ctx, rpc.DBGrantRef{DB: g.Database, User: u.Name, Host: u.Host})
 				},
 				restore(g.DatabaseID, g.Database))
 		}
-		plan.do("replace grant rows", func() error { return r.replaceGrants(u.ID, grants) }, nil)
-		if err := plan.run(); err != nil {
+		plan.Do("replace grant rows", func() error { return r.replaceGrants(u.ID, grants) }, nil)
+		if err := plan.Run(); err != nil {
 			return nil, err
 		}
 		return r.GetUser(id)

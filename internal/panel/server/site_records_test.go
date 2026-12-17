@@ -12,6 +12,7 @@ import (
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
 	"meow/internal/panel/store"
+	"meow/internal/panel/txplan"
 )
 
 // newRecords is a siteRecords over a fresh store holding one site per domain;
@@ -134,19 +135,19 @@ func TestSiteRecordsMutateRollback(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		plan := newStepPlan(ctx, func(err error) error { return err })
-		plan.do("store snippets", func() error {
+		plan := txplan.NewPlan(ctx, func(err error) error { return err }, unfinishedNote)
+		plan.Do("store snippets", func() error {
 			return r.setSnippets(id, []SiteSnippet{{Name: "cache", Vars: map[string]string{}}})
 		}, func(context.Context) error { return r.setSnippets(id, prev.Snippets) })
-		plan.do("check stored", func() error {
+		plan.Do("check stored", func() error {
 			st, err := r.find(nil, "1")
 			if err != nil || len(st.Snippets) != 1 {
 				t.Errorf("forward write not visible: %+v, %v", st, err)
 			}
 			return nil
 		}, nil)
-		plan.call("serve", func(context.Context) error { return boom }, nil)
-		return plan.run()
+		plan.Call("serve", func(context.Context) error { return boom }, nil)
+		return plan.Run()
 	})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want boom", err)

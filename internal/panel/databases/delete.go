@@ -10,6 +10,7 @@ import (
 
 	"meow/internal/core/stack/db"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/txplan"
 )
 
 // DeleteDatabase drops a managed database after confirming its name and removes it from SQLite.
@@ -175,12 +176,12 @@ func (r *Registry) deleteRegistryObject(ctx context.Context, x registryDeletion,
 
 	// DROP DATABASE leaves grants behind, so revoke them before the drop.
 	var mayHaveDropped bool
-	plan := newStepPlan(ctx, helperFailure)
+	plan := txplan.NewPlan(ctx, helperFailure, unfinishedNote)
 	for _, grant := range grants {
 		if err := grant.userDeletionState.requireActive(); err != nil {
 			return err
 		}
-		plan.callReversible("revoke "+x.name+" from "+grant.User+"@"+grant.Host,
+		plan.CallReversible("revoke "+x.name+" from "+grant.User+"@"+grant.Host,
 			func(ctx context.Context) error {
 				return r.h.DBGrantRevoke(ctx, rpc.DBGrantRef{DB: x.name, User: grant.User, Host: grant.Host})
 			},
@@ -192,7 +193,7 @@ func (r *Registry) deleteRegistryObject(ctx context.Context, x registryDeletion,
 			})
 	}
 	var marked bool
-	plan.do("drop "+string(x.kind)+" "+x.name, func() error {
+	plan.Do("drop "+string(x.kind)+" "+x.name, func() error {
 		if err := r.setDeletionState(ctx, x, registryDeletionDropping); err != nil {
 			return err
 		}
@@ -214,7 +215,7 @@ func (r *Registry) deleteRegistryObject(ctx context.Context, x registryDeletion,
 		return helperFailure(err)
 	}, nil)
 
-	err := plan.run()
+	err := plan.Run()
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoTimeout)
 	defer cancel()
 	if err != nil {

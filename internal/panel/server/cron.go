@@ -13,6 +13,7 @@ import (
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/txplan"
 )
 
 // CronEntry is one scheduled job of a site. Command is what cron runs, shown
@@ -132,16 +133,16 @@ func (s *siteSchedules) mutate(u *auth.User, siteID string, prepare func(st *Sit
 			return CronEntry{}, err
 		}
 		var rowID int64
-		plan := newStepPlan(ctx, cronErr)
-		plan.call("write cron "+st.Domain,
+		plan := txplan.NewPlan(ctx, cronErr, unfinishedNote)
+		plan.Call("write cron "+st.Domain,
 			func(ctx context.Context) error { return s.write(ctx, st, next) },
 			func(ctx context.Context) error { return s.write(ctx, st, cur) })
-		plan.do("save cron entry", func() error {
+		plan.Do("save cron entry", func() error {
 			var err error
 			rowID, err = dbOp(s.db)
 			return err
 		}, nil)
-		if err := plan.run(); err != nil {
+		if err := plan.Run(); err != nil {
 			return CronEntry{}, err
 		}
 		if rowID == 0 {

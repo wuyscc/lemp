@@ -11,6 +11,7 @@ import (
 	"meow/internal/core/stack/nginx/snippets"
 	"meow/internal/panel/api"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/txplan"
 )
 
 // Vhost warnings returned with snippet changes: the vhost is not re-rendered,
@@ -247,14 +248,14 @@ func (s *sites) enableSnippet(c fiber.Ctx) error {
 		var rendered bool
 		var list []SiteSnippet
 		label := stepLabel(st.Domain, name)
-		plan := newStepPlan(ctx, nginxErr)
-		plan.do(label("apply files"), func() (err error) {
+		plan := txplan.NewPlan(ctx, nginxErr, unfinishedNote)
+		plan.Do(label("apply files"), func() (err error) {
 			if res, err = s.h.NginxSnippetApply(ctx, rpc.NginxSnippetArgs{Domain: st.Domain, Name: name, Vars: in.Vars, Reset: in.Reset}); err != nil {
 				return nginxErr(err)
 			}
 			return nil
 		}, undoFiles)
-		plan.do(label("store row"), func() error {
+		plan.Do(label("store row"), func() error {
 			list = slices.Clone(prev)
 			entry := SiteSnippet{Name: name, Vars: res.Vars}
 			if prevIdx >= 0 {
@@ -264,13 +265,13 @@ func (s *sites) enableSnippet(c fiber.Ctx) error {
 			}
 			return s.records.setSnippets(st.ID, list)
 		}, func(context.Context) error { return s.records.setSnippets(st.ID, prev) })
-		plan.do(label("re-render vhost"), func() (err error) {
+		plan.Do(label("re-render vhost"), func() (err error) {
 			if rendered, err = s.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
 			}
 			return nil
 		}, nil)
-		if err := plan.run(); err != nil {
+		if err := plan.Run(); err != nil {
 			return nil, err
 		}
 		return &snippetEnableResult{
@@ -333,17 +334,17 @@ func (s *sites) disableSnippet(c fiber.Ctx) error {
 			_, err := s.rerender(ctx, st, prev, state)
 			return err
 		}
-		plan := newStepPlan(ctx, nginxErr)
-		plan.do(label("re-render vhost"), func() (err error) {
+		plan := txplan.NewPlan(ctx, nginxErr, unfinishedNote)
+		plan.Do(label("re-render vhost"), func() (err error) {
 			if rendered, err = s.rerender(ctx, st, list, state); err != nil {
 				return nginxErr(err)
 			}
 			return nil
 		}, restoreVhost)
-		plan.do(label("store row"), func() error { return s.records.setSnippets(st.ID, list) },
+		plan.Do(label("store row"), func() error { return s.records.setSnippets(st.ID, list) },
 			func(context.Context) error { return s.records.setSnippets(st.ID, prev) })
-		plan.call(label("remove files"), func(ctx context.Context) error { return s.h.NginxSnippetRemove(ctx, removeArgs) }, nil)
-		if err := plan.run(); err != nil {
+		plan.Call(label("remove files"), func(ctx context.Context) error { return s.h.NginxSnippetRemove(ctx, removeArgs) }, nil)
+		if err := plan.Run(); err != nil {
 			return nil, err
 		}
 		return &snippetDisableResult{

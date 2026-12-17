@@ -11,6 +11,7 @@ import (
 	"meow/internal/panel/api"
 	"meow/internal/panel/auth"
 	"meow/internal/panel/helper/rpc"
+	"meow/internal/panel/txplan"
 )
 
 func (s *sites) createSite(u *auth.User, in siteReq) (*Site, error) {
@@ -83,18 +84,18 @@ func (s *sites) saveSiteChange(ctx context.Context, prev, next *Site) error {
 	if err := prev.checkMutable(); err != nil {
 		return err
 	}
-	plan := newStepPlan(ctx, helperErr)
+	plan := txplan.NewPlan(ctx, helperErr, unfinishedNote)
 	if err := s.planSiteScheduleChange(plan, prev, next); err != nil {
 		return err
 	}
 	servingChanged := s.planTransition(plan, prev, next)
-	plan.do("update site record", func() error {
+	plan.Do("update site record", func() error {
 		return siteRecordError(next.Domain, "update", servingChanged, s.records.update(ctx, prev.ID, next))
 	}, nil)
-	return plan.run()
+	return plan.Run()
 }
 
-func (s *sites) planSiteScheduleChange(plan *stepPlan, prev, next *Site) error {
+func (s *sites) planSiteScheduleChange(plan *txplan.Plan, prev, next *Site) error {
 	if prev.PHPVersion == next.PHPVersion {
 		return nil
 	}
@@ -102,7 +103,7 @@ func (s *sites) planSiteScheduleChange(plan *stepPlan, prev, next *Site) error {
 	if err != nil || len(entries) == 0 {
 		return err
 	}
-	plan.call("update cron php "+next.Domain,
+	plan.Call("update cron php "+next.Domain,
 		func(ctx context.Context) error { return s.schedules.write(ctx, next, entries) },
 		func(ctx context.Context) error { return s.schedules.write(ctx, prev, entries) })
 	return nil
@@ -209,10 +210,10 @@ func files(st *Site) (vhost bool, php string) {
 
 // planTransition hands the desired configuration to the helper, which owns
 // validation, reload ordering and rollback of the host artifacts.
-func (s *sites) planTransition(plan *stepPlan, old, next *Site) bool {
+func (s *sites) planTransition(plan *txplan.Plan, old, next *Site) bool {
 	args, ok := servingTransition(old, next)
 	if ok {
-		plan.call("apply serving configuration for "+args.Domain, func(ctx context.Context) error {
+		plan.Call("apply serving configuration for "+args.Domain, func(ctx context.Context) error {
 			return s.h.ApplySiteServing(ctx, args)
 		}, nil)
 	}

@@ -593,13 +593,6 @@ func (e *cliEnv) selectInstallExtras(opts installExtrasSelection) ([]string, err
 	return extras, nil
 }
 
-func dbEngineScope(hasDB bool) string {
-	if hasDB {
-		return "with-db"
-	}
-	return "without-db"
-}
-
 type preparedInstallPlan struct {
 	editable  bool
 	mode      string

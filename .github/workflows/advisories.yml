@@ -1,0 +1,60 @@
+name: Update advisory feed
+
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GOFLAGS: -mod=readonly
+
+jobs:
+  update-advisories:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Generate advisory feed
+        run: go run ./cmd/advisory-gen -out /tmp/advisories.json
+      - name: Publish to advisories branch if changed
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin advisories >/dev/null 2>&1; then
+            git fetch origin advisories:refs/remotes/origin/advisories --depth=1
+            git checkout -B advisories origin/advisories
+          else
+            git checkout --orphan advisories
+            git rm -rf --ignore-unmatch . >/dev/null 2>&1 || true
+            git clean -fdx
+          fi
+
+          changed=false
+          if [ ! -f advisories.json ]; then
+            changed=true
+          else
+            jq -S 'del(.generated_at)' advisories.json > /tmp/old.norm.json
+            jq -S 'del(.generated_at)' /tmp/advisories.json > /tmp/new.norm.json
+            if ! cmp -s /tmp/old.norm.json /tmp/new.norm.json; then
+              changed=true
+            fi
+          fi
+
+          if [ "$changed" != "true" ]; then
+            echo "Advisory feed unchanged; skipping commit."
+            exit 0
+          fi
+
+          cp /tmp/advisories.json advisories.json
+          git add advisories.json
+          git commit -m "chore(advisories): update advisory feed"
+          git push origin advisories

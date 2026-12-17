@@ -79,3 +79,59 @@ test('dashboardUpdates counts pending packages and links to the tab that has the
 	assert.deepEqual(m.dashboardUpdates(status(2), { updates: [], stale: true }), { text: '2 LEMP packages can be upgraded', pending: 2, href: '/updates' });
 	assert.equal(m.dashboardUpdates(status(1), status(1)).text, '1 package can be upgraded, 1 of them LEMP');
 });
+
+test('hasAdvisories returns true only when findings or EOL notices exist', () => {
+	const empty = {
+		feed_generated_at: '2026-12-17T00:00:00Z',
+		checked_at: '2026-12-17T00:00:00Z',
+		stale: false,
+		summary: { critical: 0, high: 0, medium: 0, low: 0, kev: 0, eol: 0, fix_available: 0 },
+		findings: [],
+		eol: []
+	};
+	assert.equal(m.hasAdvisories(undefined), false);
+	assert.equal(m.hasAdvisories(null), false);
+	assert.equal(m.hasAdvisories(empty), false);
+	assert.equal(m.hasAdvisories({ ...empty, findings: [{ component: 'nginx', package: 'nginx', installed: '1.26.0', id: 'CVE-2026-1', severity: 'high', status: 'fix_available' }] }), true);
+	assert.equal(m.hasAdvisories({ ...empty, eol: [{ component: 'php', package: 'php8.1-fpm', branch: '8.1', installed: '8.1.30', eol_date: '2025-12-31' }] }), true);
+});
+
+test('advisorySummaryBadges formats only non-zero counts in priority order', () => {
+	assert.deepEqual(
+		m.advisorySummaryBadges({ critical: 1, high: 2, medium: 0, low: 3, kev: 1, eol: 1, fix_available: 2 }),
+		[
+			{ key: 'critical', count: 1, label: '1 Critical' },
+			{ key: 'high', count: 2, label: '2 High' },
+			{ key: 'kev', count: 1, label: '1 KEV' },
+			{ key: 'eol', count: 1, label: '1 EOL' },
+			{ key: 'low', count: 3, label: '3 Low' }
+		]
+	);
+	assert.deepEqual(
+		m.advisorySummaryBadges({ critical: 0, high: 0, medium: 0, low: 0, kev: 0, eol: 0, fix_available: 0 }),
+		[]
+	);
+});
+
+test('advisoryStatusLabel and formatAdvisorySeverity map values cleanly', () => {
+	assert.equal(m.advisoryStatusLabel('fix_available'), 'Fix available');
+	assert.equal(m.advisoryStatusLabel('no_fix_yet'), 'No fix yet');
+	assert.equal(m.advisoryStatusLabel('eol_branch'), 'EOL');
+	assert.equal(m.formatAdvisorySeverity('critical'), 'Critical');
+	assert.equal(m.formatAdvisorySeverity('HIGH'), 'High');
+	assert.equal(m.formatAdvisorySeverity(''), 'Unknown');
+});
+
+test('groupAdvisoryFindings groups by component+package and sorts by severity and KEV', () => {
+	const groups = m.groupAdvisoryFindings([
+		{ component: 'redis', package: 'redis-server', installed: '7.0.15', id: 'CVE-2026-200', severity: 'medium', status: 'no_fix_yet' },
+		{ component: 'nginx', package: 'nginx', installed: '1.26.0', id: 'CVE-2026-102', severity: 'high', status: 'fix_available' },
+		{ component: 'nginx', package: 'nginx', installed: '1.26.0', id: 'CVE-2026-101', severity: 'critical', kev: true, fixed: '1.26.4', status: 'fix_available' },
+		{ component: 'nginx', package: 'nginx', installed: '1.26.0', id: 'CVE-2026-100', severity: 'critical', kev: false, fixed: '1.26.4', status: 'fix_available' }
+	]);
+	assert.equal(groups.length, 2);
+	assert.equal(groups[0].component, 'nginx');
+	assert.deepEqual(groups[0].findings.map((f) => f.id), ['CVE-2026-101', 'CVE-2026-100', 'CVE-2026-102']);
+	assert.equal(groups[1].component, 'redis');
+	assert.deepEqual(groups[1].findings.map((f) => f.id), ['CVE-2026-200']);
+});

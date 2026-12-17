@@ -1,8 +1,9 @@
 <script lang="ts">
 	import type { ColumnDef } from '@tanstack/table-core';
 	import { goto } from '$app/navigation';
-	import { ArrowRight, ArrowUpCircle, PackageCheck, PackageSearch, RefreshCw } from '@lucide/svelte';
+	import { ArrowRight, ArrowUpCircle, PackageCheck, PackageSearch, RefreshCw, ShieldAlert } from '@lucide/svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Badge, type BadgeVariant } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import DataTable from '#lib/components/DataTable.svelte';
 	import { renderSnippet } from '#lib/components/ui/data-table/index.js';
@@ -16,8 +17,11 @@
 	import CopyCommand from '#lib/components/CopyCommand.svelte';
 	import { toast } from '#lib/toast.js';
 	import {
-		relativeTime, upgradeCommand, upgradeConfirm, upgradeLabel, updatesSummary, versionDiff
+		advisoryStatusLabel, advisorySummaryBadges, formatAdvisorySeverity, groupAdvisoryFindings, hasAdvisories,
+		relativeTime, upgradeCommand, upgradeConfirm, upgradeLabel, updatesSummary, versionDiff,
+		type AdvisoryBadgeKey
 	} from '#lib/package-updates.js';
+	import type { AdvisoryFindingStatus } from '#lib/api/system.js';
 
 	let { scope, initial }: { scope: PackageScope; initial: PackageStatus } = $props();
 
@@ -34,6 +38,38 @@
 	const command = $derived(upgradeCommand(scope));
 	const confirm = $derived(upgradeConfirm(scope, count));
 	const failure = $derived(checkError || status.error || '');
+	const advisories = $derived(status.advisories);
+	const showAdvisories = $derived(hasAdvisories(advisories) || Boolean(advisories?.error));
+	const advisoryBadges = $derived(advisories ? advisorySummaryBadges(advisories.summary) : []);
+	const advisoryGroups = $derived(advisories ? groupAdvisoryFindings(advisories.findings) : []);
+
+	const SUMMARY_BADGE_VARIANT: Record<AdvisoryBadgeKey, BadgeVariant> = {
+		critical: 'destructive',
+		kev: 'destructive',
+		high: 'default',
+		eol: 'destructive',
+		medium: 'secondary',
+		low: 'outline'
+	};
+
+	const STATUS_BADGE_VARIANT: Record<AdvisoryFindingStatus, BadgeVariant> = {
+		fix_available: 'default',
+		no_fix_yet: 'secondary',
+		eol_branch: 'destructive'
+	};
+
+	function severityBadgeVariant(severity: string): BadgeVariant {
+		switch (severity.toLowerCase()) {
+			case 'critical':
+				return 'destructive';
+			case 'high':
+				return 'default';
+			case 'medium':
+				return 'secondary';
+			default:
+				return 'outline';
+		}
+	}
 
 	type PkgUpdate = PackageStatus['updates'][number];
 
@@ -155,6 +191,104 @@
 		{/if}
 	</footer>
 </section>
+
+{#if showAdvisories && advisories}
+	<section aria-labelledby="advisories-summary-{scope}" class="mt-4 border bg-card">
+		<header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b px-4 py-4">
+			<div class="flex min-w-0 items-center gap-2">
+				<ShieldAlert class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+				<h3 id="advisories-summary-{scope}" class="text-base font-semibold">Security advisories</h3>
+			</div>
+			{#if advisoryBadges.length > 0}
+				<div class="flex flex-wrap items-center gap-1.5">
+					{#each advisoryBadges as badge (badge.key)}
+						<Badge variant={SUMMARY_BADGE_VARIANT[badge.key]}>{badge.label}</Badge>
+					{/each}
+				</div>
+			{/if}
+		</header>
+
+		{#if advisories.error}
+			<div class="border-b px-4 py-3">
+				<p role="status" class="border-l-2 border-primary pl-3 text-xs text-muted-foreground">
+					Advisory feed check failed: {advisories.error}.{advisories.stale ? ' Showing cached advisories.' : ''}
+				</p>
+			</div>
+		{/if}
+
+		{#if advisories.eol.length > 0}
+			<div class="grid gap-2 border-b px-4 py-3">
+				{#each advisories.eol as notice (`${notice.component}:${notice.package}:${notice.branch}`)}
+					<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+						<div class="flex flex-wrap items-center gap-2">
+							<Badge variant="destructive">EOL</Badge>
+							<span class="font-medium">{notice.component}</span>
+							<span class="font-mono text-muted-foreground">{notice.package} ({notice.installed})</span>
+						</div>
+						<span class="text-muted-foreground">Branch {notice.branch} reached EOL on {notice.eol_date}</span>
+					</div>
+				{/each}
+			</div>
+		{/if}
+
+		{#if advisoryGroups.length > 0}
+			<div class="overflow-x-auto">
+				<table class="w-full text-left text-sm">
+					<thead class="border-b text-xs text-muted-foreground">
+						<tr>
+							<th class="py-2.5 pl-4 pr-3 font-medium">Component</th>
+							<th class="px-3 py-2.5 font-medium">CVE</th>
+							<th class="px-3 py-2.5 font-medium">Severity</th>
+							<th class="px-3 py-2.5 font-medium">Status</th>
+							<th class="py-2.5 pl-3 pr-4 font-medium">Version</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y">
+						{#each advisoryGroups as group (`${group.component}:${group.package}`)}
+							{#each group.findings as finding, idx (`${finding.id}:${finding.package}`)}
+								<tr class="align-top">
+									<td class="py-2.5 pl-4 pr-3 font-medium whitespace-nowrap">
+										{#if idx === 0}
+											<span>{group.component}</span>
+											<span class="ml-1 font-mono text-xs font-normal text-muted-foreground">{group.package}</span>
+										{/if}
+									</td>
+									<td class="px-3 py-2.5 whitespace-nowrap">
+										<div class="flex flex-wrap items-center gap-1.5">
+											{#if finding.url}
+												<a href={finding.url} target="_blank" rel="noopener noreferrer" class="font-mono text-xs font-medium text-primary underline-offset-4 hover:underline">
+													{finding.id}
+												</a>
+											{:else}
+												<span class="font-mono text-xs font-medium">{finding.id}</span>
+											{/if}
+											{#if finding.kev}
+												<Badge variant="destructive">KEV</Badge>
+											{/if}
+										</div>
+									</td>
+									<td class="px-3 py-2.5 whitespace-nowrap">
+										<Badge variant={severityBadgeVariant(finding.severity)}>{formatAdvisorySeverity(finding.severity)}</Badge>
+									</td>
+									<td class="px-3 py-2.5 whitespace-nowrap">
+										<Badge variant={STATUS_BADGE_VARIANT[finding.status]}>{advisoryStatusLabel(finding.status)}</Badge>
+									</td>
+									<td class="py-2.5 pl-3 pr-4 font-mono text-xs whitespace-nowrap">
+										<span>{finding.installed}</span>
+										{#if finding.fixed}
+											<ArrowRight class="mx-1 inline size-3 text-muted-foreground" aria-hidden="true" />
+											<span class="font-semibold text-primary">{finding.fixed}</span>
+										{/if}
+									</td>
+								</tr>
+							{/each}
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+	</section>
+{/if}
 
 <Modal bind:open={confirmOpen} title={confirm.title} busy={starting}>
 	<div class="grid gap-3 text-sm">

@@ -71,6 +71,11 @@ const PAIRS = [
 	['Timezone', 'system.ts', 'Timezone'],
 	['ACMEEmail', 'system.ts', 'ACMEEmail'],
 	['ReleaseStatus', 'system.ts', 'ReleaseStatus'],
+	['PackageStatus', 'system.ts', 'PackageStatus'],
+	['AdvisoryReport', 'system.ts', 'AdvisoryReport'],
+	['AdvisorySummary', 'system.ts', 'AdvisorySummary'],
+	['AdvisoryFinding', 'system.ts', 'AdvisoryFinding'],
+	['AdvisoryEOLNotice', 'system.ts', 'AdvisoryEOLNotice'],
 	['Meta', 'client.ts', 'Meta'],
 	['FieldError', 'client.ts', 'FieldError']
 ];

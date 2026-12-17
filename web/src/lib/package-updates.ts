@@ -1,4 +1,11 @@
-import type { PackageStatus, PackageScope } from '#lib/api/system.js';
+import type {
+	AdvisoryFinding,
+	AdvisoryFindingStatus,
+	AdvisoryReport,
+	AdvisorySummary,
+	PackageScope,
+	PackageStatus
+} from '#lib/api/system.js';
 
 export const SCOPES: { value: PackageScope; label: string }[] = [
 	{ value: 'lemp', label: 'LEMP packages' },
@@ -82,4 +89,101 @@ export function dashboardUpdates(lemp: PackageStatus | null, system: PackageStat
 		: l > 0 ? `${plural(l, 'LEMP package')} can be upgraded`
 		: `${plural(s, 'system package')} can be upgraded`;
 	return { text, pending: Math.max(l, s), href };
+}
+
+export type AdvisoryBadgeKey = 'critical' | 'high' | 'kev' | 'eol' | 'medium' | 'low';
+
+export type AdvisorySummaryBadge = {
+	key: AdvisoryBadgeKey;
+	label: string;
+	count: number;
+};
+
+export type AdvisoryComponentGroup = {
+	component: string;
+	package: string;
+	installed: string;
+	findings: AdvisoryFinding[];
+};
+
+const SEVERITY_RANK: Record<string, number> = {
+	critical: 0,
+	high: 1,
+	medium: 2,
+	low: 3
+};
+
+function severityRank(severity: string): number {
+	return SEVERITY_RANK[severity.toLowerCase()] ?? 4;
+}
+
+/** True when the advisory report contains at least one CVE finding or EOL notice. */
+export function hasAdvisories(report?: AdvisoryReport | null): boolean {
+	return Boolean(report && (report.findings.length > 0 || report.eol.length > 0));
+}
+
+/** Non-zero severity / KEV / EOL counts formatted as compact summary badges. */
+export function advisorySummaryBadges(summary: AdvisorySummary): AdvisorySummaryBadge[] {
+	const specs: [AdvisoryBadgeKey, number, string][] = [
+		['critical', summary.critical, 'Critical'],
+		['high', summary.high, 'High'],
+		['kev', summary.kev, 'KEV'],
+		['eol', summary.eol, 'EOL'],
+		['medium', summary.medium, 'Medium'],
+		['low', summary.low, 'Low']
+	];
+	return specs
+		.filter(([, count]) => count > 0)
+		.map(([key, count, name]) => ({ key, count, label: `${count} ${name}` }));
+}
+
+/** Human-readable label for a finding's remediation status. */
+export function advisoryStatusLabel(status: AdvisoryFindingStatus): string {
+	switch (status) {
+		case 'fix_available':
+			return 'Fix available';
+		case 'no_fix_yet':
+			return 'No fix yet';
+		case 'eol_branch':
+			return 'EOL';
+	}
+}
+
+/** Capitalises a CVE severity string for display. */
+export function formatAdvisorySeverity(severity: string): string {
+	const s = severity.trim();
+	if (!s) return 'Unknown';
+	return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+}
+
+/**
+ * Groups CVE findings by component+package and orders both groups and findings
+ * with the highest severity (and KEV) items first.
+ */
+export function groupAdvisoryFindings(findings: AdvisoryFinding[]): AdvisoryComponentGroup[] {
+	const map = new Map<string, AdvisoryComponentGroup>();
+	for (const f of findings) {
+		const key = `${f.component}\0${f.package}`;
+		let group = map.get(key);
+		if (!group) {
+			group = { component: f.component, package: f.package, installed: f.installed, findings: [] };
+			map.set(key, group);
+		}
+		group.findings.push(f);
+	}
+	const groups = [...map.values()];
+	for (const g of groups) {
+		g.findings.sort((a, b) => {
+			const sev = severityRank(a.severity) - severityRank(b.severity);
+			if (sev !== 0) return sev;
+			if (Boolean(a.kev) !== Boolean(b.kev)) return a.kev ? -1 : 1;
+			return a.id.localeCompare(b.id);
+		});
+	}
+	groups.sort((a, b) => {
+		const sev = severityRank(a.findings[0].severity) - severityRank(b.findings[0].severity);
+		if (sev !== 0) return sev;
+		return a.component.localeCompare(b.component) || a.package.localeCompare(b.package);
+	});
+	return groups;
 }

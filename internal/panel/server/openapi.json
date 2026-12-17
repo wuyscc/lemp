@@ -12128,6 +12128,132 @@
      }
     }
    },
+   "AdvisorySummary": {
+    "type": "object",
+    "properties": {
+     "critical": {
+      "type": "integer"
+     },
+     "high": {
+      "type": "integer"
+     },
+     "medium": {
+      "type": "integer"
+     },
+     "low": {
+      "type": "integer"
+     },
+     "kev": {
+      "type": "integer"
+     },
+     "eol": {
+      "type": "integer"
+     },
+     "fix_available": {
+      "type": "integer"
+     }
+    }
+   },
+   "AdvisoryFinding": {
+    "type": "object",
+    "properties": {
+     "component": {
+      "type": "string"
+     },
+     "package": {
+      "type": "string"
+     },
+     "installed": {
+      "type": "string"
+     },
+     "candidate": {
+      "type": "string"
+     },
+     "id": {
+      "type": "string"
+     },
+     "severity": {
+      "type": "string"
+     },
+     "cvss": {
+      "type": "number"
+     },
+     "kev": {
+      "type": "boolean"
+     },
+     "summary": {
+      "type": "string"
+     },
+     "url": {
+      "type": "string"
+     },
+     "fixed": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "fix_available",
+       "no_fix_yet",
+       "eol_branch"
+      ]
+     }
+    }
+   },
+   "AdvisoryEOLNotice": {
+    "type": "object",
+    "properties": {
+     "component": {
+      "type": "string"
+     },
+     "package": {
+      "type": "string"
+     },
+     "branch": {
+      "type": "string"
+     },
+     "installed": {
+      "type": "string"
+     },
+     "eol_date": {
+      "type": "string"
+     }
+    }
+   },
+   "AdvisoryReport": {
+    "type": "object",
+    "properties": {
+     "feed_generated_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "checked_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "stale": {
+      "type": "boolean"
+     },
+     "error": {
+      "type": "string"
+     },
+     "summary": {
+      "$ref": "#/components/schemas/AdvisorySummary"
+     },
+     "findings": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AdvisoryFinding"
+      }
+     },
+     "eol": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/AdvisoryEOLNotice"
+      }
+     }
+    }
+   },
    "PackageStatus": {
     "type": "object",
     "properties": {
@@ -12157,6 +12283,9 @@
      },
      "error": {
       "type": "string"
+     },
+     "advisories": {
+      "$ref": "#/components/schemas/AdvisoryReport"
      }
     }
    },

@@ -91,11 +91,57 @@ export const startSelfUpdate = (approval: ReleaseApproval) =>
 	api<SelfUpdateStart>('POST', 'system/version/update', approval);
 export const getSelfUpdateStatus = (id: string) => api<SelfUpdateStatus>('GET', `system/version/update/${encodeURIComponent(id)}`);
 
+export type AdvisoryFindingStatus = 'fix_available' | 'no_fix_yet' | 'eol_branch';
+
+export type AdvisorySummary = {
+	critical: number;
+	high: number;
+	medium: number;
+	low: number;
+	kev: number;
+	eol: number;
+	fix_available: number;
+};
+
+export type AdvisoryFinding = {
+	component: string;
+	package: string;
+	installed: string;
+	candidate?: string;
+	id: string;
+	severity: string;
+	cvss?: number;
+	kev?: boolean;
+	summary?: string;
+	url?: string;
+	fixed?: string;
+	status: AdvisoryFindingStatus;
+};
+
+export type AdvisoryEOLNotice = {
+	component: string;
+	package: string;
+	branch: string;
+	installed: string;
+	eol_date: string;
+};
+
+export type AdvisoryReport = {
+	feed_generated_at: string;
+	checked_at: string;
+	stale: boolean;
+	error?: string;
+	summary: AdvisorySummary;
+	findings: AdvisoryFinding[];
+	eol: AdvisoryEOLNotice[];
+};
+
 export type PackageStatus = {
 	checked_at?: string;
 	updates: { name: string; installed: string; candidate: string }[];
 	stale: boolean;
 	error?: string;
+	advisories?: AdvisoryReport;
 };
 export const getPackageStatus = (f: typeof fetch = fetch) => api<PackageStatus>('GET', 'system/packages', undefined, f);
 export const checkPackages = () => api<PackageStatus>('POST', 'system/packages/check');

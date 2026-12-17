@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"runtime"
+	"net/http"
 	"time"
 
 	"meow/internal/core/hostunit"
@@ -40,7 +40,7 @@ func (s *Server) packageStatus(_ context.Context, raw json.RawMessage) (any, err
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	return (packages.Manager{Root: s.cfg.Root}).Status()
+	return packages.New(packages.Options{Root: s.cfg.Root}).Status()
 }
 
 func (s *Server) packageCheck(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -51,7 +51,7 @@ func (s *Server) packageSystem(_ context.Context, raw json.RawMessage) (any, err
 	if _, err := decodeArgs[struct{}](raw); err != nil {
 		return nil, err
 	}
-	return (packages.Manager{Root: s.cfg.Root}).SystemStatus()
+	return packages.New(packages.Options{Root: s.cfg.Root}).SystemStatus()
 }
 
 func (s *Server) packageSystemCheck(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -66,7 +66,12 @@ func (s *Server) checkPackages(ctx context.Context, raw json.RawMessage, scope p
 	if err != nil {
 		return nil, errf(rpc.CodeIO, err.Error())
 	}
-	manager := packages.Manager{Root: s.cfg.Root, Runner: s.cfg.Runner, Env: env, Arch: runtime.GOARCH}
+	manager := packages.New(packages.Options{
+		Root:           s.cfg.Root,
+		Runner:         s.cfg.Runner,
+		Env:            env,
+		AdvisoryClient: &http.Client{Timeout: 30 * time.Second},
+	})
 	return manager.Check(ctx, scope, true)
 }
 

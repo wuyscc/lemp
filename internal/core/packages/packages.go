@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -60,6 +61,33 @@ type snapshot struct {
 	System    []Update                        `json:"system"`
 	Installed []advisories.InstalledComponent `json:"installed,omitempty"`
 	OS        sys.OSInfo                      `json:"os,omitempty"`
+}
+
+type Options struct {
+	Root            string
+	Runner          sys.Runner
+	Env             *state.Env
+	Arch            string
+	AdvisoryFeedURL string
+	AdvisoryClient  *http.Client
+	Now             func() time.Time
+}
+
+// New constructs a Manager with consistent defaults.
+func New(opts Options) Manager {
+	arch := opts.Arch
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	return Manager{
+		Root:            opts.Root,
+		Runner:          opts.Runner,
+		Env:             opts.Env,
+		Arch:            arch,
+		AdvisoryFeedURL: opts.AdvisoryFeedURL,
+		AdvisoryClient:  opts.AdvisoryClient,
+		Now:             opts.Now,
+	}
 }
 
 type Manager struct {

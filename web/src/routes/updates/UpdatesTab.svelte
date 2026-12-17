@@ -17,9 +17,9 @@
 	import CopyCommand from '#lib/components/CopyCommand.svelte';
 	import { toast } from '#lib/toast.js';
 	import {
-		advisoryStatusLabel, advisorySummaryBadges, formatAdvisorySeverity, groupAdvisoryFindings, hasAdvisories,
-		relativeTime, upgradeCommand, upgradeConfirm, upgradeLabel, updatesSummary, versionDiff,
-		type AdvisoryBadgeKey
+		advisoryStatusLabel, advisorySummaryBadges, formatAdvisoryComponent, formatAdvisorySeverity,
+		groupAdvisoryFindings, hasAdvisories, relativeTime, upgradeCommand, upgradeConfirm, upgradeLabel,
+		updatesSummary, versionDiff, type AdvisoryBadgeKey
 	} from '#lib/package-updates.js';
 	import type { AdvisoryFindingStatus } from '#lib/api/system.js';
 
@@ -222,7 +222,7 @@
 					<div class="flex flex-wrap items-center justify-between gap-2 text-xs">
 						<div class="flex flex-wrap items-center gap-2">
 							<Badge variant="destructive">EOL</Badge>
-							<span class="font-medium">{notice.component}</span>
+							<span class="font-medium">{formatAdvisoryComponent(notice.component)}</span>
 							<span class="font-mono text-muted-foreground">{notice.package} ({notice.installed})</span>
 						</div>
 						<span class="text-muted-foreground">Branch {notice.branch} reached EOL on {notice.eol_date}</span>
@@ -249,7 +249,7 @@
 								<tr class="align-top">
 									<td class="py-2.5 pl-4 pr-3 font-medium whitespace-nowrap">
 										{#if idx === 0}
-											<span>{group.component}</span>
+											<span>{formatAdvisoryComponent(group.component)}</span>
 											<span class="ml-1 font-mono text-xs font-normal text-muted-foreground">{group.package}</span>
 										{/if}
 									</td>

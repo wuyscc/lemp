@@ -135,3 +135,14 @@ test('groupAdvisoryFindings groups by component+package and sorts by severity an
 	assert.equal(groups[1].component, 'redis');
 	assert.deepEqual(groups[1].findings.map((f) => f.id), ['CVE-2026-200']);
 });
+
+test('formatAdvisoryComponent formats known core components and falls back otherwise', () => {
+	assert.equal(m.formatAdvisoryComponent('php'), 'PHP');
+	assert.equal(m.formatAdvisoryComponent('mariadb'), 'MariaDB');
+	assert.equal(m.formatAdvisoryComponent('mysql'), 'MySQL');
+	assert.equal(m.formatAdvisoryComponent('nginx'), 'Nginx');
+	assert.equal(m.formatAdvisoryComponent('redis'), 'Redis');
+	assert.equal(m.formatAdvisoryComponent('openssl'), 'OpenSSL');
+	assert.equal(m.formatAdvisoryComponent('PHP'), 'PHP');
+	assert.equal(m.formatAdvisoryComponent('custom-pkg'), 'custom-pkg');
+});

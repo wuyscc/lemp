@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/charmbracelet/x/term"
@@ -206,29 +206,16 @@ Run it with sudo.`,
 		ctx, stop := signal.NotifyContext(cmdCtx(cmd), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
 		fmt.Fprintln(cmd.OutOrStdout(), "Checking LEMP package updates")
-		report, err := (packages.Manager{Root: h.Root, Runner: h.Runner, Env: env, Arch: runtime.GOARCH}).Refresh(ctx, true)
+		report, err := packages.New(packages.Options{
+			Root:           h.Root,
+			Runner:         h.Runner,
+			Env:            env,
+			AdvisoryClient: &http.Client{Timeout: 30 * time.Second},
+		}).Refresh(ctx, true)
 		if err != nil {
 			return err
 		}
-		w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-		if len(report.Updates) > 0 {
-			fmt.Fprintln(w, "PACKAGE\tINSTALLED\tCANDIDATE")
-			for _, row := range report.Updates {
-				fmt.Fprintf(w, "%s\t%s\t%s\n", row.Name, row.Installed, row.Candidate)
-			}
-			if err := w.Flush(); err != nil {
-				return err
-			}
-		} else if report.Error == "" {
-			fmt.Fprintln(cmd.OutOrStdout(), "No LEMP package updates available.")
-		}
-		if report.Stale && !report.CheckedAt.IsZero() {
-			fmt.Fprintf(cmd.OutOrStdout(), "Cached result from %s\n", report.CheckedAt.Format(time.RFC3339))
-		}
-		if report.Error != "" {
-			return errors.New(report.Error)
-		}
-		return nil
+		return printPackageStatus(cmd.OutOrStdout(), packages.ScopeLEMP, report)
 	}
 
 	return cmd

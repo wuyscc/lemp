@@ -208,7 +208,7 @@ func (m Manager) managed(name string) bool {
 	name = strings.ToLower(name)
 	if strings.HasPrefix(name, "nginx") || slices.Contains([]string{
 		"certbot", "python3-certbot", "python3-certbot-nginx", "fail2ban", "fail2ban-server", "fail2ban-systemd",
-		"ufw", "firewalld", "composer", "phpmyadmin", "jq",
+		"composer", "phpmyadmin", "jq",
 	}, name) {
 		return true
 	}

@@ -338,3 +338,87 @@ func TestPackagesListPrintsAdvisoryFeedErrorNonFatally(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateCheckPackagesPrintsAdvisories(t *testing.T) {
+	root := t.TempDir()
+	setupInstalledRoot(t, root)
+
+	envFile := filepath.Join(root, "etc/lemp/env.json")
+	envJSON, err := json.Marshal(map[string]any{
+		"family":         "debian",
+		"os":             "ubuntu 24.04",
+		"nginx_conf_dir": filepath.Join(root, "etc/nginx"),
+		"web_user":       "nginx",
+		"php": []map[string]any{{
+			"ver":         "8.1",
+			"fpm_service": "php8.1-fpm",
+			"ini_dir":     filepath.Join(root, "etc/php/8.1/fpm/conf.d"),
+		}},
+		"db": map[string]any{
+			"engine":  "mariadb",
+			"service": "mariadb",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envFile, envJSON, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	feed := advisories.Feed{
+		SchemaVersion: advisories.SchemaVersion,
+		GeneratedAt:   now,
+		Upstream: map[string][]advisories.Advisory{
+			"nginx": {{
+				ID:       "CVE-2025-1001",
+				Severity: "CRITICAL",
+				KEV:      true,
+				Ranges:   []advisories.Range{{Introduced: "1.26.0", Fixed: "1.26.4"}},
+			}},
+		},
+		EOL: map[string]map[string]string{
+			"php": {"8.1": "2025-12-31"},
+		},
+	}
+	feedBytes, err := json.Marshal(feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advCache := filepath.Join(root, "var/cache/meow-lemp/advisories.json")
+	if err := os.MkdirAll(filepath.Dir(advCache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(advCache, feedBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runner := sys.NewFake()
+	runner.On("apt list --upgradable", sys.Result{Stdout: []byte("Listing...\nnginx/stable 1.26.4 amd64 [upgradable from: 1.26.3-1]\n")}, nil)
+	runner.On("dpkg-query -W -f=${db:Status-Status}\t${Package}\t${Version}\\n", sys.Result{Stdout: []byte(
+		"installed\tnginx\t1.26.3-1\n" +
+			"installed\tphp8.1-fpm\t8.1.31-1\n",
+	)}, nil)
+
+	h := testHost(root, nil, false, runner)
+	code, out, errs := runWith(h, "update", "--check-packages")
+	if code != 0 || errs != "" {
+		t.Fatalf("code=%d out=%q err=%q", code, out, errs)
+	}
+	for _, want := range []string{
+		"Checking LEMP package updates",
+		"nginx",
+		"1.26.3-1",
+		"1.26.4",
+		"Security advisories:",
+		"CVE-2025-1001",
+		"CRITICAL (KEV)",
+		"fix available",
+		"Warning: PHP 8.1 reached end-of-life on 2025-12-31",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in output:\n%s", want, out)
+		}
+	}
+}

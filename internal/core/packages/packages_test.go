@@ -235,17 +235,78 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func TestCoreInstalledExtraction(t *testing.T) {
 	ctx := context.Background()
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	feed := advisories.Feed{
+		SchemaVersion: advisories.SchemaVersion,
+		GeneratedAt:   fixedNow,
+		Upstream: map[string][]advisories.Advisory{
+			"mariadb": {{ID: "CVE-2026-0001", Severity: "HIGH", Ranges: []advisories.Range{{Introduced: "10.0.0"}}}},
+			"mysql":   {{ID: "CVE-2026-0002", Severity: "HIGH", Ranges: []advisories.Range{{Introduced: "8.0.0"}}}},
+			"nginx":   {{ID: "CVE-2026-0003", Severity: "HIGH", Ranges: []advisories.Range{{Introduced: "1.0.0"}}}},
+			"php":     {{ID: "CVE-2026-0005", Severity: "HIGH", Ranges: []advisories.Range{{Introduced: "8.0.0"}}}},
+			"redis":   {{ID: "CVE-2026-0006", Severity: "HIGH", Ranges: []advisories.Range{{Introduced: "7.0.0"}}}},
+		},
+		Distro: map[string]map[string][]advisories.DistroAdvisory{
+			"debian:12": {
+				"openssl": {{ID: "CVE-2026-0004", Severity: "HIGH", Fixed: "3.0.15-1~deb12u1"}},
+			},
+			"almalinux:9": {
+				"openssl": {{ID: "CVE-2026-0004", Severity: "HIGH", Fixed: "1:3.0.7-28.el9"}},
+			},
+		},
+	}
+	feedBytes, err := json.Marshal(feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Body:       io.NopCloser(bytes.NewReader(feedBytes)),
+			}, nil
+		}),
+	}
+
+	type extracted struct {
+		Component string
+		Package   string
+		Installed string
+	}
+	collectExtracted := func(rep *advisories.Report) []extracted {
+		if rep == nil {
+			return nil
+		}
+		out := make([]extracted, 0, len(rep.Findings))
+		for _, f := range rep.Findings {
+			out = append(out, extracted{
+				Component: f.Component,
+				Package:   f.Package,
+				Installed: f.Installed,
+			})
+		}
+		return out
+	}
 
 	t.Run("debian", func(t *testing.T) {
 		runner := sys.NewFake()
-		m := Manager{
+		m := New(Options{
 			Root:   t.TempDir(),
 			Runner: runner,
 			Env: &state.Env{
 				Family: "debian",
+				OS:     "debian 12",
 				PHP:    []state.PHP{{Ver: "8.3"}, {Ver: "8.4"}},
 			},
-		}
+			AdvisoryFeedURL: "https://advisories.example.test/advisories.json",
+			AdvisoryClient:  advClient,
+			Now:             func() time.Time { return fixedNow },
+		})
+		runner.On("apt list --upgradable", sys.Result{Stdout: []byte("Listing...\n")}, nil)
+		runner.On("apt list --all-versions php8.3-*", sys.Result{}, nil)
+		runner.On("apt list --all-versions php8.4-*", sys.Result{}, nil)
 		runner.On("dpkg-query -W -f=${db:Status-Status}\t${Package}\t${Version}\\n", sys.Result{Stdout: []byte(
 			"installed\tbash\t5.2.15-2\n" +
 				"installed\tnginx\t1.26.3-1\n" +
@@ -259,34 +320,54 @@ func TestCoreInstalledExtraction(t *testing.T) {
 				"installed\topenssl\t3.0.13-1~deb12u1\n",
 		)}, nil)
 
-		got, err := m.coreInstalled(ctx)
+		refreshed, err := m.Refresh(ctx, true)
 		if err != nil {
-			t.Fatalf("coreInstalled() error = %v", err)
+			t.Fatalf("Refresh() error = %v", err)
 		}
-		want := []advisories.InstalledComponent{
-			{Component: "mariadb", Package: "mariadb-server", Version: "1:10.11.6-0+deb12u1"},
-			{Component: "nginx", Package: "nginx", Version: "1.26.3-1"},
-			{Component: "openssl", Package: "libssl3t64", Version: "3.0.13-1~deb12u1"},
-			{Component: "openssl", Package: "openssl", Version: "3.0.13-1~deb12u1"},
-			{Component: "php", Package: "php8.3-fpm", Version: "8.3.14-1", Branch: "8.3"},
-			{Component: "php", Package: "php8.4-cli", Version: "8.4.2-1", Branch: "8.4"},
-			{Component: "redis", Package: "redis-server", Version: "5:7.0.15-1"},
+		want := []extracted{
+			{Component: "mariadb", Package: "mariadb-server", Installed: "1:10.11.6-0+deb12u1"},
+			{Component: "nginx", Package: "nginx", Installed: "1.26.3-1"},
+			{Component: "openssl", Package: "libssl3t64", Installed: "3.0.13-1~deb12u1"},
+			{Component: "php", Package: "php8.3-fpm", Installed: "8.3.14-1"},
+			{Component: "php", Package: "php8.4-cli", Installed: "8.4.2-1"},
+			{Component: "redis", Package: "redis-server", Installed: "5:7.0.15-1"},
 		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("coreInstalled(debian) = %+v, want %+v", got, want)
+		if got := collectExtracted(refreshed.Advisories); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Refresh(debian) extracted = %+v, want %+v", got, want)
+		}
+		cached, err := m.Status()
+		if err != nil {
+			t.Fatalf("Status() error = %v", err)
+		}
+		if got := collectExtracted(cached.Advisories); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Status(debian) extracted = %+v, want %+v", got, want)
+		}
+		checked, err := m.Check(ctx, ScopeLEMP, false)
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if got := collectExtracted(checked.Advisories); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Check(debian) extracted = %+v, want %+v", got, want)
 		}
 	})
 
 	t.Run("rhel", func(t *testing.T) {
 		runner := sys.NewFake()
-		m := Manager{
+		m := New(Options{
 			Root:   t.TempDir(),
 			Runner: runner,
+			Arch:   "x86_64",
 			Env: &state.Env{
 				Family: "rhel",
+				OS:     "almalinux 9",
 				PHP:    []state.PHP{{Ver: "8.4"}},
 			},
-		}
+			AdvisoryFeedURL: "https://advisories.example.test/advisories.json",
+			AdvisoryClient:  advClient,
+			Now:             func() time.Time { return fixedNow },
+		})
+		runner.On("dnf -q -C repoquery --available --latest-limit=1 --archlist=x86_64,noarch --qf %{name}\t%{evr} php84-php-*", sys.Result{}, nil)
+		runner.On("dnf -q -C repoquery --upgrades --latest-limit=1 --archlist=x86_64,noarch --qf %{name}\t%{evr}", sys.Result{}, nil)
 		runner.On("rpm -qa --qf %{NAME}\t%{EVR}\\n", sys.Result{Stdout: []byte(
 			"bash\t5.1.8-9.el9\n" +
 				"nginx\t1:1.26.3-1.el9\n" +
@@ -299,20 +380,34 @@ func TestCoreInstalledExtraction(t *testing.T) {
 				"openssl-libs\t1:3.0.7-27.el9\n",
 		)}, nil)
 
-		got, err := m.coreInstalled(ctx)
+		refreshed, err := m.Refresh(ctx, true)
 		if err != nil {
-			t.Fatalf("coreInstalled() error = %v", err)
+			t.Fatalf("Refresh() error = %v", err)
 		}
-		want := []advisories.InstalledComponent{
-			{Component: "mariadb", Package: "MariaDB-server", Version: "10.11.8-1.el9"},
-			{Component: "mysql", Package: "mysql-community-server", Version: "8.4.3-1.el9"},
-			{Component: "nginx", Package: "nginx", Version: "1:1.26.3-1.el9"},
-			{Component: "openssl", Package: "openssl-libs", Version: "1:3.0.7-27.el9"},
-			{Component: "php", Package: "php84-php-fpm", Version: "8.4.2-1.el9.remi", Branch: "8.4"},
-			{Component: "redis", Package: "redis", Version: "7.2.4-1.el9"},
+		want := []extracted{
+			{Component: "mariadb", Package: "MariaDB-server", Installed: "10.11.8-1.el9"},
+			{Component: "mysql", Package: "mysql-community-server", Installed: "8.4.3-1.el9"},
+			{Component: "nginx", Package: "nginx", Installed: "1:1.26.3-1.el9"},
+			{Component: "openssl", Package: "openssl-libs", Installed: "1:3.0.7-27.el9"},
+			{Component: "php", Package: "php84-php-fpm", Installed: "8.4.2-1.el9.remi"},
+			{Component: "redis", Package: "redis", Installed: "7.2.4-1.el9"},
 		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("coreInstalled(rhel) = %+v, want %+v", got, want)
+		if got := collectExtracted(refreshed.Advisories); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Refresh(rhel) extracted = %+v, want %+v", got, want)
+		}
+		cached, err := m.Status()
+		if err != nil {
+			t.Fatalf("Status() error = %v", err)
+		}
+		if got := collectExtracted(cached.Advisories); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Status(rhel) extracted = %+v, want %+v", got, want)
+		}
+		checked, err := m.Check(ctx, ScopeLEMP, false)
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if got := collectExtracted(checked.Advisories); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Check(rhel) extracted = %+v, want %+v", got, want)
 		}
 	})
 }

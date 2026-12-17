@@ -156,6 +156,20 @@ export function formatAdvisorySeverity(severity: string): string {
 	return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 }
 
+const ADVISORY_COMPONENT_LABELS: Record<string, string> = {
+	php: 'PHP',
+	mariadb: 'MariaDB',
+	mysql: 'MySQL',
+	nginx: 'Nginx',
+	redis: 'Redis',
+	openssl: 'OpenSSL'
+};
+
+/** Human-readable display label for a core advisory component. */
+export function formatAdvisoryComponent(component: string): string {
+	return ADVISORY_COMPONENT_LABELS[component.toLowerCase()] ?? component;
+}
+
 /**
  * Groups CVE findings by component+package and orders both groups and findings
  * with the highest severity (and KEV) items first.

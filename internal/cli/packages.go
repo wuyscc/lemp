@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"runtime"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -44,7 +43,12 @@ the last check is older than a day. Run it with sudo.`,
 				return err
 			}
 			scope := packagesScope(listSystem)
-			m := packages.Manager{Root: e.root, Runner: e.runner, Env: env, Arch: runtime.GOARCH, AdvisoryClient: e.http}
+			m := packages.New(packages.Options{
+				Root:           e.root,
+				Runner:         e.runner,
+				Env:            env,
+				AdvisoryClient: e.http,
+			})
 			var report packages.Status
 			if e.dry {
 				report, err = m.Cached(scope)
@@ -54,31 +58,7 @@ the last check is older than a day. Run it with sudo.`,
 			if err != nil {
 				return err
 			}
-			if len(report.Updates) == 0 && report.Error == "" {
-				fmt.Fprintf(e.out, "No %s package updates available.\n", scopeLabel(scope))
-			}
-			if len(report.Updates) > 0 {
-				w := tabwriter.NewWriter(e.out, 0, 4, 2, ' ', 0)
-				fmt.Fprintln(w, "PACKAGE\tINSTALLED\tCANDIDATE")
-				for _, row := range report.Updates {
-					fmt.Fprintf(w, "%s\t%s\t%s\n", row.Name, row.Installed, row.Candidate)
-				}
-				if err := w.Flush(); err != nil {
-					return err
-				}
-			}
-			if report.Advisories != nil {
-				if err := printAdvisories(e.out, report.Advisories); err != nil {
-					return err
-				}
-			}
-			if report.Stale && !report.CheckedAt.IsZero() {
-				fmt.Fprintf(e.out, "Cached result from %s\n", report.CheckedAt.Format(time.RFC3339))
-			}
-			if report.Error != "" {
-				return errors.New(report.Error)
-			}
-			return nil
+			return printPackageStatus(e.out, scope, report)
 		}),
 	}
 	list.Flags().BoolVar(&listSystem, "system", false, "list every upgradable package, not only the LEMP ones")
@@ -134,6 +114,34 @@ status 75. Run it with sudo.`,
 
 	root.AddCommand(list, upgrade)
 	return root
+}
+
+func printPackageStatus(out io.Writer, scope packages.Scope, report packages.Status) error {
+	if len(report.Updates) == 0 && report.Error == "" {
+		fmt.Fprintf(out, "No %s package updates available.\n", scopeLabel(scope))
+	}
+	if len(report.Updates) > 0 {
+		w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "PACKAGE\tINSTALLED\tCANDIDATE")
+		for _, row := range report.Updates {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", row.Name, row.Installed, row.Candidate)
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+	}
+	if report.Advisories != nil {
+		if err := printAdvisories(out, report.Advisories); err != nil {
+			return err
+		}
+	}
+	if report.Stale && !report.CheckedAt.IsZero() {
+		fmt.Fprintf(out, "Cached result from %s\n", report.CheckedAt.Format(time.RFC3339))
+	}
+	if report.Error != "" {
+		return errors.New(report.Error)
+	}
+	return nil
 }
 
 func printAdvisories(out io.Writer, adv *advisories.Report) error {

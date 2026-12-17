@@ -253,7 +253,7 @@ func (e *cliEnv) checkSecurity(rep *doctorReporter) {
 }
 
 func (e *cliEnv) checkAdvisories(rep *doctorReporter) {
-	st, err := (packages.Manager{Root: e.root}).Status()
+	st, err := packages.New(packages.Options{Root: e.root}).Status()
 	if err != nil {
 		if os.IsPermission(err) {
 			rep.warn("advisories", "Could not read cached advisory status (run with sudo): %v", err)

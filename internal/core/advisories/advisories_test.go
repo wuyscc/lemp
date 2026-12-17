@@ -532,3 +532,43 @@ func TestEvaluateUbuntuLibssl3t64AndTieBreakSorting(t *testing.T) {
 		}
 	}
 }
+
+func TestEvaluateUpstreamPrefersSmallestFixedRange(t *testing.T) {
+	now := time.Date(2026, 4, 15, 12, 0, 0, 0, time.UTC)
+	feed := Feed{
+		SchemaVersion: SchemaVersion,
+		GeneratedAt:   now,
+		Upstream: map[string][]Advisory{
+			"nginx": {
+				{
+					ID:       "CVE-2025-5555",
+					Severity: "HIGH",
+					Ranges: []Range{
+						{Introduced: "1.25.0", Fixed: "1.27.1"},
+						{Introduced: "1.26.0", Fixed: "1.26.2"},
+					},
+				},
+			},
+		},
+	}
+
+	info := sys.OSInfo{ID: "debian", Version: "12", Family: "debian", Major: 12}
+	installed := []InstalledComponent{
+		{Component: "nginx", Package: "nginx", Version: "1.26.1-1"},
+	}
+	candidates := map[string]string{
+		"nginx": "1.26.2-1",
+	}
+
+	report := Evaluate(feed, info, installed, candidates, now)
+	if len(report.Findings) != 1 {
+		t.Fatalf("len(Findings) = %d, want 1", len(report.Findings))
+	}
+	f := report.Findings[0]
+	if f.Fixed != "1.26.2" {
+		t.Errorf("Fixed = %q, want %q", f.Fixed, "1.26.2")
+	}
+	if f.Status != StatusFixAvailable {
+		t.Errorf("Status = %q, want %q", f.Status, StatusFixAvailable)
+	}
+}

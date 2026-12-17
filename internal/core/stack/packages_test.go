@@ -14,9 +14,21 @@ import (
 	"meow/internal/core/ui"
 )
 
+func seedEmptyAdvisories(t *testing.T, root string) {
+	t.Helper()
+	p := filepath.Join(root, "var", "cache", "meow-lemp", "advisories.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"schema_version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPHPExtensionPackagesUseCurrentHostEvidenceForChanges(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
+	seedEmptyAdvisories(t, root)
 	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
 		t.Fatal(err)
 	}

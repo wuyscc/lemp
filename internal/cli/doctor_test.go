@@ -490,4 +490,41 @@ func TestDoctorAdvisories(t *testing.T) {
 		}
 		assertNoPackageCmds(t, r)
 	})
+
+	t.Run("warn_when_initial_advisory_sync_failed_without_cache", func(t *testing.T) {
+		root, h, r := newHost(t)
+		writeDoctorPackageCache(t, root, &advisories.Report{
+			CheckedAt: time.Now().UTC(),
+			Stale:     true,
+			Error:     "feed unreachable",
+		})
+
+		code, out, errb := runWith(h, "doctor")
+		if code != 0 || out == "" {
+			t.Fatalf("text doctor: code=%d out=%q err=%q", code, out, errb)
+		}
+		if !strings.Contains(errb, "Initial advisory feed sync failed (feed unreachable)") {
+			t.Errorf("missing warn advisory message in stderr:\n%s", errb)
+		}
+
+		code, out, errb = runWith(h, "doctor", "--json")
+		if code != 0 || errb != "" {
+			t.Fatalf("json doctor: code=%d out=%q err=%q", code, out, errb)
+		}
+		var doc doctorJSON
+		if err := json.Unmarshal([]byte(out), &doc); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		var found *doctorCheckJSON
+		for i := range doc.Checks {
+			if doc.Checks[i].Name == "advisories" {
+				found = &doc.Checks[i]
+				break
+			}
+		}
+		if found == nil || found.Status != "warn" || !strings.Contains(found.Message, "feed unreachable") {
+			t.Fatalf("expected warn advisories check, got %+v", found)
+		}
+		assertNoPackageCmds(t, r)
+	})
 }

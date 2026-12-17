@@ -292,7 +292,11 @@ func mergeUpstreamAdvisory(a, b advisories.Advisory) advisories.Advisory {
 	if out.Published == "" {
 		out.Published = b.Published
 	}
-	out.Ranges = normalizeRanges(append(slices.Clone(a.Ranges), b.Ranges...))
+	if len(a.Ranges) > 0 {
+		out.Ranges = normalizeRanges(slices.Clone(a.Ranges))
+	} else {
+		out.Ranges = normalizeRanges(slices.Clone(b.Ranges))
+	}
 	return out
 }
 
@@ -577,6 +581,23 @@ func isCVEOnlyLine(line string) bool {
 	return stripped == ""
 }
 
+func sanitizeHTTPURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return raw
+	default:
+		return ""
+	}
+}
+
 func extractNginxAdvisoryURL(block, pageURL string) string {
 	base, _ := url.Parse(pageURL)
 	matches := reAnchor.FindAllStringSubmatch(block, -1)
@@ -592,6 +613,10 @@ func extractNginxAdvisoryURL(block, pageURL string) string {
 				href = base.ResolveReference(ref).String()
 			}
 		}
+		href = sanitizeHTTPURL(href)
+		if href == "" {
+			continue
+		}
 		label := strings.ToLower(collapseSpaces(reHTMLTag.ReplaceAllString(m[2], "")))
 		lowerHref := strings.ToLower(href)
 		if strings.Contains(lowerHref, "mailman.nginx.org") || strings.Contains(lowerHref, "nginx.org") || label == "advisory" {
@@ -604,7 +629,7 @@ func extractNginxAdvisoryURL(block, pageURL string) string {
 	if fallback != "" {
 		return fallback
 	}
-	return pageURL
+	return sanitizeHTTPURL(pageURL)
 }
 
 func normalizeNginxSeverity(raw string) string {
@@ -1153,14 +1178,16 @@ func extractOSVURL(v osvVuln) string {
 	priority := []string{"ADVISORY", "WEB", "FIX", "REPORT"}
 	for _, want := range priority {
 		for _, r := range v.References {
-			if strings.EqualFold(r.Type, want) && strings.TrimSpace(r.URL) != "" {
-				return strings.TrimSpace(r.URL)
+			if strings.EqualFold(r.Type, want) {
+				if u := sanitizeHTTPURL(r.URL); u != "" {
+					return u
+				}
 			}
 		}
 	}
 	for _, r := range v.References {
-		if strings.TrimSpace(r.URL) != "" {
-			return strings.TrimSpace(r.URL)
+		if u := sanitizeHTTPURL(r.URL); u != "" {
+			return u
 		}
 	}
 	if v.ID != "" {

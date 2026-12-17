@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Stack) packageManager() packages.Manager {
-	return packages.Manager{Root: s.opts.Root, Runner: s.opts.Runner, Env: s.Env, Arch: s.Info.Arch}
+	return packages.Manager{Root: s.opts.Root, Runner: s.opts.Runner, Env: s.Env, Arch: s.Info.Arch, AdvisoryClient: s.opts.HTTP}
 }
 
 func (s *Stack) seedPackageCache(ctx context.Context) {

@@ -396,3 +396,62 @@ func TestRunFailsCleanlyOnSourceError(t *testing.T) {
 		t.Fatalf("expected no output file on failure, stat err=%v", err)
 	}
 }
+
+func TestMergeUpstreamAdvisoryKeepsPrimaryRanges(t *testing.T) {
+	primary := advisories.Advisory{
+		ID:       "CVE-2025-1234",
+		Severity: "MEDIUM",
+		Ranges:   []advisories.Range{{Introduced: "1.25.0", Fixed: "1.26.2"}},
+	}
+	secondary := advisories.Advisory{
+		ID:        "CVE-2025-1234",
+		Severity:  "HIGH",
+		CVSS:      7.5,
+		KEV:       true,
+		Published: "2025-02-01",
+		Ranges:    []advisories.Range{{Introduced: "0", Fixed: "1.27.0"}},
+	}
+
+	merged := mergeUpstreamAdvisory(primary, secondary)
+	if len(merged.Ranges) != 1 || merged.Ranges[0] != (advisories.Range{Introduced: "1.25.0", Fixed: "1.26.2"}) {
+		t.Fatalf("merged.Ranges = %+v, want only primary range", merged.Ranges)
+	}
+	if merged.Severity != "HIGH" || merged.CVSS != 7.5 || !merged.KEV || merged.Published != "2025-02-01" {
+		t.Fatalf("metadata not merged: %+v", merged)
+	}
+
+	// When primary has no ranges, fall back to secondary ranges.
+	noRangesPrimary := advisories.Advisory{ID: "CVE-2025-1234", Severity: "MEDIUM"}
+	fallback := mergeUpstreamAdvisory(noRangesPrimary, secondary)
+	if len(fallback.Ranges) != 1 || fallback.Ranges[0] != (advisories.Range{Introduced: "0", Fixed: "1.27.0"}) {
+		t.Fatalf("fallback.Ranges = %+v, want secondary range", fallback.Ranges)
+	}
+}
+
+func TestSanitizeAdvisoryURLs(t *testing.T) {
+	if got := sanitizeHTTPURL("javascript:alert(1)"); got != "" {
+		t.Errorf("sanitizeHTTPURL(javascript:) = %q, want empty", got)
+	}
+	if got := sanitizeHTTPURL("data:text/html,<script>"); got != "" {
+		t.Errorf("sanitizeHTTPURL(data:) = %q, want empty", got)
+	}
+	if got := sanitizeHTTPURL("https://nginx.org/en/security_advisories.html"); got == "" {
+		t.Errorf("sanitizeHTTPURL(https:) = empty, want preserved")
+	}
+
+	block := `<a href="javascript:alert(1)">advisory</a> <a href="/en/advisory.txt">details</a>`
+	if got := extractNginxAdvisoryURL(block, "https://nginx.org/en/security_advisories.html"); got != "https://nginx.org/en/advisory.txt" {
+		t.Errorf("extractNginxAdvisoryURL = %q, want https://nginx.org/en/advisory.txt", got)
+	}
+
+	vuln := osvVuln{
+		ID: "CVE-2025-9999",
+		References: []osvRef{
+			{Type: "ADVISORY", URL: "javascript:alert(1)"},
+			{Type: "WEB", URL: "https://example.com/advisory"},
+		},
+	}
+	if got := extractOSVURL(vuln); got != "https://example.com/advisory" {
+		t.Errorf("extractOSVURL = %q, want https://example.com/advisory", got)
+	}
+}

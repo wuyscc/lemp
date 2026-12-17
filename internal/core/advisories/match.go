@@ -176,7 +176,7 @@ func matchUpstreamRanges(instNorm string, ranges []Range) (matched bool, fixed s
 			if !matched {
 				matched = true
 				fixed = r.Fixed
-			} else if fixed == "" && r.Fixed != "" {
+			} else if r.Fixed != "" && (fixed == "" || CompareUpstream(r.Fixed, fixed) < 0) {
 				fixed = r.Fixed
 			}
 		}

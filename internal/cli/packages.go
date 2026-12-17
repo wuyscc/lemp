@@ -44,7 +44,7 @@ the last check is older than a day. Run it with sudo.`,
 				return err
 			}
 			scope := packagesScope(listSystem)
-			m := packages.Manager{Root: e.root, Runner: e.runner, Env: env, Arch: runtime.GOARCH}
+			m := packages.Manager{Root: e.root, Runner: e.runner, Env: env, Arch: runtime.GOARCH, AdvisoryClient: e.http}
 			var report packages.Status
 			if e.dry {
 				report, err = m.Cached(scope)

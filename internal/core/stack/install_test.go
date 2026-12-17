@@ -101,6 +101,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 
 		var out bytes.Buffer
 		st := state.Store{Root: tmp, Version: "0.0.0-test"}
+		seedEmptyAdvisories(t, tmp)
 		stk := New(Options{
 			Root:     tmp,
 			Runner:   fake,
@@ -226,6 +227,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 
 		var out bytes.Buffer
 		st := state.Store{Root: tmp, Version: "0.0.0-test"}
+		seedEmptyAdvisories(t, tmp)
 		creds := &secrets.Store{Path: filepath.Join(tmp, "etc/meow-lemp/creds")}
 		stk := New(Options{
 			Root:     tmp,
@@ -408,6 +410,7 @@ func TestStackInstallDryAndReal(t *testing.T) {
 
 		var out bytes.Buffer
 		st := state.Store{Root: tmp, Version: "0.0.0-test"}
+		seedEmptyAdvisories(t, tmp)
 		stk := New(Options{
 			Root:     tmp,
 			Runner:   fake,

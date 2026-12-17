@@ -284,6 +284,10 @@ func (e *cliEnv) checkAdvisories(rep *doctorReporter) {
 		rep.warn("advisories", "Security advisories found (%s); run 'meow packages list'", strings.Join(counts, ", "))
 		return
 	}
+	if st.Advisories.Error != "" && st.Advisories.FeedGeneratedAt.IsZero() {
+		rep.warn("advisories", "Initial advisory feed sync failed (%s); run 'meow packages list'", st.Advisories.Error)
+		return
+	}
 	rep.ok("advisories", "No known CVEs in LEMP core components")
 }
 

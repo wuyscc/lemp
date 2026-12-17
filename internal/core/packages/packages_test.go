@@ -20,10 +20,23 @@ import (
 	"meow/internal/core/ui"
 )
 
+func seedEmptyAdvisories(t *testing.T, root string) {
+	t.Helper()
+	p := filepath.Join(root, "var", "cache", "meow-lemp", "advisories.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"schema_version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAPTRefreshKeepsLastSuccessAndDiscoversModules(t *testing.T) {
 	ctx := context.Background()
 	runner := sys.NewFake()
-	m := Manager{Root: t.TempDir(), Runner: runner, Env: &state.Env{
+	root := t.TempDir()
+	seedEmptyAdvisories(t, root)
+	m := Manager{Root: root, Runner: runner, Env: &state.Env{
 		Family: "debian", DB: state.DB{Engine: "mariadb"}, PHP: []state.PHP{{Ver: "8.3"}, {Ver: "8.4"}},
 	}}
 	const refresh = "apt-get -o DPkg::Lock::Timeout=300 -o APT::Update::Error-Mode=any -qq update"
@@ -85,7 +98,9 @@ php8.2-fpm/stable 8.2.3 arm64 [upgradable from: 8.2.2]
 func TestDNFMatchesExactVariantsAndReportsManagedCandidates(t *testing.T) {
 	ctx := context.Background()
 	runner := sys.NewFake()
-	m := Manager{Root: t.TempDir(), Runner: runner, Arch: "aarch64", Env: &state.Env{
+	root := t.TempDir()
+	seedEmptyAdvisories(t, root)
+	m := Manager{Root: root, Runner: runner, Arch: "aarch64", Env: &state.Env{
 		Family: "rhel", DB: state.DB{Engine: "mysql"}, PHP: []state.PHP{{Ver: "8.4"}, {Ver: "8.5"}},
 	}}
 	on := func(line, out string) { runner.On(line, sys.Result{Stdout: []byte(out)}, nil) }
@@ -131,7 +146,9 @@ func TestSystemUpdatesListEveryUpgradablePackage(t *testing.T) {
 	ctx := context.Background()
 	t.Run("apt", func(t *testing.T) {
 		runner := sys.NewFake()
-		m := Manager{Root: t.TempDir(), Runner: runner, Env: &state.Env{Family: "debian", DB: state.DB{Engine: "mariadb"}}}
+		root := t.TempDir()
+		seedEmptyAdvisories(t, root)
+		m := Manager{Root: root, Runner: runner, Env: &state.Env{Family: "debian", DB: state.DB{Engine: "mariadb"}}}
 		if s, err := m.SystemStatus(); err != nil || !s.Stale || s.Updates == nil {
 			t.Fatalf("empty cache = %+v, %v; want stale with an empty list", s, err)
 		}
@@ -161,7 +178,9 @@ WARNING: apt does not have a stable CLI interface.
 	})
 	t.Run("dnf", func(t *testing.T) {
 		runner := sys.NewFake()
-		m := Manager{Root: t.TempDir(), Runner: runner, Arch: "x86_64", Env: &state.Env{Family: "rhel", PHP: []state.PHP{{Ver: "8.4"}}}}
+		root := t.TempDir()
+		seedEmptyAdvisories(t, root)
+		m := Manager{Root: root, Runner: runner, Arch: "x86_64", Env: &state.Env{Family: "rhel", PHP: []state.PHP{{Ver: "8.4"}}}}
 		runner.On("rpm -qa --qf %{NAME}\t%{EVR}\\n", sys.Result{Stdout: []byte("bash\t5.1-1\nkernel\t5.14-1\nphp84-php-fpm\t8.4.15-1\n")}, nil)
 		runner.On("dnf -q -C repoquery --upgrades --latest-limit=1 --archlist=x86_64,noarch --qf %{name}\t%{evr}",
 			sys.Result{Stdout: []byte("bash\t5.2-1\nphp84-php-fpm\t8.4.16-1\nnot-installed\t1.0-1\n")}, nil)

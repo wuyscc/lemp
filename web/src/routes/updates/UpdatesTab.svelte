@@ -255,7 +255,7 @@
 									</td>
 									<td class="px-3 py-2.5 whitespace-nowrap">
 										<div class="flex flex-wrap items-center gap-1.5">
-											{#if finding.url}
+											{#if finding.url && /^https?:\/\//i.test(finding.url)}
 												<a href={finding.url} target="_blank" rel="noopener noreferrer" class="font-mono text-xs font-medium text-primary underline-offset-4 hover:underline">
 													{finding.id}
 												</a>

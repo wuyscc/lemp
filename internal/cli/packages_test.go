@@ -32,10 +32,22 @@ func packagesHost(t *testing.T, env map[string]string) (Host, *sys.Fake) {
 	return h, runner
 }
 
+func seedEmptyAdvisories(t *testing.T, root string) {
+	t.Helper()
+	p := filepath.Join(root, "var/cache/meow-lemp/advisories.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"schema_version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func packagesHostRoot(t *testing.T, env map[string]string) (Host, *sys.Fake, string) {
 	t.Helper()
 	root := t.TempDir()
 	setupInstalledRoot(t, root)
+	seedEmptyAdvisories(t, root)
 	runner := sys.NewFake()
 	runner.On("apt list --upgradable", sys.Result{Stdout: []byte(cliUpgradable)}, nil)
 	return testHost(root, env, false, runner), runner, root
@@ -124,6 +136,7 @@ func (w closedPipe) Write(p []byte) (int, error) {
 func TestPackagesUpgradeSurvivesAClosedOutputPipe(t *testing.T) {
 	root := t.TempDir()
 	setupInstalledRoot(t, root)
+	seedEmptyAdvisories(t, root)
 	fake := sys.NewFake()
 	fake.On("apt list --upgradable", sys.Result{Stdout: []byte(cliUpgradable)}, nil)
 	var broken atomic.Bool

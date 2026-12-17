@@ -52,6 +52,7 @@ func setupInstalledStack(t *testing.T, root string, runner sys.Runner) *Stack {
 		UI:     u,
 		NumCPU: func() int { return 2 },
 	})
+	seedEmptyAdvisories(t, root)
 	stk.Info = info
 	stk.Distro = d
 	if _, err := stk.LoadEnv(); err != nil {

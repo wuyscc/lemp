@@ -50,6 +50,7 @@ func upgradeStack(t *testing.T, dry bool) (*Stack, upgradeFake, string) {
 func upgradeStackWith(t *testing.T, dry bool, wrap func(context.Context, sys.Cmd)) (*Stack, upgradeFake, string) {
 	t.Helper()
 	root := t.TempDir()
+	seedEmptyAdvisories(t, root)
 	for _, dir := range []string{"etc/meow-lemp"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 			t.Fatal(err)

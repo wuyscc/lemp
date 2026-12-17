@@ -46,7 +46,7 @@ func (s Store) httpClient() *http.Client {
 	if s.Client != nil {
 		return s.Client
 	}
-	return http.DefaultClient
+	return &http.Client{Timeout: 30 * time.Second}
 }
 
 // Load reads the cached advisory feed from disk without performing network I/O.

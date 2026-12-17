@@ -347,3 +347,63 @@ func TestTransactSkipsCheckWhenUnchanged(t *testing.T) {
 		t.Fatalf("expected no checks/reloads, got runner=%v host=%v", f.Calls(), h.calls)
 	}
 }
+
+type nginxOnlyHost struct{ calls []string }
+
+func (h *nginxOnlyHost) NginxFixLabels(context.Context) error {
+	h.calls = append(h.calls, "fixlabels")
+	return nil
+}
+
+func (h *nginxOnlyHost) Reload(_ context.Context, s string) error {
+	h.calls = append(h.calls, "reload "+s)
+	return nil
+}
+
+func (h *nginxOnlyHost) Restart(_ context.Context, s string) error {
+	h.calls = append(h.calls, "restart "+s)
+	return nil
+}
+
+func TestNginxOnlyDistroWithoutPHPDistro(t *testing.T) {
+	d := t.TempDir()
+	f := sys.NewFake()
+	h := &nginxOnlyHost{}
+	p := filepath.Join(d, "site.conf")
+	if err := os.WriteFile(p, []byte("orig"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tx := New(f, nil, h, h)
+	if err := tx.Begin(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(context.Background(), false, "nginx"); err != nil {
+		t.Fatalf("nginx commit failed: %v", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != "new" {
+		t.Fatalf("got %q, want new", got)
+	}
+	if strings.Join(h.calls, ",") != "fixlabels,reload nginx" {
+		t.Fatalf("calls = %v", h.calls)
+	}
+
+	// Targeting php-fpm without PHPDistro must roll back and return CheckError.
+	if err := tx.Begin(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("bad"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := tx.Commit(context.Background(), false, "php-fpm:8.3")
+	var ce *CheckError
+	if !errors.As(err, &ce) || ce.Target != "php-fpm:8.3" {
+		t.Fatalf("expected CheckError for php-fpm:8.3, got %v", err)
+	}
+	if got, _ := os.ReadFile(p); string(got) != "new" {
+		t.Fatalf("expected rollback to new, got %q", got)
+	}
+}

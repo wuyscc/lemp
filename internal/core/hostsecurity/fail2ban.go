@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 	"time"
 
@@ -52,15 +51,14 @@ type fail2banRuntime struct {
 func (t trialManager) snapshotFail2ban(ctx context.Context, st *staged) error {
 	snapshot := *st
 	snapshot.Previous = maps.Clone(st.Previous)
-	for name := range st.Final {
-		if !isNFTFail2banFile(name) {
-			continue
-		}
-		body, err := t.owned(name)
-		if err != nil {
-			return err
-		}
-		snapshot.Previous[name] = body
+	f2bPrev, err := t.snapshotOwned(st.Final, isNFTFail2banFile)
+	if err != nil {
+		return err
+	}
+	if snapshot.Previous == nil {
+		snapshot.Previous = f2bPrev
+	} else {
+		maps.Copy(snapshot.Previous, f2bPrev)
 	}
 	if st.Final[Fail2banJailFile] != "" {
 		var err error
@@ -148,13 +146,9 @@ func (t trialManager) applyManagedFail2banTransaction(
 		}
 	}
 	final := buildFiles(ctx)
-	previous := make(map[string]string, len(final))
-	for _, name := range slices.Sorted(maps.Keys(final)) {
-		before, err := t.owned(name)
-		if err != nil {
-			return err
-		}
-		previous[name] = before
+	previous, err := t.snapshotOwned(final, nil)
+	if err != nil {
+		return err
 	}
 	prevFail2ban, err := t.fail2banRuntime(ctx)
 	if err != nil {
@@ -168,23 +162,25 @@ func (t trialManager) applyManagedFail2banTransaction(
 			return errors.Join(err, t.files(previous))
 		}
 	}
-	if _, err := t.run(ctx, "fail2ban-client", "-t"); err != nil {
-		var rerr error
-		if rollbackBefore != nil {
-			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-			defer cancel()
-			rerr = rollbackBefore(rctx, previous)
-		}
-		return errors.Join(err, t.files(previous), rerr)
-	}
-	if err := t.activateFail2ban(ctx, prevFail2ban); err != nil {
+	rollback := func(extra func(context.Context) error) error {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		var rerr error
+		var rerr, eerr error
 		if rollbackBefore != nil {
 			rerr = rollbackBefore(rctx, previous)
 		}
-		return errors.Join(err, t.files(previous), t.restoreFail2ban(rctx, prevFail2ban, false), rerr)
+		if extra != nil {
+			eerr = extra(rctx)
+		}
+		return errors.Join(t.files(previous), eerr, rerr)
+	}
+	if _, err := t.run(ctx, "fail2ban-client", "-t"); err != nil {
+		return errors.Join(err, rollback(nil))
+	}
+	if err := t.activateFail2ban(ctx, prevFail2ban); err != nil {
+		return errors.Join(err, rollback(func(rctx context.Context) error {
+			return t.restoreFail2ban(rctx, prevFail2ban, false)
+		}))
 	}
 	return nil
 }

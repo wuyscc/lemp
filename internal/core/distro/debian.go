@@ -294,18 +294,7 @@ func (d *debian) SELinuxPath(context.Context, string, string) error { return nil
 func (d *debian) SELinuxProxy(context.Context) error                { return nil }
 
 func (d *debian) FirewallStatus(ctx context.Context) (active bool, detail string, err error) {
-	res, err := d.o.Runner.Run(ctx, sys.Cmd{Name: "nft", Args: []string{"list", "ruleset"}})
-	if cerr := ctx.Err(); cerr != nil {
-		return false, "", fmt.Errorf("checking nftables: %w", cerr)
-	}
-	if err == nil {
-		for _, l := range strings.Split(string(res.Stdout), "\n") {
-			if strings.HasPrefix(strings.TrimSpace(l), "table ") {
-				return true, "nftables firewall is active", nil
-			}
-		}
-	}
-	return false, "nftables firewall is not active", nil
+	return nftFirewallStatus(ctx, d.o.Runner)
 }
 
 func (d *debian) FirewallOpen(context.Context) error { return nil }

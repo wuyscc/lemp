@@ -151,18 +151,15 @@ func (t trialManager) reserve(ctx context.Context, st *staged) error {
 	} else if current != nil {
 		return conflictError("a change is already awaiting confirmation")
 	}
-	st.Previous = make(map[string]string, len(st.Final))
-	for _, name := range slices.Sorted(maps.Keys(st.Final)) {
-		before, err := t.owned(name)
-		if err != nil {
-			return err
-		}
-		// Firewall jails remain untouched during the trial. Take their snapshot
-		// when confirmation is about to write them.
-		if !isNFTFail2banFile(name) {
-			st.Previous[name] = before
-		}
+	// Firewall jails remain untouched during the trial. Take their snapshot
+	// when confirmation is about to write them.
+	prev, err := t.snapshotOwned(st.Final, func(name string) bool {
+		return !isNFTFail2banFile(name)
+	})
+	if err != nil {
+		return err
 	}
+	st.Previous = prev
 	var nonce [12]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
@@ -186,7 +183,7 @@ func (t trialManager) reserve(ctx context.Context, st *staged) error {
 	if err := t.writePending(st); err != nil {
 		return err
 	}
-	_, err := (hostunit.Runner{Sys: t.Runner}).ScheduleTimer(ctx, hostunit.TimerSpec{
+	_, err = (hostunit.Runner{Sys: t.Runner}).ScheduleTimer(ctx, hostunit.TimerSpec{
 		UnitPrefix: "meow-security-revert-", UnitID: st.ID, OnActive: 5 * time.Minute,
 		Command: []string{bin, "security", "recover", st.ID},
 	})
@@ -202,6 +199,23 @@ func (t trialManager) writePending(st *staged) error {
 		return err
 	}
 	return t.write(Dir+"/pending.json", data, 0600)
+}
+
+// snapshotOwned reads the current Meow-owned contents of each path in paths
+// in sorted order. When include is non-nil, ownership is still verified for
+// every path, but only paths where include(path) is true are recorded.
+func (t trialManager) snapshotOwned(paths map[string]string, include func(string) bool) (map[string]string, error) {
+	previous := make(map[string]string, len(paths))
+	for _, name := range slices.Sorted(maps.Keys(paths)) {
+		before, err := t.owned(name)
+		if err != nil {
+			return nil, err
+		}
+		if include == nil || include(name) {
+			previous[name] = before
+		}
+	}
+	return previous, nil
 }
 
 func (t trialManager) files(values map[string]string) error {

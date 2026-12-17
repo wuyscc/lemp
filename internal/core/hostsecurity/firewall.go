@@ -126,7 +126,7 @@ func (o hostOps) probeNFT(ctx context.Context) (FirewallBackend, error) {
 	for _, l := range strings.Split(out, "\n") {
 		t := strings.TrimSpace(l)
 		switch {
-		case strings.HasPrefix(t, "table "):
+		case sys.IsNFTTableLine(t):
 			tables++
 		case nftRuleRe.MatchString(t) && !strings.HasPrefix(t, "type ") && !strings.HasPrefix(t, "policy "):
 			b.Rules++

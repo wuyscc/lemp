@@ -28,9 +28,14 @@ type UI interface {
 	Tail(s string, n int) string
 }
 
-// Distro is what txn needs from the distro adapter.
+// Distro is what txn needs from the distro adapter for nginx transactions.
 type Distro interface {
 	NginxFixLabels(ctx context.Context) error
+}
+
+// PHPDistro is an optional extension of Distro for transactions that validate
+// or reload php-fpm:<version> targets.
+type PHPDistro interface {
 	PHPFPMBin(ver string) string
 	PHPFPMService(ver string) string
 }
@@ -300,10 +305,20 @@ func (t *Txn) Check(ctx context.Context, targets ...string) error {
 			c, label = sys.Cmd{Name: "nginx", Args: []string{"-t"}}, "nginx"
 		case strings.HasPrefix(tg, "php-fpm:"):
 			ver := strings.TrimPrefix(tg, "php-fpm:")
+			php, ok := t.distro.(PHPDistro)
+			if !ok {
+				rerr := t.Rollback()
+				return &CheckError{
+					Target:      tg,
+					Label:       "PHP-FPM " + ver,
+					Err:         errors.New("PHP-FPM distro support not configured"),
+					RollbackErr: rerr,
+				}
+			}
 			if t.ui != nil {
 				t.ui.Info("Testing the PHP-FPM %s configuration", ver)
 			}
-			c, label = sys.Cmd{Name: t.distro.PHPFPMBin(ver), Args: []string{"-t"}}, "PHP-FPM "+ver
+			c, label = sys.Cmd{Name: php.PHPFPMBin(ver), Args: []string{"-t"}}, "PHP-FPM "+ver
 		default:
 			continue
 		}
@@ -312,7 +327,7 @@ func (t *Txn) Check(ctx context.Context, targets ...string) error {
 			t.ui.LogOutput(res.Stdout)
 			t.ui.LogOutput(res.Stderr)
 		}
-		if tg == "nginx" {
+		if tg == "nginx" && t.distro != nil {
 			_ = t.distro.NginxFixLabels(ctx) // nginx -t as root can leave a mislabeled pid file
 		}
 		if err != nil {
@@ -356,7 +371,22 @@ func (t *Txn) Commit(ctx context.Context, restart bool, targets ...string) error
 		case tg == "nginx":
 			svc = "nginx"
 		case strings.HasPrefix(tg, "php-fpm:"):
-			svc = t.distro.PHPFPMService(strings.TrimPrefix(tg, "php-fpm:"))
+			php, ok := t.distro.(PHPDistro)
+			if !ok {
+				verb := "reload"
+				if restart {
+					verb = "restart"
+				}
+				rerr := t.restore()
+				t.end()
+				return &ReloadError{
+					Service:     tg,
+					Verb:        verb,
+					Err:         errors.New("PHP-FPM distro support not configured"),
+					RollbackErr: rerr,
+				}
+			}
+			svc = php.PHPFPMService(strings.TrimPrefix(tg, "php-fpm:"))
 		default:
 			continue
 		}

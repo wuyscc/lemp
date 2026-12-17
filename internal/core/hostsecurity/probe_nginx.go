@@ -43,9 +43,6 @@ func (d probeTxnDistro) Restart(ctx context.Context, unit string) error {
 	return err
 }
 
-func (probeTxnDistro) PHPFPMBin(string) string     { return "" }
-func (probeTxnDistro) PHPFPMService(string) string { return "" }
-
 func (p probeManager) applyProbeNginx(ctx context.Context, s *probeMonitorState) error {
 	ctx, unlock, err := p.lock(ctx)
 	if err != nil {

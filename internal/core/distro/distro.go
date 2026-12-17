@@ -154,3 +154,14 @@ func phpPackages(prefix, extensions string, includeOpcache bool) []string {
 	}
 	return packages
 }
+
+func nftFirewallStatus(ctx context.Context, r sys.Runner) (active bool, detail string, err error) {
+	active, err = sys.NFTRulesetActive(ctx, r)
+	if err != nil {
+		return false, "", err
+	}
+	if active {
+		return true, "nftables firewall is active", nil
+	}
+	return false, "nftables firewall is not active", nil
+}

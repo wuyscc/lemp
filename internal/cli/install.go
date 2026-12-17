@@ -14,6 +14,7 @@ import (
 	"meow/internal/core/buildinfo"
 	"meow/internal/core/hostsecurity"
 	"meow/internal/core/stack"
+	"meow/internal/core/stack/panel"
 	"meow/internal/core/stack/php"
 	"meow/internal/core/state"
 	"meow/internal/core/ui"
@@ -191,7 +192,15 @@ func (e *cliEnv) runInstall(upgrade bool) error {
 	return nil
 }
 
-func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections) (preparedInstallPlan, error) {
+func (e *cliEnv) prepareInstall(interactive, upgrade bool) (preparedInstallPlan, error) {
+	draft, err := e.prepareInstallDraft(e.ctx, interactive, upgrade, panelDNSReview{})
+	if err != nil {
+		return preparedInstallPlan{}, err
+	}
+	return buildInstallPlan(draft), nil
+}
+
+func (e *cliEnv) prepareInstallDraft(ctx context.Context, interactive, upgrade bool, dnsReview panelDNSReview) (installDraft, error) {
 	var err error
 	profile := "custom"
 	var edition, mode string
@@ -205,57 +214,104 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections
 				{Value: "cli", Label: "CLI only"},
 			})
 			if err != nil {
-				return preparedInstallPlan{}, err
+				return installDraft{}, err
 			}
 		}
 		if edition != "cli" && edition != "full" {
-			return preparedInstallPlan{}, fmt.Errorf("invalid install edition %q (choose cli or full)", edition)
+			return installDraft{}, fmt.Errorf("invalid install edition %q (choose cli or full)", edition)
 		}
 		mode, err = e.prompter.Choose("INSTALL_MODE", "How would you like to set up this server?", "simple", []ui.Option{
 			{Value: "simple", Label: "Simple (recommended stack)"},
 			{Value: "advanced", Label: "Advanced (choose stack and apps)"},
 		})
 		if err != nil {
-			return preparedInstallPlan{}, err
+			return installDraft{}, err
 		}
 		switch mode {
 		case "simple":
 			profile = "web"
 		case "advanced":
 		default:
-			return preparedInstallPlan{}, fmt.Errorf("invalid install mode %q (choose simple or advanced)", mode)
+			return installDraft{}, fmt.Errorf("invalid install mode %q (choose simple or advanced)", mode)
 		}
 	}
 	choices := e.prompter
 	switch profile {
 	case "web", "panel":
-		if !edits.system {
-			choices = &ui.Prompter{UI: e.prompter.UI, Getenv: e.getenv, MenuDefaults: true}
-		}
+		choices = &ui.Prompter{UI: e.prompter.UI, Getenv: e.getenv, MenuDefaults: true}
 	case "custom":
 	default:
-		return preparedInstallPlan{}, fmt.Errorf("invalid install profile %q (choose web, panel or custom)", profile)
+		return installDraft{}, fmt.Errorf("invalid install profile %q (choose web, panel or custom)", profile)
 	}
 
-	systemChoices := sectionInstallPrompt(choices, installSectionSystem)
-	nginxTrack, err := systemChoices.Choose("NGINX_TRACK", "Nginx release track", "stable", []ui.Option{
+	system, err := e.prepareSystemSection(ctx, choices, interactive, upgrade, profile == "custom", installSystemDraft{})
+	if err != nil {
+		return installDraft{}, err
+	}
+
+	choosePHP := interactive && profile == "custom"
+	phpPrompter := choices
+	if choosePHP {
+		phpPrompter = e.prompter
+	} else if interactive && !choices.MenuDefaults {
+		phpPrompter = &ui.Prompter{UI: e.prompter.UI, Getenv: e.getenv, MenuDefaults: true}
+	}
+	phpSelection, err := e.preparePHPSection(ctx, phpPrompter, interactive, choosePHP)
+	if err != nil {
+		return installDraft{}, err
+	}
+
+	selected, err := e.selectInstallExtras(installExtrasSelection{
+		profile: profile,
+		edition: edition,
+		choose:  interactive && profile == "custom",
+		hasDB:   system.dbEngine != "none",
+	})
+	if err != nil {
+		return installDraft{}, err
+	}
+	extras, err := e.prepareInstallExtras(selected, nil, system.dbEngine, profile == "custom", dnsReview)
+	if err != nil {
+		return installDraft{}, err
+	}
+	return installDraft{
+		editable: interactive,
+		profile:  profile,
+		edition:  edition,
+		mode:     mode,
+		system:   system,
+		php:      phpSelection,
+		extras:   extras,
+	}, nil
+}
+
+func (e *cliEnv) prepareSystemSection(ctx context.Context, choices *ui.Prompter, interactive, upgrade, choose bool, defaults installSystemDraft) (installSystemDraft, error) {
+	nginxDefault := defaults.nginxTrack
+	if nginxDefault == "" {
+		nginxDefault = "stable"
+	}
+	nginxTrack, err := choices.Choose("NGINX_TRACK", "Nginx release track", nginxDefault, []ui.Option{
 		{Value: "stable", Label: "Stable (recommended)"},
 		{Value: "mainline", Label: "Mainline (latest features)"},
 	})
 	if err != nil {
-		return preparedInstallPlan{}, err
+		return installSystemDraft{}, err
 	}
 	if nginxTrack != "stable" && nginxTrack != "mainline" {
-		return preparedInstallPlan{}, fmt.Errorf("invalid nginx track %q (choose stable or mainline)", nginxTrack)
+		return installSystemDraft{}, fmt.Errorf("invalid nginx track %q (choose stable or mainline)", nginxTrack)
 	}
 
-	dbEngine, err := systemChoices.Choose("DB_ENGINE", "Database engine", "mariadb", []ui.Option{
+	dbDefault := defaults.dbEngine
+	if dbDefault == "" {
+		dbDefault = "mariadb"
+	}
+	dbEngine, err := choices.Choose("DB_ENGINE", "Database engine", dbDefault, []ui.Option{
 		{Value: "mariadb", Label: "MariaDB"},
 		{Value: "mysql", Label: "MySQL"},
 		{Value: "none", Label: "None"},
 	})
 	if err != nil {
-		return preparedInstallPlan{}, err
+		return installSystemDraft{}, err
 	}
 
 	finder := e.stack.VersionsFinder(false)
@@ -269,90 +325,189 @@ func (e *cliEnv) prepareInstall(interactive, upgrade bool, edits installSections
 			}
 			e.ui.Info("Checking %s versions and package availability", engine)
 		}
-		dbVer, err = finder.Pick(e.ctx, scopedInstallPrompt(systemChoices, dbEngine), "DB_VERSION", dbEngine, dbEngine+" version", false)
+		dbVer, err = finder.Pick(ctx, choices, "DB_VERSION", dbEngine, dbEngine+" version", false)
 		if err != nil {
-			return preparedInstallPlan{}, err
+			return installSystemDraft{}, err
 		}
 		if interactive {
 			e.ui.Info("Checking for existing database services")
 		}
 	}
-	if err := e.stack.PreflightDB(e.ctx, dbEngine); err != nil {
-		return preparedInstallPlan{}, err
+	if err := e.stack.PreflightDB(ctx, dbEngine); err != nil {
+		return installSystemDraft{}, err
 	}
 
 	tuneRole := "web"
 	if dbEngine != "none" {
-		tuneRole, err = chooseTuneRole(systemChoices)
+		tuneRole, err = chooseTuneRole(choices)
 		if err != nil {
-			return preparedInstallPlan{}, err
+			return installSystemDraft{}, err
 		}
 	}
 
-	if !upgrade && interactive && (profile == "custom" || edits.system) {
-		choice, err := systemChoices.Choose("UPGRADE_PACKAGES", "Upgrade installed OS packages first? Services may restart and a reboot may be needed.", "skip", []ui.Option{
+	upgradePackages := upgrade
+	if !upgrade && interactive && choose {
+		upgradeDefault := "skip"
+		if defaults.upgradePackages {
+			upgradeDefault = "upgrade"
+		}
+		choice, err := choices.Choose("UPGRADE_PACKAGES", "Upgrade installed OS packages first? Services may restart and a reboot may be needed.", upgradeDefault, []ui.Option{
 			{Value: "skip", Label: "Skip OS upgrades"}, {Value: "upgrade", Label: "Upgrade packages"},
 		})
 		if err != nil {
-			return preparedInstallPlan{}, err
+			return installSystemDraft{}, err
 		}
 		if choice != "skip" && choice != "upgrade" {
-			return preparedInstallPlan{}, fmt.Errorf("invalid package upgrade choice %q", choice)
+			return installSystemDraft{}, fmt.Errorf("invalid package upgrade choice %q", choice)
 		}
-		upgrade = choice == "upgrade"
+		upgradePackages = choice == "upgrade"
 	}
 
-	choosePHP := interactive && (profile == "custom" || edits.php)
-	phpPrompter := choices
-	if choosePHP {
-		phpPrompter = e.prompter
-	} else if interactive && !choices.MenuDefaults {
-		phpPrompter = &ui.Prompter{UI: e.prompter.UI, Getenv: e.getenv, MenuDefaults: true}
+	return installSystemDraft{
+		nginxTrack:      nginxTrack,
+		dbEngine:        dbEngine,
+		dbVersion:       dbVer,
+		tuneRole:        tuneRole,
+		upgradePackages: upgradePackages,
+	}, nil
+}
+
+func (e *cliEnv) editSystemSection(ctx context.Context, draft *installDraft, upgrade bool) error {
+	system, err := e.prepareSystemSection(ctx, e.prompter, true, upgrade, true, draft.system)
+	if err != nil {
+		return err
 	}
+	if system.dbEngine == "none" && slices.Contains(draft.selectedExtras(), "wp") {
+		if e.getenv("MEOW_EXTRAS") != "" || e.getenv("MEOW_EXTRA_WP") != "" {
+			return errors.New("WordPress requires a MariaDB or MySQL database")
+		}
+		draft.extras = slices.DeleteFunc(slices.Clone(draft.extras), func(extra preparedInstallExtra) bool {
+			return extra.name == "wp"
+		})
+	}
+	draft.system = system
+	return nil
+}
+
+func (e *cliEnv) preparePHPSection(ctx context.Context, choices *ui.Prompter, interactive, choose bool) (installPHPSelection, error) {
+	finder := e.stack.VersionsFinder(false)
+	finder.LookupTimeout = installVersionLookupTimeout
 	if interactive {
 		e.ui.Info("Checking PHP versions and package availability")
 	}
-	var phpSelection installPHPSelection
-	if interactive && !choosePHP && !e.hasInstallPHPPresets() {
-		catalog, err := finder.PHPCatalog(e.ctx, versions.PHPSupported)
+	if interactive && !choose && !e.hasInstallPHPPresets() {
+		catalog, err := finder.PHPCatalog(ctx, versions.PHPSupported)
 		if err != nil {
-			return preparedInstallPlan{}, err
+			return installPHPSelection{}, err
 		}
-		phpSelection.versions = []string{catalog.Recommended}
+		selection := installPHPSelection{versions: []string{catalog.Recommended}}
 		for _, entry := range catalog.Entries {
 			if entry.Version == catalog.Recommended && entry.Evidence != versions.PHPRepositoryProbe && entry.Evidence != versions.PHPVerifiedRecipe {
-				phpSelection.notice = "PHP recommendation uses cached or fallback information. The installer will check package availability during setup."
+				selection.notice = "PHP recommendation uses cached or fallback information. The installer will check package availability during setup."
 			}
 		}
-	} else {
-		phpSelection, err = e.selectInstallPHP(finder, sectionInstallPrompt(phpPrompter, installSectionPHP), choosePHP)
-		if err != nil {
-			return preparedInstallPlan{}, err
-		}
+		return selection, nil
 	}
+	return e.selectInstallPHP(finder, choices, choose)
+}
 
+func (e *cliEnv) editPHPSection(ctx context.Context, draft *installDraft) error {
+	selection, err := e.preparePHPSection(ctx, e.prompter, true, true)
+	if err != nil {
+		return err
+	}
+	draft.php = selection
+	return nil
+}
+
+func (e *cliEnv) editExtrasSection(_ context.Context, draft *installDraft, dnsReview panelDNSReview) error {
 	selected, err := e.selectInstallExtras(installExtrasSelection{
-		profile: profile,
-		edition: edition,
-		choose:  interactive && (profile == "custom" || edits.extras),
-		hasDB:   dbEngine != "none",
+		profile: draft.profile,
+		edition: draft.edition,
+		choose:  true,
+		hasDB:   draft.system.dbEngine != "none",
 	})
 	if err != nil {
-		return preparedInstallPlan{}, err
+		return err
 	}
-	extras, err := e.prepareInstallExtras(selected, nil, dbEngine, profile == "custom" || edits.panel, edits.checkPanelDNS)
+	existingPanel := draft.panelExtra()
+	if existingPanel != nil && slices.Contains(selected, "panel") {
+		withoutPanel := slices.DeleteFunc(slices.Clone(selected), func(name string) bool { return name == "panel" })
+		extras, err := e.prepareInstallExtras(withoutPanel, nil, draft.system.dbEngine, draft.profile == "custom", dnsReview)
+		if err != nil {
+			return err
+		}
+		domains := make([]stack.ExtraDomain, 0, len(extras))
+		for _, extra := range extras {
+			domains = append(domains, stack.ExtraDomain{Name: extra.name, Domain: extra.domain()})
+		}
+		if _, err := stack.ValidateExtraDomain("panel", existingPanel.Domain, domains); err == nil {
+			rebuilt := make(preparedInstallExtras, 0, len(selected))
+			idx := 0
+			for _, name := range selected {
+				if name == "panel" {
+					rebuilt = append(rebuilt, preparedInstallExtra{name: "panel", panel: existingPanel})
+					continue
+				}
+				rebuilt = append(rebuilt, extras[idx])
+				idx++
+			}
+			draft.extras = rebuilt
+			return nil
+		}
+	}
+	extras, err := e.prepareInstallExtras(selected, nil, draft.system.dbEngine, draft.profile == "custom", dnsReview)
 	if err != nil {
-		return preparedInstallPlan{}, err
+		return err
 	}
-	plan := preparedInstallPlan{
-		core: stack.InstallPlan{
-			UpgradePackages: upgrade, NginxTrack: nginxTrack, DBEngine: dbEngine, DBVersion: dbVer,
-			PHPVersions: phpSelection.versions, AllowEOLPHPVersions: phpSelection.allowEOL, TuneRole: tuneRole,
-		},
-		extras:   extras,
-		editable: interactive, mode: mode, phpNotice: phpSelection.notice,
+	draft.extras = extras
+	return nil
+}
+
+func (e *cliEnv) editPanelSection(_ context.Context, draft *installDraft, dnsReview panelDNSReview) error {
+	panelIdx := -1
+	domains := make([]stack.ExtraDomain, 0, len(draft.extras))
+	for i, extra := range draft.extras {
+		if extra.panel != nil && panelIdx < 0 {
+			panelIdx = i
+		}
+		domains = append(domains, stack.ExtraDomain{Name: extra.name, Domain: extra.domain()})
 	}
-	return plan, nil
+	if panelIdx < 0 {
+		return nil
+	}
+	current := draft.extras[panelIdx].panel.Domain
+	validateDomain := func(domain string) error {
+		_, err := stack.ValidateExtraDomain("panel", domain, domains)
+		return err
+	}
+	var domain string
+	for {
+		raw, err := e.prompter.AskValidated("PANEL_DOMAIN", stack.ExtraLabel("panel")+" domain", current, validateDomain)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(raw) == "" {
+			return errors.New("a domain is required for panel (set MEOW_PANEL_DOMAIN)")
+		}
+		checked, err := stack.ValidateExtraDomain("panel", raw, domains)
+		if err == nil {
+			domain = checked
+			break
+		}
+		if e.getenv("MEOW_PANEL_DOMAIN") != "" || e.getenv("MEOW_YES") == "1" {
+			return fmt.Errorf("invalid panel domain: %w", err)
+		}
+		e.ui.Warn("%v", err)
+	}
+	prepared, err := e.preparePanelWithDomainCheck(e.prompter, panel.InstallOptions{Domain: domain}, true, validateDomain, dnsReview)
+	if err != nil {
+		return err
+	}
+	updated := slices.Clone(draft.extras)
+	updated[panelIdx].panel = &prepared
+	draft.extras = updated
+	return nil
 }
 
 type installExtrasSelection struct {
@@ -373,12 +528,11 @@ func (e *cliEnv) selectInstallExtras(opts installExtrasSelection) ([]string, err
 	var selected []string
 	chosenApps := false
 	if !opts.extrasOnly && opts.choose {
-		prompt := sectionInstallPrompt(e.prompter, installSectionExtras)
 		question := "Install optional apps now?"
 		if !opts.hasDB {
 			question += " WordPress needs MariaDB or MySQL."
 		}
-		add, err := prompt.Choose("INSTALL_OPTIONAL_APPS", question, "skip", []ui.Option{
+		add, err := e.prompter.Choose("INSTALL_OPTIONAL_APPS", question, "skip", []ui.Option{
 			{Value: "skip", Label: "Skip optional apps"}, {Value: "choose", Label: "Choose optional apps"},
 		})
 		if err != nil {
@@ -398,7 +552,7 @@ func (e *cliEnv) selectInstallExtras(opts installExtrasSelection) ([]string, err
 					defaultChoice = "panel"
 				}
 				chosenApps = true
-				selected, err = scopedInstallPrompt(prompt, dbEngineScope(opts.hasDB)).MultiChooseNamed("INSTALL_APPS", "Optional apps to install", defaultChoice, options)
+				selected, err = e.prompter.MultiChooseNamed("INSTALL_APPS", "Optional apps to install", defaultChoice, options)
 				if err != nil {
 					return nil, err
 				}
@@ -798,7 +952,7 @@ func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter,
 			}
 			labels[options[i].Value] = options[i].Label
 		}
-		selected, err := scopedInstallPrompt(choices, mode).AskMultiple(ui.Question{
+		selected, err := choices.AskMultiple(ui.Question{
 			Name: "PHP_VERSIONS", Text: "PHP versions to install", Default: recommended,
 			Options: options, Checkboxes: true,
 		})
@@ -812,7 +966,7 @@ func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter,
 			}
 		}
 		if len(selectedLegacy) != 0 {
-			ack, err := scopedInstallPrompt(choices, strings.Join(selected, ",")).AskQuestion(ui.Question{
+			ack, err := choices.AskQuestion(ui.Question{
 				Name: "PHP_EOL_CONFIRM", Text: "Selected legacy PHP has reached end of upstream support. Install it anyway? (y/n)",
 				Default: "n", Validate: func(value string) error {
 					switch strings.ToLower(value) {
@@ -841,7 +995,7 @@ func (e *cliEnv) selectInstallPHP(finder *versions.Finder, choices *ui.Prompter,
 		if !slices.Contains(selected, primary) {
 			primary = selected[0]
 		}
-		primary, err = scopedInstallPrompt(choices, strings.Join(selected, ",")).Choose("PHP_VERSION", "Default PHP for new sites", primary, selectedOptions)
+		primary, err = choices.Choose("PHP_VERSION", "Default PHP for new sites", primary, selectedOptions)
 		if err != nil {
 			return installPHPSelection{}, err
 		}
@@ -888,8 +1042,7 @@ func (e *cliEnv) pickExtraPHPVersions(finder *versions.Finder, primary string, a
 		return phpVers, nil
 	}
 	for {
-		choices := scopedInstallPrompt(sectionInstallPrompt(e.prompter, installSectionPHP), strings.Join(phpVers, ","))
-		more, err := choices.AskYN("PHP_ADD_MORE", "Install an additional PHP version?", false)
+		more, err := e.prompter.AskYN("PHP_ADD_MORE", "Install an additional PHP version?", false)
 		if err != nil {
 			if errors.Is(err, ui.ErrNoInput) {
 				break
@@ -899,7 +1052,7 @@ func (e *cliEnv) pickExtraPHPVersions(finder *versions.Finder, primary string, a
 		if !more {
 			break
 		}
-		extraVer, err := finder.PickExcluding(e.ctx, choices, "PHP_EXTRA_VERSION", "php", "Additional PHP version", allowEOL, phpVers)
+		extraVer, err := finder.PickExcluding(e.ctx, e.prompter, "PHP_EXTRA_VERSION", "php", "Additional PHP version", allowEOL, phpVers)
 		if err != nil {
 			if errors.Is(err, ui.ErrNoInput) || errors.Is(err, versions.ErrNoChoices) {
 				break

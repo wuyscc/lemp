@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -13,7 +14,7 @@ import (
 	"meow/internal/core/ui"
 )
 
-func TestPanelDNSReviewKeepsEditedDomainWhenPlannerReplays(t *testing.T) {
+func TestPanelDNSReviewEditsInvalidDomainAndRechecks(t *testing.T) {
 	const original, corrected = "wrong.example.com", "panel.example.com"
 	manager := panel.Manager{Layout: nginx.At(t.TempDir())}
 	planAccess := func(domain string) (panel.AccessPlan, error) {
@@ -39,53 +40,31 @@ func TestPanelDNSReviewKeepsEditedDomainWhenPlannerReplays(t *testing.T) {
 			return certbot.DNSPreflight{}
 		}
 	}
+	var out bytes.Buffer
+	prompter := &ui.Prompter{
+		UI:     ui.New(ui.Options{Out: &out, Err: &out}),
+		In:     strings.NewReader("1\nblog.example.com\n Panel.Example.Com \n2\n"),
+		Getenv: func(string) string { return "" },
+	}
 	cache := &installPanelDNS{lookup: live}
-	for attempt := range 3 {
-		var seen []string
-		prompter := &ui.Prompter{Getenv: func(string) string { return "" }, Present: func(q ui.Question) ([]string, error) {
-			seen = append(seen, q.Name)
-			switch len(seen) {
-			case 1:
-				if !strings.Contains(q.Text, "Panel DNS needs changes") || !strings.Contains(q.Text, "A record is 192.0.2.1 but this server is 192.0.2.2") {
-					t.Fatalf("mismatch does not explain the record: %q", q.Text)
-				}
-				return []string{"edit"}, nil
-			case 2:
-				if err := q.Validate("blog.example.com"); err == nil {
-					t.Fatal("editing panel DNS accepted another selected domain")
-				}
-				return []string{" Panel.Example.Com "}, nil
-			case 3:
-				if !strings.Contains(q.Text, "Could not verify panel DNS") || !strings.Contains(q.Text, corrected) {
-					t.Fatalf("unverified result does not identify domain and reason: %q", q.Text)
-				}
-				answer := []string{"recheck"}
-				if attempt == 2 {
-					if q.OnSubmit == nil {
-						t.Fatal("DNS recheck has no fresh submission handler")
-					}
-					q.OnSubmit(answer)
-				}
-				return answer, nil
-			default:
-				t.Fatalf("unexpected DNS prompt: %s", q.Name)
-				return nil, nil
-			}
-		}}
-		got, err := cache.lookupAttempt().review(context.Background(), prompter, preview, planAccess)
-		if err != nil || got.Domain != corrected || !got.access.NeedsCertificate() || got.DeferHTTPS {
-			t.Fatalf("edited panel review = %+v, err = %v", got, err)
+	got, err := cache.review().review(context.Background(), prompter, preview, planAccess)
+	if err != nil || got.Domain != corrected || !got.access.NeedsCertificate() || got.DeferHTTPS {
+		t.Fatalf("edited panel review = %+v, err = %v", got, err)
+	}
+	transcript := out.String()
+	for _, want := range []string{
+		"Panel DNS needs changes",
+		"A record is 192.0.2.1 but this server is 192.0.2.2",
+		"domain is already selected for WordPress",
+		"Could not verify panel DNS",
+		corrected,
+	} {
+		if !strings.Contains(transcript, want) {
+			t.Errorf("transcript missing %q:\n%s", want, transcript)
 		}
-		if !slices.Equal(seen, []string{"PANEL_DNS_ACTION", "PANEL_DNS_DOMAIN", "PANEL_DNS_ACTION"}) {
-			t.Fatalf("unexpected DNS decision sequence: %v", seen)
-		}
-		want := []string{original, corrected, corrected}
-		if attempt == 2 {
-			want = append(want, corrected)
-		}
-		if !slices.Equal(lookups, want) {
-			t.Fatalf("unexpected lookups after attempt %d: %v", attempt+1, lookups)
-		}
+	}
+	if !slices.Equal(lookups, []string{original, corrected, corrected}) {
+		t.Fatalf("unexpected lookups: %v", lookups)
 	}
 }
 
@@ -97,15 +76,19 @@ func TestPanelDNSReviewCanContinueWithHTTPSPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview := preparedPanel{InstallOptions: opts, access: access}
-	var menu ui.Question
-	p := &ui.Prompter{Getenv: func(string) string { return "" }, Present: func(q ui.Question) ([]string, error) {
-		menu = q
-		return []string{"defer"}, nil
-	}}
+	var out bytes.Buffer
+	p := &ui.Prompter{
+		UI:     ui.New(ui.Options{Out: &out, Err: &out}),
+		In:     strings.NewReader("3\n"),
+		Getenv: func(string) string { return "" },
+	}
 	dns := certbot.DNSPreflight{Unverified: []string{"could not verify the server's public address for A records"}}
 	got, err := (panelDNSReview{lookup: func(context.Context, string) certbot.DNSPreflight { return dns }}).review(context.Background(), p, preview, nil)
-	if err != nil || !got.DeferHTTPS || got.HTTP || !got.access.NeedsCertificate() || got.dns == nil || menu.Default != "recheck" {
-		t.Fatalf("deferred HTTPS review = %+v, default = %q, err = %v", got, menu.Default, err)
+	if err != nil || !got.DeferHTTPS || got.HTTP || !got.access.NeedsCertificate() || got.dns == nil {
+		t.Fatalf("deferred HTTPS review = %+v, err = %v", got, err)
+	}
+	if !strings.Contains(out.String(), "Choose [2]:") {
+		t.Fatalf("DNS action menu did not default to Recheck DNS (option 2):\n%s", out.String())
 	}
 	cache := &installPanelDNS{lookup: func(context.Context, string) certbot.DNSPreflight {
 		return certbot.DNSPreflight{}

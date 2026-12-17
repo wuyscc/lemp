@@ -1,12 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,32 +40,14 @@ func TestAdvancedInstallPHPRequiresAcknowledgement(t *testing.T) {
 	env := &cliEnv{ctx: context.Background(), getenv: func(string) string { return "" }}
 	for _, ack := range []string{"n", "y", "cancel", "install"} {
 		t.Run(ack, func(t *testing.T) {
-			asked := false
-			p := &ui.Prompter{UI: ui.New(ui.Options{Out: io.Discard, Err: io.Discard}), Getenv: env.getenv,
-				Present: func(q ui.Question) ([]string, error) {
-					switch q.Name {
-					case "PHP_CATALOG":
-						return []string{"advanced"}, nil
-					case "PHP_VERSIONS":
-						if q.Default != "8.4" {
-							t.Fatalf("recommended PHP = %q", q.Default)
-						}
-						return []string{"8.4", "5.6"}, nil
-					case "PHP_EOL_CONFIRM":
-						asked = true
-						if q.Default != "n" || len(q.Options) != 0 {
-							t.Fatalf("legacy acknowledgement defaults to %q", q.Default)
-						}
-						return []string{ack}, nil
-					case "PHP_VERSION":
-						return []string{q.Default}, nil
-					default:
-						t.Fatalf("unexpected question %q", q.Name)
-						return nil, nil
-					}
-				}}
+			var out bytes.Buffer
+			p := &ui.Prompter{
+				UI:     ui.New(ui.Options{Out: &out, Err: &out}),
+				In:     strings.NewReader("2\n1,2\n" + ack + "\n\n"),
+				Getenv: env.getenv,
+			}
 			got, err := env.selectInstallPHP(finder, p, true)
-			if !asked {
+			if !strings.Contains(out.String(), "Selected legacy PHP has reached end of upstream support") {
 				t.Fatal("legacy selection did not request acknowledgement")
 			}
 			if ack == "cancel" || ack == "n" {

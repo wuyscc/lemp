@@ -18,7 +18,6 @@ func (e *cliEnv) preparePanel(p *ui.Prompter, opts panel.InstallOptions, advance
 }
 
 func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallOptions, advanced bool, validateDomain func(string) error, dnsReview panelDNSReview) (preparedPanel, error) {
-	p = sectionInstallPrompt(p, installSectionPanel)
 	opts.Domain = strings.ToLower(strings.TrimSpace(opts.Domain))
 	if !site.ValidDomain(opts.Domain) {
 		return preparedPanel{}, errors.New("enter a valid domain for the panel")
@@ -32,7 +31,7 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 		return preparedPanel{}, errors.New("MEOW_PANEL_HTTP must be 0 or 1")
 	}
 	if interactive && opts.RequestedAccess().UsesHTTPS() && e.getenv("MEOW_PANEL_HTTP") == "" {
-		mode, err := scopedInstallPrompt(p, opts.Domain).Choose("PANEL_ACCESS", "How should the panel be reached?", "https", []ui.Option{
+		mode, err := p.Choose("PANEL_ACCESS", "How should the panel be reached?", "https", []ui.Option{
 			{Value: "https", Label: "HTTPS with Let's Encrypt"},
 			{Value: "http", Label: "Public HTTP (passwords and sessions travel unencrypted)"},
 		})
@@ -72,7 +71,6 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 		}
 		opts, access = preview.InstallOptions, preview.access
 	}
-	p = scopedInstallPrompt(p, opts.Domain)
 	if access.NeedsCertificate() && !opts.DeferHTTPS {
 		opts.ACMEmail = e.getenv("MEOW_SSL_EMAIL")
 		if opts.ACMEmail == "" && (interactive || e.getenv("MEOW_YES") == "1") {
@@ -127,29 +125,9 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 				opts.AdminPass = ""
 				break
 			}
-			var (
-				asked    bool
-				repeated string
-			)
-			if p.Present != nil {
-				ans, err := p.Present(ui.Question{
-					Name:   "PANEL_ADMIN_PASS_CONFIRM",
-					Text:   "Confirm panel admin password",
-					Secret: true,
-					OnSubmit: func([]string) {
-						asked = true
-					},
-				})
-				if err != nil {
-					return preparedPanel{}, err
-				}
-				repeated = ans[0]
-			} else {
-				asked = true
-				repeated, err = p.AskSecret("PANEL_ADMIN_PASS_CONFIRM", "Confirm panel admin password")
-				if err != nil {
-					return preparedPanel{}, err
-				}
+			repeated, err := p.AskSecret("PANEL_ADMIN_PASS_CONFIRM", "Confirm panel admin password")
+			if err != nil {
+				return preparedPanel{}, err
 			}
 			if repeated == password {
 				opts.AdminPass = password
@@ -158,9 +136,7 @@ func (e *cliEnv) preparePanelWithDomainCheck(p *ui.Prompter, opts panel.InstallO
 			if p.Getenv("MEOW_PANEL_ADMIN_PASS_CONFIRM") != "" || p.Getenv("MEOW_YES") == "1" {
 				return preparedPanel{}, errors.New("passwords do not match")
 			}
-			if asked {
-				e.ui.Warn("passwords do not match; please enter the password again")
-			}
+			e.ui.Warn("passwords do not match; please enter the password again")
 		}
 	}
 	if opts.AdminPass != "" {

@@ -88,81 +88,140 @@ func TestInstallReviewPreparesPanelPasswordWithoutShowingIt(t *testing.T) {
 	}
 }
 
-func TestInstallReviewReplaysCompatibleAnswersAfterSectionEdit(t *testing.T) {
-	var prompted, submitted []string
-	var edited bool
-	var reviews int
+func TestInstallReviewEditsSectionsWithoutReplayingOtherSections(t *testing.T) {
+	var phpEdits, systemEdits, reviews int
 	r := installReview{
-		dry:  true,
-		show: func(preparedInstallPlan) { reviews++ },
-		prepare: func(present func(ui.Question) ([]string, error), edits installSections) (preparedInstallPlan, error) {
-			edited = edits.php
-			db := ui.Question{Name: "DB_VERSION", Scope: "mariadb", Section: installSectionSystem, Default: "10.11",
-				Options: []ui.Option{{Value: "10.11"}}, OnSubmit: func([]string) { submitted = append(submitted, "db") }}
-			version := ui.Question{Name: "PHP_VERSION", Section: installSectionPHP, Default: "8.3", Options: []ui.Option{{Value: "8.3"}}}
-			extra := ui.Question{Name: "EXTRA", Scope: "8.3", Section: installSectionExtras, Default: "supported"}
-			if edited {
-				db.Default = "11.4"
-				db.Options = []ui.Option{{Value: "11.4"}}
-				version.Default = "8.4"
-				version.Options = []ui.Option{{Value: "8.4"}}
-				extra.Scope, extra.Default = "8.4", "new-extra"
-			}
-			for _, q := range []ui.Question{
-				{Name: "PANEL_DOMAIN", Section: installSectionPanel, Default: "panel.example.com",
-					OnSubmit: func([]string) { submitted = append(submitted, "panel") }},
-				db, version, extra,
-			} {
-				if _, err := present(q); err != nil {
-					return preparedInstallPlan{}, err
-				}
-			}
-			return preparedInstallPlan{}, nil
+		dry: true,
+		draft: installDraft{
+			editable: true,
+			mode:     "advanced",
+			system: installSystemDraft{
+				nginxTrack: "stable",
+				dbEngine:   "mariadb",
+				dbVersion:  "10.11",
+				tuneRole:   "web",
+			},
+			php: installPHPSelection{versions: []string{"8.3"}},
+			extras: preparedInstallExtras{
+				{name: "composer"},
+			},
 		},
-		ask: func(q ui.Question) ([]string, error) {
-			if q.Name == "" {
-				if q.Default != "apply" || q.Options[0].Label != "Preview changes" {
-					t.Fatalf("unexpected review question: %+v", q)
-				}
-				for _, o := range q.Options {
-					if o.Value == "dns" {
-						t.Fatal("DNS check is offered without a panel needing a certificate")
-					}
-				}
-				if edited {
-					return []string{"apply"}, nil
-				}
-				return []string{installSectionPHP}, nil
+		editors: installSectionEditors{
+			php: func(_ context.Context, draft *installDraft) error {
+				phpEdits++
+				draft.php = installPHPSelection{versions: []string{"8.4"}}
+				return nil
+			},
+			system: func(_ context.Context, draft *installDraft) error {
+				systemEdits++
+				draft.system.nginxTrack = "mainline"
+				return nil
+			},
+		},
+		show: func(preparedInstallPlan) { reviews++ },
+		ask: func(q ui.Question) (string, error) {
+			if q.Default != "apply" || q.Options[0].Label != "Preview changes" {
+				t.Fatalf("unexpected review question: %+v", q)
 			}
-			prompted = append(prompted, q.Name+"="+q.Default)
-			if q.Name == "EXTRA" && !edited {
-				return []string{"old-extra"}, nil
+			for _, o := range q.Options {
+				if o.Value == "dns" {
+					t.Fatal("DNS check is offered without a panel needing a certificate")
+				}
 			}
-			return []string{q.Default}, nil
+			switch reviews {
+			case 1:
+				return installSectionPHP, nil
+			case 2:
+				return installSectionSystem, nil
+			default:
+				return "apply", nil
+			}
 		},
 	}
-	if _, err := r.run(context.Background()); err != nil {
+	plan, err := r.run(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"PANEL_DOMAIN=panel.example.com", "DB_VERSION=10.11", "PHP_VERSION=8.3", "EXTRA=supported", "DB_VERSION=11.4", "PHP_VERSION=8.4", "EXTRA=new-extra"}
-	if !slices.Equal(prompted, want) || !slices.Equal(submitted, []string{"panel", "db", "db"}) || reviews != 2 {
-		t.Fatalf("asked %v, submitted %v, displayed %d reviews", prompted, submitted, reviews)
+	if phpEdits != 1 || systemEdits != 1 || reviews != 3 {
+		t.Fatalf("phpEdits=%d systemEdits=%d reviews=%d, want 1/1/3", phpEdits, systemEdits, reviews)
+	}
+	if plan.core.NginxTrack != "mainline" || plan.core.DBVersion != "10.11" ||
+		!slices.Equal(plan.core.PHPVersions, []string{"8.4"}) || len(plan.extras) != 1 || plan.extras[0].name != "composer" {
+		t.Fatalf("built plan lost untouched sections or missed edits: %+v", plan)
+	}
+}
+
+func TestInstallReviewSectionEditorsUpdateRealDraftState(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"etc/os-release":                        "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
+		"var/cache/meow-lemp/php.ubuntu24.rows": "8.4|false|2030-12-31|2024-11-21|y\n8.3|false|2030-12-31|2023-11-23|y\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+		switch c.Name {
+		case "uname":
+			return sys.Result{Stdout: []byte("x86_64\n")}, nil
+		case "systemctl":
+			if slices.Equal(c.Args, []string{"--version"}) {
+				return sys.Result{}, nil
+			}
+		}
+		return sys.Result{}, errors.New("unexpected command")
+	}}
+	// Edit PHP from 8.4 to 8.3, then edit System from stable to mainline.
+	host := testHost(root, map[string]string{"MEOW_DB_ENGINE": "none"}, true, runner)
+	var output bytes.Buffer
+	cmd := NewRootWith(&output, &output, host)
+	// Initial advanced setup: CLI only (2), Advanced (2), Nginx stable (1), DB none (3),
+	// Upgrade skip (1), PHP supported (1), PHP versions 8.4 (1), Optional apps skip (1).
+	// Review: Edit PHP (3) -> supported (1) -> 8.3 (2) -> Apply (1).
+	cmd.SetIn(strings.NewReader("2\n2\n1\n3\n1\n1\n1\n1\n3\n1\n2\n1\n"))
+	env, err := newCLIEnvWithHost(cmd, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.stack.EnsureDistro(); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := env.installPlain("Set up this server", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(plan.core.PHPVersions, []string{"8.3"}) || plan.core.NginxTrack != "stable" || plan.core.DBEngine != "none" {
+		t.Fatalf("unexpected plan after PHP section edit: %+v", plan)
 	}
 }
 
 func TestInstallReviewCancelsBeforeAnotherQuestionOrReview(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var reviews int
 	r := installReview{
-		prepare: func(present func(ui.Question) ([]string, error), _ installSections) (preparedInstallPlan, error) {
-			_, err := present(ui.Question{Name: "PROFILE", OnSubmit: func([]string) { t.Fatal("submitted after cancellation") }})
-			return preparedInstallPlan{}, err
+		draft: installDraft{editable: true},
+		editors: installSectionEditors{
+			panel: func(context.Context, *installDraft) error {
+				t.Fatal("editor ran after cancellation")
+				return nil
+			},
 		},
-		ask: func(ui.Question) ([]string, error) {
+		ask: func(ui.Question) (string, error) {
 			cancel()
-			return []string{"panel"}, nil
+			return installSectionPanel, nil
 		},
-		show: func(preparedInstallPlan) { t.Fatal("review displayed after cancellation") },
+		show: func(preparedInstallPlan) {
+			reviews++
+			if reviews > 1 {
+				t.Fatal("review displayed after cancellation")
+			}
+		},
 	}
 	if _, err := r.run(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled review returned %v", err)
@@ -177,35 +236,40 @@ func TestInstallReviewKeepsRefreshedDNSAcrossPlanEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := preparedInstallPlan{editable: true, extras: preparedInstallExtras{
-		{name: "panel", panel: &preparedPanel{
-			InstallOptions: panel.InstallOptions{Domain: domain, AdminPass: "private-password", DeferHTTPS: true},
-		}},
-		{name: "panel", panel: &preparedPanel{
-			InstallOptions: public, access: publicAccess,
-		}},
-	}}
-	var plans, checks, reviews int
+	originalPanel := &preparedPanel{
+		InstallOptions: panel.InstallOptions{Domain: domain, AdminPass: "private-password", DeferHTTPS: true},
+	}
+	var phpEdits, checks, reviews int
 	r := installReview{
-		prepare: func(func(ui.Question) ([]string, error), installSections) (preparedInstallPlan, error) {
-			plans++
-			return original, nil
+		draft: installDraft{
+			editable: true,
+			php:      installPHPSelection{versions: []string{"8.3"}},
+			extras: preparedInstallExtras{
+				{name: "panel", panel: originalPanel},
+				{name: "panel", panel: &preparedPanel{
+					InstallOptions: public, access: publicAccess,
+				}},
+			},
 		},
-		ask: func(q ui.Question) ([]string, error) {
+		editors: installSectionEditors{
+			php: func(_ context.Context, draft *installDraft) error {
+				phpEdits++
+				draft.php = installPHPSelection{versions: []string{"8.4"}}
+				return nil
+			},
+		},
+		ask: func(q ui.Question) (string, error) {
 			dns := slices.ContainsFunc(q.Options, func(o ui.Option) bool { return o.Value == "dns" })
 			if !dns {
 				t.Fatal("review has no DNS action for panel needing a certificate")
 			}
 			switch reviews {
 			case 1:
-				return []string{"dns"}, nil
+				return "dns", nil
 			case 2:
-				if plans != 1 {
-					t.Fatal("DNS refresh restarted the planner")
-				}
-				return []string{"php"}, nil
+				return installSectionPHP, nil
 			default:
-				return []string{"apply"}, nil
+				return "apply", nil
 			}
 		},
 		show: func(preparedInstallPlan) { reviews++ },
@@ -221,9 +285,9 @@ func TestInstallReviewKeepsRefreshedDNSAcrossPlanEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plans != 2 || checks != 1 || reviews != 3 || plan.extras[0].panel.dns == nil ||
-		original.extras[0].panel.dns != nil || plan.extras[0].panel.AdminPass != "private-password" ||
-		!plan.extras[0].panel.DeferHTTPS {
+	if phpEdits != 1 || checks != 1 || reviews != 3 || plan.extras[0].panel.dns == nil ||
+		originalPanel.dns != nil || plan.extras[0].panel.AdminPass != "private-password" ||
+		!plan.extras[0].panel.DeferHTTPS || !slices.Equal(plan.core.PHPVersions, []string{"8.4"}) {
 		t.Fatal("DNS refresh did not survive the edit or changed the prepared settings")
 	}
 }

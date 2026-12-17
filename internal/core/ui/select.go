@@ -44,10 +44,6 @@ func (p *Prompter) AskMultiple(q Question) ([]string, error) {
 	if len(q.Options) == 0 {
 		return nil, errors.New("no options available")
 	}
-	q.Multiple = true
-	if p.Present != nil {
-		return p.Present(q)
-	}
 	initial := q.Selected
 	if len(initial) == 0 && q.Default != "" {
 		initial = []string{q.Options[defaultIndex(q.Options, q.Default)].Value}

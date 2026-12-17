@@ -209,28 +209,33 @@ func prepareExtraDomains(selected []string, saved map[string]string, p *ui.Promp
 				return nil, ui.ErrNoInput
 			}
 			upper := strings.ToUpper(name)
-			validate := func(raw string) error {
-				_, err := stack.ValidateExtraDomain(name, raw, choices)
-				return err
+			for {
+				var raw string
+				if p.Getenv("MEOW_"+upper+"_DOMAIN") == "" && saved[name] != "" {
+					raw = saved[name]
+				} else {
+					var err error
+					raw, err = p.AskQuestion(ui.Question{
+						Name: upper + "_DOMAIN",
+						Text: stack.ExtraLabel(name) + " domain",
+					})
+					if err != nil {
+						return nil, err
+					}
+				}
+				if strings.TrimSpace(raw) == "" {
+					return nil, fmt.Errorf("a domain is required for %s (set MEOW_%s_DOMAIN)", name, upper)
+				}
+				domain, err := stack.ValidateExtraDomain(name, raw, choices)
+				if err == nil {
+					choice.Domain = domain
+					break
+				}
+				if p.Getenv("MEOW_"+upper+"_DOMAIN") != "" || p.Getenv("MEOW_YES") == "1" {
+					return nil, fmt.Errorf("invalid %s domain: %w", name, err)
+				}
+				p.UI.Warn("%v", err)
 			}
-			raw, err := p.AskQuestion(ui.Question{
-				Name:     upper + "_DOMAIN",
-				Text:     stack.ExtraLabel(name) + " domain",
-				Section:  name,
-				Saved:    saved[name],
-				Validate: validate,
-			})
-			if err != nil {
-				return nil, err
-			}
-			if strings.TrimSpace(raw) == "" {
-				return nil, fmt.Errorf("a domain is required for %s (set MEOW_%s_DOMAIN)", name, upper)
-			}
-			domain, err := stack.ValidateExtraDomain(name, raw, choices)
-			if err != nil {
-				return nil, fmt.Errorf("invalid %s domain: %w", name, err)
-			}
-			choice.Domain = domain
 		}
 		choices = append(choices, choice)
 	}
@@ -252,7 +257,7 @@ func (e *cliEnv) prepareInstallExtras(selected []string, saved []state.PendingAp
 			domains[saved[i].Name] = saved[i].Domain
 		}
 	}
-	choices, err := prepareExtraDomains(selected, domains, sectionInstallPrompt(e.prompter, installSectionExtras))
+	choices, err := prepareExtraDomains(selected, domains, e.prompter)
 	if err != nil {
 		return nil, err
 	}

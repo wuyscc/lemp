@@ -738,3 +738,49 @@ func TestInstallExtrasAndResumeFailWhileAnotherInstallRuns(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallGuidedReviewEditsPanelAndSystemSections(t *testing.T) {
+	root := freshInstallRoot(t)
+	runner := &fakeRunner{fn: func(c sys.Cmd) (sys.Result, error) {
+		if c.Name == "systemctl" && len(c.Args) > 0 && (c.Args[0] == "is-active" || c.Args[0] == "is-enabled") {
+			return sys.Result{}, errors.New("inactive")
+		}
+		if c.Name == "nft" && len(c.Args) > 0 && c.Args[0] == "-j" {
+			return sys.Result{Stdout: []byte(`{"nftables":[]}`)}, nil
+		}
+		return sys.Result{}, nil
+	}}
+	// Custom profile with DB none:
+	// Initial: nginx stable (1), DB none (3), upgrade skip (1), PHP supported (1), PHP 8.4 (1), optional apps choose (2), panel (5, since wp is omitted without DB).
+	// Panel initial: panel.example.com, HTTP (2), admin operator, pass "", basic auth no (n).
+	// Review 1: Edit stack settings (5) -> nginx mainline (2), DB none (3), upgrade skip (1).
+	// Review 2: Edit panel settings (4) -> panel2.example.com, HTTP (2), admin admin2, pass "", basic auth no (n).
+	// Review 3: Preview changes (1).
+	input := strings.Join([]string{
+		"1", "3", "1", "1", "1", "2", "5",
+		"panel.example.com", "2", "operator", "", "n",
+		"5", "2", "3", "1",
+		"4", "panel2.example.com", "2", "admin2", "", "n",
+		"1",
+	}, "\n") + "\n"
+	h := testHost(root, map[string]string{"MEOW_INSTALL_PROFILE": "custom"}, true, runner)
+	h.LookPath = func(string) (string, error) { return "/usr/bin/jq", nil }
+	var out, stderr bytes.Buffer
+	cmd := NewRootWith(&out, &stderr, h)
+	cmd.SetIn(strings.NewReader(input))
+	cmd.SetArgs([]string{"install", "--dry-run"})
+	if _, err := cmd.ExecuteC(); err != nil {
+		t.Fatalf("install: %v\n%s\n%s", err, out.String(), stderr.String())
+	}
+	got := out.String()
+	for _, want := range []string{
+		"nginx: mainline track",
+		"Control panel on panel2.example.com",
+		"Panel admin: admin2 (generate and show after setup)",
+		"Install preview complete",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output missing %q:\n%s", want, got)
+		}
+	}
+}

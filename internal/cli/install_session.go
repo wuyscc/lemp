@@ -5,20 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"slices"
 	"strings"
 	"syscall"
 
+	"meow/internal/core/stack"
 	"meow/internal/core/ui"
 )
-
-type installQuestionKey struct {
-	name, scope string
-	occurrence  int
-}
 
 const (
 	installSectionPHP    = "php"
@@ -29,134 +24,137 @@ const (
 
 const installApprovalQuestion = "Apply this install plan?"
 
-type installSections struct {
-	php, system, extras, panel bool
-	checkPanelDNS              panelDNSReview
+type installSystemDraft struct {
+	nginxTrack      string
+	dbEngine        string
+	dbVersion       string
+	tuneRole        string
+	upgradePackages bool
 }
 
-type installAnswer struct {
-	section string
-	values  []string
+type installDraft struct {
+	editable bool
+	profile  string
+	edition  string
+	mode     string
+	system   installSystemDraft
+	php      installPHPSelection
+	extras   preparedInstallExtras
 }
 
-// installReview gives the planner synchronous answers and retains the confirmed
-// plan until the operator applies it or chooses a section to revisit. ask returns
-// one validated terminal answer or an error.
+func (d installDraft) selectedExtras() []string {
+	selected := make([]string, 0, len(d.extras))
+	for _, extra := range d.extras {
+		selected = append(selected, extra.name)
+	}
+	return selected
+}
+
+func (d installDraft) panelExtra() *preparedPanel {
+	for _, extra := range d.extras {
+		if extra.panel != nil {
+			return extra.panel
+		}
+	}
+	return nil
+}
+
+// buildInstallPlan constructs a preparedInstallPlan purely from draft without I/O.
+func buildInstallPlan(draft installDraft) preparedInstallPlan {
+	return preparedInstallPlan{
+		editable:  draft.editable,
+		mode:      draft.mode,
+		phpNotice: draft.php.notice,
+		core: stack.InstallPlan{
+			UpgradePackages:     draft.system.upgradePackages,
+			NginxTrack:          draft.system.nginxTrack,
+			DBEngine:            draft.system.dbEngine,
+			DBVersion:           draft.system.dbVersion,
+			PHPVersions:         slices.Clone(draft.php.versions),
+			AllowEOLPHPVersions: slices.Clone(draft.php.allowEOL),
+			TuneRole:            draft.system.tuneRole,
+		},
+		extras: slices.Clone(draft.extras),
+	}
+}
+
+type installSectionEditors struct {
+	system func(context.Context, *installDraft) error
+	php    func(context.Context, *installDraft) error
+	extras func(context.Context, *installDraft) error
+	panel  func(context.Context, *installDraft) error
+}
+
+// installReview retains the draft state until the operator applies the plan or
+// chooses a section to edit.
 type installReview struct {
-	prepare func(func(ui.Question) ([]string, error), installSections) (preparedInstallPlan, error)
-	ask     func(ui.Question) ([]string, error)
+	draft   installDraft
+	editors installSectionEditors
+	ask     func(ui.Question) (string, error)
 	show    func(preparedInstallPlan)
 	dns     installPanelDNS
 	dry     bool
 }
 
 func (r *installReview) run(ctx context.Context) (preparedInstallPlan, error) {
-	var edits installSections
-	answers := map[installQuestionKey]installAnswer{}
-	drafts := map[installQuestionKey][]string{}
+	plan := r.dns.applyReview(buildInstallPlan(r.draft))
 	for {
 		if err := ctx.Err(); err != nil {
 			return preparedInstallPlan{}, err
 		}
-		plan, confirmed, err := r.prepareWithAnswers(ctx, edits, answers, drafts)
+		r.show(plan)
+		decision, err := r.ask(r.reviewQuestion(plan))
 		if err != nil {
 			return preparedInstallPlan{}, err
 		}
-		answers = confirmed
-		for {
-			if err := ctx.Err(); err != nil {
-				return preparedInstallPlan{}, err
-			}
-			r.show(plan)
-			decision, err := r.ask(r.reviewQuestion(plan, answers))
-			if err != nil {
-				return preparedInstallPlan{}, err
-			}
-			if err := ctx.Err(); err != nil {
-				return preparedInstallPlan{}, err
-			}
-			switch decision[0] {
-			case "apply":
-				return plan, nil
-			case "cancel":
-				return preparedInstallPlan{}, ui.ErrPromptCancelled
-			case "dns":
-				plan = r.dns.refreshReview(ctx, plan)
-				continue
-			case installSectionPHP:
-				edits.php = true
-			case installSectionSystem:
-				edits.system = true
-			case installSectionExtras:
-				edits.extras = true
-			case installSectionPanel:
-				edits.panel = true
-				r.dns.reset()
-			}
-			for key, answer := range answers {
-				if answer.section == decision[0] {
-					delete(answers, key)
-				}
-			}
-			break
-		}
-	}
-}
-
-// Only answers that still fit the same question and scope are replayed.
-// A section edit can still offer its previously confirmed non-secret answers as defaults.
-func (r *installReview) prepareWithAnswers(ctx context.Context, edits installSections, previous map[installQuestionKey]installAnswer, drafts map[installQuestionKey][]string) (preparedInstallPlan, map[installQuestionKey]installAnswer, error) {
-	confirmed := map[installQuestionKey]installAnswer{}
-	occurrences := map[installQuestionKey]int{}
-	if r.dns.lookup != nil {
-		edits.checkPanelDNS = r.dns.lookupAttempt()
-	}
-	plan, err := r.prepare(func(q ui.Question) ([]string, error) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return preparedInstallPlan{}, err
 		}
-		if q.Name == "" {
-			return nil, fmt.Errorf("install question %q has no identity", q.Text)
+		switch decision {
+		case "apply":
+			return plan, nil
+		case "cancel":
+			return preparedInstallPlan{}, ui.ErrPromptCancelled
+		case "dns":
+			plan = r.dns.refreshReview(ctx, plan)
+			continue
+		case installSectionPHP:
+			if r.editors.php == nil {
+				continue
+			}
+			if err := r.editors.php(ctx, &r.draft); err != nil {
+				return preparedInstallPlan{}, err
+			}
+		case installSectionSystem:
+			if r.editors.system == nil {
+				continue
+			}
+			if err := r.editors.system(ctx, &r.draft); err != nil {
+				return preparedInstallPlan{}, err
+			}
+		case installSectionExtras:
+			if r.editors.extras == nil {
+				continue
+			}
+			if err := r.editors.extras(ctx, &r.draft); err != nil {
+				return preparedInstallPlan{}, err
+			}
+		case installSectionPanel:
+			if r.editors.panel == nil {
+				continue
+			}
+			if err := r.editors.panel(ctx, &r.draft); err != nil {
+				return preparedInstallPlan{}, err
+			}
+			r.dns.reset()
+		default:
+			return preparedInstallPlan{}, fmt.Errorf("invalid review choice %q", decision)
 		}
-		key := installQuestionKey{name: q.Name, scope: q.Scope}
-		occurrences[key]++
-		key.occurrence = occurrences[key]
-		answer := previous[key].values
-		if validateInstallAnswer(q, answer) != nil {
-			if draft := drafts[key]; !q.Secret && len(draft) > 0 {
-				if q.Multiple {
-					q.Selected = slices.DeleteFunc(slices.Clone(draft), func(value string) bool {
-						return validateInstallAnswer(q, []string{value}) != nil
-					})
-				} else if validateInstallAnswer(q, draft) == nil {
-					q.Default = draft[0]
-				}
-			}
-			var err error
-			answer, err = r.ask(q)
-			if err != nil {
-				return nil, err
-			}
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if q.OnSubmit != nil {
-				q.OnSubmit(answer)
-			}
-			if !q.Secret {
-				drafts[key] = slices.Clone(answer)
-			}
-		}
-		confirmed[key] = installAnswer{section: q.Section, values: slices.Clone(answer)}
-		return slices.Clone(answer), nil
-	}, edits)
-	if err == nil {
-		plan = r.dns.applyReview(plan)
+		plan = r.dns.applyReview(buildInstallPlan(r.draft))
 	}
-	return plan, confirmed, err
 }
 
-func (r *installReview) reviewQuestion(plan preparedInstallPlan, answers map[installQuestionKey]installAnswer) ui.Question {
+func (r *installReview) reviewQuestion(plan preparedInstallPlan) ui.Question {
 	action, choice := "Install now", "cancel"
 	if r.dry {
 		action, choice = "Preview changes", "apply"
@@ -171,14 +169,7 @@ func (r *installReview) reviewQuestion(plan preparedInstallPlan, answers map[ins
 		if plan.mode == "simple" && option.Value != installSectionPanel {
 			continue
 		}
-		available := plan.editable && (option.Value != installSectionPanel || plan.extras.hasPanel())
-		for _, answer := range answers {
-			if answer.section == option.Value {
-				available = true
-				break
-			}
-		}
-		if available {
+		if plan.editable && (option.Value != installSectionPanel || plan.extras.hasPanel()) {
 			options = append(options, option)
 		}
 	}
@@ -205,7 +196,7 @@ func (e *cliEnv) reviewInstallPlan(upgrade bool) (preparedInstallPlan, error) {
 	if e.dry {
 		e.ui.Info("Dry-run mode: no changes will be made to the system")
 	}
-	plan, err := e.prepareInstall(interactive, upgrade, installSections{})
+	plan, err := e.prepareInstall(interactive, upgrade)
 	if err != nil {
 		return preparedInstallPlan{}, err
 	}
@@ -232,11 +223,23 @@ func (e *cliEnv) installPlain(title string, upgrade bool) (preparedInstallPlan, 
 	interruptible := e.prompter.Interruptible
 	defer func() { e.prompter.Interruptible = interruptible }()
 	e.prompter.Interruptible = true
+
+	dns := installPanelDNS{lookup: env.stack.Certbot().CheckDNS}
+	draft, err := env.prepareInstallDraft(ctx, true, upgrade, dns.review())
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+			return preparedInstallPlan{}, ui.ErrPromptCancelled
+		}
+		return preparedInstallPlan{}, err
+	}
+
 	review := installReview{
-		dry: e.dry,
-		dns: installPanelDNS{lookup: env.stack.Certbot().CheckDNS},
-		ask: func(q ui.Question) ([]string, error) {
-			return askInstallQuestion(e.prompter, q)
+		draft:   draft,
+		editors: env.installSectionEditors(upgrade, &dns),
+		dry:     e.dry,
+		dns:     dns,
+		ask: func(q ui.Question) (string, error) {
+			return e.prompter.Choose("", q.Text, q.Default, q.Options)
 		},
 		show: func(plan preparedInstallPlan) {
 			var transcript bytes.Buffer
@@ -246,13 +249,6 @@ func (e *cliEnv) installPlain(title string, upgrade bool) (preparedInstallPlan, 
 				fmt.Fprintln(e.ui.Stdout(), "\nServer setup starts after you choose Install now.")
 			}
 		},
-		prepare: func(present func(ui.Question) ([]string, error), edits installSections) (preparedInstallPlan, error) {
-			prompter := *e.prompter
-			prompter.UI = ui.New(ui.Options{Out: io.Discard, Err: io.Discard})
-			prompter.Present = present
-			env.prompter = &prompter
-			return env.prepareInstall(true, upgrade, edits)
-		},
 	}
 	plan, err := review.run(ctx)
 	if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled) {
@@ -261,78 +257,19 @@ func (e *cliEnv) installPlain(title string, upgrade bool) (preparedInstallPlan, 
 	return plan, err
 }
 
-func askInstallQuestion(p *ui.Prompter, q ui.Question) ([]string, error) {
-	for {
-		var (
-			values []string
-			value  string
-			err    error
-		)
-		switch {
-		case q.Secret:
-			value, err = p.AskValidatedSecret(q.Name, q.Text, q.Validate)
-		case q.Multiple:
-			values, err = p.AskMultiple(q)
-		case len(q.Options) != 0:
-			value, err = p.Choose(q.Name, q.Text, q.Default, q.Options)
-		default:
-			value, err = p.AskQuestion(q)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if !q.Multiple {
-			values = []string{value}
-		}
-		if err := validateInstallAnswer(q, values); err != nil {
-			p.UI.Warn("%v", err)
-			continue
-		}
-		return values, nil
+func (e *cliEnv) installSectionEditors(upgrade bool, dns *installPanelDNS) installSectionEditors {
+	return installSectionEditors{
+		system: func(ctx context.Context, draft *installDraft) error {
+			return e.editSystemSection(ctx, draft, upgrade)
+		},
+		php: func(ctx context.Context, draft *installDraft) error {
+			return e.editPHPSection(ctx, draft)
+		},
+		extras: func(ctx context.Context, draft *installDraft) error {
+			return e.editExtrasSection(ctx, draft, dns.review())
+		},
+		panel: func(ctx context.Context, draft *installDraft) error {
+			return e.editPanelSection(ctx, draft, dns.review())
+		},
 	}
-}
-
-func validateInstallAnswer(q ui.Question, values []string) error {
-	if len(values) == 0 || (!q.Multiple && len(values) != 1) {
-		return errors.New("select at least one option")
-	}
-	for _, value := range values {
-		if len(q.Options) > 0 && !slices.ContainsFunc(q.Options, func(o ui.Option) bool { return o.Value == value }) {
-			return fmt.Errorf("%q is no longer available", value)
-		}
-		if q.Validate != nil {
-			if err := q.Validate(value); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// scopedInstallPrompt associates a dependent answer with the upstream choice
-// that determines its meaning. Plain prompts keep their original input buffer.
-func scopedInstallPrompt(p *ui.Prompter, scope string) *ui.Prompter {
-	if p.Present == nil {
-		return p
-	}
-	scoped := *p
-	scoped.Present = func(q ui.Question) ([]string, error) {
-		q.Scope = scope
-		return p.Present(q)
-	}
-	return &scoped
-}
-
-func sectionInstallPrompt(p *ui.Prompter, section string) *ui.Prompter {
-	if p.Present == nil {
-		return p
-	}
-	scoped := *p
-	scoped.Present = func(q ui.Question) ([]string, error) {
-		if section != installSectionExtras || q.Section != installSectionPanel {
-			q.Section = section
-		}
-		return p.Present(q)
-	}
-	return &scoped
 }

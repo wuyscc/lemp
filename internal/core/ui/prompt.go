@@ -39,24 +39,16 @@ func noAnswer(err error, name, question string) error {
 // Option is one entry of a Choose menu.
 type Option struct{ Value, Label string }
 
-// Question describes an interactive prompt for an alternate presentation.
+// Question describes an interactive prompt.
 type Question struct {
-	Name, Scope   string
-	Section       string
+	Name          string
 	Text, Default string
 	Options       []Option
-	Multiple      bool
 	// Checkboxes requests keyboard controls for a multiple-choice question.
 	Checkboxes bool
 	// Selected overrides the single default with checked choices.
 	Selected []string
-	Secret   bool
 	Validate func(string) error
-	// Saved answers the question when no MEOW_<NAME> preset does, as a
-	// recorded answer from an earlier run.
-	Saved string
-	// OnSubmit is called by replaying presenters only for newly submitted answers.
-	OnSubmit func([]string)
 }
 
 // Prompter asks questions. In nil means any interactive read fails with
@@ -72,7 +64,6 @@ type Prompter struct {
 	MenuDefaults  bool
 	Keyboard      bool
 	Interruptible bool
-	Present       func(Question) ([]string, error)
 
 	br *bufio.Reader
 }
@@ -136,7 +127,7 @@ func (p *Prompter) AskValidatedSecret(name, question string, validate func(strin
 			return value, err
 		}
 		if err := validate(value); err != nil {
-			if p.preset(name) != "" || p.yes() || p.Present != nil {
+			if p.preset(name) != "" || p.yes() {
 				return "", err
 			}
 			p.UI.Warn("%s", err)
@@ -153,13 +144,6 @@ func (p *Prompter) askSecret(name, question string, validate func(string) error)
 	}
 	if p.yes() {
 		return "", nil
-	}
-	if p.Present != nil {
-		answer, err := p.Present(Question{Name: name, Text: question, Secret: true, Validate: validate})
-		if err != nil {
-			return "", err
-		}
-		return answer[0], nil
 	}
 	value, err := p.readSecret(question)
 	return value, noAnswer(err, name, question)
@@ -197,17 +181,6 @@ func (p *Prompter) AskQuestion(q Question) (string, error) {
 		p.echo(question, v)
 		return v, nil
 	}
-	if q.Saved != "" {
-		p.echo(question, q.Saved)
-		return q.Saved, nil
-	}
-	if p.Present != nil {
-		answer, err := p.Present(q)
-		if err != nil {
-			return "", err
-		}
-		return answer[0], nil
-	}
 	_, dim, cyn, rst := p.UI.Styles()
 	hint := ""
 	if def != "" {
@@ -233,14 +206,6 @@ func (p *Prompter) AskYN(name, question string, defYes bool) (bool, error) {
 	if v := p.preset(name); v != "" {
 		ans = v
 		p.echo(question, v)
-	} else if p.Present != nil && !p.yes() {
-		answer, err := p.Present(Question{Name: name, Text: question, Default: def, Options: []Option{
-			{Value: "y", Label: "Yes"}, {Value: "n", Label: "No"},
-		}})
-		if err != nil {
-			return false, err
-		}
-		ans = answer[0]
 	} else {
 		_, dim, cyn, rst := p.UI.Styles()
 		a, err := p.read(fmt.Sprintf("  %s?%s %s %s[%s]%s: ", cyn, rst, question, dim, hint, rst))
@@ -263,13 +228,6 @@ func (p *Prompter) Choose(name, question, def string, opts []Option) (string, er
 	}
 	if p.MenuDefaults {
 		return def, nil
-	}
-	if p.Present != nil {
-		answer, err := p.Present(Question{Name: name, Text: question, Default: def, Options: opts})
-		if err != nil {
-			return "", err
-		}
-		return answer[0], nil
 	}
 	if selected, used, err := p.selectTerminal(question, NewSelection(opts, []string{def}, false), false, p.Keyboard); used {
 		if err != nil {

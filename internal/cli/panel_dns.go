@@ -14,8 +14,7 @@ import (
 type panelDNSLookup func(context.Context, string) certbot.DNSPreflight
 
 type panelDNSReview struct {
-	lookup  panelDNSLookup
-	recheck func(context.Context, string)
+	lookup panelDNSLookup
 }
 
 // review keeps address checks ahead of ACME and credential questions.
@@ -35,20 +34,8 @@ func (review panelDNSReview) review(ctx context.Context, p *ui.Prompter, preview
 			return preview, nil
 		}
 		domain := preview.Domain
-		domainPrompt := scopedInstallPrompt(p, domain)
-		if review.recheck != nil && domainPrompt.Present != nil {
-			present := domainPrompt.Present
-			domainPrompt.Present = func(q ui.Question) ([]string, error) {
-				q.OnSubmit = func(answer []string) {
-					if slices.Equal(answer, []string{"recheck"}) {
-						review.recheck(ctx, domain)
-					}
-				}
-				return present(q)
-			}
-		}
 		question := strings.Join(append([]string{status + " for " + preview.Domain}, details...), "\n")
-		action, err := domainPrompt.Choose("PANEL_DNS_ACTION", question, "recheck", []ui.Option{
+		action, err := p.Choose("PANEL_DNS_ACTION", question, "recheck", []ui.Option{
 			{Value: "edit", Label: "Edit domain"},
 			{Value: "recheck", Label: "Recheck DNS"},
 			{Value: "defer", Label: "Continue with HTTPS pending"},
@@ -60,7 +47,7 @@ func (review panelDNSReview) review(ctx context.Context, p *ui.Prompter, preview
 		case "recheck":
 			continue
 		case "edit":
-			domain, access, err := editPanelDNSDomain(scopedInstallPrompt(p, domain), domain, planAccess)
+			domain, access, err := editPanelDNSDomain(p, domain, planAccess)
 			if err != nil {
 				return preparedPanel{}, err
 			}
@@ -88,7 +75,7 @@ func editPanelDNSDomain(p *ui.Prompter, current string, planAccess func(string) 
 		}
 		domain := normalize(raw)
 		access, err := planAccess(domain)
-		if err == nil || p.Present != nil || p.Getenv("MEOW_PANEL_DNS_DOMAIN") != "" {
+		if err == nil || p.Getenv("MEOW_PANEL_DNS_DOMAIN") != "" {
 			return domain, access, err
 		}
 		p.UI.Warn("%v", err)
@@ -116,45 +103,14 @@ func (review panelDNSReview) observe(ctx context.Context, preview preparedPanel,
 	return preview
 }
 
-// installPanelDNS holds read-only observations for one installer session, so
-// replaying the planner cannot skip answers when DNS changes halfway through.
-// A deliberate review refresh supplies the display observation separately.
+// installPanelDNS holds DNS lookup and review refresh state for one installer session.
 type installPanelDNS struct {
 	lookup   panelDNSLookup
-	observed map[string][]certbot.DNSPreflight
 	reviewed map[string]certbot.DNSPreflight
 }
 
-func (d *installPanelDNS) lookupAttempt() panelDNSReview {
-	visits := map[string]int{}
-	lookup := func(ctx context.Context, domain string) certbot.DNSPreflight {
-		i := visits[domain]
-		visits[domain]++
-		if i < len(d.observed[domain]) {
-			result := d.observed[domain][i]
-			return result
-		}
-		result := d.lookup(ctx, domain)
-		if ctx.Err() == nil && i == len(d.observed[domain]) {
-			if d.observed == nil {
-				d.observed = make(map[string][]certbot.DNSPreflight)
-			}
-			d.observed[domain] = append(d.observed[domain], result)
-		}
-		return result
-	}
-	return panelDNSReview{
-		lookup: lookup,
-		recheck: func(ctx context.Context, domain string) {
-			if ctx.Err() != nil {
-				return
-			}
-			if observations := d.observed[domain]; visits[domain] < len(observations) {
-				d.observed[domain] = observations[:visits[domain]]
-			}
-			delete(d.reviewed, domain)
-		},
-	}
+func (d *installPanelDNS) review() panelDNSReview {
+	return panelDNSReview{lookup: d.lookup}
 }
 
 func (d *installPanelDNS) applyReview(plan preparedInstallPlan) preparedInstallPlan {
@@ -208,5 +164,5 @@ func withPanelDNS(plan preparedInstallPlan, observation func(string) (certbot.DN
 }
 
 func (d *installPanelDNS) reset() {
-	d.observed, d.reviewed = nil, nil
+	d.reviewed = nil
 }

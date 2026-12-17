@@ -77,9 +77,10 @@ func TestEveryActionConstantIsDeclared(t *testing.T) {
 // in Handle, s.mu held, cfg.Timeout.
 func TestActionPolicyTable(t *testing.T) {
 	type policy struct {
-		siteLock bool
-		mutex    mutexPolicy
-		timeout  time.Duration
+		siteLock    bool
+		mutex       mutexPolicy
+		timeout     time.Duration
+		compactDiag bool
 	}
 	const (
 		def    = time.Minute                   // cfg.Timeout in newTestServer
@@ -90,59 +91,67 @@ func TestActionPolicyTable(t *testing.T) {
 	)
 	want := map[string]policy{
 		// ClamAV has its own lock and must answer status while a job runs.
-		rpc.ActionClamAV:          {false, networkOnly, def},
-		rpc.ActionSvcList:         {false, networkOnly, def},
-		rpc.ActionClamAVConfigure: {false, networkOnly, def},
-		rpc.ActionClamAVInstall:   {false, networkOnly, def},
-		rpc.ActionClamAVScan:      {false, networkOnly, def},
-		rpc.ActionClamAVUpdate:    {false, networkOnly, def},
-		rpc.ActionClamAVJob:       {false, networkOnly, def},
-		rpc.ActionClamAVReport:    {false, networkOnly, def},
+		rpc.ActionClamAV:          {false, networkOnly, def, false},
+		rpc.ActionSvcList:         {false, networkOnly, def, false},
+		rpc.ActionClamAVConfigure: {false, networkOnly, def, true},
+		rpc.ActionClamAVInstall:   {false, networkOnly, def, true},
+		rpc.ActionClamAVScan:      {false, networkOnly, def, true},
+		rpc.ActionClamAVUpdate:    {false, networkOnly, def, true},
+		rpc.ActionClamAVJob:       {false, networkOnly, def, false},
+		rpc.ActionClamAVReport:    {false, networkOnly, def, false},
+
+		// Host-security mutations log CompactDiagnostic details on exec/IO failures.
+		rpc.ActionSecuritySSHStage:   {false, holdsMutex, def, true},
+		rpc.ActionSecurityNFTStage:   {false, holdsMutex, def, true},
+		rpc.ActionSecurityFinish:     {false, holdsMutex, def, true},
+		rpc.ActionSecurityProbesSet:  {false, holdsMutex, def, true},
+		rpc.ActionProbeMonitorSet:    {false, holdsMutex, def, true},
+		rpc.ActionProbeMonitorAction: {false, holdsMutex, def, true},
 
 		// Site-locked: Handle takes the site lifecycle lock, then s.mu.
-		rpc.ActionNginxWriteVhost:    {true, holdsMutex, def},
-		rpc.ActionNginxSnippetApply:  {true, holdsMutex, def},
-		rpc.ActionNginxSnippetRemove: {true, holdsMutex, def},
-		rpc.ActionSiteServing:        {true, holdsMutex, def},
-		rpc.ActionCertIssue:          {true, holdsMutex, acme},
-		rpc.ActionCertRenew:           {true, holdsMutex, acme},
-		rpc.ActionCertUpload:          {true, holdsMutex, def},
-		rpc.ActionCertRemove:          {true, holdsMutex, def},
-		rpc.ActionCronWrite:           {true, holdsMutex, def},
-		rpc.ActionSiteCreate:          {true, holdsMutex, def},
-		rpc.ActionSitePrepareCreation: {true, holdsMutex, 165 * time.Second},
-		rpc.ActionSiteRemove:          {true, holdsMutex, def},
-		rpc.ActionSiteDatabase:        {true, holdsMutex, def},
+		rpc.ActionNginxWriteVhost:    {true, holdsMutex, def, false},
+		rpc.ActionNginxSnippetApply:  {true, holdsMutex, def, false},
+		rpc.ActionNginxSnippetRemove: {true, holdsMutex, def, false},
+		rpc.ActionSiteServing:        {true, holdsMutex, def, false},
+		rpc.ActionCertIssue:          {true, holdsMutex, acme, false},
+		rpc.ActionCertRenew:          {true, holdsMutex, acme, false},
+		rpc.ActionCertUpload:         {true, holdsMutex, def, false},
+		rpc.ActionCertRemove:         {true, holdsMutex, def, false},
+		rpc.ActionCronWrite:          {true, holdsMutex, def, false},
+		rpc.ActionSiteCreate:         {true, holdsMutex, def, false},
+		rpc.ActionSitePrepareCreation: {true, holdsMutex, 165 * time.Second, false},
+		rpc.ActionSiteRemove:         {true, holdsMutex, def, false},
+		rpc.ActionSiteDatabase:       {true, holdsMutex, def, false},
 
 		// Restarts the database server under the config lock (ApplyNetwork
 		// takes it), like tune's database restart.
-		rpc.ActionDBNetworkSet: {false, holdsMutex, dbRst},
-		rpc.ActionDBLoggingSet: {false, holdsMutex, dbRst},
+		rpc.ActionDBNetworkSet: {false, holdsMutex, dbRst, false},
+		rpc.ActionDBLoggingSet: {false, holdsMutex, dbRst, false},
 
 		// Long-running backups: no s.mu, the backup budget.
-		rpc.ActionBackupRun:     {false, longRunning, backup},
-		rpc.ActionBackupRestore: {false, longRunning, backup},
-		rpc.ActionBackupPush:    {false, longRunning, backup},
-		rpc.ActionBackupPull:    {false, longRunning, backup},
+		rpc.ActionBackupRun:     {false, longRunning, backup, false},
+		rpc.ActionBackupRestore: {false, longRunning, backup, false},
+		rpc.ActionBackupPush:    {false, longRunning, backup, false},
+		rpc.ActionBackupPull:    {false, longRunning, backup, false},
 
 		// Network-only: no s.mu.
-		rpc.ActionPackageStatus:      {false, networkOnly, def},
-		rpc.ActionPackageCheck:       {false, networkOnly, pkg},
-		rpc.ActionPackageSystem:      {false, networkOnly, def},
-		rpc.ActionPackageSystemCheck: {false, networkOnly, pkg},
-		rpc.ActionPHPPackages:        {false, networkOnly, def},
-		rpc.ActionPHPLegacy:          {false, networkOnly, def},
-		rpc.ActionBackupRemoteList:   {false, networkOnly, def},
-		rpc.ActionBackupRemoteDelete: {false, networkOnly, def},
-		rpc.ActionBackupTargetTest:   {false, networkOnly, def},
-		rpc.ActionCertGet:            {false, networkOnly, def},
-		rpc.ActionSiteWWW:            {false, networkOnly, def},
-		rpc.ActionSiteLinkedDatabase: {false, networkOnly, def},
-		rpc.ActionToolsRun:           {false, networkOnly, def},
-		rpc.ActionToolsStatus:        {false, networkOnly, def},
-		rpc.ActionToolsList:          {false, networkOnly, def},
+		rpc.ActionPackageStatus:      {false, networkOnly, def, false},
+		rpc.ActionPackageCheck:       {false, networkOnly, pkg, false},
+		rpc.ActionPackageSystem:      {false, networkOnly, def, false},
+		rpc.ActionPackageSystemCheck: {false, networkOnly, pkg, false},
+		rpc.ActionPHPPackages:        {false, networkOnly, def, false},
+		rpc.ActionPHPLegacy:          {false, networkOnly, def, false},
+		rpc.ActionBackupRemoteList:   {false, networkOnly, def, false},
+		rpc.ActionBackupRemoteDelete: {false, networkOnly, def, false},
+		rpc.ActionBackupTargetTest:   {false, networkOnly, def, false},
+		rpc.ActionCertGet:            {false, networkOnly, def, false},
+		rpc.ActionSiteWWW:            {false, networkOnly, def, false},
+		rpc.ActionSiteLinkedDatabase: {false, networkOnly, def, false},
+		rpc.ActionToolsRun:           {false, networkOnly, def, false},
+		rpc.ActionToolsStatus:        {false, networkOnly, def, false},
+		rpc.ActionToolsList:          {false, networkOnly, def, false},
 
-		rpc.ActionSystemSelfUpdateStatus: {false, networkOnly, def},
+		rpc.ActionSystemSelfUpdateStatus: {false, networkOnly, def, false},
 	}
 	s, _ := newTestServer(t) // Timeout 60s, ACMETimeout 150s, BackupTimeout 2h
 	for action := range want {
@@ -153,9 +162,9 @@ func TestActionPolicyTable(t *testing.T) {
 	for action, d := range s.actions {
 		w, listed := want[action]
 		if !listed {
-			w = policy{false, holdsMutex, def}
+			w = policy{false, holdsMutex, def, false}
 		}
-		got := policy{d.site == takesSiteLock, d.mutex, s.timeout(action)}
+		got := policy{d.site == takesSiteLock, d.mutex, s.timeout(action), d.compactDiag}
 		if got != w {
 			what := "the table"
 			if !listed {

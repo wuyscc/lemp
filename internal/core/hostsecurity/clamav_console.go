@@ -1,7 +1,6 @@
 package hostsecurity
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"meow/internal/core/hostunit"
 )
@@ -179,14 +177,11 @@ func (c clamManager) consoleJob(ctx context.Context, id string, offset int64) (C
 		}
 		return ClamAVConsole{}, ioError(err)
 	}
-	out, err := os.ReadFile(c.path(clamRunLog(id)))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	log := hostunit.CappedLog{Path: c.path(clamRunLog(id)), MaxBytes: clamOutputCap}
+	output, nextOffset, truncated, err := log.Read(offset, 0)
+	if err != nil {
 		return ClamAVConsole{}, ioError(err)
 	}
-	// While a write is in progress, return only complete lines so offsets
-	// always fall on a UTF-8 boundary.
-	out = out[:bytes.LastIndexByte(out, '\n')+1]
-	offset = min(max(offset, 0), int64(len(out)))
 	var reports []ClamAVReportSummary
 	if run.Kind == clamScan {
 		reports, err = c.clamReportSummaries(id)
@@ -196,13 +191,11 @@ func (c clamManager) consoleJob(ctx context.Context, id string, offset int64) (C
 	}
 	return ClamAVConsole{
 		Kind: run.Kind, Domain: run.Domain, State: run.State, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
-		Output: string(out[offset:]), Offset: offset, NextOffset: int64(len(out)),
-		Truncated: bytes.HasSuffix(out, []byte(clamOutputLimitLine)),
+		Output: output, Offset: min(offset, nextOffset), NextOffset: nextOffset,
+		Truncated: truncated,
 		Reports:   reports,
 	}, nil
 }
-
-const clamOutputLimitLine = "[output limit reached]\n"
 
 type clamConsoleKey struct{}
 
@@ -246,29 +239,13 @@ func (c clamManager) runConsoleJob(ctx context.Context, id, kind, domain string,
 	if kind != run.Kind || domain != run.Domain || run.State != clamJobRunning || (kind == clamInstall && install == nil) {
 		return errors.New("ClamAV console job does not match the admitted run")
 	}
-	f, err := os.OpenFile(c.path(clamRunLog(id)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	writer, f, err := (hostunit.CappedLog{
+		Path:     c.path(clamRunLog(id)),
+		MaxBytes: clamOutputCap,
+	}).OpenWriter()
 	if err != nil {
 		return err
 	}
-	written := 0
-	capped := false
-	writer := &hostunit.LineWriter{OnLine: func(line string) {
-		if capped {
-			return
-		}
-		line = strings.Map(func(r rune) rune {
-			if r == '\t' || unicode.IsPrint(r) {
-				return r
-			}
-			return -1
-		}, hostunit.RedactURLAuth(line)) + "\n"
-		if written+len(line) > clamOutputCap-len(clamOutputLimitLine) {
-			line = clamOutputLimitLine
-			capped = true
-		}
-		n, _ := io.WriteString(f, line)
-		written += n
-	}}
 	ctx = context.WithValue(ctx, clamConsoleKey{}, writer)
 	// Publish the latest-job reference before the work. The by-ID record
 	// alone owns the outcome; updating it needs no write to this reference.

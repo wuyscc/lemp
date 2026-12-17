@@ -483,13 +483,8 @@ func (s *Server) Handle(ctx context.Context, req rpc.Request) rpc.Response {
 		if !errors.As(err, &he) {
 			he = errf(rpc.CodeInternal, err.Error())
 		}
-		if he.Code == rpc.CodeExecFailed || he.Code == rpc.CodeIO {
-			switch req.Action {
-			case rpc.ActionClamAVConfigure, rpc.ActionClamAVInstall, rpc.ActionClamAVScan, rpc.ActionClamAVUpdate,
-				rpc.ActionSecuritySSHStage, rpc.ActionSecurityNFTStage, rpc.ActionSecurityFinish,
-				rpc.ActionSecurityProbesSet, rpc.ActionProbeMonitorSet, rpc.ActionProbeMonitorAction:
-				log.Printf("helper: action=%q detail=%q", req.Action, hostunit.CompactDiagnostic(he.Message))
-			}
+		if (he.Code == rpc.CodeExecFailed || he.Code == rpc.CodeIO) && act.compactDiag {
+			log.Printf("helper: action=%q detail=%q", req.Action, hostunit.CompactDiagnostic(he.Message))
 		}
 		return rpc.Response{Error: he}
 	}

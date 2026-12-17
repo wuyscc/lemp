@@ -22,6 +22,8 @@ type actionDecl struct {
 	mutex mutexPolicy
 	// timeout is the request's deadline; the zero value is cfg.Timeout.
 	timeout timeoutPolicy
+	// compactDiag logs a CompactDiagnostic detail line on CodeExecFailed/CodeIO.
+	compactDiag bool
 }
 
 // siteDecision is takesSiteLock or the reason an action takes no site lock
@@ -203,33 +205,33 @@ func (s *Server) declare() map[string]actionDecl {
 		rpc.ActionFail2banChange:   {run: s.fail2banChange, site: hostWide},
 		rpc.ActionSecurityFirewall: {run: s.firewall, site: readOnly},
 		rpc.ActionSecuritySSH:      {run: hostSecRead(s, hostsecurity.Manager.SSH), site: readOnly},
-		rpc.ActionSecuritySSHStage: {run: hostSecCall(s, hostsecurity.Manager.StageSSHArgs), site: hostWide},
+		rpc.ActionSecuritySSHStage: {run: hostSecCall(s, hostsecurity.Manager.StageSSHArgs), site: hostWide, compactDiag: true},
 		rpc.ActionSecurityNFT:      {run: hostSecRead(s, hostsecurity.Manager.NFT), site: readOnly},
-		rpc.ActionSecurityNFTStage: {run: hostSecCall(s, hostsecurity.Manager.StageNFTArgs), site: hostWide},
-		rpc.ActionSecurityFinish:   {run: hostSecCall(s, hostsecurity.Manager.FinishChange), site: hostWide},
+		rpc.ActionSecurityNFTStage: {run: hostSecCall(s, hostsecurity.Manager.StageNFTArgs), site: hostWide, compactDiag: true},
+		rpc.ActionSecurityFinish:   {run: hostSecCall(s, hostsecurity.Manager.FinishChange), site: hostWide, compactDiag: true},
 		rpc.ActionSecurityProbes:   {run: hostSecRead(s, func(m hostsecurity.Manager, _ context.Context) (hostsecurity.Probes, error) { return m.Probes() }), site: readOnly},
 		rpc.ActionSecurityProbesSet: {run: hostSecCall(s, func(m hostsecurity.Manager, ctx context.Context, args hostsecurity.Probes) (hostsecurity.Probes, error) {
 			if err := m.SetProbes(ctx, args); err != nil {
 				return hostsecurity.Probes{}, err
 			}
 			return m.Probes()
-		}), site: hostWide},
+		}), site: hostWide, compactDiag: true},
 		rpc.ActionProbeMonitor:       {run: hostSecCall(s, hostsecurity.Manager.ProbeMonitor), site: readOnly},
-		rpc.ActionProbeMonitorSet:    {run: hostSecCall(s, hostsecurity.Manager.ConfigureProbeMonitor), site: hostWide},
-		rpc.ActionProbeMonitorAction: {run: hostSecCall(s, hostsecurity.Manager.HandleProbeFinding), site: hostWide},
+		rpc.ActionProbeMonitorSet:    {run: hostSecCall(s, hostsecurity.Manager.ConfigureProbeMonitor), site: hostWide, compactDiag: true},
+		rpc.ActionProbeMonitorAction: {run: hostSecCall(s, hostsecurity.Manager.HandleProbeFinding), site: hostWide, compactDiag: true},
 		rpc.ActionClamAV:             {run: hostSecRead(s, hostsecurity.Manager.ClamAV), site: readOnly, mutex: networkOnly},
 		rpc.ActionClamAVConfigure: {run: hostSecCall(s, func(m hostsecurity.Manager, ctx context.Context, args hostsecurity.ClamAVConfig) (hostsecurity.ClamAVStatus, error) {
 			if err := m.ConfigureClamAV(ctx, args); err != nil {
 				return hostsecurity.ClamAVStatus{}, err
 			}
 			return m.ClamAV(ctx)
-		}), site: hostWide, mutex: networkOnly},
-		rpc.ActionClamAVInstall: {run: hostSecRun(s, hostsecurity.Manager.StartClamAVInstall), site: startsJob, mutex: networkOnly},
+		}), site: hostWide, mutex: networkOnly, compactDiag: true},
+		rpc.ActionClamAVInstall: {run: hostSecRun(s, hostsecurity.Manager.StartClamAVInstall), site: startsJob, mutex: networkOnly, compactDiag: true},
 		rpc.ActionClamAVScan: {run: hostSecCall(s, func(m hostsecurity.Manager, ctx context.Context, args hostsecurity.ClamAVScanArgs) (rpc.ToolRunResult, error) {
 			id, err := m.StartClamAVScan(ctx, args.Domain)
 			return rpc.ToolRunResult{Job: id}, err
-		}), site: startsJob, mutex: networkOnly},
-		rpc.ActionClamAVUpdate: {run: hostSecRun(s, hostsecurity.Manager.StartClamAVUpdate), site: startsJob, mutex: networkOnly},
+		}), site: startsJob, mutex: networkOnly, compactDiag: true},
+		rpc.ActionClamAVUpdate: {run: hostSecRun(s, hostsecurity.Manager.StartClamAVUpdate), site: startsJob, mutex: networkOnly, compactDiag: true},
 		rpc.ActionClamAVJob: {run: hostSecCall(s, func(m hostsecurity.Manager, ctx context.Context, args rpc.ToolStatusArgs) (rpc.ClamAVJobResult, error) {
 			job, err := m.ClamAVConsoleJob(ctx, args.Job, args.Offset)
 			if err != nil {

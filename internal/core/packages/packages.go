@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"meow/internal/core/advisories"
 	"meow/internal/core/distro"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
@@ -29,10 +31,11 @@ type Update struct {
 }
 
 type Status struct {
-	CheckedAt time.Time `json:"checked_at,omitzero"`
-	Updates   []Update  `json:"updates"`
-	Stale     bool      `json:"stale"`
-	Error     string    `json:"error,omitempty"`
+	CheckedAt  time.Time          `json:"checked_at,omitzero"`
+	Updates    []Update           `json:"updates"`
+	Stale      bool               `json:"stale"`
+	Error      string             `json:"error,omitempty"`
+	Advisories *advisories.Report `json:"advisories,omitempty"`
 }
 
 type Package struct {
@@ -54,14 +57,26 @@ type snapshot struct {
 	Catalogs map[string][]Package `json:"catalogs"`
 	// System lists every upgradable package, meow-managed or not. It is nil
 	// in a snapshot written before system updates were recorded.
-	System []Update `json:"system"`
+	System    []Update                        `json:"system"`
+	Installed []advisories.InstalledComponent `json:"installed,omitempty"`
+	OS        sys.OSInfo                      `json:"os,omitempty"`
 }
 
 type Manager struct {
-	Root   string
-	Runner sys.Runner
-	Env    *state.Env
-	Arch   string
+	Root            string
+	Runner          sys.Runner
+	Env             *state.Env
+	Arch            string
+	AdvisoryFeedURL string
+	AdvisoryClient  *http.Client
+	Now             func() time.Time
+}
+
+func (m Manager) now() time.Time {
+	if m.Now != nil {
+		return m.Now()
+	}
+	return time.Now().UTC()
 }
 
 func (m Manager) cachePath() string {
@@ -80,7 +95,7 @@ func (m Manager) read() (snapshot, error) {
 	if out.Updates == nil {
 		out.Updates = []Update{}
 	}
-	out.Stale = out.Error != "" || time.Since(out.CheckedAt) >= FreshFor
+	out.Stale = out.Error != "" || m.now().Sub(out.CheckedAt) >= FreshFor
 	return out, err
 }
 
@@ -183,8 +198,50 @@ func (m Manager) collect(ctx context.Context) (snapshot, error) {
 		}
 		out.Catalogs[ver.Ver] = pkgs
 	}
-	out.CheckedAt = time.Now().UTC()
+	out.CheckedAt = m.now()
+	out.OS = m.osInfo()
+	if installed, err := m.coreInstalled(ctx); err == nil {
+		out.Installed = installed
+	}
+	candidates := make(map[string]string, len(all))
+	for _, u := range all {
+		candidates[u.Name] = u.Candidate
+	}
+	store := advisories.Store{
+		Root:    m.Root,
+		FeedURL: m.AdvisoryFeedURL,
+		Client:  m.AdvisoryClient,
+	}
+	feed, _, stale, syncErr := store.Sync(ctx, false)
+	report := advisories.Evaluate(feed, out.OS, out.Installed, candidates, out.CheckedAt)
+	if syncErr != nil {
+		report.Error = syncErr.Error()
+		report.Stale = true
+	} else {
+		report.Stale = stale
+	}
+	out.Advisories = &report
 	return out, nil
+}
+
+func (m Manager) osInfo() sys.OSInfo {
+	if b, err := sys.NewRoot(m.Root).ReadFile("etc/os-release"); err == nil {
+		if info, err := sys.ParseOSRelease(string(b)); err == nil {
+			return info
+		}
+	}
+	var info sys.OSInfo
+	if m.Env != nil {
+		info.Family = m.Env.Family
+		parts := strings.Fields(m.Env.OS)
+		if len(parts) >= 1 {
+			info.ID = parts[0]
+		}
+		if len(parts) >= 2 {
+			info.Version = parts[1]
+		}
+	}
+	return info
 }
 
 // refreshMetadata downloads current repository metadata, failing when any

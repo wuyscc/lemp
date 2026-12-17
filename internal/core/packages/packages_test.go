@@ -1,13 +1,20 @@
 package packages
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"meow/internal/core/advisories"
 	"meow/internal/core/state"
 	"meow/internal/core/sys"
 	"meow/internal/core/ui"
@@ -199,4 +206,327 @@ func TestLEMPUpgradeWithoutValidNamesRunsNothing(t *testing.T) {
 	if lines := runner.Lines(); len(lines) != 0 {
 		t.Fatalf("an upgrade with no valid LEMP names ran %v", lines)
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestCoreInstalledExtraction(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("debian", func(t *testing.T) {
+		runner := sys.NewFake()
+		m := Manager{
+			Root:   t.TempDir(),
+			Runner: runner,
+			Env: &state.Env{
+				Family: "debian",
+				PHP:    []state.PHP{{Ver: "8.3"}, {Ver: "8.4"}},
+			},
+		}
+		runner.On("dpkg-query -W -f=${db:Status-Status}\t${Package}\t${Version}\\n", sys.Result{Stdout: []byte(
+			"installed\tbash\t5.2.15-2\n" +
+				"installed\tnginx\t1.26.3-1\n" +
+				"installed\tphp8.3-cli\t8.3.14-1\n" +
+				"installed\tphp8.3-fpm\t8.3.14-1\n" +
+				"installed\tphp8.3-opcache\t8.3.14-1\n" +
+				"installed\tphp8.4-cli\t8.4.2-1\n" +
+				"installed\tmariadb-server\t1:10.11.6-0+deb12u1\n" +
+				"installed\tredis-server\t5:7.0.15-1\n" +
+				"installed\tlibssl3t64\t3.0.13-1~deb12u1\n" +
+				"installed\topenssl\t3.0.13-1~deb12u1\n",
+		)}, nil)
+
+		got, err := m.coreInstalled(ctx)
+		if err != nil {
+			t.Fatalf("coreInstalled() error = %v", err)
+		}
+		want := []advisories.InstalledComponent{
+			{Component: "mariadb", Package: "mariadb-server", Version: "1:10.11.6-0+deb12u1"},
+			{Component: "nginx", Package: "nginx", Version: "1.26.3-1"},
+			{Component: "openssl", Package: "libssl3t64", Version: "3.0.13-1~deb12u1"},
+			{Component: "openssl", Package: "openssl", Version: "3.0.13-1~deb12u1"},
+			{Component: "php", Package: "php8.3-fpm", Version: "8.3.14-1", Branch: "8.3"},
+			{Component: "php", Package: "php8.4-cli", Version: "8.4.2-1", Branch: "8.4"},
+			{Component: "redis", Package: "redis-server", Version: "5:7.0.15-1"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("coreInstalled(debian) = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("rhel", func(t *testing.T) {
+		runner := sys.NewFake()
+		m := Manager{
+			Root:   t.TempDir(),
+			Runner: runner,
+			Env: &state.Env{
+				Family: "rhel",
+				PHP:    []state.PHP{{Ver: "8.4"}},
+			},
+		}
+		runner.On("rpm -qa --qf %{NAME}\t%{EVR}\\n", sys.Result{Stdout: []byte(
+			"bash\t5.1.8-9.el9\n" +
+				"nginx\t1:1.26.3-1.el9\n" +
+				"php84-php-cli\t8.4.2-1.el9.remi\n" +
+				"php84-php-fpm\t8.4.2-1.el9.remi\n" +
+				"php84-php-pecl-redis6\t6.0.2-1.el9.remi\n" +
+				"MariaDB-server\t10.11.8-1.el9\n" +
+				"mysql-community-server\t8.4.3-1.el9\n" +
+				"redis\t7.2.4-1.el9\n" +
+				"openssl-libs\t1:3.0.7-27.el9\n",
+		)}, nil)
+
+		got, err := m.coreInstalled(ctx)
+		if err != nil {
+			t.Fatalf("coreInstalled() error = %v", err)
+		}
+		want := []advisories.InstalledComponent{
+			{Component: "mariadb", Package: "MariaDB-server", Version: "10.11.8-1.el9"},
+			{Component: "mysql", Package: "mysql-community-server", Version: "8.4.3-1.el9"},
+			{Component: "nginx", Package: "nginx", Version: "1:1.26.3-1.el9"},
+			{Component: "openssl", Package: "openssl-libs", Version: "1:3.0.7-27.el9"},
+			{Component: "php", Package: "php84-php-fpm", Version: "8.4.2-1.el9.remi", Branch: "8.4"},
+			{Component: "redis", Package: "redis", Version: "7.2.4-1.el9"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("coreInstalled(rhel) = %+v, want %+v", got, want)
+		}
+	})
+}
+
+func TestRefreshEvaluatesAdvisoriesAndStatuses(t *testing.T) {
+	ctx := context.Background()
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc", "os-release"), []byte("ID=debian\nVERSION_ID=\"12\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	feed := advisories.Feed{
+		SchemaVersion: advisories.SchemaVersion,
+		GeneratedAt:   fixedNow.Add(-1 * time.Hour),
+		Upstream: map[string][]advisories.Advisory{
+			"nginx": {
+				{
+					ID:       "CVE-2025-1001",
+					Severity: "HIGH",
+					CVSS:     7.5,
+					Ranges:   []advisories.Range{{Introduced: "1.26.0", Fixed: "1.26.4"}},
+				},
+			},
+			"redis": {
+				{
+					ID:       "CVE-2025-2002",
+					Severity: "CRITICAL",
+					CVSS:     9.8,
+					KEV:      true,
+					Ranges:   []advisories.Range{{Introduced: "7.0.0", Fixed: "7.0.20"}},
+				},
+			},
+			"php": {
+				{
+					ID:       "CVE-2025-3003",
+					Severity: "MEDIUM",
+					CVSS:     5.3,
+					Ranges:   []advisories.Range{{Introduced: "8.1.0"}},
+				},
+			},
+		},
+		Distro: map[string]map[string][]advisories.DistroAdvisory{
+			"debian:12": {
+				"openssl": {
+					{
+						ID:       "CVE-2025-4004",
+						Severity: "HIGH",
+						CVSS:     7.8,
+						Fixed:    "3.0.15-1~deb12u1",
+					},
+				},
+			},
+		},
+		EOL: map[string]map[string]string{
+			"php": {
+				"8.1": "2025-12-31",
+			},
+		},
+	}
+	feedBytes, err := json.Marshal(feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runner := sys.NewFake()
+	on := func(line, out string) { runner.On(line, sys.Result{Stdout: []byte(out)}, nil) }
+	on("apt list --upgradable", "Listing...\n"+
+		"nginx/stable 1.26.4 amd64 [upgradable from: 1.26.3]\n"+
+		"libssl3/stable 3.0.15-1~deb12u1 amd64 [upgradable from: 3.0.13-1~deb12u1]\n")
+	on("apt list --all-versions php8.1-*", "")
+	on("dpkg-query -W -f=${db:Status-Status}\t${Package}\t${Version}\\n",
+		"installed\tnginx\t1.26.3-1\n"+
+			"installed\tredis-server\t5:7.0.15-1\n"+
+			"installed\tphp8.1-fpm\t8.1.31-1\n"+
+			"installed\tlibssl3\t3.0.13-1~deb12u1\n")
+
+	m := Manager{
+		Root:            root,
+		Runner:          runner,
+		Env:             &state.Env{Family: "debian", DB: state.DB{Engine: "mariadb"}, PHP: []state.PHP{{Ver: "8.1"}}},
+		AdvisoryFeedURL: "https://advisories.example.test/advisories.json",
+		AdvisoryClient: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Status:     "200 OK",
+					Header:     http.Header{"ETag": []string{`"v1"`}},
+					Body:       io.NopCloser(bytes.NewReader(feedBytes)),
+				}, nil
+			}),
+		},
+		Now: func() time.Time { return fixedNow },
+	}
+
+	status, err := m.Refresh(ctx, true)
+	if err != nil {
+		t.Fatalf("Refresh() error = %v", err)
+	}
+	if status.Advisories == nil {
+		t.Fatal("Refresh() status.Advisories is nil")
+	}
+	rep := status.Advisories
+	if rep.Stale || rep.Error != "" {
+		t.Fatalf("unexpected advisory stale/error: stale=%v err=%q", rep.Stale, rep.Error)
+	}
+	if rep.Summary.Critical != 1 || rep.Summary.High != 2 || rep.Summary.Medium != 1 ||
+		rep.Summary.KEV != 1 || rep.Summary.EOL != 1 || rep.Summary.FixAvailable != 2 {
+		t.Fatalf("unexpected advisory summary: %+v", rep.Summary)
+	}
+
+	byID := make(map[string]advisories.Finding, len(rep.Findings))
+	for _, f := range rep.Findings {
+		byID[f.ID] = f
+	}
+	if byID["CVE-2025-1001"].Status != advisories.StatusFixAvailable {
+		t.Errorf("nginx status = %q, want %q", byID["CVE-2025-1001"].Status, advisories.StatusFixAvailable)
+	}
+	if byID["CVE-2025-4004"].Status != advisories.StatusFixAvailable {
+		t.Errorf("openssl status = %q, want %q", byID["CVE-2025-4004"].Status, advisories.StatusFixAvailable)
+	}
+	if byID["CVE-2025-2002"].Status != advisories.StatusNoFixYet {
+		t.Errorf("redis status = %q, want %q", byID["CVE-2025-2002"].Status, advisories.StatusNoFixYet)
+	}
+	if byID["CVE-2025-3003"].Status != advisories.StatusEOLBranch {
+		t.Errorf("php status = %q, want %q", byID["CVE-2025-3003"].Status, advisories.StatusEOLBranch)
+	}
+
+	lempCached, err := m.Status()
+	if err != nil || lempCached.Advisories == nil || len(lempCached.Advisories.Findings) != 4 {
+		t.Fatalf("Status() advisories = %+v, err = %v", lempCached.Advisories, err)
+	}
+	sysCached, err := m.SystemStatus()
+	if err != nil || sysCached.Advisories == nil || len(sysCached.Advisories.Findings) != 4 {
+		t.Fatalf("SystemStatus() advisories = %+v, err = %v", sysCached.Advisories, err)
+	}
+}
+
+func TestRefreshOfflineAdvisoryFallback(t *testing.T) {
+	ctx := context.Background()
+	fixedNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	t.Run("uses_cached_feed_when_sync_fails", func(t *testing.T) {
+		root := t.TempDir()
+		feed := advisories.Feed{
+			SchemaVersion: advisories.SchemaVersion,
+			GeneratedAt:   fixedNow.Add(-48 * time.Hour),
+			Upstream: map[string][]advisories.Advisory{
+				"nginx": {
+					{
+						ID:       "CVE-2025-9999",
+						Severity: "HIGH",
+						Ranges:   []advisories.Range{{Introduced: "1.26.0", Fixed: "1.26.4"}},
+					},
+				},
+			},
+		}
+		feedBytes, err := json.Marshal(feed)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		cachePath := filepath.Join(root, "var", "cache", "meow-lemp", "advisories.json")
+		if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(cachePath, feedBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		staleTime := time.Now().Add(-48 * time.Hour)
+		if err := os.Chtimes(cachePath, staleTime, staleTime); err != nil {
+			t.Fatal(err)
+		}
+
+		runner := sys.NewFake()
+		runner.On("apt list --upgradable", sys.Result{Stdout: []byte("Listing...\n")}, nil)
+		runner.On("dpkg-query -W -f=${db:Status-Status}\t${Package}\t${Version}\\n",
+			sys.Result{Stdout: []byte("installed\tnginx\t1.26.3-1\n")}, nil)
+
+		m := Manager{
+			Root:            root,
+			Runner:          runner,
+			Env:             &state.Env{Family: "debian", OS: "debian 12", DB: state.DB{Engine: "mariadb"}},
+			AdvisoryFeedURL: "https://advisories.example.test/advisories.json",
+			AdvisoryClient: &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					return nil, errors.New("network unreachable")
+				}),
+			},
+			Now: func() time.Time { return fixedNow },
+		}
+
+		status, err := m.Refresh(ctx, true)
+		if err != nil || status.Error != "" || status.Stale {
+			t.Fatalf("Refresh() = %+v, %v; want package check to succeed", status, err)
+		}
+		if status.Advisories == nil || !status.Advisories.Stale || status.Advisories.Error == "" {
+			t.Fatalf("expected stale advisory report with error, got %+v", status.Advisories)
+		}
+		if len(status.Advisories.Findings) != 1 || status.Advisories.Findings[0].ID != "CVE-2025-9999" {
+			t.Fatalf("expected cached finding CVE-2025-9999, got %+v", status.Advisories.Findings)
+		}
+	})
+
+	t.Run("no_cache_and_sync_fails_soft", func(t *testing.T) {
+		root := t.TempDir()
+		runner := sys.NewFake()
+		runner.On("apt list --upgradable", sys.Result{Stdout: []byte("Listing...\n")}, nil)
+		runner.On("dpkg-query -W -f=${db:Status-Status}\t${Package}\t${Version}\\n",
+			sys.Result{Stdout: []byte("installed\tnginx\t1.26.3-1\n")}, nil)
+
+		m := Manager{
+			Root:            root,
+			Runner:          runner,
+			Env:             &state.Env{Family: "debian", OS: "debian 12", DB: state.DB{Engine: "mariadb"}},
+			AdvisoryFeedURL: "https://advisories.example.test/advisories.json",
+			AdvisoryClient: &http.Client{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					return nil, errors.New("offline")
+				}),
+			},
+			Now: func() time.Time { return fixedNow },
+		}
+
+		status, err := m.Refresh(ctx, true)
+		if err != nil || status.Error != "" || status.Stale {
+			t.Fatalf("Refresh() = %+v, %v; want package check to succeed", status, err)
+		}
+		if status.Advisories == nil || !status.Advisories.Stale || status.Advisories.Error == "" || len(status.Advisories.Findings) != 0 {
+			t.Fatalf("unexpected advisory report: %+v", status.Advisories)
+		}
+	})
 }

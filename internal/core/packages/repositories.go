@@ -1,11 +1,13 @@
 package packages
 
 import (
+	"cmp"
 	"context"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"meow/internal/core/advisories"
 	"meow/internal/core/distro"
 )
 
@@ -217,4 +219,90 @@ func (m Manager) managed(name string) bool {
 		return strings.HasPrefix(name, "mysql-") || strings.HasPrefix(name, "libmysqlclient")
 	}
 	return false
+}
+
+// coreInstalled returns installed versions of the core LEMP and OpenSSL
+// packages for advisory matching.
+func (m Manager) coreInstalled(ctx context.Context) ([]advisories.InstalledComponent, error) {
+	pkgs, err := m.installed(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	type phpChoice struct {
+		comp     advisories.InstalledComponent
+		priority int
+	}
+	phpByBranch := make(map[string]phpChoice)
+	var out []advisories.InstalledComponent
+
+	for _, pkg := range pkgs {
+		if m.Env != nil {
+			if ver := m.phpVersionOf(pkg.Name); ver != "" {
+				prio := phpPackagePriority(pkg.Name, m.Env.Family, ver)
+				if existing, ok := phpByBranch[ver]; !ok || prio > existing.priority {
+					phpByBranch[ver] = phpChoice{
+						comp: advisories.InstalledComponent{
+							Component: "php",
+							Package:   pkg.Name,
+							Version:   pkg.Version,
+							Branch:    ver,
+						},
+						priority: prio,
+					}
+				}
+				continue
+			}
+		}
+
+		var comp string
+		switch {
+		case pkg.Name == "nginx" || pkg.Name == "nginx-core" || pkg.Name == "nginx-full" || pkg.Name == "nginx-light":
+			comp = "nginx"
+		case strings.EqualFold(pkg.Name, "mariadb-server"):
+			comp = "mariadb"
+		case pkg.Name == "mysql-server" || pkg.Name == "mysql-community-server":
+			comp = "mysql"
+		case pkg.Name == "redis-server" || pkg.Name == "redis":
+			comp = "redis"
+		case pkg.Name == "openssl" || pkg.Name == "libssl3" || pkg.Name == "libssl3t64" || pkg.Name == "openssl-libs":
+			comp = "openssl"
+		}
+		if comp != "" {
+			out = append(out, advisories.InstalledComponent{
+				Component: comp,
+				Package:   pkg.Name,
+				Version:   pkg.Version,
+			})
+		}
+	}
+
+	for _, choice := range phpByBranch {
+		out = append(out, choice.comp)
+	}
+
+	slices.SortFunc(out, func(a, b advisories.InstalledComponent) int {
+		if c := cmp.Compare(a.Component, b.Component); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Branch, b.Branch); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Package, b.Package)
+	})
+	return out, nil
+}
+
+func phpPackagePriority(pkgName, family, ver string) int {
+	prefix := distro.PHPPackagePrefix(family, ver)
+	switch pkgName {
+	case prefix + "fpm":
+		return 3
+	case prefix + "cli":
+		return 2
+	case prefix + "common":
+		return 1
+	default:
+		return 0
+	}
 }

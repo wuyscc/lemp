@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-17T23:03:29Z",
+  "generated_at": "2026-12-21T11:20:28Z",
   "upstream": {
     "mariadb": [
       {
@@ -4736,9 +4736,10 @@
       },
       {
         "id": "CVE-2026-137663",
-        "severity": "UNKNOWN",
+        "severity": "MEDIUM",
         "summary": "Use-after-free when discarding request body",
         "url": "https://my.f5.com/manage/s/article/K000163952",
+        "published": "2026-12-20",
         "ranges": [
           {
             "introduced": "0.8.21",
@@ -4752,9 +4753,10 @@
       },
       {
         "id": "CVE-2026-141128",
-        "severity": "UNKNOWN",
+        "severity": "MEDIUM",
         "summary": "Segmentation fault in TLS 1.3 keepalive connections",
         "url": "https://my.f5.com/manage/s/article/K000163953",
+        "published": "2026-12-20",
         "ranges": [
           {
             "introduced": "1.13.0",
@@ -4768,9 +4770,10 @@
       },
       {
         "id": "CVE-2026-141132",
-        "severity": "UNKNOWN",
+        "severity": "MEDIUM",
         "summary": "Buffer overflow when using underscores_in_headers",
         "url": "https://my.f5.com/manage/s/article/K000163955",
+        "published": "2026-12-20",
         "ranges": [
           {
             "introduced": "1.23.0",
@@ -4784,9 +4787,10 @@
       },
       {
         "id": "CVE-2026-141133",
-        "severity": "UNKNOWN",
+        "severity": "MEDIUM",
         "summary": "Memory disclosure via $document_root",
         "url": "https://my.f5.com/manage/s/article/K000163956",
+        "published": "2026-12-20",
         "ranges": [
           {
             "introduced": "0.7.44",
@@ -4800,9 +4804,10 @@
       },
       {
         "id": "CVE-2026-141135",
-        "severity": "UNKNOWN",
+        "severity": "MEDIUM",
         "summary": "Use-after-free in HTTP/3 with OCSP",
         "url": "https://my.f5.com/manage/s/article/K000163957",
+        "published": "2026-12-20",
         "ranges": [
           {
             "introduced": "1.25.0",
@@ -4816,9 +4821,10 @@
       },
       {
         "id": "CVE-2026-141138",
-        "severity": "UNKNOWN",
+        "severity": "MEDIUM",
         "summary": "Buffer overflow in the ngx_http_mp4_module",
         "url": "https://my.f5.com/manage/s/article/K000163958",
+        "published": "2026-12-20",
         "ranges": [
           {
             "introduced": "1.21.4",

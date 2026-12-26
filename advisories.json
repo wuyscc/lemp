@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-23T11:02:25Z",
+  "generated_at": "2026-12-26T10:42:47Z",
   "upstream": {
     "mariadb": [
       {
@@ -6272,6 +6272,35 @@
         ]
       },
       {
+        "id": "CVE-2024-8928",
+        "severity": "HIGH",
+        "summary": "Temporary files left behind by aborted requests can fill the disk",
+        "url": "http://www.openwall.com/lists/oss-security/2025/04/13/2",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
         "id": "CVE-2024-8929",
         "severity": "MEDIUM",
         "summary": "Leak partial content of the heap through heap buffer over-read in mysqlnd",
@@ -6874,6 +6903,35 @@
         ]
       },
       {
+        "id": "CVE-2026-128988",
+        "severity": "CRITICAL",
+        "summary": "Shell escaping bypass with legacy charsets can lead to command injection",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-8w5p-3fr7-83xp",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
         "id": "CVE-2026-129182",
         "severity": "CRITICAL",
         "summary": "Use-after-free via repopulation of last_fatal_error_backtrace global after shutdown",
@@ -7122,6 +7180,383 @@
           {
             "introduced": "8.5.0",
             "fixed": "8.5.8"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-150185",
+        "severity": "HIGH",
+        "summary": "Stale multibyte state in shell escaping can hang requests on ZTS builds",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-m3cg-vcm6-v2vc",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-150387",
+        "severity": "MEDIUM",
+        "summary": "PHP-FPM sample status page XSS via status values inserted as HTML",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-q8fm-p8fx-h6r6",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-150630",
+        "severity": "CRITICAL",
+        "summary": "PHP Apache module memory corruption after an included script is aborted",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-q3c8-9r63-7m6r",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-150690",
+        "severity": "MEDIUM",
+        "summary": "OPcache shared cache type confusion can crash PHP workers",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-846w-7xwm-8x7c",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-150691",
+        "severity": "CRITICAL",
+        "summary": "JIT memory corruption after a process is terminated during a compilation",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-72xx-jh52-448m",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-150728",
+        "severity": "MEDIUM",
+        "summary": "Session files handler leaks path existence in strict mode",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-8mvj-9vcm-2r68",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-150739",
+        "severity": "HIGH",
+        "summary": "Unbounded loop in DateTimeZone::getTransitions() can lead to denial of service",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-2cjx-4p9f-p5vq",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-151055",
+        "severity": "MEDIUM",
+        "summary": "SOAP WSDL schema attribute that refers to itself can crash PHP",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-m3cq-rxj5-32q9",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-151056",
+        "severity": "MEDIUM",
+        "summary": "SOAP WSDL schema group references resolved without a depth limit can crash PHP",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-2j6r-mvv5-p6pf",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-151070",
+        "severity": "CRITICAL",
+        "summary": "MySQL string escaping bypass with the gb18030 charset can lead to SQL injection",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-2pc2-jj6q-5rph",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-151083",
+        "severity": "MEDIUM",
+        "summary": "Mysqlnd over-reads in greeting and column definition packets",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-588p-2r25-9crr",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-151112",
+        "severity": "MEDIUM",
+        "summary": "PDO Firebird BLOB fetch can return uninitialized memory",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-jh9v-8282-q3w8",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
+          }
+        ]
+      },
+      {
+        "id": "CVE-2026-151113",
+        "severity": "CRITICAL",
+        "summary": "PHP Apache module use-after-free during internal redirects",
+        "url": "https://github.com/php/php-src/security/advisories/GHSA-6mvj-rw88-vq2q",
+        "published": "2026-12-25",
+        "ranges": [
+          {
+            "introduced": "0",
+            "fixed": "8.2.37"
+          },
+          {
+            "introduced": "8.3.0",
+            "fixed": "8.3.38"
+          },
+          {
+            "introduced": "8.4.0",
+            "fixed": "8.4.29"
+          },
+          {
+            "introduced": "8.5.0",
+            "fixed": "8.5.14"
+          },
+          {
+            "introduced": "8.6.0",
+            "fixed": "8.6.1"
           }
         ]
       },
